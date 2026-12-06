@@ -1123,6 +1123,12 @@ class TransientRuntimeCache:
         for state in self._history_state_refs:
             state.store_previous()
 
+    def replace_previous_values(self) -> None:
+        """Replace the accepted value at the same time without shifting history."""
+        for state in self._history_state_refs:
+            if isinstance(state, State) and state.is_assigned:
+                state._previous = self._snapshot_value(state.value)
+
     def clear_previous_values(self) -> None:
         """Clear stored accepted-step history."""
         for state in self._history_state_refs:
@@ -1186,7 +1192,6 @@ class TransientRuntimeCache:
         """Collect transient, algebraic, and balance residuals."""
         residuals: list[float] = []
         append = residuals.append
-        append_residuals = self._append_residuals
         owner = None
         derivatives = None
 
@@ -1206,6 +1211,29 @@ class TransientRuntimeCache:
             scale = max(abs(state), abs(previous), abs(flux), 1.0)
             append(((state - previous - flux) / scale) / dt)
 
+        self._collect_algebraic_residuals(append)
+        return np.asarray(residuals, dtype=float)
+
+    def collect_consistency_residuals(self, references, indices) -> np.ndarray:
+        """Preserve integrated quantities while satisfying algebraic equations."""
+        residuals = []
+        owner = None
+        derivatives = None
+        for i in indices:
+            item = self.transient_items[i]
+            if item.force_steady:
+                if item.owner is not owner:
+                    owner = item.owner
+                    derivatives = self._component_transient_derivatives(owner)
+                residuals.append(self._derivative_value(item, derivatives))
+            else:
+                reference = references[i]
+                residuals.append((float(item.state.value) - reference) / max(abs(reference), 1.0))
+        self._collect_algebraic_residuals(residuals.append)
+        return np.asarray(residuals, dtype=float)
+
+    def _collect_algebraic_residuals(self, append) -> None:
+        append_residuals = self._append_residuals
         for component in self.algebraic_residual_owners:
             for _, residual in self._component_balance_equations(component, _balance_entries):
                 append_residuals(residual, append)
@@ -1216,8 +1244,6 @@ class TransientRuntimeCache:
                     append_residuals(equation.residual, append)
             else:
                 append_residuals(balance._residual, append)
-
-        return np.asarray(residuals, dtype=float)
 
     def validate_residual_count(self, residuals: np.ndarray) -> None:
         """Fail early if there are fewer equations than unknowns."""

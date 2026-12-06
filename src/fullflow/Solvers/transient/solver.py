@@ -139,7 +139,7 @@ class Transient:
             if breakpoint_time > target_time + tolerance:
                 break
 
-            target_time = min(target_time, breakpoint_time, t_final)
+            target_time = min(breakpoint_time, t_final)
             break
 
         return target_time - current_time
@@ -336,7 +336,7 @@ class Transient:
 
         solve_start_time = time.perf_counter()
 
-        # Only event=True Sequences activate switching localization.
+        # Coordinate discrete command changes at accepted boundaries.
         switches = SequenceSwitches(self)
         switches.initialize()
         self.event_records = switches.records
@@ -411,19 +411,10 @@ class Transient:
                 step_dt = t_new - current_time
 
                 try:
-                    if switches.sequences:
-                        diagnostics, localized_event = switches.run_step(
-                            t_new=t_new, dt=step_dt,
-                            settings=least_squares_settings,
-                            state_settings=state_settings,
-                        )
-                    else:
-                        diagnostics = self.step_solver.run_once(
-                            t_new=t_new, dt=step_dt,
-                            least_squares_settings=least_squares_settings,
-                            state_settings=state_settings,
-                        )
-                        localized_event = False
+                    diagnostics, localized_event, step_events = switches.run_step(
+                        t_new=t_new, dt=step_dt, settings=least_squares_settings,
+                        state_settings=state_settings, sampled=sampled,
+                    )
                     diagnostics.retries = retries
                     break
 
@@ -487,23 +478,10 @@ class Transient:
             elif unfinished_endpoint is not None and diagnostics.time >= unfinished_endpoint - tolerance:
                 unfinished_endpoint = None
                 events_in_interval = 0
-            step_events = self.network.check_sensor_conditions(diagnostics.time)
             if step_events and verbose:
                 self.printer.print_sensor_events(step_events)
             if step_events:
-                self.network.activate_sequence_conditions(step_events)
-                self.step_solver.invalidate_equation_scales()
-
-            # All sampled controllers read the same accepted plant state,
-            # then publish held commands and memory once per sample boundary.
-            if sampled:
-                pending_samples = [
-                    (component, prepared)
-                    for component in sampled
-                    if (prepared := component.prepare_sample(diagnostics.time)) is not None
-                ]
-                for component, (command, memory) in pending_samples:
-                    component.accept_sample(command, memory)
+                sequence_breakpoints = self._collect_sequence_breakpoints()
 
             abort_record = self.network.check_sequence_abort(diagnostics.time)
             if abort_record is not None:

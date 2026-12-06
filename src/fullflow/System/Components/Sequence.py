@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 
 SEQUENCE_COMMAND_ROLE = "command"
 SEQUENCE_COMMAND_MISSING = {"hold", "skip", "error"}
+_COMMAND_TIME_EPS = 64.0 * np.finfo(float).eps
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,6 +162,7 @@ class Sequence(Component):
         self._input_list = self._normalize_inputs(inputs)
         self._target_was_provided = target is not None
         self._active_in_transient = False
+        self._command_left_boundary = None
         self._command_entries: list[SequenceCommand] = []
         self._abort_entries: list[SequenceAbort] = []
 
@@ -551,6 +553,20 @@ class Sequence(Component):
         for entry in self._command_entries:
             entry.clear_pending()
 
+    @staticmethod
+    def _same_command_time(a, b):
+        return math.isclose(a, b, rel_tol=0.0, abs_tol=_COMMAND_TIME_EPS * max(1.0, abs(a), abs(b)))
+
+    def _command_start(self, entry):
+        if entry.activation_time is None or (entry.condition_terms and not entry.is_active):
+            return None
+        x, _ = self._trace_arrays_for(entry.trace, self.name)
+        return max(float(entry.activation_time), float(entry.activation_time) + float(x[0]))
+
+    def _command_start_times(self):
+        return tuple(start for entry in self._command_entries
+                     if (start := self._command_start(entry)) is not None)
+
     def command_breakpoints(self) -> tuple[float, ...]:
         """Return finite command Trace time points for timestep snapping."""
         breakpoints: set[float] = set()
@@ -569,6 +585,9 @@ class Sequence(Component):
             else:
                 continue
 
+            start = self._command_start(entry)
+            if start is not None:
+                breakpoints.add(start)
             for time_value in x_array:
                 value = offset + float(time_value)
                 if math.isfinite(value):
@@ -883,7 +902,8 @@ class Sequence(Component):
         if entry.activation_time is None:
             entry.activation_time = 0.0
 
-        if not entry.is_active and time_value >= float(entry.activation_time):
+        if not entry.is_active and (time_value >= float(entry.activation_time)
+                                    or self._same_command_time(time_value, float(entry.activation_time))):
             entry.is_active = True
 
         return bool(entry.is_active)
@@ -908,6 +928,12 @@ class Sequence(Component):
         return ",".join(str(term.name) for term in entry.condition_terms)
 
     def _apply_command(self, entry: SequenceCommand, time_value: float) -> None:
+        boundary = self._command_left_boundary
+        if boundary is not None and self._same_command_time(time_value, boundary):
+            start = self._command_start(entry)
+            if start is not None and self._same_command_time(start, boundary):
+                entry.clear_pending()
+                return
         if not self._command_is_active(entry, time_value):
             entry.clear_pending()
             return
@@ -969,6 +995,10 @@ class Sequence(Component):
 
         x_array, y_array = self._trace_arrays_for(trace, self.name)
 
+        if time_value < x_array[0] and self._same_command_time(time_value, float(x_array[0])):
+            time_value = float(x_array[0])
+        elif time_value > x_array[-1] and self._same_command_time(time_value, float(x_array[-1])):
+            time_value = float(x_array[-1])
         if time_value < x_array[0] or time_value > x_array[-1]:
             return math.nan
 
