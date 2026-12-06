@@ -322,6 +322,7 @@ class Transient:
         )
         state_settings.validate()
 
+        initialization_started = time.perf_counter()
         self.history = TransientHistory(history)
         self.step_diagnostics = []
         summary_stats = DiagnosticSummary()
@@ -359,6 +360,9 @@ class Transient:
         for component in sampled:
             component.initialize_sampling(float(self.network.time.value))
 
+        initialization_seconds = time.perf_counter() - initialization_started
+        step_seconds = 0.0
+        history_seconds = 0.0
         abort_record = None
         unfinished_endpoint = None
         events_in_interval = 0
@@ -410,6 +414,7 @@ class Transient:
                     t_new = t_final
                 step_dt = t_new - current_time
 
+                step_started = time.perf_counter()
                 try:
                     diagnostics, localized_event, step_events = switches.run_step(
                         t_new=t_new, dt=step_dt, settings=least_squares_settings,
@@ -456,6 +461,8 @@ class Transient:
                     trial_dt = next_dt
                     self.network.time.value = current_time
                     self._cache()
+                finally:
+                    step_seconds += time.perf_counter() - step_started
 
             if diagnostics is None:
                 break
@@ -500,7 +507,9 @@ class Transient:
                 self.step_solver.invalidate_equation_scales()
             previous_mode = current_mode
             issue = "An event or operating mode changed at this timestep." if localized_event or step_events or abort_record or switched else None
+            history_started = time.perf_counter()
             self.history.append(self.network, diagnostics.time, self._cache(), issue)
+            history_seconds += time.perf_counter() - history_started
             self._linearization_issue = issue
 
             if abort_record is not None:
@@ -511,6 +520,10 @@ class Transient:
         self.work_statistics.update(
             event_probes=switches.probes,
             localized_switches=len(switches.records),
+            initialization_seconds=initialization_seconds,
+            step_seconds=step_seconds,
+            reconciliation_seconds=switches.reconciliation_seconds,
+            history_seconds=history_seconds,
             reconciliation_residual_calls=switches.reconciliation_residual_calls,
             reconciliation_scipy_solves=switches.reconciliation_scipy_solves,
             reconciliation_reported_jacobian_builds=switches.reconciliation_reported_jacobian_builds,

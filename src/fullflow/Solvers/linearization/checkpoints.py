@@ -25,11 +25,9 @@ _DIAGNOSTIC_ATTRIBUTES = {
 
 def _copy(value, array_cache=None):
     """Return a checkpoint-safe copy, reusing unchanged array snapshots."""
-    if isinstance(value, Component):
-        return value
-    if is_state_like(value):
-        return value
     if isinstance(value, (str, int, float, bool, type(None), bytes)):
+        return value
+    if isinstance(value, Component) or is_state_like(value):
         return value
     if isinstance(value, np.ndarray):
         if array_cache is not None and value.nbytes >= 4096:
@@ -89,7 +87,7 @@ def _same(actual, expected):
 class OperatingCheckpoint:
     """Capture accepted State values and mutable component history."""
 
-    def __init__(self, network, cache=None):
+    def __init__(self, network, cache=None, *, capture_signature=True):
         """Initialize the helper and its solver state."""
         self.network = network
         self.version = network.version
@@ -127,8 +125,8 @@ class OperatingCheckpoint:
                 cache._checkpoint_array_cache_version = network.version
             self._array_cache = cache._checkpoint_array_cache
         self._capture_attributes()
-        self.signature = self._signature()
-        self.modes = self.mode_signature()
+        self.signature = self._signature() if capture_signature else None
+        self.modes = self.mode_signature() if capture_signature else None
 
     def _capture_attributes(self):
         """Capture mutable attributes needed to restore the operating point."""
@@ -199,6 +197,8 @@ class OperatingCheckpoint:
 
     def validate(self):
         """Validate that the checkpoint still matches the network."""
+        if self.signature is None:
+            raise ValueError('Rollback-only checkpoints cannot be validated for linearization.')
         if self.network.version != self.version:
             raise ValueError('Network structure changed since the successful solve.')
         if not np.isclose(float(self.network.time.value), self.time, rtol=0, atol=1e-12):

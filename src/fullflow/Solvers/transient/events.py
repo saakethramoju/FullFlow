@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import math
+import time
 
 import numpy as np
 from scipy.optimize import least_squares
+from scipy.optimize._numdiff import approx_derivative
 
 from fullflow.Exceptions import TransientStepError
 from fullflow.Solvers.equation_scaling import EquationScaling
 from fullflow.Solvers.linearization.checkpoints import OperatingCheckpoint
+from .operations import _HAS_LEAST_SQUARES_CALLBACK
 
 
 class SequenceSwitches:
@@ -32,6 +35,7 @@ class SequenceSwitches:
         self.reconciliation_scipy_solves = 0
         self.reconciliation_reported_jacobian_builds = 0
         self.reconciliation_scale_jacobian_builds = 0
+        self.reconciliation_seconds = 0.0
 
     def initialize(self):
         for sequence in self.sequences:
@@ -108,6 +112,13 @@ class SequenceSwitches:
                      for item in cache.transient_items)
 
     def _reconcile(self, cache, t, settings, state_settings, references):
+        started = time.perf_counter()
+        try:
+            self._reconcile_at_time(cache, t, settings, state_settings, references)
+        finally:
+            self.reconciliation_seconds += time.perf_counter() - started
+
+    def _reconcile_at_time(self, cache, t, settings, state_settings, references):
         """Resolve a mode change while preserving integrated quantities."""
         if not cache.is_current():
             raise TransientStepError('A Sequence switch changed the network equation structure.')
@@ -148,8 +159,10 @@ class SequenceSwitches:
             lower = np.asarray([float(s.lower_bound) for s in variables])
             upper = np.asarray([float(s.upper_bound) for s in variables])
             self.reconciliation_scale_jacobian_builds += 1
-            scales.initialize(residual, current, settings.jacobian_method,
-                              bounds=(lower, upper) if settings.solver_method != 'lm' else None)
+            first_jac = scales.initialize(
+                residual, current, settings.jacobian_method,
+                bounds=(lower, upper) if settings.solver_method != 'lm' else None,
+            )
             remaining = residual(current)
             for _ in range(3):
                 if np.max(np.abs(scales.residual(remaining)), initial=0.0) <= settings.rtol:
@@ -158,13 +171,38 @@ class SequenceSwitches:
                 bounds = {} if settings.solver_method == 'lm' else {
                     'bounds': ((lower-current)/scale, (upper-current)/scale),
                 }
+                def scaled_residual(correction):
+                    return scales.residual(residual(current + scale * correction))
+
+                def jacobian(correction):
+                    nonlocal first_jac
+                    if first_jac is not None and not np.any(correction):
+                        matrix = first_jac
+                        first_jac = None
+                        if np.all(np.isfinite(matrix)):
+                            return matrix * scale[None, :] / scales.scales[:, None]
+                    first_jac = None
+                    return np.atleast_2d(approx_derivative(
+                        scaled_residual, correction, method=settings.jacobian_method,
+                        **bounds,
+                    ))
+
+                def accepted_iteration(intermediate_result):
+                    values = np.asarray(intermediate_result.fun, dtype=float)
+                    if np.max(np.abs(values), initial=0.0) <= settings.rtol:
+                        raise StopIteration
+
+                options = {}
+                if _HAS_LEAST_SQUARES_CALLBACK and settings.solver_method != 'lm':
+                    options['callback'] = accepted_iteration
                 self.reconciliation_scipy_solves += 1
                 sol = least_squares(
-                    lambda correction: scales.residual(residual(current+scale*correction)),
-                    np.zeros_like(current), jac=settings.jacobian_method,
-                    method=settings.solver_method, **bounds,
+                    scaled_residual, np.zeros_like(current),
+                    jac=jacobian if first_jac is not None else settings.jacobian_method,
+                    method=settings.solver_method, **bounds, **options,
                     x_scale='jac', ftol=1e-12, xtol=1e-12, gtol=1e-12, max_nfev=100,
                 )
+                first_jac = None
                 self.reconciliation_reported_jacobian_builds += int(sol.njev or 0)
                 current = current + scale*sol.x
                 remaining = residual(current)
@@ -259,7 +297,7 @@ class SequenceSwitches:
                          and abs(start-t_new) <= self._time_resolution(start, t_new)))
         pending_sensors = self._pending_sensor_commands
         sample_due = any(c.sample_due(t_new) for c in sampled)
-        checkpoint = (OperatingCheckpoint(self.solver.network, cache)
+        checkpoint = (OperatingCheckpoint(self.solver.network, cache, capture_signature=False)
                       if self.sequences or boundary or pending_sensors or sample_due else None)
         record_count = len(self.records)
         prior_right_limits = self._right_limits.copy()
@@ -346,7 +384,7 @@ class SequenceSwitches:
                 'More than 32 simultaneous or repeated Sequence switches at one timestep boundary.'
             )
         cache = self.solver._cache()
-        original = checkpoint or OperatingCheckpoint(self.solver.network, cache)
+        original = checkpoint or OperatingCheckpoint(self.solver.network, cache, capture_signature=False)
         initial_record_count = len(self.records)
         prior_right_limits = self._right_limits.copy()
         t_start = original.time

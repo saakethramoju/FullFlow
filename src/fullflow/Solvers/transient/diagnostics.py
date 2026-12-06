@@ -117,7 +117,7 @@ class TransientPrinter:
         solve_time: float,
         success: bool = True,
         stop_reason: str | None = None,
-        work_statistics: dict[str, int] | None = None,
+        work_statistics: dict[str, int | float] | None = None,
     ) -> None:
         """Print a final transient summary similar to steady-state verbose."""
         final = diagnostics_list[-1] if diagnostics_list else None
@@ -203,8 +203,17 @@ class TransientPrinter:
                 ("Localized event probe solves", "event_probes"),
                 ("Post-switch algebraic residual calls", "reconciliation_residual_calls"),
                 ("Command-transition one-sided Jacobian steps", "one_sided_jacobian_steps"),
+                ("Fast-path Jacobian retentions", "fast_path_jacobian_retentions"),
             ):
                 table.add_row(_plain(label), _plain(work_statistics.get(key, 0)))
+            for label, key in (
+                ("Initialization (incl. initial history)", "initialization_seconds"),
+                ("Step work (incl. events/retries)", "step_seconds"),
+                ("Reconciliation (part of step work)", "reconciliation_seconds"),
+                ("Accepted-step history collection", "history_seconds"),
+            ):
+                if key in work_statistics:
+                    table.add_row(_plain(label), _plain(f"{work_statistics[key]:.3f} s"))
         table.add_row(_plain("Total cost"), _plain(f"{total_cost:.6e}"))
         if last_optimality is not None:
             table.add_row(_plain("Last scaled optimality"), _plain(f"{float(last_optimality):.3e}"))

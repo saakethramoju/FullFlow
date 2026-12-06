@@ -5,6 +5,8 @@ from dataclasses import fields, is_dataclass
 from types import ModuleType, FunctionType, MethodType
 from typing import Any
 
+import numpy as np
+
 from fullflow.System.State import State, is_state_like
 from fullflow.System.StateArray import StateArray
 from fullflow.System.Component import Component
@@ -48,11 +50,11 @@ class NetworkStateSnapshot:
     @staticmethod
     def _snapshot_value(value: Any) -> Any:
         """Return a restorable copy of a network value."""
-        if isinstance(value, Component):
-            return value
-        if is_state_like(value):
-            return value
         if type(value) in (float, int, bool, str, bytes, type(None), complex):
+            return value
+        if type(value) is np.ndarray and not value.dtype.hasobject:
+            return value.copy(order="K")
+        if isinstance(value, Component) or is_state_like(value):
             return value
 
         if isinstance(value, dict):

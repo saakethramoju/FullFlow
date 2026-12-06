@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.0.7
+
+- Reconciled discrete command changes at fixed time while preserving integrated states, rollback, and accepted-step history.
+- Reduced transient Jacobian, StateArray evaluation, and checkpoint overhead, and added timing diagnostics for initialization, step work, reconciliation, and history collection.
+
 ## 4.0.6
 
 - Improved adaptive numerical Jacobian coloring and prediction-verified reuse without fixed network-size or timestep-age gates.

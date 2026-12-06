@@ -88,6 +88,7 @@ class TransientStepSolve:
             "one_sided_jacobian_steps", "event_jacobian_seed_uses",
             "event_jacobian_seed_rejections", "dense_jacobian_builds",
             "colored_jacobian_builds", "colored_jacobian_rejections",
+            "fast_path_jacobian_retentions",
         ), 0)
 
     def _count_newton_jacobian(self):
@@ -211,9 +212,24 @@ class TransientStepSolve:
     def _record_accepted_step(
         self, cache, previous_x: np.ndarray, t_new: float, dt: float, residual_count: int,
         *, jacobian=None, jacobian_scale=None, jacobian_method=None,
+        retain_jacobian=False,
     ) -> None:
         """Store history after an accepted step."""
-        self._clear_newton_jacobian()
+        scaling = self._active_equation_scaling
+        current_controls = self._control_values(cache)
+        retain = (
+            retain_jacobian and self._newton_jacobian is not None
+            and scaling is not None and scaling.reused
+            and self._newton_cache_id == id(cache)
+            and self._accepted_step_version == getattr(cache, "version", None)
+            and self._accepted_step_ids == tuple(id(state) for state in cache.iteration_variables)
+            and self._accepted_residual_count == residual_count
+            and not self._controls_changed(self._newton_control_values, current_controls)
+        )
+        if retain:
+            self.work_statistics["fast_path_jacobian_retentions"] += 1
+        else:
+            self._clear_newton_jacobian()
         self._previous_step_x = np.array(previous_x, dtype=float, copy=True)
         self._accepted_step_x = cache.iteration_value_array().copy()
         self._accepted_step_time = float(t_new)
@@ -221,14 +237,12 @@ class TransientStepSolve:
         self._accepted_step_ids = tuple(id(state) for state in cache.iteration_variables)
         self._accepted_step_version = getattr(cache, "version", None)
         self._accepted_residual_count = residual_count
-        current_controls = self._control_values(cache)
         if (self._accepted_control_values is not None and
                 self._controls_changed(self._accepted_control_values, current_controls)):
             self._one_sided_recovery_steps = 16
         elif self._one_sided_recovery_steps:
             self._one_sided_recovery_steps -= 1
         self._accepted_control_values = current_controls
-        scaling = self._active_equation_scaling
         self._accepted_equation_scales = (
             scaling.scales.copy() if scaling is not None and scaling.scales is not None
             else None
@@ -776,7 +790,7 @@ class TransientStepSolve:
                     self.work_statistics["event_jacobian_seed_rejections"] += 1
             max_r0 = self._residual_norm(r0)
             if max_r0 <= least_squares_settings.rtol:
-                self._finish_trial(cache, x0, t_new, dt, len(r0), commit=commit)
+                self._finish_trial(cache, x0, t_new, dt, len(r0), commit=commit, retain_jacobian=True)
                 return self._make_diagnostics(
                     time=t_new, dt=dt, x0=x0, sol=None,
                     residual=r0, elapsed_time=predictor_elapsed,
@@ -856,7 +870,13 @@ class TransientStepSolve:
                         len(predicted_final) == len(r0) and
                         (not len(predicted_final) or
                          self._residual_norm(predicted_final) <= least_squares_settings.rtol)):
-                    self._finish_trial(cache, x0, t_new, dt, len(predicted_final), commit=commit)
+                    self._initial_newton_jacobian(
+                        cache, x0, accepted_time, dt, len(r0), self._newton_jacobian_method,
+                        probe_x=guess, probe_residual=predicted_final, baseline_residual=r0,
+                    )
+                    self._finish_trial(
+                        cache, x0, t_new, dt, len(predicted_final), commit=commit, retain_jacobian=True,
+                    )
                     return self._make_diagnostics(
                         time=t_new, dt=dt, x0=guess, sol=None,
                         residual=predicted_final,

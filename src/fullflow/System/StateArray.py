@@ -76,7 +76,9 @@ class StateArray:
         values = []
         for state in self._members.flat:
             value = state.value
-            if np.ndim(value) != 0 or np.asarray(value).dtype.kind not in 'biuf':
+            if type(value) not in (float, bool) and (
+                np.ndim(value) != 0 or np.asarray(value).dtype.kind not in 'biuf'
+            ):
                 raise TypeError("StateArray members must contain numeric scalar values.")
             values.append(value)
         return np.asarray(values).reshape(self.shape)

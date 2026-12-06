@@ -945,11 +945,11 @@ class TransientRuntimeCache:
     @staticmethod
     def _snapshot_value(value: Any) -> Any:
         """Copy a stored State value while preserving State object references."""
-        if isinstance(value, Component):
-            return value
-        if is_state_like(value):
-            return value
         if type(value) in (float, int, bool, str, bytes, type(None), complex):
+            return value
+        if type(value) is np.ndarray and not value.dtype.hasobject:
+            return value.copy(order="K")
+        if isinstance(value, Component) or is_state_like(value):
             return value
 
         if isinstance(value, dict):
