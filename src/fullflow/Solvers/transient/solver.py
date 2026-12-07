@@ -238,7 +238,8 @@ class Transient:
         )
 
     def initialize(
-        self, *, solver_method="trf", jacobian_method="3-point",
+        self, *, verbose: bool = False, statistics: bool = False,
+        solver_method="trf", jacobian_method="3-point",
         rtol=1e-8, state_max_passes=5, state_tolerance=1e-10,
         ignore_balances=None,
     ) -> None:
@@ -252,12 +253,30 @@ class Transient:
         )
         settings.validate()
         state_settings.validate()
-        self._initialize_consistent(settings, state_settings, ignore_balances)
+        started = time.perf_counter()
+        if statistics:
+            self.console.print("Transient initialization started.")
+        switches, reused = self._initialize_consistent(
+            settings, state_settings, ignore_balances, statistics=statistics,
+        )
+        elapsed = time.perf_counter() - started
         self._consistent_initialization = True
         self._last_result = None
         self._linearization_source = None
 
-    def _initialize_consistent(self, settings, state_settings, ignore_balances):
+        if statistics:
+            self.console.print(
+                f"Transient initialization accepted: t={float(self.network.time.value):.9g}, "
+                f"max|scaled residual|={switches.consistency.max_scaled_residual:.3e}, "
+                f"elapsed={elapsed:.3f} s"
+            )
+        if verbose:
+            self.printer.print_initialization_summary(
+                switches.consistency, settings, elapsed, reused,
+            )
+            self.printer.print_network_solution()
+
+    def _initialize_consistent(self, settings, state_settings, ignore_balances, *, statistics=False):
         snapshot = self.network.snapshot()
         try:
             self._ignore_balances = ignore_balances
@@ -268,6 +287,8 @@ class Transient:
             if not reused:
                 cache = self._refresh_runtime_cache()
             switches = SequenceSwitches(self)
+            if statistics:
+                switches.consistency.progress = self.printer.print_initialization_progress
             switches.initialize()
             self.step_solver.initialize(state_settings, store_history=False)
             cache = self._cache()

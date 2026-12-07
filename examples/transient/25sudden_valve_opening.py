@@ -534,19 +534,11 @@ ValveOpeningSim.track("Air Boundary Work Rate [W]", TerminalAir.boundary_work_ra
 # practical runtime. This is not intended to enforce an exact MOC-style Courant
 # number.
 
-# Steady initialization:
-#
-#     - valve closed
-#     - pipe flow states initialized at zero
-#     - pipe and trapped air pressures initialized at ambient
-#     - trapped-air volume initialized from the user-defined air fraction
-#
-# The interface balance is ignored during steady solve so the initializer does
-# not move the prescribed initial interface location.
-SteadyState(ValveOpeningSim).solve(
-    verbose=True,
-    ignore_balances=["Interface Pressure Balance"],
-    filename=filename,
+# Initialize the prescribed fluid inventories and pipe flow states.
+transient = Transient(ValveOpeningSim)
+transient.initialize(
+    statistics=True,
+    verbose=True
 )
 
 
@@ -560,7 +552,7 @@ SteadyState(ValveOpeningSim).solve(
 #
 # A modest rtol is used because this is a demonstration example and because the
 # timestep is intentionally coarser than a detailed wave-propagation study.
-Transient(ValveOpeningSim).solve(
+transient.solve(
     dt=dt,
     t_final=t_final,
     filename=filename,

@@ -1515,24 +1515,42 @@ requires `history="full"`.
 
 ## Consistent transient initialization
 
-`Transient.initialize()` evaluates the initial operating point at the current
-Network time and solves algebraic equations without advancing time or requiring
-zero dynamic derivatives. It preserves directly integrated States and the
-integrated quantities in three-entry dynamic equations. Initial derived
-quantities must be computable from the supplied States.
+Use `Transient.initialize()` when the initial integrated quantities are
+prescribed and the remaining algebraic variables need to be solved. Unlike
+`SteadyState.solve()`, initialization does not require zero dynamic derivatives
+or advance the Network time.
+
+For a dynamic equation `(state, derivative)`, initialization preserves the
+State value. For `(variable, state, derivative)`, it preserves the integrated
+quantity and can adjust the iteration variable. Derived integrated quantities
+must be computable from the supplied States. Algebraic balances remain active.
 
 ```python
 transient = Transient(network)
-transient.initialize()
-initial = network.snapshot()
+transient.initialize(verbose=True, statistics=True)
 result = transient.solve(dt=0.01, t_final=1.0, history="tracked")
 ```
 
-Subsequent solves on this `Transient` instance recheck consistency after
-parameter changes or snapshot restoration. Ordinary `solve()` calls without
-`initialize()` retain their existing initial evaluation behavior. Initialization
-uses `rtol=1e-8` by default and restores the original operating point if the
-consistency equations cannot be solved.
+Initialization updates the Network in place and returns `None`. It uses
+`rtol=1e-8` by default and restores the original operating point if the
+consistency equations cannot be solved. `verbose=True` prints the initialization
+summary and Network solution; `statistics=True` prints residual evaluation
+progress. Both options default to `False`.
+
+Use `SteadyState.solve()` instead when the initial operating point must be an
+equilibrium. The two operations can also be used sequentially when additional
+Components are added after an equilibrium solve.
+
+Subsequent solves on the same `Transient` instance recheck initial consistency
+after parameter changes or snapshot restoration. When the initial residuals
+already satisfy the tolerance, nonlinear optimization is skipped. Ordinary
+`solve()` calls without `initialize()` retain their initial evaluation
+behavior.
+
+For examples, see
+[`examples/transient/6bang_bang_control.py`](examples/transient/6bang_bang_control.py),
+[`examples/transient/8flow_mixer.py`](examples/transient/8flow_mixer.py), and
+[`examples/transient/25sudden_valve_opening.py`](examples/transient/25sudden_valve_opening.py).
 
 ## Reusing Networks for repeated simulations
 
@@ -1542,9 +1560,10 @@ its numerical States, prior-step values, Component runtime fields, controller
 memory, Sensor records, State expressions, and bounds. Registered `State` and
 `Component` objects retain their identities, so existing connections stay valid.
 
-Create the Network first, then save its
-initial conditions. Restore before *each* case, including the first, and change
-only the inputs for that case:
+Create the Network and solver first, then save its initial conditions. If the
+initial integrated quantities are prescribed, call `transient.initialize()`
+before capturing the snapshot. Restore before *each* case, including the first,
+and change only the inputs for that case:
 
 ```python
 # Flight is an existing Network; Rocket is one of its Components.

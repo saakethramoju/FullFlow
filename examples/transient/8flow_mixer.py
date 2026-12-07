@@ -90,7 +90,7 @@ composition states. For this well-mixed volume:
 
 The pressure/flow network is initialized first with the argon inlet nearly
 closed. The Composition component is then added, and the initialized full model
-is exported with static=True so the requested initial composition remains:
+is consistently initialized so the requested initial composition remains:
 
     N2 = 0.79, O2 = 0.20, Ar = 0.01
 """
@@ -473,19 +473,13 @@ MixerNetwork.track("Mixer Specific Heat Ratio [-]", MixerGas.specific_heat_ratio
 
 
 # ---------------------------------------------------------------------------
-# Initial-condition export
+# Consistent initialization
 # ---------------------------------------------------------------------------
 
-# This writes the initialized full mixer network to the steady_state section of
-# the HDF5 file, including the Composition component and the initial composition.
-#
-# static=True is important here. A normal steady-state solve would drive the
-# composition derivatives to zero and would overwrite the requested initial
-# 79% N2, 20% O2, 1% Ar mixer composition.
-SteadyState(MixerNetwork).solve(
-    verbose=True,
-    static=True,
-    filename=filename,
+transient = Transient(MixerNetwork)
+transient.initialize(
+    statistics=True,
+    verbose=True
 )
 
 
@@ -495,7 +489,7 @@ SteadyState(MixerNetwork).solve(
 
 # Run long enough for the argon inlet to open and for the mixer composition to
 # move toward its new steady-state value.
-Transient(MixerNetwork).solve(
+transient.solve(
     dt=dt,
     t_final=t_final,
     filename=filename,

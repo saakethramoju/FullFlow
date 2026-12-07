@@ -53,10 +53,9 @@ at the interface:
 
     liquid_surface_pressure = ullage_pressure
 
-During the initial SteadyState solve, that balance is ignored so the steady
-initializer does not move the initial liquid inventory. During the transient
-solve, the balance is active, so liquid volume is free to evolve from mass
-conservation.
+Consistent initialization preserves the initial liquid inventory while
+enforcing the interface pressure balance. During the transient solve, liquid
+volume evolves from mass conservation.
 """
 
 import numpy as np
@@ -345,9 +344,7 @@ TankLiquid = Volume(
 #
 #     P_liquid_surface = P_ullage
 #
-# It is ignored during the initial SteadyState solve so that the steady
-# initializer does not move the initial liquid inventory. It is active during
-# the transient solve, which lets liquid_volume evolve naturally.
+# The balance is active during initialization and transient integration.
 LiquidSurfacePressureBalance = Balance(
     "Liquid Surface Pressure Balance",
     BangBangSim,
@@ -492,19 +489,12 @@ BangBangSim.track("Main Valve Mass Flow [kg/s]", MainValve.mass_flow)
 # ---------------------------------------------------------------------------
 
 
-# The interface pressure balance is ignored only during steady initialization.
-# This keeps liquid_volume at its user-provided initial fill level instead of
-# letting the steady solver move the tank inventory.
-SteadyState(BangBangSim).solve(
+transient = Transient(BangBangSim)
+transient.initialize(
+    statistics=True,
     verbose=True,
-    ignore_balances=["Liquid Surface Pressure Balance"],
-    filename=filename,
 )
-
-# During the transient solve, all balances are active. The liquid surface
-# pressure is forced to match the ullage pressure, and liquid_volume evolves
-# from the transient mass conservation equations.
-Transient(BangBangSim).solve(
+transient.solve(
     dt=dt,
     t_final=t_final,
     statistics=True,

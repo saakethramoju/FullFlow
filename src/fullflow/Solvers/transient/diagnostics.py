@@ -89,6 +89,42 @@ class TransientPrinter:
         self.console = console or Console()
         self._steady_printer = SteadyStatePrinter(network, cache_getter, self.console)
 
+    def print_initialization_progress(self, calls, time_value, residual) -> None:
+        self.console.print(
+            f"Initialization call {calls:4d} | "
+            f"t={time_value:.9g} | "
+            f"max|residual|={np.max(np.abs(residual), initial=0.0):.3e}"
+        )
+
+    def print_initialization_summary(self, consistency, settings, elapsed, reused) -> None:
+        table = Table(
+            title="Transient Initialization Summary",
+            box=box.SIMPLE_HEAVY,
+            show_header=True,
+            header_style="bold",
+        )
+        table.add_column("Quantity", style="bold")
+        table.add_column("Value", justify="right")
+        for label, value in (
+            ("Success", True),
+            ("Time", f"{float(self.network.time.value):.9g} s"),
+            ("Solver method", settings.solver_method),
+            ("Jacobian method", settings.jacobian_method),
+            ("Initialization time", f"{elapsed:.3f} s"),
+            ("Runtime cache reused", reused),
+            ("Residual evaluations", consistency.reconciliation_residual_calls),
+            ("Nonlinear solves", consistency.reconciliation_scipy_solves),
+            ("Scaling Jacobian builds", consistency.reconciliation_scale_jacobian_builds),
+            ("Reported nonlinear Jacobian evaluations", consistency.reconciliation_reported_jacobian_builds),
+            ("Final max |residual|", f"{consistency.max_residual:.3e}"),
+            ("Final max |scaled residual|", f"{consistency.max_scaled_residual:.3e}"),
+            ("Scaled residual tolerance", f"{settings.rtol:.3e}"),
+        ):
+            table.add_row(_plain(label), _plain(value))
+        self.console.print()
+        self.console.print(table)
+        self.console.print()
+
     def print_step(self, diagnostics) -> None:
         """Print one compact accepted-step progress line."""
         retry_text = f", retries={diagnostics.retries}" if diagnostics.retries else ""

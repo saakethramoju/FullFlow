@@ -22,15 +22,18 @@ from the assigned initial conditions before solving the consistency equations.
 
 ```python
 transient = Transient(network)
-transient.initialize(rtol=1e-8)
+transient.initialize(rtol=1e-8, verbose=True, statistics=True)
 initial = network.snapshot()
 result = transient.solve(dt=0.01, t_final=1.0)
 ```
 
-The initializer accepts `solver_method`, `jacobian_method`, `rtol`,
-`state_max_passes`, `state_tolerance`, and `ignore_balances`. It initializes
-State history at zero timestep and rolls back failed solves. Subsequent calls
-to `solve()` on the same instance recheck initial consistency, including after
+The initializer accepts `verbose`, `statistics`, `solver_method`,
+`jacobian_method`, `rtol`, `state_max_passes`, `state_tolerance`, and
+`ignore_balances`. `verbose=True` prints the initialization summary and Network
+solution; `statistics=True` prints residual evaluation progress. Both options
+default to `False`. It initializes State history at zero timestep and rolls
+back failed solves. Subsequent calls to `solve()` on the same instance recheck
+initial consistency, including after
 snapshot restoration. Without an explicit `initialize()` call, the existing
 initial evaluation behavior is retained.
 

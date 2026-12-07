@@ -25,6 +25,9 @@ class ConsistencySolver:
         self.reconciliation_seconds = 0.0
         self.colored_builds = 0
         self.colored_rejections = 0
+        self.progress = None
+        self.max_residual = 0.0
+        self.max_scaled_residual = 0.0
 
     @staticmethod
     def references(cache):
@@ -70,6 +73,8 @@ class ConsistencySolver:
             r = cache.collect_consistency_residuals(references, indices)
             if not cache.is_current() or len(r) != len(labels):
                 raise TransientStepError('Consistency solve changed the equation structure.')
+            if self.progress is not None:
+                self.progress(self.reconciliation_residual_calls, t, r)
             return r
 
         current = np.asarray([float(s.value) for s in variables])
@@ -174,6 +179,8 @@ class ConsistencySolver:
             tolerance = 0.0 if id(item.variable) in fixed else settings.rtol * max(abs(reference), 1.0)
             if not math.isfinite(value) or abs(value-reference) > tolerance:
                 raise TransientStepError(f'Consistency solve did not preserve {item.state_label}.')
+        self.max_residual = float(np.max(np.abs(remaining), initial=0.0))
+        self.max_scaled_residual = float(error)
         # The right limit replaces the accepted point; it is not another step.
         cache.replace_previous_values()
         for component in cache.component_list:
