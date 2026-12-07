@@ -204,11 +204,16 @@ class TransientPrinter:
                 ("Post-switch algebraic residual calls", "reconciliation_residual_calls"),
                 ("Command-transition one-sided Jacobian steps", "one_sided_jacobian_steps"),
                 ("Fast-path Jacobian retentions", "fast_path_jacobian_retentions"),
+                ("Reused runtime cache", "runtime_cache_reused"),
+                ("Initial consistency residual calls", "initial_consistency_residual_calls"),
+                ("Colored consistency Jacobians", "consistency_colored_jacobian_builds"),
+                ("Rejected consistency coloring", "consistency_colored_jacobian_rejections"),
             ):
                 table.add_row(_plain(label), _plain(work_statistics.get(key, 0)))
             for label, key in (
                 ("Initialization (incl. initial history)", "initialization_seconds"),
                 ("Step work (incl. events/retries)", "step_seconds"),
+                ("Initial consistency (part of initialization)", "initial_consistency_seconds"),
                 ("Reconciliation (part of step work)", "reconciliation_seconds"),
                 ("Accepted-step history collection", "history_seconds"),
             ):

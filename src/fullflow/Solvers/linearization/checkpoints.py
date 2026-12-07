@@ -32,7 +32,8 @@ def _copy(value, array_cache=None):
     if isinstance(value, np.ndarray):
         if array_cache is not None and value.nbytes >= 4096:
             key = id(value)
-            prior = array_cache.get(key)
+            previous, current = array_cache
+            prior = current.get(key, previous.get(key))
             if prior is not None and prior[0] is value:
                 try:
                     equal = np.array_equal(prior[1], value, equal_nan=True)
@@ -42,9 +43,10 @@ def _copy(value, array_cache=None):
                     except (TypeError, ValueError):
                         equal = False
                 if equal:
+                    current[key] = prior
                     return prior[1]
             copied = value.copy()
-            array_cache[key] = (value, copied)
+            current[key] = (value, copied)
             return copied
         return value.copy()
     if isinstance(value, OrderedDict):
@@ -123,8 +125,11 @@ class OperatingCheckpoint:
             if getattr(cache, "_checkpoint_array_cache_version", None) != network.version:
                 cache._checkpoint_array_cache = {}
                 cache._checkpoint_array_cache_version = network.version
-            self._array_cache = cache._checkpoint_array_cache
+            self._array_cache = (cache._checkpoint_array_cache, {})
         self._capture_attributes()
+        if self._array_cache is not None:
+            cache._checkpoint_array_cache = self._array_cache[1]
+            self._array_cache = None
         self.signature = self._signature() if capture_signature else None
         self.modes = self.mode_signature() if capture_signature else None
 

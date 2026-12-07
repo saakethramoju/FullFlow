@@ -183,6 +183,6 @@ callable returning the correct shape. Scalar broadcasting is not implicit, and
 overlapping group/scalar ownership is rejected.
 
 Array-valued `State` outputs are useful for calculated fields but are not
-valid nonscalar solver unknowns in 4.0.3. Grouped scalar members follow the
+valid nonscalar solver unknowns. Grouped scalar members follow the
 same bounds, equation scaling and convergence rules as other scalar States.
 See [SYSTEM.md](../System/SYSTEM.md#numerical-arrays-and-statearray).

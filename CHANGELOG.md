@@ -2,8 +2,8 @@
 
 ## 4.0.7
 
-- Reconciled discrete command changes at fixed time while preserving integrated states, rollback, and accepted-step history.
-- Reduced transient Jacobian, StateArray evaluation, and checkpoint overhead, and added timing diagnostics for initialization, step work, reconciliation, and history collection.
+- Added consistent transient initialization and fixed-time command reconciliation that preserve integrated states, rollback, and accepted-step history.
+- Added tracked history mode, improved reusable Jacobian, StateArray, snapshot, and checkpoint handling, and expanded transient timing diagnostics.
 
 ## 4.0.6
 

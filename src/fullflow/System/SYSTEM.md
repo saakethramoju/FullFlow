@@ -135,8 +135,7 @@ FullFlow expands the declaration into five existing scalar dynamic equations;
 there are five true thermal degrees of freedom, not one and not ten. The same
 pattern applies to grouped `balances`. Rate and residual sources must match
 the group's shape exactly. Declaring the same member as an unknown more than
-once is rejected. Direct nonscalar `State` solver variables are not supported
-in 4.0.3.
+once is rejected. Direct nonscalar `State` solver variables are not supported.
 
 Both numerical fields and groups export as the same kind of native HDF5 numeric
 array: `(time, *field_shape)` in full transient history. Positions and units

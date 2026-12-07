@@ -48,6 +48,8 @@ class Transient:
         self._last_result = None
         self._run_metadata = None
         self._output_path = "transient"
+        self._consistent_initialization = False
+        self._consistency_structure = None
 
     def linearize(
         self, inputs=None, outputs=None, filename=None, *, times=None,
@@ -235,6 +237,80 @@ class Transient:
             metadata={"solve_type": "transient"},
         )
 
+    def initialize(
+        self, *, solver_method="trf", jacobian_method="3-point",
+        rtol=1e-8, state_max_passes=5, state_tolerance=1e-10,
+        ignore_balances=None,
+    ) -> None:
+        """Resolve initial algebraic equations without integrating in time."""
+        settings = LeastSquaresSettings(
+            solver_method=solver_method, jacobian_method=jacobian_method,
+            rtol=rtol,
+        )
+        state_settings = StateEvaluationSettings(
+            max_passes=state_max_passes, tolerance=state_tolerance,
+        )
+        settings.validate()
+        state_settings.validate()
+        self._initialize_consistent(settings, state_settings, ignore_balances)
+        self._consistent_initialization = True
+        self._last_result = None
+        self._linearization_source = None
+
+    def _initialize_consistent(self, settings, state_settings, ignore_balances):
+        snapshot = self.network.snapshot()
+        try:
+            self._ignore_balances = ignore_balances
+            self._force_steady = self._force_steady_exceptions = None
+            cache = self._runtime_cache
+            reused = (cache is not None and cache.ignore_balances == ignore_balances
+                      and cache.force_steady is None and cache.prepare_reused_run())
+            if not reused:
+                cache = self._refresh_runtime_cache()
+            switches = SequenceSwitches(self)
+            switches.initialize()
+            self.step_solver.initialize(state_settings, store_history=False)
+            cache = self._cache()
+            t = float(self.network.time.value)
+            if not math.isfinite(t):
+                raise ValueError("network.time must be finite.")
+            cache.configure_sensor_balances(t)
+            self.evaluator.run(max_passes=state_settings.max_passes,
+                               tolerance=state_settings.tolerance, cache=cache)
+            references = switches.consistency.references(cache)
+            original_values = snapshot.operating_point.states.values
+            references = tuple(
+                float(original_values[item.state][0])
+                if not item.force_steady and item.variable is item.state
+                and item.state in original_values and original_values[item.state][0] is not None
+                and snapshot.state_configuration.get(item.state, (None,))[0] is None
+                else reference
+                for item, reference in zip(cache.transient_items, references)
+            )
+            switches.consistency.solve(cache, t, settings, state_settings, references)
+            for _ in range(32):
+                pending = switches._requests(t)
+                if not pending:
+                    break
+                switches._accept_switches(pending, t, t, settings, state_settings, references)
+            else:
+                raise TransientStepError("Initial discrete commands did not settle.")
+            cache.clear_previous_values()
+            cache.store_previous_values()
+            self.network.reset_sensor_events()
+            self.network.reset_sequence_aborts()
+            self.network.initialize_sensor_conditions(t)
+            for component in cache.component_list:
+                if getattr(component, "_sample_enabled", False):
+                    component.initialize_sampling(t)
+            return switches, reused
+        except Exception:
+            self.network.restore(snapshot)
+            self._runtime_cache = None
+            self.step_solver.discard_trial()
+            self.step_solver.invalidate_equation_scales()
+            raise
+
     def save(self, filename: str, group: str | None = None) -> None:
         """Save the latest completed solve without advancing the Network."""
         if self._last_result is None or self._linearization_source is None:
@@ -326,30 +402,34 @@ class Transient:
         self.history = TransientHistory(history)
         self.step_diagnostics = []
         summary_stats = DiagnosticSummary()
-        if reuse_allowed and prior_cache.prepare_reused_run():
-            cache = prior_cache
+        solve_start_time = time.perf_counter()
+        initial_consistency_seconds = 0.0
+        initial_consistency_calls = 0
+        if self._consistent_initialization and force_steady is None:
+            switches, reused = self._initialize_consistent(least_squares_settings, state_settings, ignore_balances)
+            cache = self._cache()
+            initial_consistency_seconds = switches.consistency.reconciliation_seconds
+            initial_consistency_calls = switches.consistency.reconciliation_residual_calls
         else:
-            cache = self._refresh_runtime_cache()
-
+            reused = reuse_allowed and prior_cache.prepare_reused_run()
+            cache = prior_cache if reused else self._refresh_runtime_cache()
+            switches = SequenceSwitches(self)
+            switches.initialize()
+            self.step_solver.initialize(state_settings)
+            self.network.reset_sensor_events()
+            self.network.reset_sequence_aborts()
+            self.network.initialize_sensor_conditions(float(self.network.time.value))
         run_metadata = dict(metadata or {})
         run_metadata.update(cache.dynamic_mode_summary())
+        run_metadata["history"] = history
         stop_reason = None
-
-        solve_start_time = time.perf_counter()
-
-        # Coordinate discrete command changes at accepted boundaries.
-        switches = SequenceSwitches(self)
-        switches.initialize()
         self.event_records = switches.records
         self.event_probes = 0
         self.work_statistics = {}
-
-        # Initialize accepted state history before marching.
-        self.step_solver.initialize(state_settings)
-        self.network.reset_sensor_events()
-        self.network.reset_sequence_aborts()
-        self.network.initialize_sensor_conditions(float(self.network.time.value))
-        self.history.append(self.network, float(self.network.time.value), cache)
+        self._linearization_issue = ("An initial operating mode changed."
+                                     if switches.records else None)
+        self.history.append(self.network, float(self.network.time.value), cache,
+                            self._linearization_issue)
         from fullflow.Solvers.linearization.checkpoints import discrete_signature
         previous_mode = discrete_signature(cache)
         sequence_breakpoints = self._collect_sequence_breakpoints()
@@ -522,12 +602,17 @@ class Transient:
             localized_switches=len(switches.records),
             initialization_seconds=initialization_seconds,
             step_seconds=step_seconds,
-            reconciliation_seconds=switches.reconciliation_seconds,
+            initial_consistency_seconds=initial_consistency_seconds,
+            initial_consistency_residual_calls=initial_consistency_calls,
+            runtime_cache_reused=int(reused),
+            reconciliation_seconds=switches.consistency.reconciliation_seconds - initial_consistency_seconds,
             history_seconds=history_seconds,
-            reconciliation_residual_calls=switches.reconciliation_residual_calls,
-            reconciliation_scipy_solves=switches.reconciliation_scipy_solves,
-            reconciliation_reported_jacobian_builds=switches.reconciliation_reported_jacobian_builds,
-            reconciliation_scale_jacobian_builds=switches.reconciliation_scale_jacobian_builds,
+            reconciliation_residual_calls=switches.consistency.reconciliation_residual_calls - initial_consistency_calls,
+            consistency_colored_jacobian_builds=switches.consistency.colored_builds,
+            consistency_colored_jacobian_rejections=switches.consistency.colored_rejections,
+            reconciliation_scipy_solves=switches.consistency.reconciliation_scipy_solves,
+            reconciliation_reported_jacobian_builds=switches.consistency.reconciliation_reported_jacobian_builds,
+            reconciliation_scale_jacobian_builds=switches.consistency.reconciliation_scale_jacobian_builds,
         )
         for key, value in self.work_statistics.items():
             run_metadata[f"solver_work_{key}"] = value
@@ -580,7 +665,7 @@ class Transient:
         if verbose:
             self.printer.print_summary(
                 diagnostics_list=self.step_diagnostics,
-                summary_statistics=summary_stats if history == "summary" else None,
+                summary_statistics=summary_stats if history != "full" else None,
                 start_time=start_time_value,
                 final_time=float(self.network.time.value),
                 requested_dt=dt,

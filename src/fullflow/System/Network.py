@@ -23,7 +23,7 @@ class _NetworkSnapshot:
         self.version = network.version
         self.components = tuple(network.component_list)
         self.balances = tuple(network.balance_list)
-        self.operating_point = OperatingCheckpoint(network)
+        self.operating_point = OperatingCheckpoint(network, capture_signature=False)
         self.state_references = []
         self.runtime_attributes = []
         for obj, captured in self.operating_point.attributes:

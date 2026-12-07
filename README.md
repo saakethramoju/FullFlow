@@ -247,7 +247,7 @@ first_cell_mass = mass_distribution.at(0)  # live, derived scalar State
 ```
 
 An array-valued output adds **no independent solver variables** unless the user
-declares it in `balances` or `dynamics`. As of 4.0.3, a nonscalar `State` is
+declares it in `balances` or `dynamics`. A nonscalar `State` is
 *not* a supported solve variable: use `StateArray` when the individual elements
 need equations. A calculated field can still change at every nonlinear
 iteration because its Component reads the current fluid, thermal, or flight
@@ -348,7 +348,7 @@ The field's coordinate array (such as `stations`) can be another Component
 State. FullFlow records time-axis metadata but does not guess spatial
 coordinates or units; supply those explicitly when plotting. With
 `history="summary"`, only final fields and available summaries are retained,
-not a full time history. In FullPlot 2.0.1 or later:
+not a full time history. In FullPlot:
 
 ```python
 import fullplot as fplt
@@ -1475,8 +1475,8 @@ results = Transient(Flight).solve(
 height = results["tracked"]["Altitude [m]"]
 apogee = height["max"]
 time_of_apogee = height["time_max"]
-altitudes = height["values"]   # NumPy array, full history only
-times = height["time"]         # NumPy array, full history only
+altitudes = height["values"]   # NumPy array, full or tracked history
+times = height["time"]         # NumPy array, full or tracked history
 final_mass = results["components"]["Fuel Tank"]["mass"]["final"]
 ```
 
@@ -1485,7 +1485,9 @@ Each scalar tracked quantity provides `initial`, `final`, `min`, `max`,
 their timestamps are not automatically precise event times. Full history adds
 `time` and `values` arrays to each exported variable and provides the global
 `results["time"]` array. Non-scalar values have initial/final snapshots but
-no scalar extrema. Steady-state solves return a final snapshot with the same
+no scalar extrema. With `history="tracked"`, only registered tracks retain
+time histories; Component and Balance values are retained at the final point.
+Steady-state solves return a final snapshot with the same
 `tracked` and `components` keys, without a time history.
 
 For repeated simulations, use streaming summary mode:
@@ -1510,6 +1512,27 @@ filename is provided, FullFlow writes a compact `.h5` summary (not a complete
 FullPlot time history). Solver-required rollback checkpoints still operate.
 Final-point transient linearization remains available; multi-time linearization
 requires `history="full"`.
+
+## Consistent transient initialization
+
+`Transient.initialize()` evaluates the initial operating point at the current
+Network time and solves algebraic equations without advancing time or requiring
+zero dynamic derivatives. It preserves directly integrated States and the
+integrated quantities in three-entry dynamic equations. Initial derived
+quantities must be computable from the supplied States.
+
+```python
+transient = Transient(network)
+transient.initialize()
+initial = network.snapshot()
+result = transient.solve(dt=0.01, t_final=1.0, history="tracked")
+```
+
+Subsequent solves on this `Transient` instance recheck consistency after
+parameter changes or snapshot restoration. Ordinary `solve()` calls without
+`initialize()` retain their existing initial evaluation behavior. Initialization
+uses `rtol=1e-8` by default and restores the original operating point if the
+consistency equations cannot be solved.
 
 ## Reusing Networks for repeated simulations
 
@@ -1580,10 +1603,12 @@ When the same `Transient` instance is reused, FullFlow verifies the current
 State graph and equation layout before retaining prepared solver metadata.
 Changes that invalidate the layout trigger reconstruction; numerical Jacobians,
 Newton history, and timestep prediction are reset for independent solves.
-This saves preparation overhead, not the cost of integrating each trajectory.
+Compatible learned Jacobian sparsity can be retained and is verified again
+when used, including in fixed-time consistency solves.
 
 For a large campaign, prefer `history="summary"` and `filename=None` unless
-complete time series are needed. Use a separate Network and solver **per
+time series are needed. Use `history="tracked"` for registered tracks or
+`history="full"` for complete Component histories and historical linearization. Use a separate Network and solver **per
 process**, not one Network shared between workers. Each worker can restore its
 own initial snapshot for multiple cases, and return only compact results.
 Avoid concurrent writes to the same HDF5 filename. Seed randomized cases
@@ -1935,10 +1960,12 @@ operating point and every accepted step, including checkpoints needed for
 `linearize(times=[...])`. Returned results are dictionaries organized by
 tracked quantity and Component, not raw export-record lists.
 
+With `history="tracked"`, FullFlow retains the registered track histories,
+final Component and Balance values, and a final operating checkpoint.
 With `history="summary"`, FullFlow retains only tracked initial/final values,
 accepted-step extrema and their sampled times, final Component values, solver
 statistics, events, and one final operating checkpoint. Earlier timesteps cannot
-be linearized in this mode. The numerical solver and event handling are unchanged.
+be linearized in either lightweight mode. The numerical solver and event handling are unchanged.
 
 For example, `times=[0.1, 0.3]` can work after a `dt=0.1` solve, but
 `times=[0.15]` fails if `0.15` was not an accepted timestep.

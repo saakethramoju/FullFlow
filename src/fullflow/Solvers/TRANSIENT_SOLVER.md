@@ -11,6 +11,29 @@ result = transient.solve(dt=0.01, t_final=1.0)
 
 The user chooses the nominal timestep. FullFlow can shorten steps at known schedule times or after a failed step; it does not automatically increase the nominal step. Custom components can read `self.dt` for the active trial step; it is zero during initialization and zero-duration event reconciliation. `State.previous` and `StateArray.previous` provide the last accepted values for backward differences.
 
+## Consistent initialization
+
+Use `transient.initialize()` to solve algebraic equations at the current
+Network time without advancing the dynamic states. Unlike steady-state
+solving, initialization does not require dynamic derivatives to vanish.
+For three-entry dynamic equations, the integrated State is preserved while
+the iteration variable can change. The initial integrated quantity is evaluated
+from the assigned initial conditions before solving the consistency equations.
+
+```python
+transient = Transient(network)
+transient.initialize(rtol=1e-8)
+initial = network.snapshot()
+result = transient.solve(dt=0.01, t_final=1.0)
+```
+
+The initializer accepts `solver_method`, `jacobian_method`, `rtol`,
+`state_max_passes`, `state_tolerance`, and `ignore_balances`. It initializes
+State history at zero timestep and rolls back failed solves. Subsequent calls
+to `solve()` on the same instance recheck initial consistency, including after
+snapshot restoration. Without an explicit `initialize()` call, the existing
+initial evaluation behavior is retained.
+
 ## Accuracy
 
 `rtol` controls nonlinear residual acceptance; it does not estimate integration
@@ -155,7 +178,7 @@ A property calculation may fail at a temporary trial state. After a valid residu
 
 ## History, output, and linearization
 
-By default (`history="full"`), the solver retains the initial state and every accepted timestep. With `history="summary"`, it instead retains sampled extrema for registered tracks, final Component values, sparse events, aggregate diagnostics, and a final operating checkpoint without the trajectory history. Numerical retries and event rollback are unchanged. When `filename=...` is specified, HDF5 results are written under:
+By default (`history="full"`), the solver retains the initial state and every accepted timestep. With `history="tracked"`, it retains only registered track time histories, final Component values, sparse events, aggregate diagnostics, and a final checkpoint. With `history="summary"`, it instead retains sampled extrema for registered tracks, final Component values, sparse events, aggregate diagnostics, and a final operating checkpoint without the trajectory history. Numerical retries and event rollback are unchanged. When `filename=...` is specified, HDF5 results are written under:
 
 ```text
 /<network_name>/transient
@@ -170,9 +193,9 @@ To save after computation, omit `filename` from `solve()` and call
 `transient.save("results", group="flight_02")` selects another destination.
 Save before modifying or restoring the Network.
 
-Full-history export includes time, component histories, tracked states, sensors, diagnostics, final values, and metadata. Existing FullPlot data access continues to use these physical values. Summary-mode export instead stores compact summary tables and final values; it does not fabricate a time series. Both modes return organized Python dictionaries with `tracked`, `components`, `balances`, `events`, and `solver`. Summary mode has no `time` or `values` arrays.
+Full-history export includes time, component histories, tracked states, sensors, diagnostics, final values, and metadata. Existing FullPlot data access continues to use these physical values. Summary-mode export instead stores compact summary tables and final values; it does not fabricate a time series. All modes return organized Python dictionaries with `tracked`, `components`, `balances`, `events`, and `solver`. Summary mode has no `time` or `values` arrays.
 
-In full mode, accepted operating-point checkpoints also preserve internal model state for `transient.linearize(...)`. In summary mode only the final accepted checkpoint is retained; `linearize(times=[...])` cannot retrieve earlier points. To limit memory growth, unchanged large NumPy arrays in these checkpoints can share stored snapshots; changed arrays are copied. Restoring a checkpoint still creates independent mutable values. An event or mode transition may prevent linearization at the affected point. See [LINEARIZATION.md](LINEARIZATION.md).
+In full mode, accepted operating-point checkpoints also preserve internal model state for `transient.linearize(...)`. In tracked and summary modes only the final accepted checkpoint is retained; `linearize(times=[...])` cannot retrieve earlier points. To limit memory growth, unchanged large NumPy arrays in these checkpoints can share stored snapshots; changed arrays are copied. Restoring a checkpoint still creates independent mutable values. An event or mode transition may prevent linearization at the affected point. See [LINEARIZATION.md](LINEARIZATION.md).
 
 `verbose=True` prints the final summary and network state. `statistics=True` prints accepted-step progress and solver diagnostics.
 
@@ -202,11 +225,11 @@ equation ownership and reachable State references before reusing prepared
 runtime metadata. It rebuilds that metadata when validation fails. Numerical
 Jacobians and nonlinear iteration/prediction history are not carried over to
 independent runs; valid learned Jacobian sparsity can be retained with its
-existing safety checks.
+existing safety checks, including fixed-time consistency equations.
 
 For campaigns, `history="summary"` returns final values and tracked extrema
-without full time series. Use `history="full"` if historical plots or
-multi-time linearization are needed. Separate worker processes must each own
+without full time series. Use `history="tracked"` for registered track histories and `history="full"`
+for Component histories or multi-time linearization. Separate worker processes must each own
 their Network, solver, and snapshot. When sharing an HDF5 output file, serialize
 `transient.save(...)` calls with a shared process lock.
 See

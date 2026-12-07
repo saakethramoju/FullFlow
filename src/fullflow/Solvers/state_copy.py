@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from dataclasses import fields, is_dataclass
+from functools import lru_cache
 from types import ModuleType, FunctionType, MethodType
 from typing import Any
 
@@ -25,22 +26,28 @@ def snapshot_triplet(value, previous, second_previous, copy_value):
     return current, prior, older
 
 
-def field_names(obj):
-    """Return instance fields, including inherited slots and dataclass fields."""
-    names = list(vars(obj)) if hasattr(obj, "__dict__") else []
-    if is_dataclass(obj):
-        names.extend(field.name for field in fields(obj) if field.name not in names)
-    for cls in type(obj).__mro__:
-        slots = cls.__dict__.get("__slots__", ())
+@lru_cache(maxsize=256)
+def _class_field_names(cls):
+    names = [field.name for field in fields(cls)] if is_dataclass(cls) else []
+    for owner in cls.__mro__:
+        slots = owner.__dict__.get("__slots__", ())
         if isinstance(slots, str):
             slots = (slots,)
         for name in slots:
             if name in ("__dict__", "__weakref__"):
                 continue
             if name.startswith("__") and not name.endswith("__"):
-                name = f"_{cls.__name__.lstrip('_')}{name}"
-            if name not in names and hasattr(obj, name):
+                name = f"_{owner.__name__.lstrip('_')}{name}"
+            if name not in names:
                 names.append(name)
+    return tuple(names)
+
+
+def field_names(obj):
+    """Return instance fields, including inherited slots and dataclass fields."""
+    names = list(vars(obj)) if hasattr(obj, "__dict__") else []
+    names.extend(name for name in _class_field_names(type(obj))
+                 if name not in names and hasattr(obj, name))
     return tuple(name for name in names if name != "_fullflow_equation_layouts")
 
 

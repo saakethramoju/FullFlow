@@ -12,8 +12,8 @@ class TransientHistory:
     """Collect accepted operating points or streaming tracked summaries."""
 
     def __init__(self, mode: str = "full") -> None:
-        if mode not in {"full", "summary"}:
-            raise ValueError("history must be 'full' or 'summary'.")
+        if mode not in {"full", "tracked", "summary"}:
+            raise ValueError("history must be 'full', 'tracked', or 'summary'.")
         self.mode = mode
         self.records = SolutionRecords()
         self.summary = SummaryAccumulator()
@@ -25,20 +25,28 @@ class TransientHistory:
         if self.mode == "summary":
             self.summary.add(network.tracked_records(), time_value)
             return
-        self.records.capture(network, cache, issue)
         self.output_times.append(time_value)
-        rows = self.records.add_records(network._save_records(), time_value)
-        self.track_records.extend(row for row in rows if row["component_type"] == "TrackedState")
+        if self.mode == "tracked":
+            rows = self.records.add_records(network.tracked_records(), time_value)
+        else:
+            self.records.capture(network, cache, issue)
+            rows = self.records.add_records(network._save_records(), time_value)
+        if self.mode == "full":
+            self.track_records.extend(row for row in rows if row["component_type"] == "TrackedState")
 
     def capture_final(self, network, cache, issue=None):
-        """Retain one final checkpoint for summary-mode linearization."""
-        if self.mode == "summary":
+        """Retain one final checkpoint for lightweight history modes."""
+        if self.mode != "full":
             return self.records.capture(network, cache, issue)
         return self.records.operating_points[float(network.time.value)][0]
 
     def result(self, network, *, metadata, solver, events):
         if self.mode == "full":
             data = organized_records(self.records, full=True)
+            data["time"] = np.asarray(self.output_times, dtype=float)
+        elif self.mode == "tracked":
+            data = organized_records(network._save_records(), steady=True)
+            data["tracked"] = organized_records(self.records, full=True)["tracked"]
             data["time"] = np.asarray(self.output_times, dtype=float)
         else:
             final = organized_records(network._save_records())
@@ -87,8 +95,8 @@ class TransientHistory:
         write_transient_solution(
             filename,
             network_name=network.name,
-            history_records=self.records,
-            track_records=self.track_records,
+            history_records=self.records if self.mode == "full" else [],
+            track_records=self.records if self.mode == "tracked" else self.track_records,
             step_rows=step_rows,
             final_records=network._save_records(),
             output_times=self.output_times,

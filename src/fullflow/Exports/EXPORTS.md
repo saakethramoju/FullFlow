@@ -124,14 +124,12 @@ Linearization results are stored under
 `/<network_name>/linearization/<solver_type>/`. Multiple operating points use
 its `points/<index>/` subgroup.
 
-New exports use HDF5 schema version 8. Existing files keep their old layout until
-the corresponding results are regenerated. Update older plotting paths by
-removing `/runs/base`.
+Exports use HDF5 schema version 8. Solver results use the paths above.
 
 ## HDF5 map files
 
-FullFlow no longer contains plotting utilities or map-generation utilities.
-Those live in the independent `fullplot` package.
+Plotting and map-generation utilities live in the independent `fullplot`
+package.
 
 FullFlow still contains the `Map` component. `Map.from_hdf5(...)` reads a
 simple rectangular-grid HDF5 map layout. FullPlot's `generate_map()` is one
@@ -213,7 +211,7 @@ GasMap = Map.from_hdf5(
 )
 ```
 
-## Numerical field histories (FullFlow 4.0.3)
+## Numerical field histories
 
 When a Component exposes a fixed-shape numeric `State` or a `StateArray`
 group, both export to native HDF5 numeric datasets. No individual field cells
@@ -240,13 +238,13 @@ text/JSON with the `encoding=text_or_json` marker. The writer's schema version
 is 8; scalar dataset names and existing run grouping remain unchanged.
 
 `history="full"` retains the accepted-step field histories. With
-`history="summary"`, only final values and available summary statistics are
+`history="tracked"`, only registered track histories and final values are
+written. With `history="summary"`, only final values and available summary statistics are
 written, not a fabricated time series. Summary statistics for tracked array
 fields are stored as native datasets. Solution-table cells that correspond to
 array results contain references to native datasets instead of duplicating
 large arrays as JSON in the table.
 
-FullPlot 2.0.1 can plot these time-first numeric arrays directly with `map()`,
+FullPlot can plot these time-first numeric arrays directly with `map()`,
 `plot()` and `surface()`. It can also read compatible numeric JSON array
-histories from earlier FullFlow exports. FullFlow's minimum FullPlot dependency
-remains unchanged; field-specific plotting uses the newer FullPlot release.
+histories from earlier FullFlow exports.

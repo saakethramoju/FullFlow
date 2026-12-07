@@ -3,16 +3,12 @@
 from __future__ import annotations
 
 import math
-import time
 
 import numpy as np
-from scipy.optimize import least_squares
-from scipy.optimize._numdiff import approx_derivative
 
 from fullflow.Exceptions import TransientStepError
-from fullflow.Solvers.equation_scaling import EquationScaling
 from fullflow.Solvers.linearization.checkpoints import OperatingCheckpoint
-from .operations import _HAS_LEAST_SQUARES_CALLBACK
+from .consistency import ConsistencySolver
 
 
 class SequenceSwitches:
@@ -31,11 +27,7 @@ class SequenceSwitches:
         self.records = []
         self._right_limits = {}
         self.probes = 0
-        self.reconciliation_residual_calls = 0
-        self.reconciliation_scipy_solves = 0
-        self.reconciliation_reported_jacobian_builds = 0
-        self.reconciliation_scale_jacobian_builds = 0
-        self.reconciliation_seconds = 0.0
+        self.consistency = ConsistencySolver(solver)
 
     def initialize(self):
         for sequence in self.sequences:
@@ -106,138 +98,15 @@ class SequenceSwitches:
         self.solver.step_solver.discard_trial()
         self.solver._cache().clear_sequence_command_pending()
 
-    @staticmethod
-    def _references(cache):
-        return tuple(None if item.force_steady else float(item.state.value)
-                     for item in cache.transient_items)
-
-    def _reconcile(self, cache, t, settings, state_settings, references):
-        started = time.perf_counter()
-        try:
-            self._reconcile_at_time(cache, t, settings, state_settings, references)
-        finally:
-            self.reconciliation_seconds += time.perf_counter() - started
-
-    def _reconcile_at_time(self, cache, t, settings, state_settings, references):
-        """Resolve a mode change while preserving integrated quantities."""
-        if not cache.is_current():
-            raise TransientStepError('A Sequence switch changed the network equation structure.')
-        fixed = {id(item.variable): references[i] for i, item in enumerate(cache.transient_items)
-                 if not item.force_steady and item.variable is item.state}
-        fixed_values = tuple((state, fixed[id(state)]) for state in cache.iteration_variables if id(state) in fixed)
-        variables = tuple(state for state in cache.iteration_variables if id(state) not in fixed)
-        indices = tuple(i for i, item in enumerate(cache.transient_items)
-                        if id(item.variable) not in fixed or item.force_steady)
-        labels = cache.collect_residual_labels()
-        labels = [labels[i] for i in indices] + labels[len(cache.transient_items):]
-        mask = np.asarray([cache.transient_items[i].force_steady for i in indices]
-                          + [True] * (len(labels) - len(indices)), dtype=bool)
-        cache.set_transient_context(dt=0.0)
-
-        def residual(values):
-            self.reconciliation_residual_calls += 1
-            for state, value in fixed_values:
-                state.value = value
-            for state, value in zip(variables, values):
-                state.value = float(value)
-            cache.apply_sequence_commands(t)
-            self.solver.evaluator.run(
-                max_passes=state_settings.max_passes,
-                tolerance=state_settings.tolerance, cache=cache,
-            )
-            r = cache.collect_consistency_residuals(references, indices)
-            if not cache.is_current() or len(r) != len(labels):
-                raise TransientStepError('Sequence switch changed the equation structure.')
-            return r
-
-        current = np.asarray([float(s.value) for s in variables])
-        remaining = residual(current)
-        if not np.all(np.isfinite(remaining)):
-            raise TransientStepError(f'Nonfinite consistency residual at Sequence switch t={t:.9g}.')
-        scales = EquationScaling(mask)
-        if variables and np.max(np.abs(remaining), initial=0.0) > settings.rtol:
-            lower = np.asarray([float(s.lower_bound) for s in variables])
-            upper = np.asarray([float(s.upper_bound) for s in variables])
-            self.reconciliation_scale_jacobian_builds += 1
-            first_jac = scales.initialize(
-                residual, current, settings.jacobian_method,
-                bounds=(lower, upper) if settings.solver_method != 'lm' else None,
-            )
-            remaining = residual(current)
-            for _ in range(3):
-                if np.max(np.abs(scales.residual(remaining)), initial=0.0) <= settings.rtol:
-                    break
-                scale = np.maximum(np.abs(current), 1.0)
-                bounds = {} if settings.solver_method == 'lm' else {
-                    'bounds': ((lower-current)/scale, (upper-current)/scale),
-                }
-                def scaled_residual(correction):
-                    return scales.residual(residual(current + scale * correction))
-
-                def jacobian(correction):
-                    nonlocal first_jac
-                    if first_jac is not None and not np.any(correction):
-                        matrix = first_jac
-                        first_jac = None
-                        if np.all(np.isfinite(matrix)):
-                            return matrix * scale[None, :] / scales.scales[:, None]
-                    first_jac = None
-                    return np.atleast_2d(approx_derivative(
-                        scaled_residual, correction, method=settings.jacobian_method,
-                        **bounds,
-                    ))
-
-                def accepted_iteration(intermediate_result):
-                    values = np.asarray(intermediate_result.fun, dtype=float)
-                    if np.max(np.abs(values), initial=0.0) <= settings.rtol:
-                        raise StopIteration
-
-                options = {}
-                if _HAS_LEAST_SQUARES_CALLBACK and settings.solver_method != 'lm':
-                    options['callback'] = accepted_iteration
-                self.reconciliation_scipy_solves += 1
-                sol = least_squares(
-                    scaled_residual, np.zeros_like(current),
-                    jac=jacobian if first_jac is not None else settings.jacobian_method,
-                    method=settings.solver_method, **bounds, **options,
-                    x_scale='jac', ftol=1e-12, xtol=1e-12, gtol=1e-12, max_nfev=100,
-                )
-                first_jac = None
-                self.reconciliation_reported_jacobian_builds += int(sol.njev or 0)
-                current = current + scale*sol.x
-                remaining = residual(current)
-        error = np.max(np.abs(scales.residual(remaining)), initial=0.0)
-        if not np.isfinite(error) or error > settings.rtol:
-            detail = ', '.join(f'{name}={value:.4g}' for name, value in
-                               sorted(zip(labels, remaining), key=lambda p: -abs(p[1]))[:5])
-            raise TransientStepError(
-                f'Sequence switch consistency equations did not converge at t={t:.9g}: '
-                f'max residual={error:.3e}; {detail}'
-            )
-        for item, reference in zip(cache.transient_items, references):
-            if reference is None:
-                continue
-            value = float(item.state.value)
-            tolerance = 0.0 if id(item.variable) in fixed else settings.rtol * max(abs(reference), 1.0)
-            if not math.isfinite(value) or abs(value-reference) > tolerance:
-                raise TransientStepError(f'Sequence switch did not preserve {item.state_label}.')
-        # The right limit replaces the accepted point; it is not another step.
-        cache.replace_previous_values()
-        for component in cache.component_list:
-            for entry in getattr(component, '_command_entries', ()):
-                entry.commit()
-        self.solver.step_solver.discard_trial()
-        self.solver.step_solver.invalidate_equation_scales()
-
     def _accept_switches(self, switches, event_time, evaluation_time, settings, state_settings, references=None):
         """Commit simultaneous commands and reconcile at one physical instant."""
         if references is None:
-            references = self._references(self.solver._cache())
+            references = self.consistency.references(self.solver._cache())
         previous = [(sequence, float(sequence._event_command), value) for sequence, value in switches]
         for sequence, _, value in previous:
             sequence.accept_event(value)
         self.solver.network.time.value = event_time
-        self._reconcile(
+        self.consistency.solve(
             self.solver._cache(), event_time, settings, state_settings,
             references,
         )
@@ -255,7 +124,7 @@ class SequenceSwitches:
         """Check a one-sided command change without integrating the plant."""
         self._restore(checkpoint)
         cache = self.solver._cache()
-        references = self._references(cache)
+        references = self.consistency.references(cache)
         self.solver.network.time.value = probe_time
         cache.set_transient_context(dt=0.0)
         cache.apply_sequence_commands(probe_time)
@@ -329,7 +198,7 @@ class SequenceSwitches:
                 if not (at_boundary or activate or due or pending_switches):
                     break
 
-                references = self._references(cache)
+                references = self.consistency.references(cache)
                 targets = {id(entry.target): entry.target for c in commands for entry in c._command_entries}
                 targets.update({id(c.target): c.target for c in due})
                 before = {key: cache._snapshot_value(state.value) if state.is_assigned else None
@@ -352,7 +221,7 @@ class SequenceSwitches:
                             entry.commit()
                     break
 
-                self._reconcile(cache, t, settings, state_settings, references)
+                self.consistency.solve(cache, t, settings, state_settings, references)
                 self._record_switches(previous, t, t)
                 localized = True
                 at_boundary = False

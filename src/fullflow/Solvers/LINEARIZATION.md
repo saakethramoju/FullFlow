@@ -209,8 +209,7 @@ point = file.linearization(time=0.5)
 print(point.A)
 ```
 
-Explicit group selection also works with FullPlot versions whose root-level
-linearization discovery expects the older export layout.
+Explicit group selection identifies the solver result to read.
 
 ## Diagnostics and error handling
 
