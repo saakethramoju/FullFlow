@@ -213,7 +213,7 @@ Explicit group selection identifies the solver result to read.
 
 ## Diagnostics and error handling
 
-The returned `diagnostics` currently includes:
+The returned `diagnostics` includes:
 
 - `max_abs_balance_residual`: maximum absolute algebraic residual at the operating point.
 - `max_abs_steady_derivative`: maximum absolute dynamic derivative for a steady-state linearization; reported as zero for transient results.

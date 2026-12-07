@@ -1,14 +1,3 @@
-from pathlib import Path
-import math
-
-import h5py
-import numpy as np
-from scipy.constants import *
-
-from fullflow import *
-import fullplot as fplt
-
-
 """
 Example 1: importing test data and anchoring a simulation to it.
 
@@ -50,6 +39,16 @@ This is the same pattern a user would use to make a model follow real test data
 while still solving unknown model quantities such as Cd, valve area, pressure
 loss, heat input, etc.
 """
+
+from pathlib import Path
+import math
+
+import h5py
+import numpy as np
+from scipy.constants import *
+
+from fullflow import *
+import fullplot as fplt
 
 
 # -----------------------------------------------------------------------------

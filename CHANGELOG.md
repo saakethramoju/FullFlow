@@ -129,13 +129,8 @@ examples, and concise user-facing documentation.
 
 ## 2.0.0
 
-FullFlow 2.0.0 is a publish-ready public release focused on packaging readiness,
-repository documentation, public API documentation, solver documentation, and
-basic release validation.
-
 ### Packaging
 
-- Bumped package version to `2.0.0`.
 - Replaced the previous local development dependency on FullPlot with the PyPI dependency `fullplot>=0.1.0`.
 - Updated PyPI metadata, keywords, classifiers, and package description.
 - Added wheel license inclusion through `license-files = ["LICENSE"]`.
@@ -144,12 +139,12 @@ basic release validation.
   - `examples` for the full example dependency set.
   - `dev` for testing and release checks.
 - Added source-distribution inclusion rules for README, changelog, license files, publishing notes, examples, tests, and docs.
-- Cleaned generated files, macOS resource-fork files, `__pycache__`, `.pyc`, `.DS_Store`, virtual-environment artifacts, and build output from the publish-ready archive.
+- Cleaned generated files, macOS resource-fork files, `__pycache__`, `.pyc`, `.DS_Store`, virtual-environment artifacts, and build output from source archives.
 - Updated the PyPI release workflow so tests run before build and publish.
 
 ### Documentation
 
-- Rewrote `README.md` as the primary user guide because FullFlow does not yet have a separate official documentation site.
+- Expanded the README into a user guide.
 - Added detailed README sections covering:
   - Installation and optional extras.
   - Dependency model and the new PyPI FullPlot dependency.
@@ -175,20 +170,6 @@ basic release validation.
 - Expanded FullFlow-specific exception docstrings so user-facing failures are easier to understand from `help(...)` and IDE inspection.
 - Added `PUBLISHING.md` with release-check, build, artifact-inspection, and publishing instructions.
 - Updated `THIRD_PARTY_LICENSES.md` to include FullPlot and the optional ThermoProp integration model.
-
-### Reliability and readiness checks
-
-- Ran compile checks for package source, tests, and examples.
-- Ran the package test suite.
-- Ran import and smoke checks for the public package API.
-- Built wheel and source distribution artifacts.
-- Inspected wheel and source distribution contents for license, README, changelog, docs, tests, examples, and package files.
-- Performed an installed-wheel smoke test from the built artifact.
-
-### Notes
-
-- No component equations, solver equations, or physical correlations were intentionally changed for this release.
-- This release is documentation- and packaging-heavy because the repository currently serves as the primary documentation source.
 
 ## 0.1.3
 

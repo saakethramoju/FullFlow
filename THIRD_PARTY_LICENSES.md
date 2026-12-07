@@ -18,8 +18,6 @@ Package:
 License:
 See the FullPlot project license.
 
----
-
 ## ThermoProp
 
 ThermoProp is an optional integration used by many FullFlow examples for fluid,
@@ -34,9 +32,7 @@ Package:
 <https://pypi.org/project/thermoprop/>
 
 License:
-ThermoProp is released under the GNU General Public License version 3.
-
----
+ThermoProp is licensed under the GNU General Public License version 3.
 
 ## NumPy
 
@@ -48,8 +44,6 @@ Project:
 License:
 BSD 3-Clause License.
 
----
-
 ## SciPy
 
 SciPy is used for nonlinear least-squares solving and interpolation utilities.
@@ -59,8 +53,6 @@ Project:
 
 License:
 BSD 3-Clause License.
-
----
 
 ## Rich
 
@@ -72,8 +64,6 @@ Project:
 License:
 MIT License.
 
----
-
 ## h5py
 
 h5py is used for HDF5 export and result storage.
@@ -84,16 +74,12 @@ Project:
 License:
 BSD-style license.
 
----
-
 ## Optional and indirect dependencies
 
 When users install optional ThermoProp-backed workflows, they may also interact
 with dependencies documented by ThermoProp, including property packages such as
 CoolProp, PYroMat, and RocketProps.  Refer to ThermoProp's third-party license
 file for details.
-
----
 
 ## Disclaimer
 

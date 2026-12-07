@@ -1,4 +1,6 @@
-"""Linearize a two-node feed system during a quasi-steady pressure sweep."""
+"""
+Linearize a two-node feed system during a quasi-steady pressure sweep.
+"""
 
 import fullplot as fplt
 from fullflow import *

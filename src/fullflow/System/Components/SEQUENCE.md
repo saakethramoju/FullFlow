@@ -10,7 +10,7 @@ separate controller class.
 | Mode | Signature | Evaluation and timing |
 | --- | --- | --- |
 | Schedule | `times=..., values=...` | Interpolated at solver times; known breakpoints are respected |
-| Accepted-step feedback | `function=..., inputs=...` | Reads previous accepted State values, preserving the existing default behavior |
+| Accepted-step feedback | `function=..., inputs=...` | Reads previous accepted State values by default |
 | Continuous | `function=..., continuous=True` | Uses current trial State values during implicit residual evaluations |
 | Step-driven switch | Function reads its own target as an input | Reads newly accepted measurements after a step; holds the previous command inside each solve |
 | Localized switch | `function=..., event=True` | Holds command through trial solves and locates detected changes between timesteps |

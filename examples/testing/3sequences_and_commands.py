@@ -1,11 +1,3 @@
-from pathlib import Path
-
-import h5py
-
-from fullflow import *
-import fullplot as fplt
-
-
 """
 Example 3: Sequence command traces, condition switching, and clean aborts.
 
@@ -33,6 +25,13 @@ The tiny pressure component below is only a demonstration plant. In a real
 FullFlow model, the chamber pressure would come from volumes, flow devices,
 combustion, nozzles, turbomachinery, etc. The Sequence API is the same.
 """
+
+from pathlib import Path
+
+import h5py
+
+from fullflow import *
+import fullplot as fplt
 
 
 # -----------------------------------------------------------------------------

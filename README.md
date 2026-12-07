@@ -5,7 +5,6 @@
 [![Downloads](https://img.shields.io/pypi/dm/fullflow)](https://pypi.org/project/fullflow/)
 [![License](https://img.shields.io/github/license/saakethramoju/FullFlow)](https://github.com/saakethramoju/FullFlow)
 [![Build](https://github.com/saakethramoju/FullFlow/actions/workflows/check.yml/badge.svg)](https://github.com/saakethramoju/FullFlow/actions)
-[![Release](https://github.com/saakethramoju/FullFlow/actions/workflows/release.yml/badge.svg)](https://github.com/saakethramoju/FullFlow/actions)
 
 FullFlow is a Python-native framework for building and solving fluid, thermal,
 propulsion, control, and transient network models.
@@ -2877,19 +2876,11 @@ Detailed reference guides:
 - [Linearization](src/fullflow/Solvers/LINEARIZATION.md)
 - [HDF5 exports](src/fullflow/Exports/EXPORTS.md)
 
-Full documentation:
-
-<https://saakethramoju.github.io/softwares/fullflow/>
-
-Source code:
-
-<https://github.com/saakethramoju/FullFlow>
-
-PyPI:
-
-<https://pypi.org/project/fullflow/>
+- [Full documentation](https://saakethramoju.github.io/softwares/fullflow/)
+- [Source code](https://github.com/saakethramoju/FullFlow)
+- [PyPI](https://pypi.org/project/fullflow/)
 
 ## License
 
-FullFlow is released under the GNU General Public License version 3.  See
-`LICENSE` and `THIRD_PARTY_LICENSES.md`.
+FullFlow is licensed under the [GNU General Public License version 3](LICENSE).
+See [third-party licenses](THIRD_PARTY_LICENSES.md) for dependency details.

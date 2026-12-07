@@ -1,11 +1,3 @@
-from pathlib import Path
-
-import numpy as np
-
-from fullflow import *
-import fullplot as fplt
-
-
 """
 Example 2: Sensor condition events.
 
@@ -30,6 +22,13 @@ crosses one of the lines, FullFlow:
 This file only demonstrates the Sensor event side. The next example shows how
 Sequence commands and aborts can respond to those events.
 """
+
+from pathlib import Path
+
+import numpy as np
+
+from fullflow import *
+import fullplot as fplt
 
 
 # -----------------------------------------------------------------------------

@@ -1,11 +1,3 @@
-import numpy as np
-from scipy.constants import *
-
-from fullflow import *
-from thermoprop import *
-import fullplot as fplt
-
-
 """
 Sudden Valve Opening Into a Water Column With Trapped Air
 ========================================================
@@ -81,6 +73,13 @@ When the water volume grows, the air volume shrinks. Since dV_air/dt is
 negative during compression, boundary work is positive and energy is added to
 the trapped air.
 """
+
+import numpy as np
+from scipy.constants import *
+
+from fullflow import *
+from thermoprop import *
+import fullplot as fplt
 
 
 # -----------------------------------------------------------------------------

@@ -1,4 +1,6 @@
-"""Transient gas feed system with two volumes and an adjustable outlet valve."""
+"""
+Transient gas feed system with two volumes and an adjustable outlet valve.
+"""
 
 from types import SimpleNamespace
 
