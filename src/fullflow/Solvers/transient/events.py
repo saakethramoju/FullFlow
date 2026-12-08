@@ -27,6 +27,7 @@ class SequenceSwitches:
         self.records = []
         self._right_limits = {}
         self.probes = 0
+        self._guard_history = None
         self.consistency = ConsistencySolver(solver)
 
     def initialize(self):
@@ -92,6 +93,62 @@ class SequenceSwitches:
                 continue
         fraction = min(fractions) if fractions else 0.5
         return t_left + min(0.99, max(0.01, fraction)) * (t_right-t_left)
+
+    def reset_prediction(self):
+        self._guard_history = None
+
+    def limit_timestep(self, time_value, dt, minimum_dt=0.0):
+        """Shorten a trial step near a predicted discrete transition."""
+        if not self.sequences:
+            return dt
+
+        guards = {}
+        for sequence in self.sequences:
+            try:
+                values = tuple(float(value) for value in sequence._event_probe_inputs())
+                if all(math.isfinite(value) for value in values):
+                    guards[sequence] = values
+            except Exception:
+                continue
+
+        previous = self._guard_history
+        self._guard_history = (time_value, guards)
+        if previous is None:
+            return dt
+        previous_time, previous_guards = previous
+        elapsed = time_value - previous_time
+        if elapsed <= self._time_resolution(time_value, previous_time):
+            return dt
+
+        projected = {}
+        for sequence, values in guards.items():
+            old = previous_guards.get(sequence)
+            if old is None or len(old) != len(values):
+                continue
+            try:
+                end = tuple(x + (x-y)*dt/elapsed for x, y in zip(values, old))
+                if not all(math.isfinite(value) for value in end):
+                    continue
+                if self._changed(sequence._event_request_from_inputs(time_value, values),
+                                 sequence._event_command):
+                    continue
+                if self._changed(sequence._event_request_from_inputs(time_value+dt, end),
+                                 sequence._event_command):
+                    projected[sequence] = end
+            except Exception:
+                continue
+
+        if not projected:
+            return dt
+        try:
+            event_time = self._predict_time(
+                {sequence: guards[sequence] for sequence in projected},
+                projected, time_value, time_value + dt,
+            )
+        except Exception:
+            return dt
+        floor = max(minimum_dt, self._time_resolution(time_value, time_value+dt))
+        return min(dt, max(floor, 1.25 * (event_time-time_value)))
 
     def _restore(self, checkpoint):
         checkpoint.restore()

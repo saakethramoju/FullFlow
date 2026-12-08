@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.0.8
+
+- Added predictive timestep limiting near discrete events to reduce failed implicit solves while preserving event localization and command boundaries.
+
 ## 4.0.7
 
 - Added consistent transient initialization and fixed-time command reconciliation that preserve integrated states, rollback, and accepted-step history.

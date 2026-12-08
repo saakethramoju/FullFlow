@@ -505,7 +505,9 @@ class Transient:
             if dt_step <= 0.0:
                 raise ValueError(f"dt is too small to advance network.time at t={current_time:g}.")
 
-            trial_dt = dt_step
+            trial_dt = switches.limit_timestep(current_time, dt_step, transient_settings.retry_floor)
+            if trial_dt < dt_step:
+                unfinished_endpoint = current_time + dt_step
             retries = 0
 
             while True:
@@ -581,7 +583,7 @@ class Transient:
                         "More than 32 Sequence switches inside one requested timestep. "
                         "Use discrete controller functions with a real hysteresis band."
                     )
-                if diagnostics.time < t_new - tolerance:
+                if diagnostics.time < t_new - tolerance and unfinished_endpoint is None:
                     unfinished_endpoint = t_new
             elif unfinished_endpoint is not None and diagnostics.time >= unfinished_endpoint - tolerance:
                 unfinished_endpoint = None
@@ -607,6 +609,8 @@ class Transient:
             if switched:
                 self.step_solver.invalidate_equation_scales()
             previous_mode = current_mode
+            if localized_event or step_events or switched:
+                switches.reset_prediction()
             issue = "An event or operating mode changed at this timestep." if localized_event or step_events or abort_record or switched else None
             history_started = time.perf_counter()
             self.history.append(self.network, diagnostics.time, self._cache(), issue)
