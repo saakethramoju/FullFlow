@@ -1313,7 +1313,7 @@ class Lookup(Component, Generic[T]):
             self.evaluate_states()
 
     def evaluate_states(self) -> None:
-        """Evaluate the component for the current network state."""
+
         if self._is_evaluating:
             return
 

@@ -454,7 +454,7 @@ class Sensor(Component):
 
     def evaluate_states(self) -> None:
         # Only active residual matching may stop on exhausted data.
-        """Evaluate the component for the current network state."""
+
         self._update_outputs(stop_on_missing=False)
 
     @property

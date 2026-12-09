@@ -7,12 +7,11 @@ import time
 
 import numpy as np
 from scipy.optimize import least_squares
-from scipy.optimize._numdiff import approx_derivative
 
 from fullflow.Exceptions import FullFlowError, TransientStepError
 from fullflow.Solvers.equation_scaling import EquationScaling
 from fullflow.Solvers.jacobian import JacobianStructure
-from .operations import _HAS_LEAST_SQUARES_CALLBACK
+from fullflow.Solvers.nonlinear import HAS_LEAST_SQUARES_CALLBACK, NumericalJacobian, residual_converged
 
 
 class ConsistencySolver:
@@ -49,6 +48,8 @@ class ConsistencySolver:
             raise TransientStepError("Integrated reference values must be finite.")
         fixed = {id(item.variable): references[i] for i, item in enumerate(cache.transient_items)
                  if not item.force_steady and item.variable is item.state}
+        # Integrated states are held at their accepted values while algebraic
+        # unknowns adjust to the new command at the same physical time.
         fixed_values = tuple((state, fixed[id(state)]) for state in cache.iteration_variables if id(state) in fixed)
         variables = tuple(state for state in cache.iteration_variables if id(state) not in fixed)
         indices = tuple(i for i, item in enumerate(cache.transient_items)
@@ -86,6 +87,7 @@ class ConsistencySolver:
             lower = np.asarray([float(s.lower_bound) for s in variables])
             upper = np.asarray([float(s.upper_bound) for s in variables])
             self.reconciliation_scale_jacobian_builds += 1
+            # Learned sparsity is reusable only for the same equation layout.
             key = (cache.version, tuple(id(state) for state in variables),
                    tuple(labels), settings.jacobian_method)
             saved = self.solver._consistency_structure
@@ -112,6 +114,8 @@ class ConsistencySolver:
                 self.colored_rejections += structure.rejections - before
                 if matrix is not None and np.all(np.isfinite(matrix)):
                     scales.fit(matrix)
+                    # The colored matrix uses correction coordinates; convert to
+                    # derivatives with respect to the physical unknowns.
                     first_jac = matrix / scale[None, :]
                     self.colored_builds += 1
             if first_jac is None:
@@ -132,34 +136,31 @@ class ConsistencySolver:
                 def scaled_residual(correction):
                     return scales.residual(residual(current + scale * correction))
 
-                def jacobian(correction):
-                    nonlocal first_jac
-                    if first_jac is not None and not np.any(correction):
-                        matrix = first_jac
-                        first_jac = None
-                        if np.all(np.isfinite(matrix)):
-                            return matrix * scale[None, :] / scales.scales[:, None]
-                    first_jac = None
-                    return np.atleast_2d(approx_derivative(
-                        scaled_residual, correction, method=settings.jacobian_method,
-                        **bounds,
-                    ))
+                initial = (first_jac * scale[None, :] / scales.scales[:, None]
+                           if first_jac is not None and np.all(np.isfinite(first_jac)) else None)
+                jacobian = NumericalJacobian(
+                    scaled_residual, settings.jacobian_method, bounds.get('bounds'),
+                    structure=structure, x0=np.zeros_like(current), first=initial,
+                )
 
                 def accepted_iteration(intermediate_result):
-                    values = np.asarray(intermediate_result.fun, dtype=float)
-                    if np.max(np.abs(values), initial=0.0) <= settings.rtol:
+                    if residual_converged(intermediate_result.fun, settings.rtol):
                         raise StopIteration
 
                 options = {}
-                if _HAS_LEAST_SQUARES_CALLBACK and settings.solver_method != 'lm':
+                if HAS_LEAST_SQUARES_CALLBACK and settings.solver_method != 'lm':
                     options['callback'] = accepted_iteration
                 self.reconciliation_scipy_solves += 1
+                before_builds = structure.colored_builds
+                before_rejections = structure.rejections
                 sol = least_squares(
                     scaled_residual, np.zeros_like(current),
-                    jac=jacobian if first_jac is not None else settings.jacobian_method,
+                    jac=jacobian,
                     method=settings.solver_method, **bounds, **options,
                     x_scale='jac', ftol=1e-12, xtol=1e-12, gtol=1e-12, max_nfev=100,
                 )
+                self.colored_builds += structure.colored_builds - before_builds
+                self.colored_rejections += structure.rejections - before_rejections
                 first_jac = None
                 self.reconciliation_reported_jacobian_builds += int(sol.njev or 0)
                 current = current + scale*sol.x

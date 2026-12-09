@@ -1,8 +1,11 @@
 """Live, fixed-shape groups of scalar State references."""
 
+import operator
+
 import numpy as np
 
 from .State import State, is_state_like
+from fullflow.System.expressions import BinaryExpression, ValueReference
 from fullflow.Exceptions import UnassignedStateError
 
 __all__ = ["StateArray"]
@@ -34,6 +37,9 @@ class StateArray:
         for index, state in zip(np.ndindex(shape), states):
             self._members[index] = state
         self._members.flags.writeable = False
+        self._flat_members = tuple(self._members.flat)
+        self._whole_array_source = None
+        self._whole_array_expressions = ()
         try:
             self.value
         except UnassignedStateError:
@@ -58,10 +64,10 @@ class StateArray:
 
     @property
     def value(self):
-        source = getattr(self, "_whole_array_source", None)
+        source = self._whole_array_source
         if source is not None and all(
             member._expr is expression
-            for member, expression in zip(self._members.flat, self._whole_array_expressions)
+            for member, expression in zip(self._flat_members, self._whole_array_expressions)
         ):
             try:
                 array = np.asarray(source.value)
@@ -74,7 +80,12 @@ class StateArray:
                     raise TypeError("StateArray requires numeric values.")
                 return array.copy()
         values = []
-        for state in self._members.flat:
+        for state in self._flat_members:
+            if type(state) is State and state._expr is None and state._array_shape is None:
+                value = state._value
+                if type(value) is float or type(value) is bool:
+                    values.append(value)
+                    continue
             value = state.value
             if type(value) not in (float, bool) and (
                 np.ndim(value) != 0 or np.asarray(value).dtype.kind not in 'biuf'
@@ -193,38 +204,55 @@ class StateArray:
         return self.value
 
     def _expression(self):
-        return State._derived(lambda: self.value)
+        return State._derived(ValueReference(self))
+
+    def _math_operand(self):
+        # Exact StateArrays already validate the shape and dtype of every read.
+        return self if type(self) is StateArray else self._expression()
+
+    def _binary_expression(self, other, operation, *, reflected=False):
+        left = self._math_operand()
+        right = State._coerce(other)
+        if reflected:
+            left, right = right, left
+        return State._derived(BinaryExpression(operation, left, right))
 
     @property
     def T(self):
-        return self._expression().T
+        return State.T.fget(self._math_operand())
 
     def dot(self, other):
-        return self._expression().dot(other)
+        return self._binary_expression(other, np.dot)
 
     def cross(self, other):
-        return self._expression().cross(other)
+        return self._binary_expression(other, np.cross)
 
     def norm(self, axis=None, keepdims=False):
-        return self._expression().norm(axis=axis, keepdims=keepdims)
+        return State.norm(self._math_operand(), axis=axis, keepdims=keepdims)
 
     def sum(self, axis=None):
-        return self._expression().sum(axis=axis)
+        return State.sum(self._math_operand(), axis=axis)
 
     def mean(self, axis=None):
-        return self._expression().mean(axis=axis)
+        return State.mean(self._math_operand(), axis=axis)
 
-    def __add__(self, other): return self._expression() + other
+    def __add__(self, other): return self._binary_expression(other, operator.add)
     def __radd__(self, other): return other + self._expression()
-    def __sub__(self, other): return self._expression() - other
+    def __sub__(self, other): return self._binary_expression(other, operator.sub)
     def __rsub__(self, other): return other - self._expression()
-    def __mul__(self, other): return self._expression() * other
+    def __mul__(self, other):
+        try:
+            return self._binary_expression(other, operator.mul)
+        except (TypeError, ValueError):
+            if hasattr(other, "__rmul__"):
+                return other.__rmul__(self._expression())
+            raise
     def __rmul__(self, other): return other * self._expression()
-    def __truediv__(self, other): return self._expression() / other
+    def __truediv__(self, other): return self._binary_expression(other, operator.truediv)
     def __rtruediv__(self, other): return other / self._expression()
-    def __neg__(self): return -self._expression()
-    def __matmul__(self, other): return self._expression() @ other
-    def __rmatmul__(self, other): return self._expression().__rmatmul__(other)
-    def __pow__(self, other): return self._expression() ** other
-    def __rpow__(self, other): return self._expression().__rpow__(other)
-    def __abs__(self): return abs(self._expression())
+    def __neg__(self): return State.__neg__(self._math_operand())
+    def __matmul__(self, other): return self._binary_expression(other, np.matmul)
+    def __rmatmul__(self, other): return self._binary_expression(other, np.matmul, reflected=True)
+    def __pow__(self, other): return self._binary_expression(other, operator.pow)
+    def __rpow__(self, other): return self._binary_expression(other, operator.pow, reflected=True)
+    def __abs__(self): return State.__abs__(self._math_operand())

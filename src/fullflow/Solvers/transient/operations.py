@@ -5,20 +5,18 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any
-import inspect
 import time
 
 import numpy as np
 from scipy.optimize import Bounds, least_squares
-from scipy.optimize._numdiff import approx_derivative
 
 from fullflow.Solvers.steady_state.settings import LeastSquaresSettings, StateEvaluationSettings
 from fullflow.Exceptions import SensorDataStop, SolverSetupError, TransientStepError
 from .newton import JacobianStructure, ModifiedNewtonFailure, solve_modified_newton
 from fullflow.Solvers.equation_scaling import EquationScaling
+from fullflow.Solvers.nonlinear import HAS_LEAST_SQUARES_CALLBACK, NumericalJacobian, residual_converged
 
 
-_HAS_LEAST_SQUARES_CALLBACK = "callback" in inspect.signature(least_squares).parameters
 
 
 _ENABLE_MODIFIED_NEWTON_BROYDEN = True
@@ -36,6 +34,7 @@ class StepDiagnostics:
     elapsed_time: float
     retries: int = 0
     scaled_residual: np.ndarray | None = None
+    work: dict[str, int | float] | None = None
 
     @property
     def max_scaled_residual(self) -> float:
@@ -76,13 +75,14 @@ class TransientStepSolve:
         self._jacobian_structure = JacobianStructure()
         self._jacobian_structure_version = None
         self._pending_trial = None
+        self.last_newton_failure = None
         self.work_statistics = {}
         self._reset_work_statistics()
 
     def _reset_work_statistics(self):
         self.work_statistics = dict.fromkeys((
             "implicit_step_calls", "residual_calls", "newton_attempts",
-            "newton_jacobian_builds", "newton_rejections", "scipy_solves",
+            "newton_jacobian_builds", "newton_rejections", "scipy_solves", "scipy_refinement_solves",
             "scipy_reported_jacobian_builds", "scale_jacobian_builds",
             "one_sided_jacobian_steps", "event_jacobian_seed_uses",
             "event_jacobian_seed_rejections", "dense_jacobian_builds",
@@ -92,6 +92,13 @@ class TransientStepSolve:
 
     def _count_newton_jacobian(self):
         self.work_statistics["newton_jacobian_builds"] += 1
+
+    def _count_jacobian_work(self, structure, before):
+        for key, previous, current in zip(
+            ("dense_jacobian_builds", "colored_jacobian_builds", "colored_jacobian_rejections"),
+            before, (structure.dense_builds, structure.colored_builds, structure.rejections),
+        ):
+            self.work_statistics[key] += current - previous
 
     def _clear_newton_jacobian(self) -> None:
         """Discard any cached modified-Newton Jacobian."""
@@ -434,39 +441,10 @@ class TransientStepSolve:
             self._jacobian_structure.groups
             and not (np.any(np.isfinite(bounds[0])) or np.any(np.isfinite(bounds[1])))
         ):
-            structure = self._jacobian_structure
-            unbounded = not (np.any(np.isfinite(bounds[0])) or np.any(np.isfinite(bounds[1])))
-            if first_jac is not None and unbounded:
-                structure.observe(np.atleast_2d(first_jac))
-            first_x = np.asarray(x0, dtype=float).copy()
-            initial_jac = first_jac
-
-            def scaled_jacobian(x):
-                nonlocal initial_jac
-                if initial_jac is not None and np.array_equal(x, first_x):
-                    result = initial_jac
-                    initial_jac = None
-                else:
-                    initial_jac = None
-                    result = None
-                    if unbounded and structure.groups:
-                        current = self.residual(x)
-                        eps = (np.cbrt(np.finfo(float).eps)
-                               if settings.jacobian_method == "3-point"
-                               else np.sqrt(np.finfo(float).eps))
-                        result = structure.build(
-                            x, current, self.residual, eps, settings.jacobian_method,
-                        )
-                    if result is None:
-                        result = approx_derivative(
-                            self.residual, x, method=settings.jacobian_method,
-                            bounds=bounds,
-                        )
-                        if unbounded:
-                            structure.observe(np.atleast_2d(result))
-                return np.atleast_2d(result) / scaling.scales[:, None]
-
-            kwargs["jac"] = scaled_jacobian
+            kwargs["jac"] = NumericalJacobian(
+                self.residual, settings.jacobian_method, bounds,
+                structure=self._jacobian_structure, x0=x0, first=first_jac, scaling=scaling,
+            )
 
         def refine_kwargs(diff_step):
             kwargs.update(
@@ -478,23 +456,26 @@ class TransientStepSolve:
                 and self._scipy_refinement[:3] == refinement_key):
             refine_kwargs(self._scipy_refinement[3])
         early_stop = [False]
-        if _HAS_LEAST_SQUARES_CALLBACK and settings.solver_method != "lm":
+        if HAS_LEAST_SQUARES_CALLBACK and settings.solver_method != "lm":
             def accepted_iteration(intermediate_result):
                 """Record an accepted intermediate Newton iteration."""
                 values = getattr(intermediate_result, "fun", None)
                 if values is None:
                     return
                 values = np.asarray(values, dtype=float)
-                if values.size and (not np.all(np.isfinite(values))):
-                    return
-                if not values.size or float(np.max(np.abs(values))) <= settings.rtol:
+                if residual_converged(values, settings.rtol):
                     early_stop[0] = True
                     raise StopIteration
 
             kwargs["callback"] = accepted_iteration
 
+        structure = self._jacobian_structure
+        before = (structure.dense_builds, structure.colored_builds, structure.rejections)
         self.work_statistics["scipy_solves"] += 1
-        sol = least_squares(**kwargs)
+        try:
+            sol = least_squares(**kwargs)
+        finally:
+            self._count_jacobian_work(structure, before)
         self.work_statistics["scipy_reported_jacobian_builds"] += int(sol.njev or 0)
         nfev, njev = sol.nfev, sol.njev
         for diff_step in (np.sqrt(np.finfo(float).eps), np.finfo(float).eps ** 0.75):
@@ -508,7 +489,10 @@ class TransientStepSolve:
             # acceptance still requires the original residual tolerance.
             kwargs["x0"] = sol.x
             refine_kwargs(diff_step)
+            self.work_statistics["scipy_solves"] += 1
+            self.work_statistics["scipy_refinement_solves"] += 1
             refined = least_squares(**kwargs)
+            self.work_statistics["scipy_reported_jacobian_builds"] += int(refined.njev or 0)
             nfev += refined.nfev
             if njev is not None and refined.njev is not None:
                 njev += refined.njev
@@ -564,12 +548,7 @@ class TransientStepSolve:
                 jacobian_structure=structure,
             )
         finally:
-            for key, previous, current in zip(
-                ("dense_jacobian_builds", "colored_jacobian_builds",
-                 "colored_jacobian_rejections"), before,
-                (structure.dense_builds, structure.colored_builds, structure.rejections),
-            ):
-                self.work_statistics[key] += current - previous
+            self._count_jacobian_work(structure, before)
 
 
         cache.assign_iteration_values(candidate.x)
@@ -613,6 +592,8 @@ class TransientStepSolve:
         self._last_debug_residual = None
         self._last_debug_error = None
 
+        # Restore the trial coordinates and command context before evaluating
+        # component equations; a residual call is not an accepted timestep.
         cache.assign_iteration_values(x)
         self.network.time.value = self._active_time
         cache.set_transient_context(dt=self._active_dt)
@@ -944,7 +925,8 @@ class TransientStepSolve:
                     accepted_residual = np.asarray(newton_sol.fun, dtype=float)
                 except SensorDataStop:
                     raise
-                except Exception:
+                except Exception as error:
+                    self.last_newton_failure = str(error)
                     self.work_statistics["newton_rejections"] += 1
                     self._clear_newton_jacobian()
                     # A component can switch equations without a Sensor event.

@@ -110,12 +110,21 @@ class TransientPrinter:
     def print_step(self, diagnostics) -> None:
         """Print one compact accepted-step progress line."""
         retry_text = f", retries={diagnostics.retries}" if diagnostics.retries else ""
+        work = diagnostics.work or {}
+        work_text = (
+            f", wall={work['wall_seconds']:.4f} s"
+            f", residuals={work['residual_calls']}"
+            f", Jacobians={work['newton_jacobian_builds']}"
+            f", SciPy={work['scipy_solves']}"
+            f", consistency={work['consistency_residual_calls']}"
+            if work else ""
+        )
         self.console.print(
             f"Transient step accepted: "
             f"t={diagnostics.time:.9g}, "
             f"dt={diagnostics.dt:.9g}, "
             f"max|scaled residual|={diagnostics.max_scaled_residual:.3e}"
-            f"{retry_text}"
+            f"{retry_text}{work_text}"
         )
 
     def print_summary(
@@ -217,7 +226,9 @@ class TransientPrinter:
                 ("Colored numerical Jacobian builds", "colored_jacobian_builds"),
                 ("Dense numerical Jacobian builds", "dense_jacobian_builds"),
                 ("Rejected colored Jacobians", "colored_jacobian_rejections"),
+                ("Rejected Newton solves", "newton_rejections"),
                 ("SciPy solver calls", "scipy_solves"),
+                ("SciPy refinement solves", "scipy_refinement_solves"),
                 ("Localized event probe solves", "event_probes"),
                 ("Post-switch algebraic residual calls", "reconciliation_residual_calls"),
                 ("Command-transition one-sided Jacobian steps", "one_sided_jacobian_steps"),

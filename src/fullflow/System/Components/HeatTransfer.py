@@ -1,3 +1,5 @@
+"""Lumped heat exchange and compressible boundary-layer temperature relations."""
+
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
@@ -25,7 +27,6 @@ class Conduction(Component):
         self.setup()
 
     def evaluate_states(self):
-        """Evaluate the component for the current network state."""
         k = self.thermal_conductivity.value
         A = self.conductive_area.value
         L = self.length.value
@@ -57,7 +58,6 @@ class Radiation(Component):
             self.radiative_area2.value = self.radiative_area1.value
 
     def evaluate_states(self):
-        """Evaluate the component for the current network state."""
         T1 = self.temperature1.value
         T2 = self.temperature2.value
 
@@ -92,7 +92,6 @@ class AmbientRadiation(Component):
         self.setup()
 
     def evaluate_states(self):
-        """Evaluate the component for the current network state."""
         Ts = self.solid_temperature.value
         Tamb = self.ambient_temperature.value
 
@@ -122,7 +121,6 @@ class Convection(Component):
         self.setup()
 
     def evaluate_states(self):
-        """Evaluate the component for the current network state."""
         Ts = self.surface_temperature.value
         Tf = self.fluid_temperature.value
         h = self.convection_coefficient.value
@@ -145,7 +143,6 @@ class TemperatureRecoveryFactor(Component):
         self.setup()
 
     def evaluate_states(self):
-        """Evaluate the component for the current network state."""
         if self.prandtl_number is None or not self.prandtl_number.is_assigned:
             self.recovery_factor.value = 1.0
             return
@@ -173,7 +170,6 @@ class AdiabaticWallTemperature(Component):
         self.setup()
 
     def evaluate_states(self):
-        """Evaluate the component for the current network state."""
         T0 = self.total_temperature.value
         T = self.static_temperature.value
         r = self.recovery_factor.value
@@ -196,7 +192,6 @@ class EckertReferenceTemperature(Component):
         self.setup()
 
     def evaluate_states(self):
-        """Evaluate the component for the current network state."""
         Tw = self.wall_temperature.value
         T = self.static_temperature.value
         Taw = self.adiabatic_wall_temperature.value

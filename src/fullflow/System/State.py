@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import operator
 from functools import lru_cache
 from numbers import Real
 from typing import Any, Callable, Protocol, runtime_checkable
@@ -9,6 +10,7 @@ from collections.abc import Iterable, Mapping
 import numpy as np
 
 from fullflow.Exceptions import UnassignedStateError
+from fullflow.System.expressions import binary_expression, ValueReference
 
 
 __all__ = [
@@ -335,10 +337,10 @@ class State(StateValueOperations):
 
     def _math_value(self):
         value = self.value
-        if isinstance(value, np.ndarray):
-            return value
         if (type(value) is float and self._lower_bound == -math.inf
                 and self._upper_bound == math.inf and not self._keep_feasible):
+            return value
+        if isinstance(value, np.ndarray):
             return value
         numeric = self._as_numeric(value)
         self._validate_bounds(numeric)
@@ -348,7 +350,10 @@ class State(StateValueOperations):
     def value(self) -> Any:
         if self._expr is not None:
             try:
-                return self._validate_array(self._expr())
+                value = self._expr()
+                if type(value) is float and self._array_shape is None and type(self) is State:
+                    return value
+                return self._validate_array(value)
             except UnassignedStateError:
                 if self._value is not None:
                     return self._value
@@ -401,12 +406,12 @@ class State(StateValueOperations):
             raise ValueError("A State cannot derive from itself.")
 
         if is_state_like(source):
-            self._expr = lambda: source.value
+            self._expr = ValueReference(source)
         elif callable(source):
             self._expr = source
         else:
             source = State(source)
-            self._expr = lambda: source.value
+            self._expr = ValueReference(source)
 
         return self
 
@@ -589,40 +594,40 @@ class State(StateValueOperations):
 
     def _binary(self, other: Any, op: Callable[[float, float], float]) -> "State":
         other = self._coerce(other)
-        return State._derived(lambda: op(self._math_value(), other._math_value()))
+        return State._derived(binary_expression(op, self, other, State))
 
     def _rbinary(self, other: Any, op: Callable[[float, float], float]) -> "State":
         other = self._coerce(other)
-        return State._derived(lambda: op(other._math_value(), self._math_value()))
+        return State._derived(binary_expression(op, other, self, State))
 
     def __add__(self, other: Any) -> "State":
-        return self._binary(other, lambda a, b: a + b)
+        return self._binary(other, operator.add)
 
     def __radd__(self, other: Any) -> "State":
-        return self._rbinary(other, lambda a, b: a + b)
+        return self._rbinary(other, operator.add)
 
     def __sub__(self, other: Any) -> "State":
-        return self._binary(other, lambda a, b: a - b)
+        return self._binary(other, operator.sub)
 
     def __rsub__(self, other: Any) -> "State":
-        return self._rbinary(other, lambda a, b: a - b)
+        return self._rbinary(other, operator.sub)
 
     def __mul__(self, other: Any) -> "State":
         try:
-            return self._binary(other, lambda a, b: a * b)
+            return self._binary(other, operator.mul)
         except (TypeError, ValueError):
             if hasattr(other, "__rmul__"):
                 return other.__rmul__(self)
             raise
 
     def __rmul__(self, other: Any) -> "State":
-        return self._rbinary(other, lambda a, b: a * b)
+        return self._rbinary(other, operator.mul)
 
     def __truediv__(self, other: Any) -> "State":
-        return self._binary(other, lambda a, b: a / b)
+        return self._binary(other, operator.truediv)
 
     def __rtruediv__(self, other: Any) -> "State":
-        return self._rbinary(other, lambda a, b: a / b)
+        return self._rbinary(other, operator.truediv)
 
     def __matmul__(self, other: Any) -> "State":
         return self._binary(other, np.matmul)
@@ -667,10 +672,10 @@ class State(StateValueOperations):
         return result
 
     def __pow__(self, other: Any) -> "State":
-        return self._binary(other, lambda a, b: a**b)
+        return self._binary(other, operator.pow)
 
     def __rpow__(self, other: Any) -> "State":
-        return self._rbinary(other, lambda a, b: a**b)
+        return self._rbinary(other, operator.pow)
 
     def __neg__(self) -> "State":
         return State._derived(lambda: -self._math_value())

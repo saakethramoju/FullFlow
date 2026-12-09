@@ -1,3 +1,5 @@
+"""Command tracking, position limits, and actuator slew rates."""
+
 from __future__ import annotations
 
 from typing import TYPE_CHECKING

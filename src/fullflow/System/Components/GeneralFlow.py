@@ -1,3 +1,5 @@
+"""Lumped flow branches, restrictions, and hydraulic geometry."""
+
 from __future__ import annotations
 
 import math
@@ -42,7 +44,6 @@ class FlowTube(Component):
         self.setup()
 
     def evaluate_states(self):
-        """Evaluate the component for the current network state."""
         mdot = self.mass_flow.value
 
         p1 = self.upstream_static_pressure.value
@@ -174,7 +175,6 @@ class AdiabaticFlow(Component):
         self.setup()
 
     def evaluate_states(self):
-        """Evaluate the component for the current network state."""
         h1 = self.upstream_static_enthalpy.value
         h2 = self.downstream_static_enthalpy.value
         rho2 = self.downstream_density.value
@@ -250,7 +250,6 @@ class DarcyWeisbach(Component):
         self.setup()
 
     def evaluate_states(self):
-        """Evaluate the component for the current network state."""
         mdot = self.mass_flow.value
 
         p1 = self.upstream_pressure.value
@@ -324,7 +323,7 @@ class DischargeCoefficient(Component):
 
 
     def evaluate_states(self) -> None:
-        """Evaluate the component for the current network state."""
+
         P1 = self.upstream_pressure.value
         P2 = self.downstream_pressure.value
         rho = self.density.value
@@ -384,7 +383,6 @@ class CavitatingVenturi(Component):
         self.setup()
 
     def evaluate_states(self):
-        """Evaluate the component for the current network state."""
         P1 = self.upstream_pressure.value
         P2 = self.downstream_pressure.value
         rho = self.density.value
@@ -442,7 +440,6 @@ class SeriesCdA(Component):
         self.setup()
 
     def evaluate_states(self):
-        """Evaluate the component for the current network state."""
         inverse_area_squared_sum = 0.0
 
         for effective_area in self.effective_areas.value:
@@ -476,7 +473,6 @@ class ParallelCdA(Component):
         self.setup()
 
     def evaluate_states(self):
-        """Evaluate the component for the current network state."""
         self.effective_area.value = sum(
             effective_area.value if hasattr(effective_area, "value") else effective_area
             for effective_area in self.effective_areas.value
@@ -590,7 +586,6 @@ class HydraulicDiameter(Component):
         self.setup()
 
     def evaluate_states(self):
-        """Evaluate the component for the current network state."""
         A = self.cross_sectional_area.value
         P = self.wetted_perimeter.value
 

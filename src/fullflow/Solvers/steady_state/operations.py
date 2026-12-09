@@ -17,7 +17,7 @@ from fullflow.Exports.HDF5 import HDF5Target, run_group_path, safe_group_name, w
 from fullflow.Exceptions import SolverConvergenceError, SolverSetupError
 from fullflow.Solvers.equation_scaling import EquationScaling
 from fullflow.Solvers.jacobian import JacobianStructure
-from scipy.optimize._numdiff import approx_derivative
+from fullflow.Solvers.nonlinear import NumericalJacobian
 
 
 @dataclass(slots=True)
@@ -203,35 +203,11 @@ class NonlinearSolve:
                     structure = JacobianStructure()
                     unbounded = not (np.any(np.isfinite(cache.lower_bounds)) or
                                      np.any(np.isfinite(cache.upper_bounds)))
-                    if unbounded:
-                        structure.observe(np.atleast_2d(first_jac))
-                    initial_x = x0.copy()
-                    first = [True]
-
-                    def scaled_jacobian(x):
-                        if first[0] and np.array_equal(x, initial_x):
-                            first[0] = False
-                            raw = first_jac
-                        else:
-                            first[0] = False
-                            raw = None
-                            if structure.groups:
-                                current = self.residual_function(x)
-                                eps = (np.cbrt(np.finfo(float).eps)
-                                       if ls_settings.jacobian_method == "3-point"
-                                       else np.sqrt(np.finfo(float).eps))
-                                raw = structure.build(
-                                    x, current, self.residual_function, eps,
-                                    ls_settings.jacobian_method,
-                                )
-                            if raw is None:
-                                raw = approx_derivative(
-                                    self.residual_function, x, method=ls_settings.jacobian_method,
-                                    bounds=(cache.lower_bounds, cache.upper_bounds),
-                                )
-                                if unbounded:
-                                    structure.observe(np.atleast_2d(raw))
-                        return np.atleast_2d(raw) / scaling.scales[:, None]
+                    scaled_jacobian = NumericalJacobian(
+                        self.residual_function, ls_settings.jacobian_method,
+                        (cache.lower_bounds, cache.upper_bounds), structure=structure,
+                        x0=x0, first=first_jac, scaling=scaling,
+                    )
 
                     scipy_sparse = (unbounded and ls_settings.solver_method == "trf"
                                     and structure.groups and len(x0) >= 128

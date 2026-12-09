@@ -1,3 +1,5 @@
+"""Conservation of transported species and other stream-carried quantities."""
+
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any

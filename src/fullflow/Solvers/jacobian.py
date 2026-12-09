@@ -22,6 +22,8 @@ class JacobianStructure:
         support = np.abs(jac) > (np.maximum(magnitude, 1e-15) * 1e-9)[None, :]
         groups = []
         occupied = []
+        # Columns can share a perturbation only when their residual supports
+        # do not overlap.
         for column in sorted(range(columns), key=lambda j: -int(np.count_nonzero(support[:, j]))):
             col_support = support[:, column]
             for group, used in zip(groups, occupied):
@@ -62,6 +64,8 @@ class JacobianStructure:
             for column in group:
                 rows = self.supports[column]
                 jac[rows, column] = difference[rows] / step[column]
+        # Verify the learned structure with independent mixed perturbations.
+        # A failed check discards coloring and requests a dense Jacobian.
         indices = np.arange(len(current_y), dtype=np.intp)
         for probe in range(probe_count):
             if probe == probe_count - 1:

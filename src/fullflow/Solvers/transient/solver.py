@@ -504,10 +504,17 @@ class Transient:
             if dt_step <= 0.0:
                 raise ValueError(f"dt is too small to advance network.time at t={current_time:g}.")
 
+            # Predict a nearby command boundary without dropping the remainder
+            # of the requested nominal interval.
             trial_dt = switches.limit_timestep(current_time, dt_step, transient_settings.retry_floor)
             if trial_dt < dt_step:
                 unfinished_endpoint = current_time + dt_step
             retries = 0
+            if statistics:
+                work_before = self.step_solver.work_statistics.copy()
+                wall_before = step_seconds
+                consistency_before = switches.consistency.reconciliation_residual_calls
+                self.step_solver.last_newton_failure = None
 
             while True:
                 t_new = min(current_time + trial_dt, t_final)
@@ -516,6 +523,8 @@ class Transient:
                     t_new = t_final
                 step_dt = t_new - current_time
 
+                # Accumulate solve time across all attempts, including event probes
+                # and right-limit consistency work. History and printing are separate.
                 step_started = time.perf_counter()
                 try:
                     diagnostics, localized_event, step_events = switches.run_step(
@@ -598,8 +607,20 @@ class Transient:
                 if verbose:
                     self.printer.print_sequence_abort(abort_record)
 
+            # Report work deltas for this accepted step, not just the final
+            # successful nonlinear attempt.
             if statistics:
+                diagnostics.work = {
+                    key: value - work_before[key]
+                    for key, value in self.step_solver.work_statistics.items()
+                }
+                diagnostics.work["wall_seconds"] = step_seconds - wall_before
+                diagnostics.work["consistency_residual_calls"] = (
+                    switches.consistency.reconciliation_residual_calls - consistency_before
+                )
                 self.printer.print_step(diagnostics)
+                if self.step_solver.last_newton_failure:
+                    self.console.print(f"  Newton recovery: {self.step_solver.last_newton_failure}", markup=False)
 
             # Refresh structural changes before the next step.
             self._cache()

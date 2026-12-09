@@ -1,3 +1,5 @@
+"""Darcy friction-factor correlations for internal flow."""
+
 from __future__ import annotations
 
 import math
@@ -33,7 +35,6 @@ class Colebrook(Component):
         self.setup()
 
     def evaluate_states(self):
-        """Evaluate the component for the current network state."""
         mdot = abs(self.mass_flow.value)
         mu = self.dynamic_viscosity.value
         A = self.cross_sectional_area.value
@@ -95,7 +96,6 @@ class Churchill(Component):
         self.Deff = 16*self.hydraulic_diameter.value / self.poiseuille_number.value
 
     def evaluate_states(self):
-        """Evaluate the component for the current network state."""
         self.Deff = 16 * self.hydraulic_diameter.value / self.poiseuille_number.value
         self.reynolds_number.value = (
             abs(self.mass_flow.value)
@@ -143,7 +143,6 @@ class PetukhovFriction(Component):
         self.setup()
 
     def evaluate_states(self):
-        """Evaluate the component for the current network state."""
         mdot = abs(self.mass_flow.value)
         mu = self.dynamic_viscosity.value
         A = self.cross_sectional_area.value

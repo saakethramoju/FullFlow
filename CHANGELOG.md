@@ -2,8 +2,8 @@
 
 ## 4.0.8
 
-- Added predictive timestep limiting near discrete events to reduce failed implicit solves while preserving event localization and command boundaries.
-- Consolidated shared solver evaluation, runtime metadata, state copying, and component condition handling; removed redundant private code while preserving existing interfaces.
+- Improved transient event prediction, nonlinear recovery, consistency solving, Jacobian reuse, and solver work diagnostics while preserving accepted-step verification.
+- Consolidated shared solver infrastructure and optimized live expression and state-array evaluation with prepared scalar graphs and state reads while preserving existing interfaces.
 
 ## 4.0.7
 

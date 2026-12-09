@@ -421,7 +421,6 @@ class Sequence(Component):
             self.apply_commands()
 
     def evaluate_states(self):
-        """Evaluate the component for the current network state."""
         if not self._active_in_transient:
             return
 

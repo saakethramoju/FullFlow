@@ -28,6 +28,8 @@ class DerivedStateEvaluator:
     ) -> None:
         """Evaluate components until non-unknown states settle."""
         cache = cache or self._cache_getter()
+        # Components can write derived outputs, but the current nonlinear unknowns
+        # must remain fixed throughout each residual evaluation.
         iteration_snapshot = cache.snapshot_iteration_variables()
         callables = cache.evaluate_state_callables
         all_callables = callables
@@ -80,6 +82,7 @@ class DerivedStateEvaluator:
                 if pending:
                     if evaluated_count == 0:
                         break
+                    # Retry deferred components first after other outputs become available.
                     pending_set = set(pending)
                     all_callables = tuple(pending) + tuple(c for c in callables if c not in pending_set)
                 else:

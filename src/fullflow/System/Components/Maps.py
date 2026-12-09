@@ -584,9 +584,9 @@ class Map(Component):
         return low * (1.0 - u) + high * u
 
     def evaluate_states(self):
-        """Evaluate the component for the current network state."""
         point = self._point()
         point_key = tuple(point)
+        # Evaluate all outputs together; unchanged inputs reuse the interpolated values.
         if point_key != self._last_interpolation_point:
             self._last_interpolation_values = self._interpolate(point)
             self._last_interpolation_point = point_key

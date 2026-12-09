@@ -1,3 +1,5 @@
+"""Empirical heat-transfer correlations for internal and external flow."""
+
 from __future__ import annotations
 
 import math
@@ -38,7 +40,6 @@ class Gnielinski(Component):
         self.Pr_given = prandtl_number is not None
 
     def evaluate_states(self):
-        """Evaluate the component for the current network state."""
         Dh = self.hydraulic_diameter.value
         f = self.friction_factor.value
         k = self.fluid_conductivity.value
@@ -99,7 +100,6 @@ class Miropolskii(Component):
         self.Pr_given = prandtl_number is not None
 
     def evaluate_states(self):
-        """Evaluate the component for the current network state."""
         mdot = abs(self.mass_flow.value)
         Dh = self.hydraulic_diameter.value
         A = self.cross_sectional_area.value
@@ -168,7 +168,6 @@ class Petukhov(Component):
         self.Pr_given = prandtl_number is not None
 
     def evaluate_states(self):
-        """Evaluate the component for the current network state."""
         Dh = self.hydraulic_diameter.value
         f = self.friction_factor.value
         k = self.fluid_conductivity.value
@@ -228,7 +227,6 @@ class SiederTate(Component):
         self.Pr_given = prandtl_number is not None
 
     def evaluate_states(self):
-        """Evaluate the component for the current network state."""
         Dh = self.hydraulic_diameter.value
         k = self.fluid_conductivity.value
         Cp = self.fluid_specific_heat.value
@@ -286,7 +284,6 @@ class DittusBoelter(Component):
         self.Pr_given = prandtl_number is not None
 
     def evaluate_states(self):
-        """Evaluate the component for the current network state."""
         Dh = self.hydraulic_diameter.value
         k = self.fluid_conductivity.value
         Cp = self.fluid_specific_heat.value
@@ -337,7 +334,6 @@ class Bartz(Component):
         self.setup()
 
     def evaluate_states(self):
-        """Evaluate the component for the current network state."""
         mdot = abs(self.mass_flow.value)
         D = self.hydraulic_diameter.value
         Cp0 = self.chamber_specific_heat_cp.value
@@ -390,7 +386,6 @@ class NaturalConvection(Component):
         self.setup()
 
     def evaluate_states(self):
-        """Evaluate the component for the current network state."""
         Tw = self.wall_temperature.value
         Tf = self.fluid_temperature.value
         L = self.characteristic_length.value
@@ -451,7 +446,6 @@ class ChurchillChu(Component):
         self.setup()
 
     def evaluate_states(self):
-        """Evaluate the component for the current network state."""
         Tw = self.wall_temperature.value
         Tf = self.fluid_temperature.value
         L = self.characteristic_length.value

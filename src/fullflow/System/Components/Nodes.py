@@ -1,3 +1,5 @@
+"""Lumped fluid and solid storage nodes with mass and energy balances."""
+
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
@@ -43,7 +45,6 @@ class Solid(Component):
         self.setup()
 
     def evaluate_states(self):
-        """Evaluate the component for the current network state."""
         if self._has_thermal_storage:
             self.temperature_dot = self.heat_rate.value / (self.mass.value * self.specific_heat.value)
         else:
@@ -163,7 +164,6 @@ class Volume(Component):
         return aliases[value]
 
     def evaluate_states(self):
-        """Evaluate the component for the current network state."""
         if self._has_mass_storage:
             self.mass.value = self.density.value * self.volume.value
 
@@ -223,6 +223,7 @@ class Volume(Component):
         return (self.volume.value - previous_volume) / dt
 
     def _boundary_work_rate(self) -> float:
+        # Expansion does work on the surroundings and reduces stored energy.
         return -self._work_pressure() * self._volume_derivative()
 
     def _energy_derivative(self) -> float:

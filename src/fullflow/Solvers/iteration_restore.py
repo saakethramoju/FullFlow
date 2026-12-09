@@ -48,6 +48,8 @@ class IterationRestorer:
 
     def restore(self):
         self.active = False
+        if not self._touched and not self._fallback:
+            return
         for state in self._touched:
             value = self._values[id(state)]
             if state._lower_bound != -math.inf or state._upper_bound != math.inf or state._keep_feasible:

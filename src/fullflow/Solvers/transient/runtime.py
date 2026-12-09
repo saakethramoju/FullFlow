@@ -11,6 +11,7 @@ from typing import Any
 import numpy as np
 
 from fullflow.System.Component import Component
+from fullflow.Solvers.workspace import CompactStatePlan
 from fullflow.System.StateArray import StateArray
 from fullflow.Solvers.state_copy import snapshot_triplet, array_state_change, copy_state_value
 from fullflow.System.State import (
@@ -996,81 +997,13 @@ class TransientRuntimeCache(RuntimeMetadata):
     def _collect_all_state_refs(self) -> tuple[Any, ...]:
         return self._discover_state_refs((), include_time=True)
 
-    @staticmethod
-    def _settling_value(state: Any) -> float | None:
-        """Return a comparable value for derived-state settling."""
-        try:
-            if type(state) is State and state._expr is None:
-                value = state._value
-            else:
-                value = state.value if state.is_assigned else None
-            if isinstance(value, np.ndarray):
-                return value.copy()
-            return float(value) if value is not None else None
-        except Exception:
-            return None
-
     def _setup_settling_groups(self) -> None:
-        indexes = {id(state): index for index, state in enumerate(self.state_refs)}
-        groups = []
-        covered = set()
-        visited = set()
-
-        def visit(value):
-            if not isinstance(value, (StateArray, dict, list, tuple, set, frozenset)):
-                return
-            if id(value) in visited:
-                return
-            visited.add(id(value))
-            if isinstance(value, StateArray):
-                source = getattr(value, "_whole_array_source", None)
-                expressions = getattr(value, "_whole_array_expressions", ())
-                members = tuple(value._members.flat)
-                if source is not None and len(members) == len(expressions) and all(
-                    member._expr is expression for member, expression in zip(members, expressions)
-                ):
-                    positions = tuple(
-                        (offset, indexes[id(member)])
-                        for offset, member in enumerate(members)
-                        if id(member) in indexes and indexes[id(member)] not in covered
-                    )
-                    if len(positions) > 1:
-                        groups.append((value, positions))
-                        covered.update(index for _, index in positions)
-            elif isinstance(value, dict):
-                for key, item in value.items():
-                    visit(key)
-                    visit(item)
-            else:
-                for item in value:
-                    visit(item)
-
-        for owner in self.component_list + self.balance_list:
-            for value in owner.__dict__.values():
-                visit(value)
-
-        self._settling_groups = tuple(groups)
-        self._settling_individual = tuple(
-            index for index in range(len(self.state_refs)) if index not in covered
-        )
-
-    def _fill_compact_state_values(self, output: list) -> None:
-        read_value = self._settling_value
-        for array, positions in self._settling_groups:
-            try:
-                values = array.value.flat
-                for offset, index in positions:
-                    output[index] = float(values[offset])
-            except Exception:
-                for _, index in positions:
-                    output[index] = read_value(self.state_refs[index])
-        for index in self._settling_individual:
-            output[index] = read_value(self.state_refs[index])
+        self._settling_plan = CompactStatePlan(self.state_refs, self.component_list + self.balance_list)
 
     def _collect_state_values_compact(self) -> list[float | None]:
         """Snapshot non-iteration States in cached reference order."""
         result = [None] * len(self.state_refs)
-        self._fill_compact_state_values(result)
+        self._settling_plan.fill(result)
         return result
 
     def _collect_state_values_compact_change(
@@ -1079,7 +1012,7 @@ class TransientRuntimeCache(RuntimeMetadata):
         output_values: list[float | None],
     ) -> float:
         """Update a reusable snapshot while calculating the fixed-point change."""
-        self._fill_compact_state_values(output_values)
+        self._settling_plan.fill(output_values)
         max_change = 0.0
         for value, previous in zip(output_values, previous_values):
             if value is None:
@@ -1095,4 +1028,3 @@ class TransientRuntimeCache(RuntimeMetadata):
             if change > max_change:
                 max_change = change
         return max_change
-

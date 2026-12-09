@@ -13,6 +13,7 @@ from scipy.optimize import OptimizeResult
 
 from fullflow.Solvers.equation_scaling import EquationScaling
 from fullflow.Solvers.jacobian import JacobianStructure
+from fullflow.Solvers.nonlinear import damped_direction, difference_step
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,6 +112,7 @@ def solve_modified_newton(
     if rtol <= 0.0 or not np.isfinite(rtol):
         raise ModifiedNewtonFailure("Invalid residual tolerance.")
 
+    # Newton operates in magnitude-scaled unknown coordinates y = x / scale.
     scale = np.maximum(np.abs(x0), 1.0)
     y = x0 / scale
     f = (equation_scaling.residual(f0) if equation_scaling is not None
@@ -121,9 +123,10 @@ def solve_modified_newton(
     total_iterations = 0
     matrix = None
     factorization = None
+    fresh_matrix = False
     reused_jacobian = False
     last_secant_error = None
-    eps = np.cbrt(np.finfo(float).eps) if jacobian_method == "3-point" else np.sqrt(np.finfo(float).eps)
+    eps = difference_step(jacobian_method)
     max_evals = max(20, opt.max_relative_evaluations * (len(x0) + 1)) + 2 * opt.max_backtracks
 
     if initial_jacobian is not None and initial_scale is not None:
@@ -134,6 +137,7 @@ def solve_modified_newton(
                 and np.all(np.isfinite(prior_matrix))
                 and np.all(np.isfinite(prior_scale))
                 and np.all(prior_scale > 0.0)):
+            # Transform the previous Jacobian to the current unknown coordinates.
             ratio = scale / prior_scale
             if np.all(np.isfinite(ratio)) and np.all((ratio >= 0.2) & (ratio <= 5.0)):
                 matrix = prior_matrix * ratio[np.newaxis, :]
@@ -198,6 +202,7 @@ def solve_modified_newton(
             break
         if matrix is None:
             matrix = build_jacobian(y, f)
+            fresh_matrix = True
 
         try:
             if len(f) == len(y) and len(y) >= 48:
@@ -228,11 +233,13 @@ def solve_modified_newton(
                         raise linalg.LinAlgError("Rank-deficient Jacobian")
                 direction = column_scale * scaled_direction
         except (linalg.LinAlgError, MatrixRankWarning, ValueError, FloatingPointError, OverflowError, RuntimeError):
-            matrix = None
-            factorization = None
-            if builds >= opt.max_jacobian_builds:
-                raise ModifiedNewtonFailure("Cannot solve Newton direction.")
-            continue
+            direction = damped_direction(matrix, f)
+            if not np.any(direction):
+                if fresh_matrix or builds >= opt.max_jacobian_builds:
+                    raise ModifiedNewtonFailure("Cannot solve Newton direction.")
+                matrix = None
+                factorization = None
+                continue
 
         if not np.all(np.isfinite(direction)):
             raise ModifiedNewtonFailure("Non-finite Newton direction.")
@@ -241,9 +248,10 @@ def solve_modified_newton(
             factorization = None
             continue
 
+        # Backtracking accepts only sufficient residual reduction or convergence.
         old_norm = float(np.linalg.norm(f))
         factor = 1.0
-        accepted = False
+        trial = None
         for _ in range(opt.max_backtracks):
             trial_y = y + factor * direction
             try:
@@ -251,22 +259,26 @@ def solve_modified_newton(
             except (_InvalidNewtonTrial, ValueError, OverflowError, FloatingPointError):
                 factor *= 0.5
                 continue
-            trial_norm = float(np.linalg.norm(trial_f))
             if (float(np.max(np.abs(trial_f))) <= rtol or
-                    trial_norm < old_norm * (1.0 - opt.sufficient_decrease * factor)):
-                accepted = True
+                    float(np.linalg.norm(trial_f)) < old_norm * (1.0 - opt.sufficient_decrease * factor)):
+                trial = trial_y, trial_f
                 break
             factor *= 0.5
-
-        if not accepted:
+        if trial is None:
+            # A fresh matrix at an unchanged iterate cannot benefit from another
+            # identical finite-difference build. Let the trust-region solver recover.
+            if fresh_matrix or builds >= opt.max_jacobian_builds:
+                raise ModifiedNewtonFailure("Backtracking did not reduce the residual.")
             matrix = None
             factorization = None
-            if builds >= opt.max_jacobian_builds:
-                raise ModifiedNewtonFailure("Backtracking did not reduce the residual.")
             continue
+        trial_y, trial_f = trial
+        fresh_matrix = False
 
         dy = trial_y - y
         df = trial_f - f
+        # Compare the secant prediction with the actual residual change before
+        # trusting another Broyden update.
         predicted_df = matrix @ dy
         prediction_scale = max(float(np.linalg.norm(df)), float(np.linalg.norm(predicted_df)))
         if prediction_scale > 0.0 and np.isfinite(prediction_scale):

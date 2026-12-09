@@ -140,6 +140,20 @@ The solver checks the transferred Jacobian against the actual residual change be
 
 Accepted-step solver counts do not include every rejected, speculative, or event-localization evaluation. `transient.work_statistics` reports whole-solve counts for implicit residual calls, Newton attempts and Jacobian builds, SciPy calls, event probes, and post-switch algebraic reconciliation. The counts also distinguish dense and colored Jacobian builds and rejected colorings. The accepted-step diagnostic table retains its own counters separately.
 
+With `statistics=True`, each accepted step reports the following fields:
+
+| Field | Meaning |
+| --- | --- |
+| `t`, `dt` | Accepted simulation time and actual integration step, in seconds. |
+| `max\|scaled residual\|` | Largest absolute scaled equation residual; acceptance requires `rtol`. |
+| `wall` | Elapsed step-solving time, including retries, event probes, and consistency work, excluding history collection and progress printing. |
+| `residuals` | Implicit residual evaluations, including numerical differentiation and unsuccessful attempts. |
+| `Jacobians` | Newton Jacobian builds, including failed attempts; zero may indicate reuse or immediate convergence. |
+| `SciPy` | Implicit SciPy nonlinear solve calls; consistency solves are counted separately. |
+| `consistency` | Residual evaluations for fixed-time algebraic reconciliation during the step. |
+
+A Newton recovery message identifies why the fast nonlinear path stopped. If the fallback satisfies the residual test, the timestep is accepted without reducing `dt`.
+
 The verbose summary distinguishes these scopes. HDF5 stores the whole-solve counters as `solver_work_*` entries in the run metadata table. SciPy Jacobian counts use the counts reported by completed SciPy solves; the full residual-call count includes numerical differentiation and failed attempts. The `one_sided_jacobian_steps` statistic counts implicit solves performed with the temporary one-sided recovery policy, including retries and event probes.
 
 ## Residual scaling

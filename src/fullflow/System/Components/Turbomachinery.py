@@ -1,3 +1,5 @@
+"""Shaft dynamics and lumped pump, compressor, and turbine models."""
+
 from __future__ import annotations
 
 import math
@@ -26,7 +28,6 @@ class Rotor(Component):
         self.setup()
 
     def evaluate_states(self):
-        """Evaluate the component for the current network state."""
         self.rotor_speed_dot = self.net_torque.value / self.polar_moment_of_inertia.value * 30.0 / math.pi
 
     @property
@@ -65,7 +66,6 @@ class GasTurbine(Component):
 
 
     def evaluate_states(self):
-        """Evaluate the component for the current network state."""
         N = self.rotor_speed.value
         T = self.torque.value
         FP = self.flow_parameter.value
@@ -124,7 +124,6 @@ class ConstantDensityPump(Component):
         self.setup()
 
     def evaluate_states(self):
-        """Evaluate the component for the current network state."""
         mdot = self.mass_flow.value
         H = self.head_rise.value
         g = self.gravitational_acceleration.value
@@ -195,7 +194,6 @@ class PolytropicPump(Component):
         self.setup()
 
     def evaluate_states(self):
-        """Evaluate the component for the current network state."""
         H = self.head_rise.value
         mdot = self.mass_flow.value
         g = self.gravitational_acceleration.value

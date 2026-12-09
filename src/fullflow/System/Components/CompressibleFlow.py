@@ -1,3 +1,5 @@
+"""Ideal-gas flow through restrictions, diffusers, and nozzles."""
+
 from __future__ import annotations
 
 import math
@@ -35,7 +37,6 @@ class CompressibleOrifice(Component):
         self.setup()
 
     def evaluate_states(self):
-        """Evaluate the component for the current network state."""
         P1 = self.upstream_total_pressure.value
         T0 = self.upstream_total_temperature.value
         P2 = self.downstream_pressure.value
@@ -59,6 +60,7 @@ class CompressibleOrifice(Component):
         pressure_ratio = Pb / Po
         critical_pressure_ratio = (2.0 / (g + 1.0)) ** (g / (g - 1.0))
 
+        # Below the critical ratio, downstream pressure no longer sets mass flux.
         is_choked = pressure_ratio <= critical_pressure_ratio
 
         if is_choked:
@@ -100,7 +102,6 @@ class IsentropicDiffuser(Component):
         self.setup()
 
     def evaluate_states(self):
-        """Evaluate the component for the current network state."""
         P1 = self.upstream_static_pressure.value
         T1 = self.upstream_static_temperature.value
         P2 = self.downstream_static_pressure.value
@@ -167,7 +168,6 @@ class IsentropicNozzle(Component):
         self.setup()
 
     def evaluate_states(self):
-        """Evaluate the component for the current network state."""
         Po = self.upstream_total_pressure.value
         To = self.upstream_total_temperature.value
         Pamb = self.ambient_pressure.value

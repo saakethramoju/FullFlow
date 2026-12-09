@@ -1,3 +1,5 @@
+"""Performance diagnostics derived from thrust, flow, and gas properties."""
+
 from __future__ import annotations
 
 import math
@@ -25,7 +27,6 @@ class SpecificImpulse(Component):
         self.setup()
 
     def evaluate_states(self):
-        """Evaluate the component for the current network state."""
         self.specific_impulse.value = self.thrust.value / (self.mass_flow.value * self.gravitational_acceleration.value)
 
 
@@ -45,7 +46,6 @@ class IdealCharacteristicVelocity(Component):
         self.setup()
 
     def evaluate_states(self):
-        """Evaluate the component for the current network state."""
         g = self.specific_heat_ratio.value
         numerator = math.sqrt(g * self.gas_constant.value* self.total_temperature.value)
         denominator = g * (2.0 / (g + 1.0)) ** ((g + 1.0) / (2.0 * (g - 1.0)))
