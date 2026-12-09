@@ -2,8 +2,10 @@
 
 ## 4.0.8
 
-- Improved transient event prediction, nonlinear recovery, consistency solving, Jacobian reuse, and solver work diagnostics while preserving accepted-step verification.
-- Consolidated shared solver infrastructure and optimized live expression and state-array evaluation with prepared scalar graphs and state reads while preserving existing interfaces.
+- Improved transient event prediction, nonlinear recovery, fixed-time
+  consistency solving, Jacobian reuse, and solver work diagnostics.
+- Reduced repeated solver setup and evaluation work, including live
+  expressions and `StateArray` reads.
 
 ## 4.0.7
 
@@ -14,7 +16,7 @@
 
 - Improved adaptive numerical Jacobian coloring and prediction-verified reuse without fixed network-size or timestep-age gates.
 - Reduced redundant live-array evaluation during transient fixed-point convergence checks.
-- Avoid repeated evaluation of shared live array expressions when reading derived `StateArray` groups, preserving scalar-member behavior and shape validation.
+- Avoided repeated evaluation of shared live array expressions when reading derived `StateArray` groups, preserving scalar-member behavior and shape validation.
 
 ## 4.0.5
 

@@ -60,7 +60,7 @@ products = Map.from_hdf5(
 temperature = products.temperature
 ```
 
-The modern HDF5 layout has a group containing `axes/<input_name>` datasets and
+The grouped HDF5 layout has a group containing `axes/<input_name>` datasets and
 `outputs/<output_name>` datasets. `Map.from_hdf5` also supports its documented
 legacy group layout. Use `outputs=[...]` to select datasets, or
 `outputs={"local_name": "dataset_name"}` to rename outputs.

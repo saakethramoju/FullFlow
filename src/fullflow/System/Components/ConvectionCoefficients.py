@@ -68,6 +68,12 @@ class Gnielinski(Component):
         self.stanton_number.value = Nu / (Re * Pr) if Re * Pr != 0.0 else 0.0
 
 
+
+
+
+
+
+
 class Miropolskii(Component):
     """Forced-convection correlation for two-phase film-boiling flow.
 
@@ -139,6 +145,12 @@ class Miropolskii(Component):
         self.convection_coefficient.value = Nu * k_v / Dh
 
 
+
+
+
+
+
+
 class Petukhov(Component):
     """Turbulent internal-flow correlation for developed single-phase flow.
 
@@ -196,6 +208,12 @@ class Petukhov(Component):
         self.convection_coefficient.value = Nu * k / Dh
         self.nusselt_number.value = Nu
         self.stanton_number.value = Nu / (Re * Pr)
+
+
+
+
+
+
 
 
 class SiederTate(Component):
@@ -256,6 +274,12 @@ class SiederTate(Component):
         self.stanton_number.value = Nu / (Re*Pr)
 
 
+
+
+
+
+
+
 class DittusBoelter(Component):
     """Simple turbulent internal-flow correlation for smooth tubes.
 
@@ -312,6 +336,12 @@ class DittusBoelter(Component):
         self.stanton_number.value = Nu / (Re*Pr)
 
 
+
+
+
+
+
+
 class Bartz(Component):
     """Gas-side convection correlation for rocket chambers and nozzles.
 
@@ -356,6 +386,12 @@ class Bartz(Component):
         hg = X * sigma * geometric_correction
 
         self.convection_coefficient.value = hg
+
+
+
+
+
+
 
 
 class NaturalConvection(Component):
@@ -416,6 +452,12 @@ class NaturalConvection(Component):
         self.rayleigh_number.value = Ra
         self.nusselt_number.value = Nu
         self.convection_coefficient.value = Nu * k / L
+
+
+
+
+
+
 
 
 class ChurchillChu(Component):

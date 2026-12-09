@@ -91,11 +91,11 @@ Function-based `Sequence` controllers have three distinct feedback modes:
 
 | Mode | How inputs are evaluated | Typical use |
 | --- | --- | --- |
-| Default (`function=...`) | Uses the previous accepted State values; holds the command through each nonlinear solve | Existing on/off controllers and accepted-step feedback |
+| Default (`function=...`) | Uses the previous accepted State values; holds the command through each nonlinear solve | On/off controllers and accepted-step feedback |
 | `event=True` | Holds the discrete command during implicit trial solves, then locates detected switching times with additional solves | More precise valve or bang-bang switching |
 | `continuous=True` | Uses current nonlinear trial State values so the controller and plant are solved together | Smooth, continuous implicit feedback |
 
-For example, `Sequence("Regulator", network, target=opening, function=control, inputs=[pressure], continuous=True)` makes the regulator part of the implicit equations. Leave `continuous` and `event` unset to retain accepted-step behavior, including for existing relief-valve Sequences. With `event=True`, the solver searches for a switch between accepted steps instead of changing the command during nonlinear iterations. Time-driven changes at an accepted boundary are applied at that time and algebraically reconciled, rather than forcing an extremely short implicit integration step. `event=True` and `continuous=True` cannot be combined. Event localization adds solve work and does not guarantee detection of multiple switches inside one step. `sample_rate=...` separately defines a sampled digital controller that holds its command between sample times.
+For example, `Sequence("Regulator", network, target=opening, function=control, inputs=[pressure], continuous=True)` makes the regulator part of the implicit equations. Leave `continuous` and `event` unset to use accepted-step feedback for relief valves and similar controllers. With `event=True`, the solver searches for a switch between accepted steps instead of changing the command during nonlinear iterations. Time-driven changes at an accepted boundary are applied at that time and algebraically reconciled, rather than forcing an extremely short implicit integration step. `event=True` and `continuous=True` cannot be combined. Event localization adds solve work and does not guarantee detection of multiple switches inside one step. `sample_rate=...` separately defines a sampled digital controller that holds its command between sample times.
 
 For examples, switching details, and controller-memory semantics, see [SEQUENCE.md](../System/Components/SEQUENCE.md).
 
@@ -109,9 +109,9 @@ For sufficiently large unbounded systems, FullFlow examines a full numerical Jac
 
 Every grouped Jacobian is checked against independent signed full-network perturbations. If the predicted residual changes disagree, FullFlow discards the grouping and computes a dense Jacobian. Dense or small systems continue to use dense differences. Square systems with a sufficiently sparse matrix may use sparse linear algebra automatically; the residual acceptance threshold is unchanged. Discontinuous or poorly scaled problems may require more dense rebuilds, so sparsity is not assumed to be permanent.
 
-For square systems with at least 48 unknowns, a factored Newton matrix can be reused across Broyden rank-one corrections using the Sherman–Morrison formula. Ill-conditioned corrections are rejected and a fresh factorization or Jacobian is used. Small square and overdetermined systems retain their existing dense linear-solve paths.
+For square systems with at least 48 unknowns, a factored Newton matrix can be reused across Broyden rank-one corrections using the Sherman–Morrison formula. Ill-conditioned corrections are rejected and a fresh factorization or Jacobian is used. Small square and overdetermined systems use dense linear solves.
 
-The existing `scipy.optimize.least_squares` path is retained for bounded or otherwise ineligible systems and for recovery if the primary solver cannot close a step. Its equation-scaling Jacobian is reused at the initial point instead of recomputed, and compatible unbounded sparse systems use independently checked colored differences in subsequent SciPy iterations. The solver may backtrack from nonfinite Newton trial states without accepting an invalid residual. A successful transient run therefore does **not** imply that SciPy was used at every timestep.
+The solver uses `scipy.optimize.least_squares` for bounded systems, for other systems ineligible for the primary solver, and when the primary solver cannot close a step. Its equation-scaling Jacobian is reused at the initial point instead of recomputed, and compatible unbounded sparse systems use independently checked colored differences in subsequent SciPy iterations. The solver may backtrack from nonfinite Newton trial states without accepting an invalid residual. A successful transient run therefore does **not** imply that SciPy was used at every timestep.
 
 The default nonlinear settings are:
 
@@ -210,7 +210,7 @@ To save after computation, omit `filename` from `solve()` and call
 `transient.save("results", group="flight_02")` selects another destination.
 Save before modifying or restoring the Network.
 
-Full-history export includes time, component histories, tracked states, sensors, diagnostics, final values, and metadata. Existing FullPlot data access continues to use these physical values. Summary-mode export instead stores compact summary tables and final values; it does not fabricate a time series. All modes return organized Python dictionaries with `tracked`, `components`, `balances`, `events`, and `solver`. Summary mode has no `time` or `values` arrays.
+Full-history export includes time, component histories, tracked states, sensors, diagnostics, final values, and metadata. FullPlot reads these physical values from the export. Summary-mode export instead stores compact summary tables and final values; it does not fabricate a time series. All modes return organized Python dictionaries with `tracked`, `components`, `balances`, `events`, and `solver`. Summary mode has no `time` or `values` arrays.
 
 In full mode, accepted operating-point checkpoints also preserve internal model state for `transient.linearize(...)`. In tracked and summary modes only the final accepted checkpoint is retained; `linearize(times=[...])` cannot retrieve earlier points. To limit memory growth, unchanged large NumPy arrays in these checkpoints can share stored snapshots; changed arrays are copied. Restoring a checkpoint still creates independent mutable values. An event or mode transition may prevent linearization at the affected point. See [LINEARIZATION.md](LINEARIZATION.md).
 
@@ -242,7 +242,7 @@ equation ownership and reachable State references before reusing prepared
 runtime metadata. It rebuilds that metadata when validation fails. Numerical
 Jacobians and nonlinear iteration/prediction history are not carried over to
 independent runs; valid learned Jacobian sparsity can be retained with its
-existing safety checks, including fixed-time consistency equations.
+validation checks that also apply to fixed-time consistency equations.
 
 For campaigns, `history="summary"` returns final values and tracked extrema
 without full time series. Use `history="tracked"` for registered track histories and `history="full"`

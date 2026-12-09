@@ -80,6 +80,12 @@ class SensorCondition:
         return getattr(self.trace, "name", "condition")
 
 
+
+
+
+
+
+
 class Sensor(Component):
     """Virtual instrumentation channel for reading, anchoring, and event detection."""
 

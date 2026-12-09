@@ -106,6 +106,12 @@ class SequenceAbort:
     has_aborted: bool = False
 
 
+
+
+
+
+
+
 class Sequence(Component):
     """Transient schedules and user-defined feedback or switching control."""
 

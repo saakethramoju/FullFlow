@@ -84,4 +84,3 @@ class CompactStatePlan:
                     output[index] = read_value(self.state_refs[index])
         for index, state in self.individual:
             output[index] = read_value(state)
-

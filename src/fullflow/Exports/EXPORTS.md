@@ -221,7 +221,7 @@ solver unknowns.
 
 In a full transient run, the dataset shape is `(n_time, *field_shape)`, so a
 40-cell mass distribution becomes `(n_time, 40)` and a three-component force
-at 40 stations becomes `(n_time, 40, 3)`. The existing paths are preserved:
+at 40 stations becomes `(n_time, 40, 3)`. Fields are stored at these paths:
 
 ```text
 /<network>/transient/time
@@ -234,8 +234,7 @@ FullPlot understand their orientation. Separate spatial-coordinate arrays and
 units should be supplied by the model; they are not invented by the exporter.
 Fields recorded with missing time records use NaN fill values when a common
 numeric shape is available. Irregular-shape and nonnumeric histories remain
-text/JSON with the `encoding=text_or_json` marker. The writer's schema version
-is 8; scalar dataset names and existing run grouping remain unchanged.
+text/JSON with the `encoding=text_or_json` marker. The writer uses schema version 8.
 
 `history="full"` retains the accepted-step field histories. With
 `history="tracked"`, only registered track histories and final values are

@@ -204,7 +204,7 @@ thrust-vector plant with actuator limits.
 - State-dependent event localization needs network checkpoints and additional
   solves. Avoid enabling it for smooth feedback or purely digital sample clocks.
 
-## Existing command traces and aborts
+## Command traces and aborts
 
 `Sequence.command(target, trace, condition=...)` continues to replay FullPlot
 traces into State targets. `Sequence.abort(condition=..., delay=...)` remains

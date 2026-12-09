@@ -74,6 +74,12 @@ class CompressibleOrifice(Component):
         self.mass_flow.value = flow_sign * CdA * Po * flow_function
 
 
+
+
+
+
+
+
 class IsentropicDiffuser(Component):
     """Ideal-gas area change for an adiabatic, reversible subsonic passage.
 
@@ -133,6 +139,12 @@ class IsentropicDiffuser(Component):
 
         if self.upstream_static_enthalpy.is_assigned:
             self.total_enthalpy.value = self.upstream_static_enthalpy.value + 0.5 * u1**2
+
+
+
+
+
+
 
 
 class IsentropicNozzle(Component):

@@ -153,6 +153,12 @@ class FlowTube(Component):
         return [(self.mass_flow, self.mass_flow_dot)]
 
 
+
+
+
+
+
+
 class AdiabaticFlow(Component):
     """Adiabatic connection that conserves total enthalpy between flow stations.
 
@@ -223,6 +229,12 @@ class AdiabaticFlow(Component):
 
             self.mass_flow.value = rho2*A2*downstream_velocity
             self.total_enthalpy.value = h1
+
+
+
+
+
+
 
 
 class DarcyWeisbach(Component):
@@ -301,6 +313,12 @@ class DarcyWeisbach(Component):
         return [(self.mass_flow, self.mass_flow_dot)]
 
 
+
+
+
+
+
+
 class DischargeCoefficient(Component):
     """Quasi-steady incompressible restriction represented by effective area CdA.
 
@@ -357,6 +375,12 @@ class DischargeCoefficient(Component):
         if self.length.is_assigned:
             return [(self.mass_flow, self.mass_flow_dot)]
         return []
+
+
+
+
+
+
 
 
 class CavitatingVenturi(Component):
@@ -424,6 +448,12 @@ class CavitatingVenturi(Component):
         return super().ignored_export_attributes | {"critical_downstream_pressure"}
 
 
+
+
+
+
+
+
 class SeriesCdA(Component):
     """Equivalent CdA for quasi-steady incompressible restrictions in series.
 
@@ -457,6 +487,12 @@ class SeriesCdA(Component):
         self.effective_area.value = 1.0 / inverse_area_squared_sum**0.5
 
 
+
+
+
+
+
+
 class ParallelCdA(Component):
     """Equivalent CdA for quasi-steady incompressible restrictions in parallel.
 
@@ -477,6 +513,12 @@ class ParallelCdA(Component):
             effective_area.value if hasattr(effective_area, "value") else effective_area
             for effective_area in self.effective_areas.value
         )
+
+
+
+
+
+
 
 
 class RectanglePoiseuille(Component):
@@ -508,6 +550,12 @@ class RectanglePoiseuille(Component):
         self.poiseuille_number.value = A0 + A1*x + A2*x**2 + A3*x**3 + A4*x**4
 
 
+
+
+
+
+
+
 class EllipsePoiseuille(Component):
     """Poiseuille-number helper for laminar elliptical ducts."""
 
@@ -535,6 +583,12 @@ class EllipsePoiseuille(Component):
         A3 = 22.3709
         A4 = -10.0874
         self.poiseuille_number.value = A0 + A1*x + A2*x**2 + A3*x**3 + A4*x**4
+
+
+
+
+
+
 
 
 class CircularAnnulusPoiseuille(Component):
@@ -570,6 +624,12 @@ class CircularAnnulusPoiseuille(Component):
             A3 = 2.78999
             A4 = 0
             self.poiseuille_number.value = A0 + A1*x + A2*x**2 + A3*x**3 + A4*x**4
+
+
+
+
+
+
 
 
 class HydraulicDiameter(Component):

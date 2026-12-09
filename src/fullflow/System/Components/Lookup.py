@@ -318,6 +318,12 @@ class LookupAttribute(_StateValueOperations):
         return np.asarray(self.value, dtype=dtype)
 
 
+
+
+
+
+
+
 class Lookup(Component, Generic[T]):
     """Wrap a Python callable, class, property package, or external model as a FullFlow component."""
 
