@@ -23,7 +23,6 @@ class Rotor(Component):
         polar_moment_of_inertia: float | None = None,
         net_torque: State | None = None,
     ):
-        """Initialize the object and register any FullFlow state wiring."""
         self.setup()
 
     def evaluate_states(self):
@@ -62,7 +61,6 @@ class GasTurbine(Component):
                  discharge_total_enthalpy: State | None = None,
                  shaft_power: State | None = None,
                  mass_flow: State | None = None):
-        """Initialize the object and register any FullFlow state wiring."""
         self.setup()
 
 
@@ -123,7 +121,6 @@ class ConstantDensityPump(Component):
                  efficiency: State | None = None,
                  shaft_power: State | None = None,
                  volumetric_flow: State | None = None,):
-        """Initialize the object and register any FullFlow state wiring."""
         self.setup()
 
     def evaluate_states(self):
@@ -195,7 +192,6 @@ class PolytropicPump(Component):
                  discharge_total_enthalpy: State | None = None,
                  efficiency: State | None = None,
                  shaft_power: State | None = None):
-        """Initialize the object and register any FullFlow state wiring."""
         self.setup()
 
     def evaluate_states(self):

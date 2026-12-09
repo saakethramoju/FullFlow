@@ -52,7 +52,6 @@ class OperatingPointEvaluator:
     """Evaluate frozen storage states with active algebraic balances satisfied."""
 
     def __init__(self, solver):
-        """Initialize the helper and its solver state."""
         self.solver = solver
         self.network = solver.network
         self.transient = hasattr(solver, "step_solver")

@@ -32,7 +32,6 @@ class CompressibleOrifice(Component):
         mass_flow: State | None = None,
         choked: State | None = None
     ):
-        """Initialize the object and register any FullFlow state wiring."""
         self.setup()
 
     def evaluate_states(self):
@@ -98,7 +97,6 @@ class IsentropicDiffuser(Component):
         upstream_mach_number: State | None = None,
         downstream_mach_number: State | None = None,
     ):
-        """Initialize the object and register any FullFlow state wiring."""
         self.setup()
 
     def evaluate_states(self):
@@ -166,7 +164,6 @@ class IsentropicNozzle(Component):
         normal_shock: State | bool | None = False,
         shock_mach_number: State | None = 0.0,
     ):
-        """Initialize the object and register any FullFlow state wiring."""
         self.setup()
 
     def evaluate_states(self):

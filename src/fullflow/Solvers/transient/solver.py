@@ -25,7 +25,6 @@ class Transient:
     """Backward-Euler transient solver for FullFlow networks."""
 
     def __init__(self, network) -> None:
-        """Initialize the object and register any FullFlow state wiring."""
         self.network = network
         self.console = Console()
         self._runtime_cache: TransientRuntimeCache | None = None

@@ -85,9 +85,6 @@ class Composition(Component):
                 rates[name] -= flow * self._composition_value(composition, name)
         return rates
 
-    def _composition_flow_rate(self, name: str) -> float:
-        return self._composition_flow_rates((name,))[name]
-
     def _transient_names(self) -> tuple[str, ...]:
         if not self._has_transient_storage:
             return ()

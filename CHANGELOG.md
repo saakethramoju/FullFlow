@@ -3,6 +3,7 @@
 ## 4.0.8
 
 - Added predictive timestep limiting near discrete events to reduce failed implicit solves while preserving event localization and command boundaries.
+- Consolidated shared solver evaluation, runtime metadata, state copying, and component condition handling; removed redundant private code while preserving existing interfaces.
 
 ## 4.0.7
 

@@ -39,7 +39,6 @@ class Component:
         cls.__init__ = registered_init
 
     def __init__(self, name: str, network: Network) -> None:
-        """Initialize the object and register any FullFlow state wiring."""
         self.setup()
 
     @classmethod

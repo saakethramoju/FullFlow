@@ -125,7 +125,6 @@ class Sequence(Component):
         memory: Any = None,
         continuous: bool = False,
     ):
-        """Initialize the object and register any FullFlow state wiring."""
         self._continuous_feedback = bool(continuous)
         if continuous and (event or sample_rate is not None or function is None):
             raise ValueError(f"{name}: continuous=True requires a function without event or sample_rate.")
@@ -638,6 +637,19 @@ class Sequence(Component):
         except Exception:
             return False
 
+    def _condition_activation_time(
+        self, entry: SequenceCommand | SequenceAbort, event_times: dict[tuple[str, str], float],
+    ) -> float | None:
+        self._record_satisfied_conditions(
+            terms=entry.condition_terms,
+            satisfied_keys=entry.satisfied_condition_keys,
+            satisfied_times=entry.satisfied_condition_times,
+            event_times=event_times,
+        )
+        if self._all_conditions_satisfied(entry.condition_terms, entry.satisfied_condition_keys):
+            return max(entry.satisfied_condition_times.values(), default=self._network_time())
+        return None
+
     def activate_condition_commands(self, events: list[Any]) -> None:
         """Activate commands whose Sensor conditions occurred on accepted steps."""
         if not events:
@@ -649,17 +661,9 @@ class Sequence(Component):
             if not entry.condition_terms or entry.is_active:
                 continue
 
-            self._record_satisfied_conditions(
-                terms=entry.condition_terms,
-                satisfied_keys=entry.satisfied_condition_keys,
-                satisfied_times=entry.satisfied_condition_times,
-                event_times=event_times,
-            )
-
-            if not self._all_conditions_satisfied(entry.condition_terms, entry.satisfied_condition_keys):
+            activation_time = self._condition_activation_time(entry, event_times)
+            if activation_time is None:
                 continue
-
-            activation_time = max(entry.satisfied_condition_times.values(), default=self._network_time())
             entry.activation_time = activation_time
             entry.is_active = True
             entry.clear_pending()
@@ -677,17 +681,9 @@ class Sequence(Component):
             if not entry.condition_terms or entry.is_triggered:
                 continue
 
-            self._record_satisfied_conditions(
-                terms=entry.condition_terms,
-                satisfied_keys=entry.satisfied_condition_keys,
-                satisfied_times=entry.satisfied_condition_times,
-                event_times=event_times,
-            )
-
-            if not self._all_conditions_satisfied(entry.condition_terms, entry.satisfied_condition_keys):
+            trigger_time = self._condition_activation_time(entry, event_times)
+            if trigger_time is None:
                 continue
-
-            trigger_time = max(entry.satisfied_condition_times.values(), default=self._network_time())
             entry.trigger_time = trigger_time
             entry.abort_time = trigger_time + float(entry.delay)
             entry.is_triggered = True
@@ -738,8 +734,8 @@ class Sequence(Component):
             "trigger_time": math.nan if entry.trigger_time is None else float(entry.trigger_time),
             "delay": float(entry.delay),
             "condition": self._abort_condition_label(entry),
-            "condition_sensor": self._abort_condition_sensor_label(entry),
-            "condition_name": self._abort_condition_name_label(entry),
+            "condition_sensor": self._condition_sensor_label(entry),
+            "condition_name": self._condition_name_label(entry),
             "message": entry.message or f"Sequence {self.name!r} requested abort.",
         }
 
@@ -781,22 +777,7 @@ class Sequence(Component):
 
     @staticmethod
     def _abort_condition_label(entry: SequenceAbort) -> str:
-        if entry.condition_terms:
-            if len(entry.condition_terms) == 1:
-                return entry.condition_terms[0].label
-            labels = ", ".join(term.label for term in entry.condition_terms)
-            return f"all({labels})"
-        if entry.trigger_time is not None and float(entry.trigger_time) != 0.0:
-            return f"time:{float(entry.trigger_time):.9g}"
-        return "immediate"
-
-    @staticmethod
-    def _abort_condition_sensor_label(entry: SequenceAbort) -> str:
-        return ",".join(term.sensor_name for term in entry.condition_terms)
-
-    @staticmethod
-    def _abort_condition_name_label(entry: SequenceAbort) -> str:
-        return ",".join(str(term.name) for term in entry.condition_terms)
+        return Sequence._condition_label_at(entry, entry.trigger_time)
 
     @staticmethod
     def _is_single_sensor_condition(condition: Any) -> bool:
@@ -909,22 +890,26 @@ class Sequence(Component):
         return bool(entry.is_active)
 
     @staticmethod
-    def _condition_label(entry: SequenceCommand) -> str:
+    def _condition_label_at(entry: SequenceCommand | SequenceAbort, time_value: float | None) -> str:
         if entry.condition_terms:
             if len(entry.condition_terms) == 1:
                 return entry.condition_terms[0].label
             labels = ", ".join(term.label for term in entry.condition_terms)
             return f"all({labels})"
-        if entry.activation_time is not None and float(entry.activation_time) != 0.0:
-            return f"time:{float(entry.activation_time):.9g}"
+        if time_value is not None and float(time_value) != 0.0:
+            return f"time:{float(time_value):.9g}"
         return "immediate"
 
     @staticmethod
-    def _condition_sensor_label(entry: SequenceCommand) -> str:
+    def _condition_label(entry: SequenceCommand) -> str:
+        return Sequence._condition_label_at(entry, entry.activation_time)
+
+    @staticmethod
+    def _condition_sensor_label(entry: SequenceCommand | SequenceAbort) -> str:
         return ",".join(term.sensor_name for term in entry.condition_terms)
 
     @staticmethod
-    def _condition_name_label(entry: SequenceCommand) -> str:
+    def _condition_name_label(entry: SequenceCommand | SequenceAbort) -> str:
         return ",".join(str(term.name) for term in entry.condition_terms)
 
     def _apply_command(self, entry: SequenceCommand, time_value: float) -> None:

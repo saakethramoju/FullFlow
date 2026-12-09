@@ -25,7 +25,6 @@ class SteadyState:
     """Steady-state, static-evaluation, and quasi-steady solver front end."""
 
     def __init__(self, network: Network) -> None:
-        """Initialize the object and register any FullFlow state wiring."""
         self.network = network
         self.console = Console()
         self.statistics = SolverStatistics(console=self.console)

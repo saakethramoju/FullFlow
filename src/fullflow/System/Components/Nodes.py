@@ -24,7 +24,6 @@ class Solid(Component):
         biot_number: State | None = None,
         heat_rate: State | float = 0.0,
     ):
-        """Initialize the object and register any FullFlow state wiring."""
         self._has_thermal_storage = mass is not None and specific_heat is not None
 
         if (mass is None) != (specific_heat is None):
@@ -102,7 +101,6 @@ class Volume(Component):
         volume_derivative: State | None = None,
         boundary_work_rate: State | None = None,
     ):
-        """Initialize the object and register any FullFlow state wiring."""
         self._energy_variable = self._normalize_energy_variable(name, energy_variable)
 
         self._has_mass_storage = volume is not None and density is not None

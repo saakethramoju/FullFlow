@@ -22,7 +22,6 @@ class Conduction(Component):
         conductive_area: float,
         heat_rate: State | None = None,
     ):
-        """Initialize the object and register any FullFlow state wiring."""
         self.setup()
 
     def evaluate_states(self):
@@ -52,7 +51,6 @@ class Radiation(Component):
         view_factor12: float = 1.0,
         heat_rate: State | None = None,
     ):
-        """Initialize the object and register any FullFlow state wiring."""
         self.setup()
 
         if radiative_area2 is None:
@@ -91,7 +89,6 @@ class AmbientRadiation(Component):
         ambient_emissivity: State | float = 1.0,
         heat_rate: State | None = None,
     ):
-        """Initialize the object and register any FullFlow state wiring."""
         self.setup()
 
     def evaluate_states(self):
@@ -122,7 +119,6 @@ class Convection(Component):
         convection_coefficient: State | float,
         heat_rate: State | None = None,
     ):
-        """Initialize the object and register any FullFlow state wiring."""
         self.setup()
 
     def evaluate_states(self):
@@ -146,7 +142,6 @@ class TemperatureRecoveryFactor(Component):
         recovery_factor: State | None = None,
         turbulent: bool = True,
     ):
-        """Initialize the object and register any FullFlow state wiring."""
         self.setup()
 
     def evaluate_states(self):
@@ -175,7 +170,6 @@ class AdiabaticWallTemperature(Component):
         recovery_factor: State,
         adiabatic_wall_temperature: State | None = None,
     ):
-        """Initialize the object and register any FullFlow state wiring."""
         self.setup()
 
     def evaluate_states(self):
@@ -199,7 +193,6 @@ class EckertReferenceTemperature(Component):
         adiabatic_wall_temperature: State,
         reference_temperature: State | None = None,
     ):
-        """Initialize the object and register any FullFlow state wiring."""
         self.setup()
 
     def evaluate_states(self):

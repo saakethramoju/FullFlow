@@ -39,7 +39,6 @@ class FlowTube(Component):
         normal_shock: State | bool | None = False,
         shock_mach_number: State | None = 0.0,
     ):
-        """Initialize the object and register any FullFlow state wiring."""
         self.setup()
 
     def evaluate_states(self):
@@ -172,7 +171,6 @@ class AdiabaticFlow(Component):
         mass_flow: State | None = 0.0,
         total_enthalpy: State | None = 0.0,
     ):
-        """Initialize the object and register any FullFlow state wiring."""
         self.setup()
 
     def evaluate_states(self):
@@ -249,7 +247,6 @@ class DarcyWeisbach(Component):
         height_change: State | float | None = None,
         effective_area: float | None = None,
     ):
-        """Initialize the object and register any FullFlow state wiring."""
         self.setup()
 
     def evaluate_states(self):
@@ -323,7 +320,6 @@ class DischargeCoefficient(Component):
         length: float | None = None,
         mass_flow: State | None = None,
     ):
-        """Initialize the object and register any FullFlow state wiring."""
         self.setup()
 
 
@@ -385,7 +381,6 @@ class CavitatingVenturi(Component):
         mass_flow: State | None = None,
         is_cavitating: bool = False,
     ):
-        """Initialize the object and register any FullFlow state wiring."""
         self.setup()
 
     def evaluate_states(self):
@@ -444,7 +439,6 @@ class SeriesCdA(Component):
         effective_areas: list[State | float],
         effective_area: State | None = None,
     ):
-        """Initialize the object and register any FullFlow state wiring."""
         self.setup()
 
     def evaluate_states(self):
@@ -479,7 +473,6 @@ class ParallelCdA(Component):
         effective_areas: list[State | float],
         effective_area: State | None = None,
     ):
-        """Initialize the object and register any FullFlow state wiring."""
         self.setup()
 
     def evaluate_states(self):
@@ -501,7 +494,6 @@ class RectanglePoiseuille(Component):
         width: float,
         poiseuille_number: float | None = None,
     ):
-        """Initialize the object and register any FullFlow state wiring."""
         if height <= 0.0:
             raise ValueError(f"Rectangle height must be positive. Got length={height}.")
 
@@ -531,7 +523,6 @@ class EllipsePoiseuille(Component):
         semi_minor_axis: float,
         poiseuille_number: float | None = None,
     ):
-        """Initialize the object and register any FullFlow state wiring."""
         if semi_major_axis <= 0.0:
             raise ValueError(f"Ellipse semi-major axis must be positive. Got length={semi_major_axis}.")
 
@@ -561,7 +552,6 @@ class CircularAnnulusPoiseuille(Component):
         outer_diameter: float,
         poiseuille_number: float | None = None,
     ):
-        """Initialize the object and register any FullFlow state wiring."""
         if inner_diameter <= 0.0:
             raise ValueError(f"Annulus inner diameter must be positive. Got length={inner_diameter}.")
 
@@ -597,7 +587,6 @@ class HydraulicDiameter(Component):
         wetted_perimeter: State | float,
         hydraulic_diameter: State | None = None,
     ):
-        """Initialize the object and register any FullFlow state wiring."""
         self.setup()
 
     def evaluate_states(self):

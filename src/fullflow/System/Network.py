@@ -90,7 +90,6 @@ class Network:
     """Container for a complete FullFlow simulation model."""
 
     def __init__(self, name: str) -> None:
-        """Initialize the object and register any FullFlow state wiring."""
         self.name = name
         self.time = State(0.0)
         self.time.add_label(f"{self.name}:time")
@@ -355,53 +354,9 @@ class Network:
 
     @property
     def balances(self) -> list[str]:
-        """Return algebraic equations contributed by this component."""
         return [balance.name for balance in self.balance_list]
 
 
-    @staticmethod
-    def _state_paths(value: Any, target: Any, prefix: str) -> list[str]:
-        paths: list[str] = []
-        seen: set[int] = set()
-
-        def collect(item: Any, path: str) -> None:
-            item_id = id(item)
-            if item_id in seen:
-                return
-            seen.add(item_id)
-
-            if item is target:
-                paths.append(path)
-                return
-
-            if is_state_like(item):
-                try:
-                    collect(item.value, path)
-                except Exception:
-                    pass
-                return
-
-            if isinstance(item, dict):
-                for key, child in tuple(item.items()):
-                    collect(child, f"{path}.{key}")
-                return
-
-            if isinstance(item, (list, tuple)):
-                for index, child in enumerate(tuple(item)):
-                    collect(child, f"{path}[{index}]")
-                return
-
-        collect(value, prefix)
-        return paths
-
-    @classmethod
-    def _state_label(cls, owner: Any, state: State) -> str:
-        for attr_name, attr_value in tuple(owner.__dict__.items()):
-            paths = cls._state_paths(attr_value, state, f"{owner.name}:{attr_name}")
-            if paths:
-                return paths[0]
-
-        return f"{owner.name}:<unknown>"
 
     @staticmethod
     def _safe_value(value: Any) -> Any:

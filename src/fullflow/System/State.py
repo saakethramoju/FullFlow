@@ -85,18 +85,36 @@ def is_assignable_state_like(value: Any) -> bool:
         return False
 
     try:
-        if bool(value.is_derived):
-            return False
+        return not bool(value.is_derived)
     except Exception:
-        pass
-
-    if bool(getattr(type(value), "_fullflow_assignable_state_like", False)):
         return True
 
-    return True
+
+class StateValueOperations:
+    """Value forwarding shared by states and lookup attributes."""
+
+    __slots__ = ()
+
+    def __int__(self) -> int:
+        return int(self.value)
+
+    def __bool__(self) -> bool:
+        return bool(self.value)
+
+    def __iter__(self):
+        return iter(self.value)
+
+    def __len__(self) -> int:
+        return len(self.value)
+
+    def __contains__(self, item: Any) -> bool:
+        return item in self.value
+
+    def __getitem__(self, key: Any) -> Any:
+        return self.value[key]
 
 
-class State:
+class State(StateValueOperations):
     """Scalar or fixed-shape numeric array container used by FullFlow networks."""
 
     _fullflow_state_like = True
@@ -522,26 +540,8 @@ class State:
     def __float__(self) -> float:
         return self.numeric_value
 
-    def __int__(self) -> int:
-        return int(self.value)
-
     def __index__(self) -> int:
         return int(self.value)
-
-    def __bool__(self) -> bool:
-        return bool(self.value)
-
-    def __iter__(self):
-        return iter(self.value)
-
-    def __len__(self) -> int:
-        return len(self.value)
-
-    def __contains__(self, item: Any) -> bool:
-        return item in self.value
-
-    def __getitem__(self, key: Any) -> Any:
-        return self.value[key]
 
     def __setitem__(self, key: Any, value: Any) -> None:
         if self.is_derived:
@@ -564,7 +564,6 @@ class State:
         return getattr(value, name)
 
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
-        """Alias for ``solve`` so solver instances can be called directly."""
         return self.value(*args, **kwargs)
 
     def __array__(self, dtype=None):

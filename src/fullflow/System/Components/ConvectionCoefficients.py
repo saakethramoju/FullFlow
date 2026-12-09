@@ -32,7 +32,6 @@ class Gnielinski(Component):
         stanton_number: State | float | None = None,
         convection_coefficient: State | None = None,
     ):
-        """Initialize the object and register any FullFlow state wiring."""
         self.setup()
 
         self.Re_given = reynolds_number is not None
@@ -94,7 +93,6 @@ class Miropolskii(Component):
         stanton_number: State | float | None = None,
         convection_coefficient: State | None = None,
     ):
-        """Initialize the object and register any FullFlow state wiring."""
         self.setup()
 
         self.Re_given = reynolds_number is not None
@@ -164,7 +162,6 @@ class Petukhov(Component):
         stanton_number: State | float | None = None,
         convection_coefficient: State | None = None,
     ):
-        """Initialize the object and register any FullFlow state wiring."""
         self.setup()
 
         self.Re_given = reynolds_number is not None
@@ -225,7 +222,6 @@ class SiederTate(Component):
         stanton_number: State | float | None = None,
         convection_coefficient: State | None = None,
     ):
-        """Initialize the object and register any FullFlow state wiring."""
         self.setup()
 
         self.Re_given = reynolds_number is not None
@@ -284,7 +280,6 @@ class DittusBoelter(Component):
         stanton_number: State | float | None = None,
         convection_coefficient: State | None = None,
     ):
-        """Initialize the object and register any FullFlow state wiring."""
         self.setup()
 
         self.Re_given = reynolds_number is not None
@@ -339,7 +334,6 @@ class Bartz(Component):
                  mean_temperature_dynamic_viscosity: State,
                  throat_converging_radius: float | None = None,
                  convection_coefficient: State | None = None):
-        """Initialize the object and register any FullFlow state wiring."""
         self.setup()
 
     def evaluate_states(self):
@@ -393,7 +387,6 @@ class NaturalConvection(Component):
         nusselt_number: State | float | None = None,
         convection_coefficient: State | None = None,
     ):
-        """Initialize the object and register any FullFlow state wiring."""
         self.setup()
 
     def evaluate_states(self):
@@ -455,7 +448,6 @@ class ChurchillChu(Component):
         nusselt_number: State | float | None = None,
         convection_coefficient: State | None = None,
     ):
-        """Initialize the object and register any FullFlow state wiring."""
         self.setup()
 
     def evaluate_states(self):

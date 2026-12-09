@@ -185,12 +185,6 @@ def _require_object_group(h5: h5py.File, name: str, kind: str) -> h5py.Group:
     return group
 
 
-def _delete_children(group: h5py.Group, names: list[str]) -> None:
-    for name in names:
-        if name in group:
-            del group[name]
-
-
 def run_group_path(
     solve_type: str,
     *,
@@ -742,15 +736,6 @@ def _link_time_to_time_history_groups(run_group: h5py.Group) -> None:
         for child in section_group.values():
             if isinstance(child, h5py.Group):
                 _link_time_dataset(child, time_dataset)
-
-
-def _section_from_group_path(group_path: str) -> str:
-    text = str(group_path).strip("/").lower()
-    if "transient" in text and "final" in text:
-        return "transient/final"
-    if text.endswith("final"):
-        return "transient/final"
-    return "steady_state"
 
 
 def write_solution(

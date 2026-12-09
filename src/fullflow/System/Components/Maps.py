@@ -79,16 +79,6 @@ def _interpolation_axis_values(component_name: str, input_name: str, values, spa
     return values
 
 
-def _interpolation_point_value(component_name: str, input_name: str, value: float, spacing: str):
-    if spacing == "log":
-        if value <= 0.0:
-            raise ValueError(f"{component_name}: log-spaced input '{input_name}' must be positive.")
-
-        return np.log(value)
-
-    return value
-
-
 class Map(Component):
     """Generic N-dimensional interpolation component for tabulated engineering data."""
 

@@ -24,7 +24,6 @@ class SolverStatistics:
     """Collect detailed per-evaluation nonlinear-solver statistics."""
 
     def __init__(self, enabled: bool = False, console: Console | None = None) -> None:
-        """Initialize the object and register any FullFlow state wiring."""
         self.enabled = enabled
         self.console = console or Console()
         self.reset()

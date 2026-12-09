@@ -58,7 +58,6 @@ class TransientStepSolve:
     """Solve one implicit timestep with safeguarded Newton and SciPy fallback."""
 
     def __init__(self, network, cache_getter: Callable[[], Any], evaluator) -> None:
-        """Initialize the helper and its solver state."""
         self.network = network
         self._cache_getter = cache_getter
         self.evaluator = evaluator

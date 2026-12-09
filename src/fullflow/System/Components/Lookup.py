@@ -10,7 +10,7 @@ from typing import Any, Callable, Generic, TypeVar, TYPE_CHECKING
 import numpy as np
 
 from fullflow.System import Component, State
-from fullflow.System.State import label_state_refs
+from fullflow.System.State import StateValueOperations as _StateValueOperations, label_state_refs
 
 if TYPE_CHECKING:
     from fullflow.System import Network
@@ -24,7 +24,34 @@ _MISSING = object()
 _UNAVAILABLE = object()
 
 
-class LookupAttribute:
+def _resolve_lookup_value(x: Any) -> Any:
+    if isinstance(x, State):
+        return x.value
+
+    if isinstance(x, LookupAttribute):
+        return x.value
+
+    if isinstance(x, Lookup):
+        if not x._is_evaluating:
+            x.evaluate_states()
+        return x.value
+
+    if isinstance(x, tuple):
+        return tuple(_resolve_lookup_value(v) for v in x)
+
+    if isinstance(x, list):
+        return [_resolve_lookup_value(v) for v in x]
+
+    if isinstance(x, dict):
+        return {
+            _resolve_lookup_value(k): _resolve_lookup_value(v)
+            for k, v in x.items()
+        }
+
+    return x
+
+
+class LookupAttribute(_StateValueOperations):
     """State-like proxy for one input or output attribute of a ``Lookup``."""
 
     _fullflow_state_like = True
@@ -32,7 +59,6 @@ class LookupAttribute:
     __slots__ = ("lookup", "name")
 
     def __init__(self, lookup: "Lookup", name: str):
-        """Initialize the object and register any FullFlow state wiring."""
         self.lookup = lookup
         self.name = name
 
@@ -174,32 +200,7 @@ class LookupAttribute:
         self.value = value
         return self
 
-    @staticmethod
-    def _resolve(x: Any) -> Any:
-        if isinstance(x, LookupAttribute):
-            return x.value
-
-        if isinstance(x, Lookup):
-            if not x._is_evaluating:
-                x.evaluate_states()
-            return x.value
-
-        if isinstance(x, State):
-            return x.value
-
-        if isinstance(x, tuple):
-            return tuple(LookupAttribute._resolve(v) for v in x)
-
-        if isinstance(x, list):
-            return [LookupAttribute._resolve(v) for v in x]
-
-        if isinstance(x, dict):
-            return {
-                LookupAttribute._resolve(k): LookupAttribute._resolve(v)
-                for k, v in x.items()
-            }
-
-        return x
+    _resolve = staticmethod(_resolve_lookup_value)
 
     def _binary_state(self, other: Any, op: Callable[[Any, Any], Any]) -> State:
         return State._derived(lambda: op(self.value, self._resolve(other)))
@@ -279,12 +280,6 @@ class LookupAttribute:
     def __float__(self) -> float:
         return float(self.value)
 
-    def __int__(self) -> int:
-        return int(self.value)
-
-    def __bool__(self) -> bool:
-        return bool(self.value)
-
     def __format__(self, format_spec: str) -> str:
         return format(self.value, format_spec)
 
@@ -300,22 +295,10 @@ class LookupAttribute:
         except Exception:
             return f"{self.lookup.name}.{self.name}"
 
-    def __getitem__(self, key: Any) -> Any:
-        return self.value[key]
-
     def __setitem__(self, key: Any, value: Any) -> None:
         current = self.value
         current[key] = value
         self.value = current
-
-    def __iter__(self):
-        return iter(self.value)
-
-    def __len__(self) -> int:
-        return len(self.value)
-
-    def __contains__(self, item: Any) -> bool:
-        return item in self.value
 
     def __getattr__(self, name: str) -> Any:
         if name.startswith("_"):
@@ -329,7 +312,6 @@ class LookupAttribute:
         return getattr(value, name)
 
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
-        """Alias for ``solve`` so solver instances can be called directly."""
         return self.value(*args, **kwargs)
 
     def __array__(self, dtype=None):
@@ -396,7 +378,6 @@ class Lookup(Component, Generic[T]):
         **kwargs: Any,
     ):
         # Internal defaults keep property lookup construction concise.
-        """Initialize the object and register any FullFlow state wiring."""
         output: State | None = None
         evaluate_on_set = False
         strict_inputs = False
@@ -498,35 +479,9 @@ class Lookup(Component, Generic[T]):
         return self.output.value
 
     def __call__(self) -> T:
-        """Alias for ``solve`` so solver instances can be called directly."""
         return self.output.value
 
-    @staticmethod
-    def _value(x: Any) -> Any:
-        if isinstance(x, State):
-            return x.value
-
-        if isinstance(x, LookupAttribute):
-            return x.value
-
-        if isinstance(x, Lookup):
-            if not x._is_evaluating:
-                x.evaluate_states()
-            return x.value
-
-        if isinstance(x, tuple):
-            return tuple(Lookup._value(v) for v in x)
-
-        if isinstance(x, list):
-            return [Lookup._value(v) for v in x]
-
-        if isinstance(x, dict):
-            return {
-                Lookup._value(k): Lookup._value(v)
-                for k, v in x.items()
-            }
-
-        return x
+    _value = staticmethod(_resolve_lookup_value)
 
     @staticmethod
     def _is_dynamic_input(x: Any) -> bool:

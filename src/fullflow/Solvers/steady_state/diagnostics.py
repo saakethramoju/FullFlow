@@ -155,7 +155,6 @@ class SteadyStatePrinter:
     """Build and print the verbose tables used by ``SteadyState``."""
 
     def __init__(self, network, cache_getter: Callable[[], Any], console: Console | None = None) -> None:
-        """Initialize the object and register any FullFlow state wiring."""
         self.network = network
         self._cache_getter = cache_getter
         self.console = console or Console()

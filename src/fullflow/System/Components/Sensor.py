@@ -94,7 +94,6 @@ class Sensor(Component):
         trigger_all: Trace | list[Trace] | tuple[Trace, ...] | None = None,
         extend: bool = True,
     ) -> None:
-        """Initialize the object and register any FullFlow state wiring."""
         if data is not None:
             self._validate_data_trace(name, data)
 

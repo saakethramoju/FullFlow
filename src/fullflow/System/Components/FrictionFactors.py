@@ -30,7 +30,6 @@ class Colebrook(Component):
         reynolds_number: State | float | None = None,
         reynolds_number_threshold: State | float = 2300.0,
     ):
-        """Initialize the object and register any FullFlow state wiring."""
         self.setup()
 
     def evaluate_states(self):
@@ -92,7 +91,6 @@ class Churchill(Component):
         poiseuille_number: float = 16,
         reynolds_number: State | float | None = None,
     ):
-        """Initialize the object and register any FullFlow state wiring."""
         self.setup()
         self.Deff = 16*self.hydraulic_diameter.value / self.poiseuille_number.value
 
@@ -142,7 +140,6 @@ class PetukhovFriction(Component):
         reynolds_number: State | float | None = None,
         reynolds_number_threshold: State | float = 2300.0,
     ):
-        """Initialize the object and register any FullFlow state wiring."""
         self.setup()
 
     def evaluate_states(self):

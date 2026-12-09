@@ -39,13 +39,6 @@ def _sensor_role(value: Any) -> str:
     return str(value or "event").lower()
 
 
-def _sensor_role_text(value: Any, *, upper: bool = True) -> Text:
-    """Return display text for a sensor role."""
-    role = _sensor_role(value)
-    label = role.upper() if upper else role
-    return _plain(label, SENSOR_ROLE_BOLD_STYLES.get(role, "bold"))
-
-
 def _sensor_action_text(value: Any, role: str | None = None) -> Text:
     """Return display text for a sensor action."""
     action = str(value or "")
@@ -69,21 +62,10 @@ def _sensor_value_text(value: Any, role: str, fmt: str = ".6g") -> Text:
     return _plain(text, SENSOR_ROLE_STYLES.get(_sensor_role(role)))
 
 
-def _sensor_line_style(event: Any) -> str | None:
-    """Return the normal console style for a sensor event."""
-    return SENSOR_ROLE_STYLES.get(_sensor_role(getattr(event, "role", "event")))
-
-
-def _sensor_line_bold_style(event: Any) -> str | None:
-    """Return the emphasized console style for a sensor event."""
-    return SENSOR_ROLE_BOLD_STYLES.get(_sensor_role(getattr(event, "role", "event")))
-
-
 class TransientPrinter:
     """Build and print transient solver diagnostics."""
 
     def __init__(self, network, cache_getter: Callable[[], Any], console: Console | None = None) -> None:
-        """Initialize the object and register any FullFlow state wiring."""
         self.network = network
         self._cache_getter = cache_getter
         self.console = console or Console()

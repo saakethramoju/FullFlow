@@ -22,7 +22,6 @@ class SpecificImpulse(Component):
         gravitational_acceleration: float = 9.80665,
         specific_impulse: State | None = None
         ):
-        """Initialize the object and register any FullFlow state wiring."""
         self.setup()
 
     def evaluate_states(self):
@@ -43,7 +42,6 @@ class IdealCharacteristicVelocity(Component):
         specific_heat_ratio: float,
         characteristic_velocity: State | None = None
         ):
-        """Initialize the object and register any FullFlow state wiring."""
         self.setup()
 
     def evaluate_states(self):

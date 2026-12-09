@@ -42,7 +42,6 @@ class StaticEvaluation:
     """Evaluate a network without changing any iteration variable by solving."""
 
     def __init__(self, network, refresh_cache: Callable[[], Any], evaluator) -> None:
-        """Initialize the object and register any FullFlow state wiring."""
         self.network = network
         self.refresh_cache = refresh_cache
         self.evaluator = evaluator
@@ -100,7 +99,6 @@ class NonlinearSolve:
         residual_function: Callable[[np.ndarray], np.ndarray],
         static_runner: StaticEvaluation,
     ) -> None:
-        """Initialize the object and register any FullFlow state wiring."""
         self.network = network
         self.refresh_cache = refresh_cache
         self.evaluator = evaluator

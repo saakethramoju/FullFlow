@@ -51,52 +51,51 @@ def field_names(obj):
     return tuple(name for name in names if name != "_fullflow_equation_layouts")
 
 
+def copy_state_value(value: Any) -> Any:
+    """Return a restorable copy of a network value."""
+    if type(value) in (float, int, bool, str, bytes, type(None), complex):
+        return value
+    if type(value) is np.ndarray and not value.dtype.hasobject:
+        return value.copy(order="K")
+    if isinstance(value, Component) or is_state_like(value):
+        return value
+
+    if isinstance(value, dict):
+        return {
+            copy_state_value(key): copy_state_value(item)
+            for key, item in tuple(value.items())
+        }
+
+    if isinstance(value, list):
+        return [copy_state_value(item) for item in tuple(value)]
+
+    if isinstance(value, tuple):
+        return tuple(copy_state_value(item) for item in value)
+
+    if isinstance(value, set):
+        return {copy_state_value(item) for item in tuple(value)}
+
+    if isinstance(value, frozenset):
+        return frozenset(
+            copy_state_value(item)
+            for item in tuple(value)
+        )
+
+    try:
+        return deepcopy(value)
+    except Exception:
+        return value
+
+
 class NetworkStateSnapshot:
     """Capture and restore State values before independent transient runs."""
 
-    @staticmethod
-    def _snapshot_value(value: Any) -> Any:
-        """Return a restorable copy of a network value."""
-        if type(value) in (float, int, bool, str, bytes, type(None), complex):
-            return value
-        if type(value) is np.ndarray and not value.dtype.hasobject:
-            return value.copy(order="K")
-        if isinstance(value, Component) or is_state_like(value):
-            return value
-
-        if isinstance(value, dict):
-            return {
-                NetworkStateSnapshot._snapshot_value(key): NetworkStateSnapshot._snapshot_value(item)
-                for key, item in tuple(value.items())
-            }
-
-        if isinstance(value, list):
-            return [NetworkStateSnapshot._snapshot_value(item) for item in tuple(value)]
-
-        if isinstance(value, tuple):
-            return tuple(NetworkStateSnapshot._snapshot_value(item) for item in value)
-
-        if isinstance(value, set):
-            return {NetworkStateSnapshot._snapshot_value(item) for item in tuple(value)}
-
-        if isinstance(value, frozenset):
-            return frozenset(
-                NetworkStateSnapshot._snapshot_value(item)
-                for item in tuple(value)
-            )
-
-        try:
-            return deepcopy(value)
-        except Exception:
-            return value
-
     def __init__(self, states: list[State]) -> None:
-        """Initialize the object and register any FullFlow state wiring."""
         self.states = states
         self.values = {
             state: snapshot_triplet(
                 state._value, state._previous, state._second_previous,
-                self._snapshot_value,
+                copy_state_value,
             )
             for state in states
         }
@@ -154,7 +153,7 @@ class NetworkStateSnapshot:
         """Restore the captured network and solver state."""
         for state, (value, previous, second_previous) in self.values.items():
             state._value, state._previous, state._second_previous = snapshot_triplet(
-                value, previous, second_previous, self._snapshot_value,
+                value, previous, second_previous, copy_state_value,
             )
 
 

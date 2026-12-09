@@ -1,0 +1,273 @@
+"""Network metadata shared by the steady-state and transient solvers."""
+
+from __future__ import annotations
+
+import math
+from typing import Any
+
+import numpy as np
+
+from fullflow.Exceptions import SensorDataStop
+from fullflow.System.State import is_state_like
+from fullflow.System.StateArray import StateArray
+from .equations import component_balances
+
+
+class RuntimeMetadata:
+    """Shared network metadata and sensor balance handling."""
+
+    def is_current(self) -> bool:
+        """Return ``True`` if the cache matches the current network version."""
+        return self.version == self.network.version
+
+    def ensure_current(self) -> RuntimeMetadata:
+        """Refresh in-place if the network structure changed, then return self."""
+        if not self.is_current():
+            self.refresh()
+        return self
+
+    @staticmethod
+    def _is_sensor_anchor_owner(component: Any) -> bool:
+        """Return True for Sensor-like components that can act as balances."""
+        if getattr(type(component), "is_anchor", None) is None:
+            return False
+        try:
+            return bool(component.is_anchor)
+        except Exception:
+            return False
+
+    @staticmethod
+    def _sensor_extend_enabled(component: Any) -> bool:
+        """Return whether a sensor extends solver iteration."""
+        try:
+            return bool(component._extend_enabled)
+        except Exception:
+            try:
+                value = component.extend
+                if is_state_like(value):
+                    value = value.value
+                return bool(value)
+            except Exception:
+                return True
+
+    @staticmethod
+    def _set_sensor_state(component: Any, name: str, value: Any) -> None:
+        """Set a sensor state while preserving its type."""
+        state = getattr(component, name, None)
+        if is_state_like(state):
+            state.value = value
+
+    @staticmethod
+    def _finite_number(value: Any) -> float:
+        """Return a finite scalar value or NaN."""
+        try:
+            number = float(value)
+        except Exception:
+            return math.nan
+        return number if math.isfinite(number) else math.nan
+
+    def _component_balance_equations(self, component: Any, normalize=component_balances):
+        """Return algebraic balances active for the current solve."""
+        if not self._is_sensor_anchor_owner(component):
+            return normalize(component)
+        component_id = id(component)
+        if component_id in self._direct_sensor_balance_owner_ids:
+            return []
+        if component_id in self._active_sensor_balance_owner_ids:
+            return normalize(component)
+        return []
+
+    @staticmethod
+    def _state_paths(value: Any, target: Any, prefix: str) -> list[str]:
+        """Find object paths that reference a target state."""
+        paths: list[str] = []
+        seen: set[int] = set()
+
+        def collect(item: Any, path: str) -> None:
+            """Collect matching states or paths from nested values."""
+            item_id = id(item)
+            if item_id in seen:
+                return
+            seen.add(item_id)
+
+            if item is target:
+                paths.append(path)
+                return
+
+            if isinstance(item, StateArray):
+                for index in np.ndindex(item.shape):
+                    suffix = ",".join(map(str, index))
+                    collect(item.at(index), f"{path}[{suffix}]")
+                return
+            if is_state_like(item):
+                try:
+                    collect(item.value, path)
+                except Exception:
+                    pass
+                return
+
+            if isinstance(item, dict):
+                for key, child in tuple(item.items()):
+                    collect(child, f"{path}.{key}")
+                return
+
+            if isinstance(item, (list, tuple)):
+                for index, child in enumerate(tuple(item)):
+                    collect(child, f"{path}[{index}]")
+                return
+
+        collect(value, prefix)
+        return paths
+
+    @classmethod
+    def state_label(cls, owner: Any, state: Any) -> str:
+        """Best-effort ``owner:attribute`` label for diagnostics."""
+        for attr_name, attr_value in tuple(owner.__dict__.items()):
+            paths = cls._state_paths(attr_value, state, f"{owner.name}:{attr_name}")
+            if paths:
+                return paths[0]
+
+        return f"{owner.name}:<unknown>"
+
+    def find_variable_labels(self, target: Any) -> list[str]:
+        """Return every owner attribute that references ``target``."""
+        labels: list[str] = []
+
+        for owner in self.component_list + self.balance_list:
+            for attr_name, attr_value in tuple(owner.__dict__.items()):
+                labels.extend(
+                    self._state_paths(attr_value, target, f"{owner.name}.{attr_name}")
+                )
+
+        return labels or [str(target)]
+
+    @property
+    def iteration_values(self) -> list[float]:
+        """Current numeric values of all iteration variables in solver order."""
+        return [state.numeric_value for state in self.iteration_variables]
+
+    @property
+    def lower_bounds(self) -> list[float]:
+        """Lower bounds aligned with ``iteration_values``."""
+        return [state.lower_bound for state in self.iteration_variables]
+
+    @property
+    def upper_bounds(self) -> list[float]:
+        """Upper bounds aligned with ``iteration_values``."""
+        return [state.upper_bound for state in self.iteration_variables]
+
+    @property
+    def keep_feasible(self) -> list[bool]:
+        """SciPy keep-feasible flags aligned with ``iteration_values``."""
+        return [state.keep_feasible for state in self.iteration_variables]
+
+    def snapshot_iteration_variables(self) -> tuple[tuple[Any, Any], ...]:
+        """Capture assigned iteration values so derived-state passes can restore them."""
+        return tuple(
+            (state, state.value)
+            for state in self.iteration_variables
+            if state.is_assigned
+        )
+
+    def run_pre_evaluation(self) -> None:
+        """Run all component ``pre_evaluation()`` hooks in network order."""
+        for pre_evaluation in self.pre_evaluation_callables:
+            pre_evaluation()
+
+    def _collect_state_refs(self) -> tuple[Any, ...]:
+        """Collect non-iteration states reachable from the network."""
+        return self._discover_state_refs(self.iteration_ids)
+
+    def _discover_state_refs(self, excluded_ids, *, include_time=False) -> tuple[Any, ...]:
+        """Collect unique state references in network order."""
+        refs: list[Any] = []
+        seen: set[int] = set()
+
+        def add_state(state: Any) -> None:
+            """Add a unique state reference to the collection."""
+            state_id = id(state)
+            if state_id in excluded_ids or state_id in seen:
+                return
+            seen.add(state_id)
+            refs.append(state)
+
+        def collect(value: Any) -> None:
+            """Collect matching states or paths from nested values."""
+            if isinstance(value, StateArray):
+                for member in value._members.flat:
+                    collect(member)
+                return
+            if is_state_like(value):
+                add_state(value)
+                try:
+                    collect(value.value)
+                except Exception:
+                    pass
+                return
+
+            if isinstance(value, dict):
+                for key, item in tuple(value.items()):
+                    collect(key)
+                    collect(item)
+                return
+
+            if isinstance(value, (list, tuple, set, frozenset)):
+                for item in tuple(value):
+                    collect(item)
+                return
+
+        if include_time:
+            collect(self.network.time)
+        for owner in self.component_list + self.balance_list:
+            attributes = getattr(owner, "__dict__", {}) if include_time else owner.__dict__
+            for value in tuple(attributes.values()):
+                collect(value)
+
+        return tuple(refs)
+
+    def _sensor_balance_membership(self, time_value: float, *, stop_on_missing: bool = True) -> tuple[set[int], set[int]]:
+        """Update sensor readings and return the active and direct balance owners."""
+        active_ids: set[int] = set()
+        direct_ids: set[int] = set()
+
+        for component in self.component_list:
+            if not self._is_sensor_anchor_owner(component):
+                continue
+
+            component_id = id(component)
+            target = self._finite_number(component.target_value(time_value))
+            has_target = math.isfinite(target)
+
+            variable = getattr(component, "variable", None)
+            reading = getattr(component, "reading", None)
+            variable_value = self._finite_number(getattr(variable, "numeric_value", math.nan))
+
+            self._set_sensor_state(component, "data_value", target if has_target else math.nan)
+            self._set_sensor_state(component, "variable_value", variable_value)
+
+            if not has_target:
+                self._set_sensor_state(component, "active", False)
+                self._set_sensor_state(component, "error", math.nan)
+                if stop_on_missing and not self._sensor_extend_enabled(component):
+                    raise SensorDataStop(
+                        f"Sensor {component.name!r} has no finite FullPlot Trace value at "
+                        f"time {float(time_value):.9g}."
+                    )
+                continue
+
+            if variable is reading:
+                variable.value = target
+                direct_ids.add(component_id)
+                self._set_sensor_state(component, "active", True)
+                self._set_sensor_state(component, "variable_value", target)
+                self._set_sensor_state(component, "error", 0.0)
+                continue
+
+            active_ids.add(component_id)
+            self._set_sensor_state(component, "active", True)
+            try:
+                self._set_sensor_state(component, "error", self._finite_number(reading.value - target))
+            except Exception:
+                self._set_sensor_state(component, "error", math.nan)
+
+        return active_ids, direct_ids

@@ -90,7 +90,6 @@ class OperatingCheckpoint:
     """Capture accepted State values and mutable component history."""
 
     def __init__(self, network, cache=None, *, capture_signature=True):
-        """Initialize the helper and its solver state."""
         self.network = network
         self.version = network.version
         self.time = float(network.time.value)

@@ -21,7 +21,6 @@ class Balance:
         bounds: tuple[float | None, float | None] | None = None,
         keep_feasible: bool = False,
     ) -> None:
-        """Initialize the object and register any FullFlow state wiring."""
         if not is_assignable_state_like(variable):
             raise TypeError("variable must be an assignable, non-derived State.")
 
