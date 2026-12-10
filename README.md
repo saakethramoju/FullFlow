@@ -370,7 +370,8 @@ require additional equations or a reduced first-order formulation.
 Rates describe the latest evaluated operating point. Finite analytical or
 numerical results are accepted at discontinuities; numerical estimates may be
 large. Failed derivative calculations raise `DerivativeError`. Use deterministic
-model functions for local numerical evaluations. The solver evaluates rates when the model requests derivatives.
+model functions for local numerical evaluations. The solver evaluates rates when
+the model requests derivatives.
 
 **Mutation and history.** Numerical fields have a fixed shape after their first
 assignment. Replace `field.value` with a newly calculated array in a
