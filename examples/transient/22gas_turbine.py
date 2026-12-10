@@ -92,8 +92,8 @@ from thermoprop import *
 
 dt = 0.002
 t_final = 3.0
-filename = '21gas_turbine'
-map_filename = "maps/21gas_turbine"
+filename = '22gas_turbine'
+map_filename = "maps/22gas_turbine"
 
 
 # -----------------------------------------------------------------------------
@@ -140,7 +140,7 @@ RotorPolarMomentOfInertia = 1.0             # kg*m^2, demonstration shaft inerti
 #                  upstream_total_temperature, rotor_speed
 #         outputs: flow_parameter, torque, ideal_total_enthalpy_change
 #
-# Set force_regenerate_maps=True when changing the map definitions.
+# Set generate_maps=True when changing the map definitions.
 
 
 # Keep this True while developing/changing the map definitions. After the map

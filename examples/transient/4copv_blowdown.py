@@ -155,7 +155,7 @@ Valve = CompressibleOrifice(
 # Transient solve
 # ---------------------------------------------------------------------------
 # This runs a fixed-step transient simulation and exports the tracked solution
-# history to COPVBlowdown.h5.
+# history to 4copv_blowdown.h5.
 
 Transient(COPVBlowdown).solve(
     dt=dt,

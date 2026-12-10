@@ -172,7 +172,7 @@ The sample callback receives a copy of memory and returns `(command, new_memory)
 FullFlow commits memory **once per accepted sample**, not during rejected steps,
 Jacobian evaluations, or event-search probes. Anti-windup, derivative filtering,
 limits, and feedforward belong in the user function. They are illustrated by
-`examples/transient/27pid_throttle.py`.
+`examples/transient/28pid_throttle.py`.
 
 A stateless sampled LQR simply returns its command (no memory is required). A
 discrete-time LQR for $x_{k+1}=A_d x_k+B_d u_k$ can obtain its gain from the
@@ -183,7 +183,7 @@ K=(R+B_d^\mathsf{T}PB_d)^{-1}B_d^\mathsf{T}P A_d,
 \qquad u_k=-Kx_k.
 ```
 
-The reference example `examples/transient/29thrust_vectoring_lqr.py` uses an actual
+The reference example `examples/transient/30thrust_vectoring_lqr.py` uses an actual
 zero-order-held rocket pitch model, an LQR gain from SciPy, and a nonlinear
 thrust-vector plant with actuator limits.
 
@@ -206,18 +206,18 @@ thrust-vector plant with actuator limits.
 
 ## Command traces and aborts
 
-`Sequence.command(target, trace, condition=...)` continues to replay FullPlot
+`Sequence.command(target, trace, condition=...)` replays FullPlot
 traces into State targets. `Sequence.abort(condition=..., delay=...)` remains
 available for clean conditional stopping. These workflows are independent of
 the sampled controller interface.
 
 ## Examples and compatibility
 
-- `examples/transient/27pid_throttle.py` — sampled chamber-pressure PID with a
+- `examples/transient/28pid_throttle.py` — sampled chamber-pressure PID with a
   throttle map, fuel/oxidizer actuators, and a transient engine network.
-- `examples/transient/24closed_loop_control.py` — continuous battery heater feedback.
-- `examples/transient/28reaction_control.py` — localized two-axis cold-gas spacecraft RCS switching.
-- `examples/transient/29thrust_vectoring_lqr.py` — sampled rocket thrust-vector LQR.
+- `examples/transient/25closed_loop_control.py` — continuous battery heater feedback.
+- `examples/transient/29reaction_control.py` — localized two-axis cold-gas spacecraft RCS switching.
+- `examples/transient/30thrust_vectoring_lqr.py` — sampled rocket thrust-vector LQR.
 - `examples/transient/6bang_bang_control.py` — detailed fluid-system pressure regulation.
 
 The dedicated `PID` Component was removed. Applications using its continuously

@@ -111,7 +111,7 @@ Every grouped Jacobian is checked against independent signed full-network pertur
 
 For square systems with at least 48 unknowns, a factored Newton matrix can be reused across Broyden rank-one corrections using the Sherman–Morrison formula. Ill-conditioned corrections are rejected and a fresh factorization or Jacobian is used. Small square and overdetermined systems use dense linear solves.
 
-The solver uses `scipy.optimize.least_squares` for bounded systems, for other systems ineligible for the primary solver, and when the primary solver cannot close a step. Its equation-scaling Jacobian is reused at the initial point instead of recomputed, and compatible unbounded sparse systems use independently checked colored differences in subsequent SciPy iterations. The solver may backtrack from nonfinite Newton trial states without accepting an invalid residual. A successful transient run therefore does **not** imply that SciPy was used at every timestep.
+The solver uses `scipy.optimize.least_squares` for bounded systems, other systems ineligible for the primary solver, and when the primary solver cannot close a step. Its equation-scaling Jacobian is reused at the initial point instead of recomputed, and compatible unbounded sparse systems use independently checked colored differences in subsequent SciPy iterations. The solver may backtrack from nonfinite Newton trial states without accepting an invalid residual. A successful transient run therefore does **not** imply that SciPy was used at every timestep.
 
 The default nonlinear settings are:
 
@@ -250,7 +250,7 @@ for Component histories or multi-time linearization. Separate worker processes m
 their Network, solver, and snapshot. When sharing an HDF5 output file, serialize
 `transient.save(...)` calls with a shared process lock.
 See
-[`examples/transient/30monte_carlo.py`](../../../examples/transient/30monte_carlo.py).
+[`examples/transient/31monte_carlo.py`](../../../examples/transient/31monte_carlo.py).
 
 ## Forced-steady sweeps
 

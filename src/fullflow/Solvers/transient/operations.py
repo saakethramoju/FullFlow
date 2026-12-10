@@ -14,6 +14,7 @@ from fullflow.Solvers.steady_state.settings import LeastSquaresSettings, StateEv
 from fullflow.Exceptions import SensorDataStop, SolverSetupError, TransientStepError
 from .newton import JacobianStructure, ModifiedNewtonFailure, solve_modified_newton
 from fullflow.Solvers.equation_scaling import EquationScaling
+from fullflow.Solvers.derivatives import defer_diagnostic_rates
 from fullflow.Solvers.nonlinear import HAS_LEAST_SQUARES_CALLBACK, NumericalJacobian, residual_converged
 
 
@@ -600,11 +601,18 @@ class TransientStepSolve:
         cache.apply_sequence_commands(self._active_time)
 
         try:
-            self.evaluator.run(
-                max_passes=self._active_state_settings.max_passes,
-                tolerance=self._active_state_settings.tolerance,
-                cache=cache,
-            )
+            if getattr(cache, "rate_requests", ()) and defer_diagnostic_rates(cache):
+                self.evaluator._run_plain(
+                    max_passes=self._active_state_settings.max_passes,
+                    tolerance=self._active_state_settings.tolerance,
+                    cache=cache, transient=True,
+                )
+            else:
+                self.evaluator.run(
+                    max_passes=self._active_state_settings.max_passes,
+                    tolerance=self._active_state_settings.tolerance,
+                    cache=cache,
+                )
             residual = cache.collect_residuals(self._active_dt)
             self._last_debug_residual = residual
             self._last_valid_x = trial_snapshot

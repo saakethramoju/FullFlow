@@ -54,7 +54,7 @@ from fullflow import *
 
 dt = 0.05
 t_final = 20.0
-filename = '11custom_component'
+filename = '10custom_component'
 
 
 # ---------------------------------------------------------------------------

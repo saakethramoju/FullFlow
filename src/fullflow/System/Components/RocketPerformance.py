@@ -30,12 +30,6 @@ class SpecificImpulse(Component):
         self.specific_impulse.value = self.thrust.value / (self.mass_flow.value * self.gravitational_acceleration.value)
 
 
-
-
-
-
-
-
 class IdealCharacteristicVelocity(Component):
 
     """Ideal-gas characteristic velocity diagnostic."""

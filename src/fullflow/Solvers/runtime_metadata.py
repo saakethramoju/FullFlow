@@ -11,6 +11,7 @@ from fullflow.Exceptions import SensorDataStop
 from fullflow.System.State import is_state_like
 from fullflow.System.StateArray import StateArray
 from .equations import component_balances
+from .derivatives import with_rate_guess
 
 
 class RuntimeMetadata:
@@ -169,6 +170,7 @@ class RuntimeMetadata:
             if state.is_assigned
         )
 
+    @with_rate_guess
     def run_pre_evaluation(self) -> None:
         """Run all component ``pre_evaluation()`` hooks in network order."""
         for pre_evaluation in self.pre_evaluation_callables:

@@ -32,7 +32,7 @@ For example, a rotor's steady-state speed is the speed at which its angular acce
 
 On large unbounded systems, FullFlow can identify a numerical sparsity pattern from its initial full Jacobian and group independent columns in subsequent Jacobian evaluations. Each grouped result is checked with fresh residual evaluations; if the pattern becomes invalid, the solver returns to dense numerical differentiation. This works with built-in and custom Python components without requiring derivative callbacks or dependency declarations. Bounded and small systems use ungrouped numerical differentiation.
 
-For large unbounded square systems, a sufficiently sparse initial Jacobian can also select SciPy's sparse trust-region linear solver automatically. Small, dense, bounded, and overdetermined problems retain the dense path. When the initial residual is exactly zero and the unknowns are within their bounds, no Jacobian or nonlinear iterations are needed.
+For large unbounded square systems, a sufficiently sparse initial Jacobian can also select SciPy's sparse trust-region linear solver automatically. Small, dense, bounded, and overdetermined problems use the dense solver. When the initial residual is exactly zero and the unknowns are within their bounds, no Jacobian or nonlinear iterations are needed.
 
 These optimizations do not change the equations, solver tolerances, or final scaled-residual acceptance requirement.
 
@@ -163,7 +163,7 @@ This reuse pattern avoids reconstructing the model, but does not guarantee
 reuse of steady-state solver factorizations or Jacobians between solves. For
 quasi-steady time sweeps, `SteadyState.solve(dt=..., t_final=...)` still uses
 the transient stepping machinery. See [TRANSIENT_SOLVER.md](TRANSIENT_SOLVER.md)
-and [`examples/transient/30monte_carlo.py`](../../../examples/transient/30monte_carlo.py).
+and [`examples/transient/31monte_carlo.py`](../../../examples/transient/31monte_carlo.py).
 
 ## Implementation files
 

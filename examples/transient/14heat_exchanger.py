@@ -146,7 +146,7 @@ from thermoprop import *
 
 dt = 0.1
 t_final = 4.0
-filename = '13heat_exchanger'
+filename = '14heat_exchanger'
 
 
 # -----------------------------------------------------------------------------

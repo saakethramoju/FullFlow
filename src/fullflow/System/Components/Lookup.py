@@ -56,11 +56,12 @@ class LookupAttribute(_StateValueOperations):
 
     _fullflow_state_like = True
     _fullflow_assignable_state_like = True
-    __slots__ = ("lookup", "name")
+    __slots__ = ("lookup", "name", "_rate_state")
 
     def __init__(self, lookup: "Lookup", name: str):
         self.lookup = lookup
         self.name = name
+        self._rate_state = None
 
     @property
     def is_input(self) -> bool:
@@ -193,6 +194,12 @@ class LookupAttribute(_StateValueOperations):
         state = self._constraint_state()
         return bool(state is not None and state.keep_feasible)
 
+    @property
+    def derivative(self):
+        if self._rate_state is None:
+            self._rate_state = State._derived(lambda: self.value)
+        return self._rate_state.derivative
+
     def as_state(self) -> State:
         return self.lookup.attribute_state(self.name)
 
@@ -316,12 +323,6 @@ class LookupAttribute(_StateValueOperations):
 
     def __array__(self, dtype=None):
         return np.asarray(self.value, dtype=dtype)
-
-
-
-
-
-
 
 
 class Lookup(Component, Generic[T]):

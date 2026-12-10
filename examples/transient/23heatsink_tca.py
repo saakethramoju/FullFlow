@@ -127,8 +127,8 @@ from thermoprop import *
 
 dt = 0.1
 t_final = 10.0
-filename = '22heatsink_tca'
-map_filename = "maps/22heatsink_tca"
+filename = '23heatsink_tca'
+map_filename = "maps/23heatsink_tca"
 
 
 # ---------------------------------------------------------------------------

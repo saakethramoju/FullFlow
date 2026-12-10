@@ -63,7 +63,7 @@ from thermoprop import *
 
 dt = 1.0
 t_final = 900.0
-filename = '12heat_transfer'
+filename = '13heat_transfer'
 
 
 # ---------------------------------------------------------------------------

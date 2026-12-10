@@ -76,12 +76,6 @@ class Solid(Component):
         return [(self.temperature, self.temperature_dot)]
 
 
-
-
-
-
-
-
 class Volume(Component):
     """Lumped fluid control volume with mass and energy conservation."""
 

@@ -115,8 +115,8 @@ t_final = 1.2
 # -----------------------------------------------------------------------------
 
 
-map_filename = "maps/20cavitating_venturi"
-results_filename = "20cavitating_venturi"
+map_filename = "maps/21cavitating_venturi"
+results_filename = "21cavitating_venturi"
 
 ambient_pressure = 14.7 * psi
 
@@ -124,9 +124,8 @@ ambient_pressure = 14.7 * psi
 # -----------------------------------------------------------------------------
 # Optional combustion-map generation
 # -----------------------------------------------------------------------------
-# Set this to True the first time the example is run if RP1_LOX.h5 does not
-# already exist. Keep it False for normal transient runs so the example uses the
-# existing HDF5 map instead of regenerating equilibrium chemistry every time.
+# Set generate_combustion_map=True to regenerate maps/21cavitating_venturi.h5.
+# The example loads the bundled map by default.
 
 generate_combustion_map = False
 

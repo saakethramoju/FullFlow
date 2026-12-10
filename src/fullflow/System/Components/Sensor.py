@@ -80,12 +80,6 @@ class SensorCondition:
         return getattr(self.trace, "name", "condition")
 
 
-
-
-
-
-
-
 class Sensor(Component):
     """Virtual instrumentation channel for reading, anchoring, and event detection."""
 
@@ -457,6 +451,13 @@ class Sensor(Component):
             self.error.value = math.nan
 
         return target
+
+    def _rate_sample(self, time_value, direct):
+        if direct:
+            value = self.target_value(time_value)
+            if not math.isfinite(value):
+                raise SensorDataStop(f"Sensor {self.name!r} has no data at the sensitivity time.")
+            self.variable.value = value
 
     def evaluate_states(self) -> None:
         # Only active residual matching may stop on exhausted data.

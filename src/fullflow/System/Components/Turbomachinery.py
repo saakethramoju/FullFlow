@@ -38,12 +38,6 @@ class Rotor(Component):
         return [(self.rotor_speed, self.rotor_speed_dot)]
 
 
-
-
-
-
-
-
 class GasTurbine(Component):
     """Quasi-steady gas turbine that converts pressure drop and torque into power.
 
@@ -103,12 +97,6 @@ class GasTurbine(Component):
             cp = g * R / (g - 1.0)
             ideal_total_enthalpy_change = cp * To * (1.0 - (Pout / Po) ** ((g - 1.0) / g))
             self.efficiency.value = actual_total_enthalpy_change / ideal_total_enthalpy_change
-
-
-
-
-
-
 
 
 class ConstantDensityPump(Component):
@@ -178,12 +166,6 @@ class ConstantDensityPump(Component):
         # the pump curve predicts the connected discharge pressure.
         """Return algebraic equations contributed by this component."""
         return [(self.mass_flow, self.discharge_pressure_error)]
-
-
-
-
-
-
 
 
 class PolytropicPump(Component):

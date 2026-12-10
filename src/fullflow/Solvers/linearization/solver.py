@@ -5,10 +5,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from bisect import bisect_left
 from dataclasses import dataclass
-import warnings
 
 import numpy as np
-from scipy.linalg import LinAlgWarning, solve
 
 from fullflow.System.State import is_assignable_state_like, is_state_like
 
@@ -93,22 +91,11 @@ def _column(evaluate, value, state):
 
 
 def _solve(matrix, right):
-    """Solve a linear sensitivity system with validation."""
-    if matrix.shape[0] == 0:
-        return np.zeros((0, right.shape[1])), 1.0
-    row = np.maximum(np.max(np.abs(matrix), axis=1), 1e-30)
-    scaled = matrix / row[:, None]
-    col = np.maximum(np.max(np.abs(scaled), axis=0), 1e-30)
-    scaled /= col[None, :]
-    condition = np.linalg.cond(scaled)
-    if not np.isfinite(scaled).all() or not np.isfinite(condition) or condition > 1e12:
-        raise LinearizationError("The state transformation or algebraic balances are singular.")
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", LinAlgWarning)
-        try:
-            return solve(scaled, right / row[:, None], check_finite=True) / col[:, None], float(condition)
-        except (ValueError, np.linalg.LinAlgError, LinAlgWarning) as error:
-            raise LinearizationError(f"Sensitivity system could not be solved: {error}") from error
+    from fullflow.Solvers.sensitivities import SensitivityError, solve_sensitivities
+    try:
+        return solve_sensitivities(matrix, right)
+    except SensitivityError as error:
+        raise LinearizationError(str(error)) from error
 
 
 def _balance_tolerance(solver):

@@ -31,7 +31,7 @@ Model Notes
 - The pipe mass flow starts from zero and rises toward its steady-state value.
 - The Colebrook component updates the Darcy friction factor every timestep.
 - The transient solver uses fixed-step implicit backward Euler.
-- Output is written to ``simple_pipe.h5``.
+- Output is written to ``1simple_pipe.h5``.
 """
 
 import math
@@ -144,7 +144,7 @@ PipeNetwork.track("Pipe Reynolds Number [-]", PipeFriction.reynolds_number)
 #
 # The output file will be:
 #
-#     simple_pipe.h5
+#     1simple_pipe.h5
 #
 # For this simple example, the pipe starts from zero flow and approaches its
 # steady-state flow rate as pressure force and friction loss come into balance.

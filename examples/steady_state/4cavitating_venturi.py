@@ -37,21 +37,18 @@ filename = '4cavitating_venturi'
 # -----------------------------------------------------------------------------
 # Map file settings
 # -----------------------------------------------------------------------------
-# The chamber gas property map is expected to live in RP1_LOX.h5. The map is
-# generated separately from the solve because equilibrium calculations are much
-# more expensive than interpolation during each network evaluation.
+# This example generates the chamber gas property map in 4cavitating_venturi.h5
+# before solving. The solver interpolates the map during network evaluation.
 
 
 # -----------------------------------------------------------------------------
-# Optional combustion-map generation
+# Combustion-map generation
 # -----------------------------------------------------------------------------
-# Uncomment this block when the RP1_LOX.h5 map file needs to be generated or
-# regenerated. The Axis names must match the rp1_lox_products_map function
-# argument names.
+# The Axis names must match the rp1_lox_products_map function argument names.
 #
 # Generated layout:
 #
-#     RP1_LOX.h5
+#     4cavitating_venturi.h5
 #       /products                         top-level map object
 #       /products/axes/chamber_pressure
 #       /products/axes/mixture_ratio
@@ -150,7 +147,7 @@ OxManifoldFluid = Lookup(
 # -----------------------------------------------------------------------------
 # Combustion-products map
 # -----------------------------------------------------------------------------
-# ChamberMap reads gas properties from RP1_LOX.h5. The input dictionary keys must
+# ChamberMap reads gas properties from 4cavitating_venturi.h5. The input dictionary keys must
 # match the map axis names. The State variable names themselves can be anything.
 ChamberMap = Map.from_hdf5(
     "ProductsMap",

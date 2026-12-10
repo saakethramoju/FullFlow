@@ -1,11 +1,14 @@
 # Changelog
 
+## 4.0.9
+
+- Added higher-order `State` and `StateArray` derivatives through governing
+  equations, Taylor coefficients, and implicit network sensitivities.
+
 ## 4.0.8
 
-- Improved transient event prediction, nonlinear recovery, fixed-time
-  consistency solving, Jacobian reuse, and solver work diagnostics.
-- Reduced repeated solver setup and evaluation work, including live
-  expressions and `StateArray` reads.
+- Improved transient event prediction, nonlinear recovery, consistency solving, Jacobian reuse, and solver work diagnostics while preserving accepted-step verification.
+- Consolidated shared solver infrastructure and optimized live expression and state-array evaluation with prepared scalar graphs and state reads while preserving existing interfaces.
 
 ## 4.0.7
 

@@ -327,6 +327,51 @@ altering the physical system. If 200 temperatures have separate energy
 balances, they are 200 physical degrees of freedom regardless of how they're
 grouped; 200 *calculated* mass cells add none.
 
+### Instantaneous State derivatives
+
+Use `.derivative` to obtain a read-only State representing an instantaneous
+rate. Declare derivative references before initializing or solving the network.
+The rate State can be tracked, used in an expression, or connected to a component:
+
+```python
+volume_rate = volume.derivative
+density_rate = density.derivative
+mass_rate = (density * volume).derivative
+network.track("Mass rate [kg/s]", mass_rate)
+acceleration = position.derivative.derivative
+jerk = acceleration.derivative
+```
+
+Scalar States, array-valued States, and StateArrays preserve their shapes
+under differentiation. Integrated quantities use rates declared in `dynamics`;
+supported arithmetic and array operations propagate Taylor coefficients.
+Other rates are recovered from the coupled equations. For
+independent solve variables `w`, integrated quantities `X`, rates `F`, and
+algebraic balances `G`, the local rate system is
+
+```math
+\begin{bmatrix}X_w\\G_w\end{bmatrix}\dot w =
+\begin{bmatrix}F-X_t\\-G_t\end{bmatrix}.
+```
+
+Higher derivatives of regular systems reuse the local sensitivity factorization
+and propagate the required Taylor coefficients. Opaque functions and component
+outputs use local numerical sensitivities, not differences between accepted
+simulation timesteps. Higher numerical derivatives may lose accuracy as order
+increases.
+
+Rate-dependent governing rates are supported when the instantaneous rate
+system is solvable. Registered governing rates can also be substituted into
+storage and algebraic constraints. Higher-order governing rates can be
+recovered from independent live explicit governing expressions. General
+higher-order implicit feedback and constraints involving unresolved rates may
+require additional equations or a reduced first-order formulation.
+
+Rates describe the latest evaluated operating point. Finite analytical or
+numerical results are accepted at discontinuities; numerical estimates may be
+large. Failed derivative calculations raise `DerivativeError`. Use deterministic
+model functions for local numerical evaluations. The solver evaluates rates when the model requests derivatives.
+
 **Mutation and history.** Numerical fields have a fixed shape after their first
 assignment. Replace `field.value` with a newly calculated array in a
 Component; indexing assignment uses copy-on-write, and assigning to derived
@@ -1549,7 +1594,7 @@ behavior.
 For examples, see
 [`examples/transient/6bang_bang_control.py`](examples/transient/6bang_bang_control.py),
 [`examples/transient/8flow_mixer.py`](examples/transient/8flow_mixer.py), and
-[`examples/transient/25sudden_valve_opening.py`](examples/transient/25sudden_valve_opening.py).
+[`examples/transient/26sudden_valve_opening.py`](examples/transient/26sudden_valve_opening.py).
 
 ## Reusing Networks for repeated simulations
 
@@ -1589,7 +1634,7 @@ for speed, drag in cases:
 
 `Flight`, `Rocket`, and the case inputs above are defined by the application.
 For a standalone example, run
-[`examples/transient/30monte_carlo.py`](examples/transient/30monte_carlo.py).
+[`examples/transient/31monte_carlo.py`](examples/transient/31monte_carlo.py).
 
 Both solvers accept `group="flight_01"` with `filename="results"` to keep runs
 in one HDF5 file under `<Network>/flight_01/steady_state` or
@@ -2313,6 +2358,9 @@ For HDF5 layout and export options beyond linearization, see
 | `Solid` | Lumped thermal solid node. | Steady heat balance or transient temperature integration. |
 | `Composition` | Conservation of arbitrary stream-carried scalar labels. | Steady scalar balance or transient stored-amount integration. |
 
+Storage rates are available through `node.mass.derivative`,
+`node.total_internal_energy.derivative`, and other connected States.
+
 ### Heat-transfer components
 
 | Component | Purpose |
@@ -2841,6 +2889,8 @@ Important solver details:
 The repository includes examples for:
 
 - Simple steady pipe networks
+- [Steady-state camera focus](examples/steady_state/10optical_focus.py)
+- [Transient predator–prey dynamics](examples/transient/12predator_prey.py)
 - Compressible-flow branches
 - Cavitating venturis
 - Heat exchangers

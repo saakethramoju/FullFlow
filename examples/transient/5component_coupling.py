@@ -124,7 +124,7 @@ Flight.track("Tank Mass [kg]", Tank.mass)
 Flight.track("Tank Outlet Pressure [Pa]", Tank.outlet_pressure)
 Flight.track("Vehicle Mass [kg]", Rocket.total_mass)
 Flight.track("Altitude [m]", Rocket.altitude)
-Flight.track("Acceleration [m/s2]", Rocket.acceleration)
+Flight.track("Acceleration [m/s2]", Rocket.velocity.derivative)
 
 
 # -----------------------------------------------------------------------------
