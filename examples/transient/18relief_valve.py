@@ -48,7 +48,7 @@ from fullflow import *
 
 dt = 0.01
 t_final = 25.0
-filename = '19relief_valve'
+filename = '18relief_valve'
 
 
 # -----------------------------------------------------------------------------

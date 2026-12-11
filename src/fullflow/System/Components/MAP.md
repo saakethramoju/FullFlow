@@ -47,19 +47,6 @@ Inputs outside an axis range raise `MapRangeError` by default. Set
 `extrapolate=True` only when extrapolation is physically justified; multilinear
 extrapolation is not guaranteed to be accurate beyond the tabulated region.
 
-## Local interpolation derivatives
-
-`Map.partial(output, input)` returns a live State containing the partial
-derivative of the interpolated output with respect to the named input.
-For example, `pump.partial("pressure_rise", "speed")` returns the local
-slope in the original input units, including the chain rule for log axes.
-At an interior grid knot the cell on the increasing-coordinate side is used;
-at the upper endpoint the final cell is used. A knot need not have a unique
-derivative. Extrapolation follows the same rules as the map itself.
-
-Gradients describe the interpolant, not necessarily the underlying physical
-property. They do not resolve jumps or phase changes in the original data.
-
 ## Loading FullPlot HDF5 maps
 
 ```python
@@ -94,7 +81,4 @@ separately: a small nonlinear residual measures neither interpolation error nor
 time-integration error.
 
 See `examples/general/8map_manual.py`, `examples/general/9map_hdf5.py`, and
-`examples/transient/27engine_startup.py`.
-
-A connected map output also supports `MapOutput.derivative` through the network
-rate solver, using these gradients and the input rates.
+`examples/transient/26engine_startup.py`.

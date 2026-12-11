@@ -5,7 +5,7 @@ import operator
 import numpy as np
 
 from .State import State, is_state_like
-from fullflow.System.expressions import BinaryExpression, ValueReference, UnaryExpression
+from fullflow.System.expressions import BinaryExpression, ValueReference
 from fullflow.Exceptions import UnassignedStateError
 
 __all__ = ["StateArray"]
@@ -40,7 +40,6 @@ class StateArray:
         self._flat_members = tuple(self._members.flat)
         self._whole_array_source = None
         self._whole_array_expressions = ()
-        self._derivative_ref = None
         try:
             self.value
         except UnassignedStateError:
@@ -96,15 +95,6 @@ class StateArray:
         return np.asarray(values).reshape(self.shape)
 
     @property
-    def derivative(self):
-        if self._derivative_ref is None:
-            members = np.empty(self.shape, dtype=object)
-            for index in np.ndindex(self.shape):
-                members[index] = self.at(index).derivative
-            self._derivative_ref = StateArray(members)
-        return self._derivative_ref
-
-    @property
     def previous(self):
         """Values from the most recently accepted transient step."""
         return np.asarray([state.previous for state in self._members.flat]).reshape(self.shape)
@@ -147,8 +137,6 @@ class StateArray:
             raise ValueError("StateArray cannot derive from itself.")
 
         members = list(self._members.flat)
-        if any(getattr(member._expr, "_fullflow_rate_reference", False) for member in members):
-            raise AttributeError("Cannot redefine derivative States.")
         if len(set(map(id, members))) != len(members):
             raise ValueError("Cannot derive a StateArray with repeated members.")
 
@@ -176,15 +164,7 @@ class StateArray:
 
         previous = [member._expr for member in members]
         for index, member in zip(np.ndindex(self.shape), members):
-            def select(array, index=index):
-                array = np.asarray(array)
-                if array.shape != self.shape:
-                    raise ValueError(f"StateArray shape must be {self.shape}; got {array.shape}.")
-                if array.dtype.kind not in "biuf":
-                    raise TypeError("StateArray requires numeric values.")
-                return array[index].item()
-
-            member.derive_from(UnaryExpression(source, select, lambda x, dx, select=select: select(dx), linear=True))
+            member.derive_from(lambda index=index: values()[index].item())
 
         try:
             self.value

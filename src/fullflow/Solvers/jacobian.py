@@ -16,11 +16,10 @@ class JacobianStructure:
         self.colored_builds = 0
         self.rejections = 0
 
-    def observe(self, jac, *, exact_support=False):
+    def observe(self, jac):
         rows, columns = jac.shape
         magnitude = np.max(np.abs(jac), axis=0)
-        support = (jac != 0.0 if exact_support else
-                   np.abs(jac) > (np.maximum(magnitude, 1e-15) * 1e-9)[None, :])
+        support = np.abs(jac) > (np.maximum(magnitude, 1e-15) * 1e-9)[None, :]
         groups = []
         occupied = []
         # Columns can share a perturbation only when their residual supports
@@ -79,40 +78,6 @@ class JacobianStructure:
             error = float(np.linalg.norm(actual - expected))
             reference = max(float(np.linalg.norm(actual)), float(np.linalg.norm(expected)))
             if not np.isfinite(error) or error > 1e-3 * reference + 1e-13 * max(1.0, float(np.linalg.norm(current_f))):
-                self.rejections += 1
-                self.groups = ()
-                return None
-        self.colored_builds += 1
-        return jac
-
-    def central_sensitivity(self, coordinates, base, evaluate, steps):
-        """Recover sparse central differences with row-wise verification."""
-        columns = len(coordinates)
-        probes = max(2, (columns - 1).bit_length()) + 1
-        if (not self.groups or self.shape != (len(base), columns)
-                or len(self.groups) + probes >= columns):
-            return None
-        jac = np.zeros(self.shape)
-        for group in self.groups:
-            delta = np.zeros(columns)
-            delta[group] = steps[group]
-            difference = (evaluate(coordinates + delta) - evaluate(coordinates - delta)) * 0.5
-            for column in group:
-                rows = self.supports[column]
-                jac[rows, column] = difference[rows] / steps[column]
-        indices = np.arange(columns, dtype=np.intp)
-        # Central probes avoid rejecting smooth curvature at a one-sided sample.
-        for probe in range(probes):
-            direction = (np.random.default_rng(17).choice((-1.0, 1.0), columns)
-                         if probe == probes - 1 else np.where((indices >> probe) & 1, 1.0, -1.0))
-            delta = steps * direction
-            plus, minus = evaluate(coordinates + delta), evaluate(coordinates - delta)
-            actual = (plus - minus) * 0.5
-            expected = jac @ delta
-            scale = np.maximum.reduce((np.abs(actual), np.abs(expected), np.abs(jac) @ steps))
-            noise = 64 * np.finfo(float).eps * np.maximum.reduce((np.abs(base), np.abs(plus), np.abs(minus)))
-            if (not np.all(np.isfinite(actual)) or not np.all(np.isfinite(expected))
-                    or np.any(np.abs(actual - expected) > 1e-5 * scale + noise)):
                 self.rejections += 1
                 self.groups = ()
                 return None

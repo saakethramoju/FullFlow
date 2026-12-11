@@ -21,7 +21,6 @@ from fullflow.System.State import (
     resolve_numeric,
 )
 from fullflow.Solvers.runtime_metadata import RuntimeMetadata
-from fullflow.Solvers.derivatives import derivative_discovery, with_rate_guess
 from fullflow.Solvers.balance_filtering import filter_user_balances
 from fullflow.Exceptions import SolverSetupError
 from fullflow.Solvers.equations import (
@@ -87,7 +86,6 @@ class TransientRuntimeCache(RuntimeMetadata):
         self.version = -1
         self.refresh()
 
-    @derivative_discovery
     def refresh(self) -> None:
         """Rebuild transient items, algebraic items, callables, and bounds."""
         self.network.validate_component_references()
@@ -171,7 +169,7 @@ class TransientRuntimeCache(RuntimeMetadata):
 
     def prepare_reused_run(self) -> bool:
         """Validate the equation layout before reusing cached solver metadata."""
-        if not self.is_current() or getattr(self, "rate_requests", ()):
+        if not self.is_current():
             return False
         if any(self._is_sensor_anchor_owner(item) for item in self.component_list):
             return False
@@ -833,7 +831,6 @@ class TransientRuntimeCache(RuntimeMetadata):
                 hooks.append((component, method))
         return tuple(hooks)
 
-    @with_rate_guess
     def apply_sequence_commands(self, time_value: float | None = None) -> None:
         """Apply Sequence command traces before physical model evaluation."""
         if time_value is None:
@@ -998,11 +995,7 @@ class TransientRuntimeCache(RuntimeMetadata):
             )
 
     def _collect_all_state_refs(self) -> tuple[Any, ...]:
-        states = self._discover_state_refs((), include_time=True)
-        refs = getattr(self, "rate_requests", ())
-        if refs:
-            states = tuple({id(state): state for state in (*states, *(ref.result for ref in refs))}.values())
-        return states
+        return self._discover_state_refs((), include_time=True)
 
     def _setup_settling_groups(self) -> None:
         self._settling_plan = CompactStatePlan(self.state_refs, self.component_list + self.balance_list)

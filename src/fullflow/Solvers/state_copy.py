@@ -122,10 +122,6 @@ class NetworkStateSnapshot:
                 if value_id not in seen_states:
                     seen_states.add(value_id)
                     states.append(value)
-                if value._derivative_ref is not None:
-                    visit(value._derivative_ref)
-                if getattr(value._expr, "_fullflow_rate_reference", False):
-                    visit(value._expr.source)
                 if value._expr is None:
                     visit(value._value)
                 return
@@ -151,11 +147,6 @@ class NetworkStateSnapshot:
                 visit(item)
 
         visit(network)
-        from fullflow.Solvers.derivatives import graph_states, RateReference
-        graph = graph_states(network)
-        if any(isinstance(state._expr, RateReference) for state in graph):
-            for state in graph:
-                visit(state)
         return cls(states)
 
     def restore(self) -> None:

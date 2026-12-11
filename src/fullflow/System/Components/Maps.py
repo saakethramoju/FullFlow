@@ -583,67 +583,6 @@ class Map(Component):
         high = values[i + 1, j] * (1.0 - v) + values[i + 1, j + 1] * v
         return low * (1.0 - u) + high * u
 
-    def partial(self, output: str, input: str) -> State:
-        """Return the live local partial derivative of an interpolated output."""
-        if output not in self.output_maps:
-            raise ValueError(f"{self.name}: unknown map output {output!r}.")
-        if input not in self.input_names:
-            raise ValueError(f"{self.name}: unknown map input {input!r}.")
-        axis_index = self.input_names.index(input)
-        return State().derive_from(lambda: self._partial_value(output, axis_index))
-
-    def _partial_value(self, output: str, axis_index: int) -> float:
-        point = self._point()
-        axes = tuple(self.axis_interpolation_values[name] for name in self.input_names)
-        cells = [self._cell(axis, value) for axis, value in zip(axes, point)]
-        indices = tuple(slice(i, i + 2) for i, _ in cells)
-        values = self.output_maps[output][indices]
-        i = cells[axis_index][0]
-        axis = axes[axis_index]
-        # Differentiate along one axis and interpolate over the remaining axes.
-        values = np.diff(values, axis=axis_index).squeeze(axis=axis_index) / (axis[i + 1] - axis[i])
-        for j, (_, fraction) in enumerate(cells):
-            if j != axis_index:
-                values = values[0] * (1.0 - fraction) + values[1] * fraction
-        result = float(values)
-        if self.axis_spacing[self.input_names[axis_index]] == "log":
-            result /= np.exp(point[axis_index])
-        return float(result)
-
-    def _rate_rules(self):
-        dependencies = tuple(self.inputs.value[name] for name in self.input_names)
-        for output in self.output_maps:
-            yield getattr(self, output), dependencies, lambda output=output: tuple(
-                self._partial_value(output, i) for i in range(len(dependencies)))
-
-    def _rate_series(self):
-        from fullflow.System.expressions import series_log, series_product
-        dependencies = tuple(self.inputs.value[name] for name in self.input_names)
-
-        def interpolate(output, series, order):
-            point = self._point()
-            fractions = []
-            indices = []
-            for i, (name, dependency) in enumerate(zip(self.input_names, dependencies)):
-                axis = self.axis_interpolation_values[name]
-                index, _ = self._cell(axis, point[i])
-                indices.append(slice(index, index+2))
-                values = list(series(dependency, order))
-                if self.axis_spacing[name] == 'log':
-                    values = series_log(values)
-                values[0] = values[0]-axis[index]
-                fractions.append([v/(axis[index+1]-axis[index]) for v in values])
-            values = [self.output_maps[output][tuple(indices)], *([np.zeros((2,)*len(indices))]*order)]
-            for fraction in fractions:
-                low = [v[0] for v in values]
-                high = [v[1] for v in values]
-                product = series_product(fraction, [b-a for a, b in zip(low, high)])
-                values = [a+b for a, b in zip(low, product)]
-            return values
-
-        for output in self.output_maps:
-            yield getattr(self, output), lambda series, order, output=output: interpolate(output, series, order)
-
     def evaluate_states(self):
         point = self._point()
         point_key = tuple(point)

@@ -45,7 +45,7 @@ from fullflow import *
 
 dt = 0.05
 t_final = 6.0
-filename = '30thrust_vectoring_lqr'
+filename = '29thrust_vectoring_lqr'
 sample_rate = 20.0
 
 

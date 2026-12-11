@@ -33,10 +33,6 @@ class FullFlowStateError(FullFlowError, ValueError):
         model author."""
 
 
-class DerivativeError(FullFlowStateError):
-    """A requested instantaneous rate is unavailable or not uniquely determined."""
-
-
 class UnassignedStateError(FullFlowStateError):
     """Raised when code reads a ``State`` value before it has been assigned.
 
@@ -106,7 +102,6 @@ __all__ = [
     "FullFlowConfigurationError",
     "FullFlowStateError",
     "UnassignedStateError",
-    "DerivativeError",
     "FullFlowMapError",
     "MapLoadError",
     "MapRangeError",

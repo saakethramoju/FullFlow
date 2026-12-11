@@ -58,15 +58,6 @@ pressure = State(300000.0, bounds=(0.0, None), keep_feasible=True)
 
 Bounds are collected by the solvers and passed to the nonlinear least-squares routine.
 
-## State rates
-
-`state.derivative` is a read-only State for the instantaneous time rate of the
-source. Declare it before solving and use it in component inputs, expressions,
-or tracks. Chain `.derivative` for higher orders. Scalar States, array-valued
-States, and StateArrays preserve their shapes. Governing rates, expression
-coefficients, and network sensitivities are resolved without a physical
-component-specific interface. See the README for supported coupled forms.
-
 ## Numerical arrays and `StateArray`
 
 A `State` can contain one scalar or one fixed-shape numerical array. This is

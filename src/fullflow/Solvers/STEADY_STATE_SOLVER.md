@@ -163,7 +163,7 @@ This reuse pattern avoids reconstructing the model, but does not guarantee
 reuse of steady-state solver factorizations or Jacobians between solves. For
 quasi-steady time sweeps, `SteadyState.solve(dt=..., t_final=...)` still uses
 the transient stepping machinery. See [TRANSIENT_SOLVER.md](TRANSIENT_SOLVER.md)
-and [`examples/transient/31monte_carlo.py`](../../../examples/transient/31monte_carlo.py).
+and [`examples/transient/30monte_carlo.py`](../../../examples/transient/30monte_carlo.py).
 
 ## Implementation files
 

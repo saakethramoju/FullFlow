@@ -452,13 +452,6 @@ class Sensor(Component):
 
         return target
 
-    def _rate_sample(self, time_value, direct):
-        if direct:
-            value = self.target_value(time_value)
-            if not math.isfinite(value):
-                raise SensorDataStop(f"Sensor {self.name!r} has no data at the sensitivity time.")
-            self.variable.value = value
-
     def evaluate_states(self) -> None:
         # Only active residual matching may stop on exhausted data.
 

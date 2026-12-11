@@ -1,10 +1,5 @@
 # Changelog
 
-## 4.0.9
-
-- Added higher-order `State` and `StateArray` derivatives through governing
-  equations, Taylor coefficients, and implicit network sensitivities.
-
 ## 4.0.8
 
 - Improved transient event prediction, nonlinear recovery, fixed-time

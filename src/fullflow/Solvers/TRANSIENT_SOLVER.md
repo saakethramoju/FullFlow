@@ -250,7 +250,7 @@ for Component histories or multi-time linearization. Separate worker processes m
 their Network, solver, and snapshot. When sharing an HDF5 output file, serialize
 `transient.save(...)` calls with a shared process lock.
 See
-[`examples/transient/31monte_carlo.py`](../../../examples/transient/31monte_carlo.py).
+[`examples/transient/30monte_carlo.py`](../../../examples/transient/30monte_carlo.py).
 
 ## Forced-steady sweeps
 

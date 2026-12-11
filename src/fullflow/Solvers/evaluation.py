@@ -18,15 +18,7 @@ class DerivedStateEvaluator:
     def __init__(self, cache_getter: Callable[[], Any]) -> None:
         self._cache_getter = cache_getter
 
-    def run(self, max_passes, tolerance=1e-10, cache=None, *, transient):
-        cache = cache or self._cache_getter()
-        if getattr(cache, 'rate_requests', ()):
-            from fullflow.Solvers.derivatives import evaluate_rates
-            return evaluate_rates(cache, lambda: self._run_plain(max_passes, tolerance, cache,
-                                                                 transient=transient), transient)
-        return self._run_plain(max_passes, tolerance, cache, transient=transient)
-
-    def _run_plain(
+    def run(
         self,
         max_passes: int,
         tolerance: float = 1e-10,

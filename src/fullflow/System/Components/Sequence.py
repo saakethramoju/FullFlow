@@ -450,22 +450,6 @@ class Sequence(Component):
         for entry in self._command_entries:
             self._apply_command(entry, time_value)
 
-    def _rate_series(self):
-        if not self._active_in_transient or not self._has_primary_sequence:
-            return
-        if any(entry.target is self.target for entry in self._command_entries):
-            return
-        if self._sample_enabled or self._event_enabled or self._step_held:
-            yield self.target, lambda series, order: [float(self.target.value), *([0.]*order)]
-        elif self._table_sequence:
-            def coefficients(series, order):
-                t = self._network_time()
-                times, values = self.times.value, self.values.value
-                i = np.searchsorted(times, t, side='right')-1
-                slope = (values[i+1]-values[i])/(times[i+1]-times[i]) if 0 <= i < len(times)-1 else 0.
-                return [float(self.target.value), *([slope] if order else []), *([0.]*max(0, order-1))]
-            yield self.target, coefficients
-
     def initialize_sampling(self, time_value: float) -> None:
         """Start the clock at the accepted initial point; hold the initial target."""
         if not self._sample_enabled:

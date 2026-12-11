@@ -21,7 +21,6 @@ from fullflow.System.State import (
     resolve_numeric,
 )
 from fullflow.Solvers.runtime_metadata import RuntimeMetadata
-from fullflow.Solvers.derivatives import derivative_discovery
 from fullflow.Solvers.balance_filtering import filter_user_balances
 from fullflow.Exceptions import SolverSetupError
 from fullflow.Solvers.equations import (
@@ -54,7 +53,6 @@ class RuntimeCache(RuntimeMetadata):
         self.version = -1
         self.refresh()
 
-    @derivative_discovery
     def refresh(self) -> None:
         """Rebuild all cached lists, labels, and validation checks."""
         self.network.validate_component_references()

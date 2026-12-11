@@ -118,7 +118,7 @@ For parallel simulations, each worker owns its Network and solver. Solve first,
 then use `transient.save(filename)` under a shared process lock to serialize only
 the file writes. The saved result retains the group passed to `solve()`; pass
 `group=...` to `save()` to select a different destination. See
-[`31monte_carlo.py`](../../../examples/transient/31monte_carlo.py).
+[`30monte_carlo.py`](../../../examples/transient/30monte_carlo.py).
 
 Linearization results are stored under
 `/<network_name>/linearization/<solver_type>/`. Multiple operating points use

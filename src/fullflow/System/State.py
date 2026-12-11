@@ -10,7 +10,7 @@ from collections.abc import Iterable, Mapping
 import numpy as np
 
 from fullflow.Exceptions import UnassignedStateError
-from fullflow.System.expressions import binary_expression, ValueReference, UnaryExpression
+from fullflow.System.expressions import binary_expression, ValueReference
 
 
 __all__ = [
@@ -21,28 +21,6 @@ __all__ = [
     "is_assignable_state_like",
     "label_state_refs",
 ]
-
-
-_UNARY_GRADIENTS = {
-    math.sqrt: lambda x: .5 / np.sqrt(x),
-    math.exp: np.exp, math.expm1: np.exp,
-    math.log: lambda x: 1/x,
-    math.log10: lambda x: 1/(x*np.log(10.)),
-    math.log2: lambda x: 1/(x*np.log(2.)),
-    math.log1p: lambda x: 1/(1+x),
-    math.sin: np.cos, math.cos: lambda x: -np.sin(x),
-    math.tan: lambda x: 1/np.cos(x)**2,
-    math.asin: lambda x: 1/np.sqrt(1-x*x),
-    math.acos: lambda x: -1/np.sqrt(1-x*x),
-    math.atan: lambda x: 1/(1+x*x),
-    math.sinh: np.cosh, math.cosh: np.sinh,
-    math.tanh: lambda x: 1/np.cosh(x)**2,
-    math.asinh: lambda x: 1/np.sqrt(1+x*x),
-    math.acosh: lambda x: 1/np.sqrt(x*x-1),
-    math.atanh: lambda x: 1/(1-x*x),
-    math.degrees: lambda x: 180/np.pi,
-    math.radians: lambda x: np.pi/180,
-}
 
 
 @runtime_checkable
@@ -156,7 +134,6 @@ class State(StateValueOperations):
         "_code",
         "_labels",
         "_iteration_observer",
-        "_derivative_ref",
     )
 
     def __init__(
@@ -177,7 +154,6 @@ class State(StateValueOperations):
         self._code = hex(id(self))
         self._labels: list[str] = []
         self._iteration_observer = None
-        self._derivative_ref = None
 
         if value is not None:
             self.value = value
@@ -426,8 +402,6 @@ class State(StateValueOperations):
 
     def derive_from(self, source: Any) -> "State":
         """Make this State derive its value from another State-like object or callable."""
-        if getattr(self._expr, "_fullflow_rate_reference", False):
-            raise AttributeError("Cannot redefine a derivative State.")
         if source is self:
             raise ValueError("A State cannot derive from itself.")
 
@@ -444,12 +418,6 @@ class State(StateValueOperations):
     def __ilshift__(self, source: Any) -> "State":
         """In-place shorthand for ``derive_from``."""
         return self.derive_from(source)
-
-    @property
-    def derivative(self) -> "State":
-        """Live instantaneous rate recovered from the network equations."""
-        from fullflow.Solvers.derivatives import derivative_of
-        return derivative_of(self)
 
     @property
     def previous(self) -> Any:
@@ -670,8 +638,7 @@ class State(StateValueOperations):
     @property
     def T(self) -> "State":
         """Return a live transpose."""
-        return State._derived(UnaryExpression(self, lambda x: np.asarray(x).T,
-                                              lambda x, dx: np.asarray(dx).T, linear=True))
+        return State._derived(lambda: np.asarray(self._math_value()).T)
 
     def dot(self, other: Any) -> "State":
         """Return a live dot product."""
@@ -683,29 +650,24 @@ class State(StateValueOperations):
 
     def norm(self, axis=None, keepdims=False) -> "State":
         """Return a live Euclidean or Frobenius norm."""
-        def tangent(x, dx):
-            magnitude = np.linalg.norm(x, axis=axis, keepdims=keepdims)
-            numerator = np.sum(x*dx, axis=axis, keepdims=keepdims)
-            return np.divide(numerator, magnitude, out=np.asarray(np.linalg.norm(dx, axis=axis, keepdims=keepdims)).copy(), where=magnitude != 0)
-        return State._derived(UnaryExpression(self,
-            lambda x: np.linalg.norm(x, axis=axis, keepdims=keepdims), tangent))
+        return State._derived(
+            lambda: np.linalg.norm(self._math_value(), axis=axis, keepdims=keepdims)
+        )
 
     def sum(self, axis=None) -> "State":
         """Return a live sum over the selected axes."""
-        return State._derived(UnaryExpression(self, lambda x: np.sum(x, axis=axis),
-                                              lambda x, dx: np.sum(dx, axis=axis), linear=True))
+        return State._derived(lambda: np.sum(self._math_value(), axis=axis))
 
     def mean(self, axis=None) -> "State":
         """Return a live mean over the selected axes."""
-        return State._derived(UnaryExpression(self, lambda x: np.mean(x, axis=axis),
-                                              lambda x, dx: np.mean(dx, axis=axis), linear=True))
+        return State._derived(lambda: np.mean(self._math_value(), axis=axis))
 
     def at(self, index) -> "State":
         """Return a live selection without exposing mutable source storage."""
-        def selected(x):
-            value = x[index]
+        def selected():
+            value = self.value[index]
             return value.copy() if isinstance(value, np.ndarray) else value
-        result = State._derived(UnaryExpression(self, selected, lambda x, dx: selected(dx), linear=True))
+        result = State._derived(selected)
         result.value
         return result
 
@@ -716,7 +678,7 @@ class State(StateValueOperations):
         return self._rbinary(other, operator.pow)
 
     def __neg__(self) -> "State":
-        return State._derived(UnaryExpression(self, operator.neg, lambda x, dx: -dx, linear=True))
+        return State._derived(lambda: -self._math_value())
 
     def __abs__(self) -> "State":
         return State._derived(lambda: abs(self._math_value()))
@@ -737,10 +699,6 @@ class State(StateValueOperations):
         return self._compare(other, lambda a, b: a >= b)
 
     def _unary(self, func: Callable[[float], float]) -> "State":
-        gradients = _UNARY_GRADIENTS
-        if func in gradients:
-            return State._derived(UnaryExpression(self, func,
-                lambda x, dx: gradients[func](x)*dx, scalar=True))
         return State._derived(lambda: func(self.numeric_value))
 
     def sqrt(self) -> "State": return self._unary(math.sqrt)
