@@ -210,6 +210,10 @@ class OpaqueFeedback(unittest.TestCase):
                                            rtol=1e-7, atol=1e-10)
                 np.testing.assert_allclose(s['moment'].derivative.value, -np.asarray(s['flow'].value) * arm,
                                            rtol=1e-8, atol=1e-11)
+                volume, flow = np.asarray(s['volume'].value), np.asarray(s['flow'].value)
+                flow_rate = coefficient / (2.0 * np.sqrt(volume / area)) * (-flow / area)
+                np.testing.assert_allclose(s['moment'].derivative.derivative.value, -flow_rate * arm,
+                                           rtol=1e-6, atol=1e-10)
 
     def test_repeated_solves_and_restore(self):
         network, s, arm, area, coefficient = coupled_network(2, True)
