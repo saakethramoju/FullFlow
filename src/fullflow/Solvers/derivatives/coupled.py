@@ -223,10 +223,10 @@ class EquationEvaluation(TrajectoryEvaluation):
 class PartialEvaluation(EquationEvaluation):
     """First-order response to one perturbation of the unknowns at fixed time."""
 
-    def __init__(self, solution, direction, detect=False):
+    def __init__(self, solution, direction, one_sided=False):
         super().__init__(solution)
         self.direction = direction
-        self.detect = detect
+        self.one_sided = one_sided
 
     def time(self):
         return taylor.Constant(self.solution.time)
@@ -273,7 +273,7 @@ class PartialEvaluation(EquationEvaluation):
         if order == 0:
             return self.solution.sample(0, self)
         if order not in self.samples:
-            self.samples[order] = self.solution.sample_direction(self.direction, self.detect)
+            self.samples[order] = self.solution.sample_direction(self.direction, self.one_sided)
         return self.samples[order]
 
 
@@ -647,10 +647,13 @@ class CoupledRates:
                 result = forward_coefficient(read, order, min(self.radius, 10.0 * step))
             else:
                 demanded = np.zeros(len(known[0]), dtype=bool)
+                # Elements of one quantity share its scale, which bounds their rounding errors.
+                magnitude = np.abs(np.asarray(known[0], dtype=float))
                 for leaf in self.structure.leaves.values():
                     demanded[leaf.slice] = leaf.demanded
+                    magnitude[leaf.slice] = np.max(magnitude[leaf.slice], initial=0.0)
                 result = curve_coefficient(
-                    read, known, order, self.radius, demanded, self.structure.accepted_errors)
+                    read, known, order, self.radius, demanded, self.structure.accepted_errors, magnitude)
         self.keyed[key] = result
         if partial_rates:
             return result
@@ -672,10 +675,11 @@ class CoupledRates:
                 radius = min(radius, float(ratio) ** (1.0 / k))
         return max(radius, shortest)
 
-    def sample_direction(self, direction, detect=False):
+    def sample_direction(self, direction, one_sided=False):
         """Return the response of opaque quantities to a perturbation of the unknowns.
 
-        With ``detect``, a one-sided difference suffices to tell whether there is a response.
+        A one-sided difference reuses the center sample. It suffices to tell whether
+        there is a response and for the matrices of the stage iterations.
         """
         structure = self.structure
         if not sum(leaf.size for leaf in structure.leaves.values()):
@@ -696,7 +700,7 @@ class CoupledRates:
         def center():
             return self.sample(0, self.evaluation if self.is_resolved(0) else self._equations)
 
-        return directional_derivative(read, center, 1e-5 * size, detect)
+        return directional_derivative(read, center, 1e-5 * size, one_sided)
 
     # Coupled equations --------------------------------------------------------
 
@@ -735,7 +739,7 @@ class CoupledRates:
         """Differentiate the rows with respect to each unknown at fixed time."""
         self.system.statistics['matrix_builds'] += 1
         self._new_equations()
-        columns = [self._slopes(direction) for direction in np.eye(self.size)]
+        columns = [self._slopes(direction, True) for direction in np.eye(self.size)]
         upper = np.column_stack([column[0] for column in columns])
         lower = np.column_stack([column[1] for column in columns])
         if not (np.all(np.isfinite(upper)) and np.all(np.isfinite(lower))):
@@ -758,10 +762,10 @@ class CoupledRates:
             return np.empty(0, dtype=int), np.empty(0, dtype=int)
         return np.concatenate(assigned).astype(int), np.concatenate(rated).astype(int)
 
-    def _slopes(self, direction, detect=False):
+    def _slopes(self, direction, one_sided=False):
         """Return the response of both row parts to one perturbation of the unknowns."""
         upper, lower, flow = [], [], []
-        for phi, psi in PartialEvaluation(self, direction, detect).rows():
+        for phi, psi in PartialEvaluation(self, direction, one_sided).rows():
             lower.append(np.ravel(np.asarray(psi[1], dtype=float)))
             upper.append(np.zeros(len(lower[-1])) if phi is None else np.ravel(np.asarray(phi[1], dtype=float)))
             flow.append(phi is not None)

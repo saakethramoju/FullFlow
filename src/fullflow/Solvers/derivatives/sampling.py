@@ -26,20 +26,23 @@ def _extrapolation_weights(nodes):
     return weights
 
 
-def curve_coefficient(read, known, order, radius, demanded, accepted):
+def curve_coefficient(read, known, order, radius, demanded, accepted, magnitude=None):
     """Return the next Taylor coefficient of ``read(t)`` given all lower ones.
 
     Central samples with Richardson extrapolation resolve smooth quantities.
     At a kink or jump, samples on one side select the branch entered as time
     increases. Quantities that are not ``demanded`` use the same samples and are
     returned as NaN when those do not resolve them. ``accepted`` remembers errors
-    that smaller steps could not reduce.
+    that smaller steps could not reduce. ``magnitude`` is the scale of each
+    element's quantity, by default its own value.
     """
     from .coupled import RatesChanged
 
     center = known[0]
     if not len(center):
         return center
+    if magnitude is None:
+        magnitude = np.abs(center)
 
     def remainder(step):
         try:
@@ -65,6 +68,7 @@ def curve_coefficient(read, known, order, radius, demanded, accepted):
     flagged = np.zeros(len(center), dtype=bool)
     tolerance = np.full(len(center), np.inf)
     inaccurate = np.ones(len(center), dtype=bool)
+    floor = np.maximum(1e-8 * magnitude / radius ** order, 1e-300)
     failure = None
     resolved = start
     for attempt in range(start, start + 5):
@@ -84,25 +88,25 @@ def curve_coefficient(read, known, order, radius, demanded, accepted):
         # One-sided limits differ when the odd part does not decrease with the step.
         wide, narrow = np.abs(pairs[0][1]), np.abs(pairs[-1][1])
         kinked = (narrow > 0.75 * wide) & (narrow > 5.0 * error) & (narrow > 1e-6 * np.abs(estimate))
-        kinked &= narrow * steps[-1] ** order > 1e-13 * np.abs(center)
-        jumped = (narrow > 1.5 * wide) & (narrow * steps[-1] ** order > 1e-7 * np.abs(center))
+        kinked &= narrow * steps[-1] ** order > 1e-13 * magnitude
+        jumped = (narrow > 1.5 * wide) & (narrow * steps[-1] ** order > 1e-7 * magnitude)
         # A kink farther away than the step no longer affects smaller steps.
         flagged = kinked | jumped
         improved = ~(error >= best) & ~flagged
         result[improved] = estimate[improved]
         best[improved] = error[improved]
-        noise = 64.0 * _EPS * np.abs(center) / steps[-1] ** order
+        noise = 64.0 * _EPS * magnitude / steps[-1] ** order
         # Coefficients that vanish are resolved relative to the quantity's own scale.
-        tolerance = np.maximum(np.maximum(1e-4 * np.abs(result), noise), 1e-8 * np.abs(center) / radius ** order)
+        tolerance = np.maximum(np.maximum(1e-4 * np.abs(result), noise), floor)
         inaccurate = best > tolerance
-        unfinished = (inaccurate | flagged) & demanded & (best > allowed * np.abs(center))
+        unfinished = (inaccurate | flagged) & demanded & (best > allowed * magnitude)
         if not np.any(unfinished):
             resolved = attempt
             break
         shrinking = flagged & demanded & (attempt - start < 2)
         if attempt > start and not np.any(improved & unfinished) and not np.any(shrinking):
             stuck = unfinished & ~flagged
-            allowed[stuck] = 4.0 * best[stuck] / np.maximum(np.abs(center[stuck]), 1e-300)
+            allowed[stuck] = 4.0 * best[stuck] / np.maximum(magnitude[stuck], 1e-300)
             break
     finished = demanded & ~flagged & np.isfinite(best)
     if resolved == start and start and np.all(best[finished] <= tolerance[finished] / 256.0):
@@ -115,7 +119,7 @@ def curve_coefficient(read, known, order, radius, demanded, accepted):
     if np.all(np.isnan(result[demanded])) and not np.all(np.isnan(center[demanded])):
         broken[:] = demanded
     if np.any(broken):
-        _one_sided(remainder, broken, result, order, reach * radius * 0.125 ** start, failure)
+        _one_sided(remainder, broken, result, order, reach * radius * 0.125 ** start, failure, floor)
     return result
 
 
@@ -123,7 +127,7 @@ def _combine(weights, samples):
     return sum(weight * sample for weight, sample in zip(weights, samples))
 
 
-def _one_sided(remainder, selected, result, order, size, failure):
+def _one_sided(remainder, selected, result, order, size, failure, floor):
     """Use samples after the operating point, or before it if only they connect to it."""
     best = np.full(len(result), np.inf)
     for scale in (1.0, 0.1, 0.01):
@@ -140,7 +144,7 @@ def _one_sided(remainder, selected, result, order, size, failure):
             improved = selected & (error < 0.1 * best)
             result[improved] = estimate[improved]
             best[improved] = error[improved]
-            if not np.any(selected & (best > np.maximum(1e-4 * np.abs(result), 1e-300))):
+            if not np.any(selected & (best > np.maximum(1e-4 * np.abs(result), floor))):
                 return
     if np.any(np.isinf(best[selected])):
         raise DerivativeError(f'The network could not be evaluated near the operating point: {failure}') from failure
