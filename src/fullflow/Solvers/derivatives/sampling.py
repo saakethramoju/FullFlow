@@ -118,8 +118,16 @@ def curve_coefficient(read, known, order, radius, demanded, accepted, magnitude=
     broken &= demanded
     if np.all(np.isnan(result[demanded])) and not np.all(np.isnan(center[demanded])):
         broken[:] = demanded
+    # Errors that one-sided samples could not reduce are accepted again until the element resolves.
+    sided = accepted.get(('one-sided', order))
+    if sided is None or len(sided) != len(center):
+        sided = accepted[('one-sided', order)] = np.zeros(len(center))
+    sided[finished & ~inaccurate] = 0.0
     if np.any(broken):
-        _one_sided(remainder, broken, result, order, reach * radius * 0.125 ** start, failure, floor)
+        best = _one_sided(remainder, broken, result, order, reach * radius * 0.125 ** start, failure,
+                          np.maximum(floor, sided * magnitude))
+        unresolved = broken & (best > np.maximum(1e-4 * np.abs(result), floor))
+        sided[unresolved] = 4.0 * best[unresolved] / np.maximum(magnitude[unresolved], 1e-300)
     return result
 
 
@@ -145,9 +153,10 @@ def _one_sided(remainder, selected, result, order, size, failure, floor):
             result[improved] = estimate[improved]
             best[improved] = error[improved]
             if not np.any(selected & (best > np.maximum(1e-4 * np.abs(result), floor))):
-                return
+                return best
     if np.any(np.isinf(best[selected])):
         raise DerivativeError(f'The network could not be evaluated near the operating point: {failure}') from failure
+    return best
 
 
 def forward_coefficient(read, order, radius):

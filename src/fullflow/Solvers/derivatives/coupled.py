@@ -649,6 +649,9 @@ class CoupledRates:
                 demanded = np.zeros(len(known[0]), dtype=bool)
                 # Elements of one quantity share its scale, which bounds their rounding errors.
                 magnitude = np.abs(np.asarray(known[0], dtype=float))
+                variation = getattr(self.structure.matrices, 'variation', None)
+                if variation is not None and len(variation) == len(magnitude):
+                    magnitude = np.maximum(magnitude, variation)
                 for leaf in self.structure.leaves.values():
                     demanded[leaf.slice] = leaf.demanded
                     magnitude[leaf.slice] = np.max(magnitude[leaf.slice], initial=0.0)
@@ -744,9 +747,15 @@ class CoupledRates:
         lower = np.column_stack([column[1] for column in columns])
         if not (np.all(np.isfinite(upper)) and np.all(np.isfinite(lower))):
             raise DerivativeError('The network rate equations are not finite at this operating point.')
-        flow, sizes = columns[0][2:]
-        return Layout(upper, lower, np.repeat(flow, sizes), sizes, self,
-                      self._identities(self._equations.rows(), sizes))
+        flow, sizes = columns[0][2:4]
+        layout = Layout(upper, lower, np.repeat(flow, sizes), sizes, self,
+                        self._identities(self._equations.rows(), sizes))
+        # Typical change of each opaque quantity, a scale for its rounding errors.
+        responses = [np.abs(column[4]) * self.scale[k] for k, column in enumerate(columns)
+                     if column[4] is not None and len(column[4])]
+        if responses:
+            layout.variation = np.max(responses, axis=0)
+        return layout
 
     @staticmethod
     def _identities(rows, sizes):
@@ -763,16 +772,18 @@ class CoupledRates:
         return np.concatenate(assigned).astype(int), np.concatenate(rated).astype(int)
 
     def _slopes(self, direction, one_sided=False):
-        """Return the response of both row parts to one perturbation of the unknowns."""
+        """Return the response of both row parts, and of opaque quantities, to one perturbation."""
         upper, lower, flow = [], [], []
-        for phi, psi in PartialEvaluation(self, direction, one_sided).rows():
+        evaluation = PartialEvaluation(self, direction, one_sided)
+        for phi, psi in evaluation.rows():
             lower.append(np.ravel(np.asarray(psi[1], dtype=float)))
             upper.append(np.zeros(len(lower[-1])) if phi is None else np.ravel(np.asarray(phi[1], dtype=float)))
             flow.append(phi is not None)
         sizes = [len(slope) for slope in lower]
+        response = evaluation.samples.get(1)
         if not lower:
-            return np.empty(0), np.empty(0), np.empty(0, dtype=bool), np.empty(0, dtype=int)
-        return np.concatenate(upper), np.concatenate(lower), np.asarray(flow), np.asarray(sizes)
+            return np.empty(0), np.empty(0), np.empty(0, dtype=bool), np.empty(0, dtype=int), response
+        return np.concatenate(upper), np.concatenate(lower), np.asarray(flow), np.asarray(sizes), response
 
     def _confirm_order(self, rows, orders, unresolved):
         """Check that coefficients left to later stages do not affect the solved rows.
@@ -1182,6 +1193,7 @@ class Layout:
         self.upper = upper
         self.lower = lower
         self.flow = flow
+        self.variation = None
         self.sizes = sizes
         self.factors = {}
         rows, columns = lower.shape
