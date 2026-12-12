@@ -60,8 +60,14 @@ def curve_coefficient(read, known, order, radius, demanded, accepted):
     allowed = accepted.get(order)
     if allowed is None or len(allowed) != len(center):
         allowed = accepted[order] = np.zeros(len(center))
+    # Successive points of one trajectory usually need similar steps.
+    start = accepted.get(('start', order), 0)
+    flagged = np.zeros(len(center), dtype=bool)
+    tolerance = np.full(len(center), np.inf)
+    inaccurate = np.ones(len(center), dtype=bool)
     failure = None
-    for attempt in range(5):
+    resolved = start
+    for attempt in range(start, start + 5):
         size = reach * radius * 0.125 ** attempt
         try:
             pairs = []
@@ -80,24 +86,36 @@ def curve_coefficient(read, known, order, radius, demanded, accepted):
         kinked = (narrow > 0.75 * wide) & (narrow > 5.0 * error) & (narrow > 1e-6 * np.abs(estimate))
         kinked &= narrow * steps[-1] ** order > 1e-13 * np.abs(center)
         jumped = (narrow > 1.5 * wide) & (narrow * steps[-1] ** order > 1e-7 * np.abs(center))
-        broken |= kinked | jumped
-        improved = ~(error >= best)
+        # A kink farther away than the step no longer affects smaller steps.
+        flagged = kinked | jumped
+        improved = ~(error >= best) & ~flagged
         result[improved] = estimate[improved]
         best[improved] = error[improved]
         noise = 64.0 * _EPS * np.abs(center) / steps[-1] ** order
-        inaccurate = best > np.maximum(1e-4 * np.abs(result), noise)
-        unfinished = inaccurate & demanded & ~broken & (best > allowed * np.abs(center))
+        # Coefficients that vanish are resolved relative to the quantity's own scale.
+        tolerance = np.maximum(np.maximum(1e-4 * np.abs(result), noise), 1e-8 * np.abs(center) / radius ** order)
+        inaccurate = best > tolerance
+        unfinished = (inaccurate | flagged) & demanded & (best > allowed * np.abs(center))
         if not np.any(unfinished):
+            resolved = attempt
             break
-        if attempt and not np.any(improved & unfinished):
-            allowed[unfinished] = 4.0 * best[unfinished] / np.maximum(np.abs(center[unfinished]), 1e-300)
+        shrinking = flagged & demanded & (attempt - start < 2)
+        if attempt > start and not np.any(improved & unfinished) and not np.any(shrinking):
+            stuck = unfinished & ~flagged
+            allowed[stuck] = 4.0 * best[stuck] / np.maximum(np.abs(center[stuck]), 1e-300)
             break
+    finished = demanded & ~flagged & np.isfinite(best)
+    if resolved == start and start and np.all(best[finished] <= tolerance[finished] / 256.0):
+        resolved -= 1
+    # Steps limited by noise rather than truncation are not remembered.
+    accepted[('start', order)] = min(resolved, 6)
+    broken = flagged.copy()
     result[(broken | inaccurate if failure is None else ~demanded) & ~demanded] = np.nan
     broken &= demanded
     if np.all(np.isnan(result[demanded])) and not np.all(np.isnan(center[demanded])):
         broken[:] = demanded
     if np.any(broken):
-        _one_sided(remainder, broken, result, order, reach * radius, failure)
+        _one_sided(remainder, broken, result, order, reach * radius * 0.125 ** start, failure)
     return result
 
 
@@ -169,5 +187,5 @@ def directional_derivative(read, center, size):
         if len(samples) == 2:
             return (samples[0][1] - samples[1][1]) / (2.0 * step)
         if samples:
-            return (samples[0][1] - center) / samples[0][0]
+            return (samples[0][1] - (center() if callable(center) else center)) / samples[0][0]
     raise DerivativeError(f'The network could not be evaluated near the operating point: {failure}') from failure

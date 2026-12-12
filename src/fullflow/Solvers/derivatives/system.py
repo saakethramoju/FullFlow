@@ -94,6 +94,7 @@ class Structure:
         self.leaves = {}
         self.accepted_errors = {}
         self.matrices = None
+        self.stale = 0
         self.previous = None
         # Components that hold commands keep accepted values; others difference them.
         self.frozen = False
@@ -417,7 +418,8 @@ class RateSystem:
             cache.evaluate_state_callables = callables
         try:
             change = evaluator.run(50, 1e-10, cache, transient=transient)
-            if change:
+            # Changes at rounding level do not decrease with further passes.
+            if change > 1e-13:
                 try:
                     evaluator.run(20, 1e-14, cache, transient=transient)
                 except FullFlowConfigurationError:

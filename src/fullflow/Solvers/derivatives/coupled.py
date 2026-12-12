@@ -42,7 +42,16 @@ class RatesChanged(DerivativeError):
 
 
 class _OrderRequired(Exception):
-    """An unknown coefficient must be resolved before evaluation can continue."""
+    """An unknown coefficient must be resolved before evaluation can continue.
+
+    ``index`` and ``order`` name the coefficient when one unknown is demanded;
+    ``None`` requests every unknown through the next stage.
+    """
+
+    def __init__(self, index=None, order=None):
+        super().__init__()
+        self.index = index
+        self.order = order
 
 
 class Unknown(taylor.Node):
@@ -59,7 +68,7 @@ class Unknown(taylor.Node):
     def __getitem__(self, order):
         solution = self.solution
         if np.any(solution.resolved[self.index] <= order) and solution.unresolved is None:
-            raise _OrderRequired
+            raise _OrderRequired(self.index, order)
         value = solution.coefficient(order, self.index)
         if self.shape is None:
             return float(value)
@@ -151,6 +160,7 @@ class TrajectoryEvaluation(Evaluation):
 
     def _clear(self):
         self.solution.samples.clear()
+        self.solution.keyed.clear()
         self.solution.responses.clear()
         self.samples.clear()
         self.partial_samples.clear()
@@ -341,7 +351,9 @@ class CoupledRates:
         self.offset = None
         self.time = float(structure.time.value)
         self.samples = {}
+        self.keyed = {}
         self.responses = {}
+        self.unverified, self.verified = set(), set()
         self.radius = 0.0
         variables = structure.variables
         values = np.asarray([float(state.value) for state in variables], dtype=float)
@@ -383,19 +395,31 @@ class CoupledRates:
     # Derivative reads -----------------------------------------------------
 
     def derivative_value(self, expression):
-        evaluation = self.evaluation
-        node = evaluation.node(expression.root)
+        order = expression.order
+        record = None
+        if self.structure.expanded:
+            record = self.rates.get(expression.key(self.structure.known))
+        if record is not None:
+            # A derivative that is itself an unknown rate needs only its own closure.
+            node, read, scale = Unknown(self, record[1], record[2]), 0, 1.0 / math.factorial(order)
+        else:
+            node, read, scale = self.evaluation.node(expression.root), order, 1.0
         for _ in range(64 + 8 * expression.order):
+            demand = None
             try:
-                return node[expression.order]
-            except _OrderRequired:
-                pass
+                value = node[read]
+                return value * scale if record is not None else value
+            except _OrderRequired as required:
+                demand = required
             except taylor.CoefficientCycle:
                 if self.structure.expanded:
                     raise
                 self._expand()
             try:
-                self.resolve_stage()
+                if demand is not None and demand.index is not None:
+                    self.resolve(demand.index, demand.order)
+                else:
+                    self.resolve_stage()
             except (taylor.CoefficientCycle, _OrderRequired) as error:
                 if self.structure.expanded:
                     raise DerivativeError(
@@ -598,8 +622,14 @@ class CoupledRates:
             raise _OrderRequired
         curve = self._all_values(order, evaluation)
         known = [self.sample(k, evaluation) for k in range(order)]
+        # Samples are determined by the curve and the rates that component code reads.
+        key = (order, curve.tobytes(), b''.join(row[self.count:].tobytes() for row in self.y[:order + 1]))
+        result = self.keyed.get(key)
+        if result is not None:
+            if order:
+                self.radius = self._radius(curve)
         # Reading lower orders can register new quantities and clear samples.
-        if order == 0 and not self.structure.recursive:
+        elif order == 0 and not self.structure.recursive:
             result = self._read(curve[0], self.time, (0.0, 0, None))
         else:
             def read(step):
@@ -620,6 +650,7 @@ class CoupledRates:
                     demanded[leaf.slice] = leaf.demanded
                 result = curve_coefficient(
                     read, known, order, self.radius, demanded, self.structure.accepted_errors)
+        self.keyed[key] = result
         if partial_rates:
             return result
         if complete:
@@ -643,9 +674,8 @@ class CoupledRates:
     def sample_direction(self, direction):
         """Return the response of opaque quantities to a perturbation of the unknowns."""
         structure = self.structure
-        center = self.sample(0, self.evaluation if self.is_resolved(0) else self._equations)
-        if not len(center):
-            return center
+        if not sum(leaf.size for leaf in structure.leaves.values()):
+            return np.empty(0)
         active = direction != 0.0
         size = float(np.min(np.where(self.y[0][active] == 0.0, 1e-3, self.scale[active])
                             / np.abs(direction[active])))
@@ -658,6 +688,9 @@ class CoupledRates:
                 variables = np.asarray(tuple(self.base.values()))
                 variables[list(self.positions)] = values
             return self._read(variables, self.time, (step, 0, direction))
+
+        def center():
+            return self.sample(0, self.evaluation if self.is_resolved(0) else self._equations)
 
         return directional_derivative(read, center, 1e-5 * size)
 
@@ -704,7 +737,22 @@ class CoupledRates:
         if not (np.all(np.isfinite(upper)) and np.all(np.isfinite(lower))):
             raise DerivativeError('The network rate equations are not finite at this operating point.')
         flow, sizes = columns[0][2:]
-        return Layout(upper, lower, np.repeat(flow, sizes), sizes, self)
+        return Layout(upper, lower, np.repeat(flow, sizes), sizes, self,
+                      self._identities(self._equations.rows(), sizes))
+
+    @staticmethod
+    def _identities(rows, sizes):
+        """Find rows whose ``phi`` or ``psi`` part is exactly a vector of unknowns."""
+        assigned, rated = [], []
+        for (phi, psi), size in zip(rows, sizes):
+            for found, node in ((assigned, phi), (rated, psi)):
+                indices = _unknown_indices(node)
+                if phi is None or indices is None or len(indices) != size:
+                    indices = np.full(size, -1)
+                found.append(indices)
+        if not assigned:
+            return np.empty(0, dtype=int), np.empty(0, dtype=int)
+        return np.concatenate(assigned).astype(int), np.concatenate(rated).astype(int)
 
     def _slopes(self, direction):
         """Return the response of both row parts to one perturbation of the unknowns."""
@@ -744,6 +792,26 @@ class CoupledRates:
                     self.changed = True
                     raise RatesChanged('The coupled rate equations changed structure.')
 
+    def _confirm_exact(self):
+        """Check at this point that ``phi`` of rows solved with exact rate coefficients ignores the rate."""
+        pending = self.unverified - self.verified
+        if not pending:
+            return
+        self.verified |= pending
+        pairs = np.asarray(sorted(pending), dtype=int)
+        layout = self.structure.matrices
+        direction = np.zeros(self.size)
+        direction[pairs[:, 1]] = self.scale[pairs[:, 1]] * (1.0 + pairs[:, 1] * 0.6180339887498949 % 1.0)
+        upper = self._slopes(direction)[0]
+        rows = pairs[:, 0]
+        size = np.max(np.abs(layout.upper[rows]) * self.scale, axis=1, initial=0.0)
+        size = np.maximum(size, np.max(np.abs(layout.lower[rows]) * self.scale, axis=1, initial=0.0))
+        if np.any(np.abs(upper[rows]) > 1e-6 * size):
+            self._remember()
+            self.structure.matrices = None
+            self.changed = True
+            raise RatesChanged('The coupled rate equations changed structure.')
+
     def _prepare(self):
         """Reuse or build the partial derivatives shared by every order."""
         structure = self.structure
@@ -775,8 +843,178 @@ class CoupledRates:
         if self.stage is None:
             self.stage = layout.first_stage(self.count)
         stage = self.stage
-        self._solve_stage(stage)
+        if layout.match is None or not self._solve_partial(stage):
+            self._solve_stage(stage)
         self.stage = stage + 1
+
+    def resolve(self, index, order):
+        """Resolve one demanded coefficient and only the coefficients it depends on.
+
+        Earlier stages are resolved completely. Within the demanded stage, the
+        structural pattern of the stage matrix selects the unknowns that the
+        demanded one depends on; they are solved block by block in dependency
+        order. Rows that assign an unknown with an exactly known coefficient need
+        no iteration.
+        """
+        structure = self.structure
+        if self.at_rest and self._rest_stage():
+            return
+        self.fresh = False
+        self._prepare()
+        layout = structure.matrices
+        if structure.stale >= 8 and self.stage is None:
+            # Repeatedly slow convergence: rebuild the partial derivatives at this point.
+            structure.stale = 0
+            self._refresh()
+            layout = structure.matrices
+        if self.stage is None:
+            self.stage = layout.first_stage(self.count)
+        indices = np.atleast_1d(np.asarray(index, dtype=int))
+        target = int(np.max(order - layout.offsets[indices]))
+        stage = self.stage
+        if stage < target or layout.match is None or not self._solve_partial(stage, indices, order):
+            self._solve_stage(stage)
+            self.stage = stage + 1
+
+    def _solve_partial(self, stage, demanded=None, order=None):
+        """Solve the part of ``stage`` that the demanded unknowns depend on, or all of it."""
+        layout = self.structure.matrices
+        selected, orders = layout.unknowns(stage, self.count)
+        if not len(selected):
+            return False
+        row_orders = stage + layout.row_offsets + layout.flow
+        rows = layout.match[selected]
+        if np.any(rows < 0) or not np.array_equal(
+                np.sort(rows), np.flatnonzero(layout.active & (row_orders >= 1))):
+            return False
+        if demanded is None:
+            start = list(range(len(selected)))
+        else:
+            position = {int(unknown): k for k, unknown in enumerate(selected)}
+            start = [position.get(int(unknown)) for unknown in demanded]
+            if any(k is None or orders[k] != order for k in start):
+                return False
+        matrix = layout.stage_matrix(rows, selected, orders, row_orders)
+        scaled = np.abs(matrix) * self.scale[selected]
+        largest = np.max(scaled, axis=1, initial=0.0)[:, None]
+        pattern = (scaled > 1e-10 * largest) & (largest > 0.0)
+        pending = [k for k in start if self.resolved[selected[k]] <= orders[k]]
+        needed, stack = set(pending), list(pending)
+        while stack:
+            for k in np.flatnonzero(pattern[stack.pop()]):
+                k = int(k)
+                if k not in needed and self.resolved[selected[k]] <= orders[k]:
+                    needed.add(k)
+                    stack.append(k)
+        if not needed:
+            return True
+        while len(self.y) <= int(np.max(orders)):
+            self.y.append(np.zeros(self.size))
+        previous = self.previous
+        for k in needed:
+            unknown, level = selected[k], orders[k]
+            if previous is not None and level < len(previous):
+                self.y[level][unknown] = previous[level][unknown]
+        unresolved = set()
+        for level in _levels(_blocks(sorted(needed), pattern), pattern):
+            if not self._solve_level(level, selected, orders, rows, matrix, row_orders, unresolved):
+                return False
+        if unresolved:
+            solved = rows[sorted(needed)]
+            self._confirm_order(solved, row_orders[solved], unresolved)
+        self._confirm_exact()
+        self._settle()
+        self._remember()
+        return True
+
+    def _solve_level(self, blocks, selected, orders, rows, matrix, row_orders, unresolved):
+        """Solve mutually independent blocks together; ``False`` defers to the full stage."""
+        layout = self.structure.matrices
+        exact, implicit = [], []
+        for block in blocks:
+            coefficient = None
+            k = block[0]
+            if len(block) == 1:
+                coefficient, unverified = layout.exact_coefficient(
+                    int(rows[k]), int(selected[k]), int(orders[k]), int(row_orders[rows[k]]))
+                if unverified:
+                    self.unverified.add((int(rows[k]), int(selected[k])))
+            if coefficient is None:
+                implicit.extend(block)
+            else:
+                exact.append((block[0], coefficient))
+        members = [k for k, _ in exact] + implicit
+        unknowns, levels = selected[members], orders[members]
+        guess = np.asarray([self.y[level][unknown] for unknown, level in zip(unknowns, levels)])
+        count = len(exact)
+        coefficients = np.asarray([coefficient for _, coefficient in exact])
+        memory = factor = None
+        if implicit:
+            key = (tuple(unknowns[count:]), tuple(rows[implicit]), tuple(row_orders[rows[implicit]]))
+            memory = layout.secants.get(key)
+            if memory is None:
+                memory = layout.secants[key] = _Secant(matrix[np.ix_(implicit, implicit)])
+            factor = memory.factor()
+            if factor.singular:
+                return False
+        scale = self.scale[unknowns[count:]]
+        weight = 1.0 / scale ** 2
+        last = math.inf
+        previous = step = None
+        for iteration in range(24):
+            self.system.statistics['iterations'] += 1
+            self._assign(unknowns, levels, guess)
+            self.unresolved = set()
+            try:
+                residual = self._residual(row_orders, rows[members if iteration == 0 else implicit])
+            finally:
+                unresolved |= self.unresolved
+                self.unresolved = None
+            if not np.all(np.isfinite(residual)):
+                raise DerivativeError('The differentiated network equations are not finite.')
+            if iteration == 0:
+                guess[:count] -= residual[:count] / coefficients
+                residual = residual[count:]
+            if not implicit or not np.any(residual):
+                self._assign(unknowns, levels, guess)
+                return True
+            if previous is not None:
+                memory.update(-step, residual - previous, weight)
+                factor = memory.factor()
+                if factor.singular:
+                    return False
+            previous = residual
+            step = factor.solve(residual)
+            guess[count:] -= step
+            change = float(np.max(np.abs(step) / scale))
+            size = float(np.max(np.abs(guess[count:]) / scale))
+            effect = float(np.max(np.abs(step) * self.radius ** levels[count:] / scale))
+            if iteration and last < math.inf:
+                # Steps at the sampling noise level do not measure the contraction.
+                if change < last or change > 1e-6 * size:
+                    memory.contraction = change / last
+                memory.trusted = 0
+            # The remaining error of an affine stage is about the contraction times the step.
+            # A contraction measured at earlier points is relied on a few times before it is measured again.
+            remaining = change
+            if memory.contraction <= 0.1 and (iteration or memory.trusted < 4):
+                remaining = change * max(memory.contraction, 1e-6)
+            if remaining <= 1e-9 * size or change <= 1e-300 or 0.0 < effect <= 1e-13:
+                if not iteration and remaining < change:
+                    memory.trusted += 1
+                self._assign(unknowns, levels, guess)
+                return True
+            if iteration and change > 0.1 * last:
+                noisy = iteration >= 4 and (change <= 1e-4 * size or 0.0 < effect <= 1e-6)
+                if change <= 1e-6 * size or 0.0 < effect <= 1e-8 or noisy:
+                    self._assign(unknowns, levels, guess)
+                    return True
+                if change > 0.5 * last:
+                    return False
+                # Linear convergence: the partial derivatives are from an earlier point.
+                self.structure.stale += 1
+            last = change
+        return False
 
     def _rest_stage(self):
         """Accept zero coefficients at an equilibrium without explicit time dependence."""
@@ -901,10 +1139,38 @@ class CoupledRates:
                 self.structure.feedback[key] = record[0], record[1], self.y[0][position].copy()
 
 
+class _Secant:
+    """Stage block matrix corrected by secant updates as the operating point moves."""
+
+    __slots__ = ('matrix', 'contraction', 'trusted', '_factor')
+
+    def __init__(self, matrix):
+        self.matrix = np.array(matrix, dtype=float)
+        self.contraction = 1.0
+        self.trusted = 0
+        self._factor = None
+
+    def factor(self):
+        if self._factor is None:
+            self._factor = Factor(self.matrix)
+        return self._factor
+
+    def update(self, step, change, weight):
+        """Broyden update from the residual change over one step."""
+        weighted = weight * step
+        size = float(step @ weighted)
+        if not size > 0.0 or not np.all(np.isfinite(change)):
+            return
+        correction = np.outer(change - self.matrix @ step, weighted / size)
+        if np.all(np.isfinite(correction)):
+            self.matrix = self.matrix + correction
+            self._factor = None
+
+
 class Layout:
     """Partial derivatives and structural offsets of the coupled rows."""
 
-    def __init__(self, upper, lower, flow, sizes, solution):
+    def __init__(self, upper, lower, flow, sizes, solution, identities=None):
         self.upper = upper
         self.lower = lower
         self.flow = flow
@@ -914,8 +1180,21 @@ class Layout:
         self.row_offsets = np.zeros(rows, dtype=int)
         self.offsets = np.zeros(columns, dtype=int)
         self.active = np.ones(rows, dtype=bool)
+        self.match = None
+        self.secants = {}
+        # Unknown assigned with unit coefficient by phi, or by psi, of each row; -1 otherwise.
+        self.assigned, self.rated = identities if identities is not None else (
+            np.full(rows, -1), np.full(rows, -1))
         if solution.structure.expanded:
             self._find_offsets(solution)
+        elif rows >= columns and columns:
+            weighted = np.abs(lower) * solution.scale
+            largest = np.max(weighted, axis=1, initial=0.0)[:, None]
+            signature = np.where((weighted > 1e-10 * largest) & (largest > 0.0), 0, -1)
+            row_index, column_index = linear_sum_assignment(-signature)
+            if rows == columns and np.all(signature[row_index, column_index] == 0):
+                self.match = np.full(columns, -1)
+                self.match[column_index] = row_index
 
     def _find_offsets(self, solution):
         """Match unknowns to rows and count the required differentiations."""
@@ -949,6 +1228,8 @@ class Layout:
             )
         self.offsets = np.maximum(d, 0)
         self.row_offsets[row_index] = c
+        self.match = np.full(columns, -1)
+        self.match[column_index] = row_index
 
     def first_stage(self, count):
         lowest = np.ones(len(self.offsets), dtype=int)
@@ -962,6 +1243,29 @@ class Layout:
         selected = np.flatnonzero(orders >= lowest)
         return selected, orders[selected]
 
+    def stage_matrix(self, rows, unknowns, orders, row_orders):
+        """Matrix of the selected rows with respect to the selected unknown orders."""
+        difference = orders[None, :] - row_orders[rows][:, None]
+        upper = self.upper[np.ix_(rows, unknowns)]
+        lower = self.lower[np.ix_(rows, unknowns)]
+        flow = self.flow[rows][:, None]
+        return np.where(flow, np.where(difference == 0, upper, 0.0)
+                        - np.where(difference == -1, lower / row_orders[rows][:, None], 0.0),
+                        np.where(difference == 0, lower, 0.0))
+
+    def exact_coefficient(self, row, unknown, order, row_order):
+        """Return the coefficient of ``unknown`` in ``row`` when the row structure fixes it.
+
+        The second value tells whether ``phi`` may still respond to the unknown, which
+        holds only while its partial derivative stays zero.
+        """
+        if self.assigned[row] == unknown and order == row_order:
+            return 1.0, False
+        if (self.rated[row] == unknown and self.flow[row] and order == row_order - 1
+                and not self.upper[row, unknown]):
+            return -1.0 / row_order, not 0 <= self.assigned[row] != unknown
+        return None, False
+
     def factor(self, stage, unknowns, orders, solution):
         """Factor the rows that determine the selected unknown orders."""
         row_orders = stage + self.row_offsets + self.flow
@@ -971,13 +1275,7 @@ class Layout:
         found = self.factors.get(key)
         if found is None:
             solution.system.statistics['factorizations'] += 1
-            difference = orders[None, :] - row_orders[rows][:, None]
-            upper = self.upper[np.ix_(rows, unknowns)]
-            lower = self.lower[np.ix_(rows, unknowns)]
-            flow = self.flow[rows][:, None]
-            matrix = np.where(flow, np.where(difference == 0, upper, 0.0)
-                              - np.where(difference == -1, lower / row_orders[rows][:, None], 0.0),
-                              np.where(difference == 0, lower, 0.0))
+            matrix = self.stage_matrix(rows, unknowns, orders, row_orders)
             if solution.structure.expanded and len(rows) > len(unknowns):
                 chosen = self._independent(matrix, self.flow[rows])
                 rows, matrix = rows[chosen], matrix[chosen]
@@ -1002,3 +1300,79 @@ class Layout:
                 unit = remaining[row] / norms[best]
                 remaining = remaining - np.outer(remaining @ unit, unit)
         return np.sort(np.asarray(chosen, dtype=int))
+
+
+def _unknown_indices(node):
+    """Return the unknown indices that a node reproduces exactly, or ``None``."""
+    if isinstance(node, Unknown):
+        return np.atleast_1d(np.asarray(node.index, dtype=int))
+    if isinstance(node, taylor.Stacked) and all(
+            isinstance(member, Unknown) and np.ndim(member.index) == 0 for member in node.members):
+        return np.asarray([member.index for member in node.members], dtype=int)
+    return None
+
+
+def _levels(blocks, pattern):
+    """Group dependency-ordered blocks into levels of mutually independent blocks."""
+    depth, result = {}, []
+    for block in blocks:
+        inside = set(block)
+        level = 0
+        for k in block:
+            for dependency in np.flatnonzero(pattern[k]):
+                dependency = int(dependency)
+                if dependency not in inside and dependency in depth:
+                    level = max(level, depth[dependency] + 1)
+        for k in block:
+            depth[k] = level
+        if level == len(result):
+            result.append([])
+        result[level].append(block)
+    return result
+
+
+def _blocks(nodes, pattern):
+    """Strongly connected blocks of ``pattern`` among ``nodes``, dependencies first."""
+    index, low, stack, onstack, result = {}, {}, [], set(), []
+    counter = [0]
+    members = set(nodes)
+    for root in nodes:
+        if root in index:
+            continue
+        work = [(root, iter(np.flatnonzero(pattern[root])))]
+        index[root] = low[root] = counter[0]
+        counter[0] += 1
+        stack.append(root)
+        onstack.add(root)
+        while work:
+            node, successors = work[-1]
+            advanced = False
+            for successor in successors:
+                successor = int(successor)
+                if successor not in members:
+                    continue
+                if successor not in index:
+                    index[successor] = low[successor] = counter[0]
+                    counter[0] += 1
+                    stack.append(successor)
+                    onstack.add(successor)
+                    work.append((successor, iter(np.flatnonzero(pattern[successor]))))
+                    advanced = True
+                    break
+                if successor in onstack:
+                    low[node] = min(low[node], index[successor])
+            if advanced:
+                continue
+            work.pop()
+            if work:
+                low[work[-1][0]] = min(low[work[-1][0]], low[node])
+            if low[node] == index[node]:
+                block = []
+                while True:
+                    member = stack.pop()
+                    onstack.discard(member)
+                    block.append(member)
+                    if member == node:
+                        break
+                result.append(sorted(block))
+    return result
