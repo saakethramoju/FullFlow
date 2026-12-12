@@ -1,0 +1,457 @@
+
+                          Steady-State Solver Summary                           
+                                                                                
+  Quantity                                                               Value  
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Success                                                                 True  
+  Status                                                                     1  
+  Message                                      `gtol` termination condition is  
+                                                                    satisfied.  
+  Solver method                                                            trf  
+  Jacobian method                                                      3-point  
+  Solve time                                                           0.137 s  
+  Function evaluations                                                      13  
+  Jacobian evaluations                                                       3  
+  Cost                                                            2.235106e-04  
+  Scaled optimality                                                  5.075e-09  
+  Max |raw residual|                                                 2.112e-02  
+  Max |scaled residual|                                              5.142e-04  
+  RMS residual                                                       1.221e-02  
+  Max normalized variable adjustment                                 6.622e-01  
+  Scaled residual tolerance                                          1.000e-02  
+  ftol                                                               1.000e-08  
+  xtol                                                               1.000e-08  
+  gtol                                                               1.000e-08  
+                                                                                
+                               Solution Variables                               
+                                                                                
+                                                                    Normalized  
+                                                   Variable           Variable  
+  Index   Variable                  Value        Adjustment         Adjustment  
+ ────────────────────────────────────────────────────────────────────────────── 
+   x[0]   Pipe               1.965368e-09     +1.965368e-09          1.965e-09  
+          1.mass_flow                                                           
+          Pipe 1                                                                
+          Friction.mass_…                                                       
+          Node.mass_flow…                                                       
+   x[1]   Node               2.999479e+05     +1.986229e+05          6.622e-01  
+          Fluid.kwargs.p…                                                       
+          Pipe                                                                  
+          1.downstream_p…                                                       
+          Node.pressure                                                         
+          Pipe                                                                  
+          2.upstream_pre…                                                       
+   x[2]   Node              -4.884051e+05     +9.264825e-01          1.897e-06  
+          Fluid.kwargs.e…                                                       
+          Node.enthalpy                                                         
+                                                                                
+                  Residuals                  
+                                             
+  Index   Residual                    Value  
+ ─────────────────────────────────────────── 
+   r[0]   Pipe 1.dynamic[0]    2.112186e-02  
+   r[1]   Node.dynamic[0]      1.930510e-09  
+   r[2]   Node.dynamic[1]     -9.425047e-04  
+                                             
+
+
+                             Pipe Network Solution                              
+                                                                                
+                                                                          Valu  
+  Component           Type                   Attribute                    e     
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Pipe 1              DarcyWeisbach          mass_flow                    1.96  
+                                                                          537e  
+                                                                          -09   
+  Pipe 1              DarcyWeisbach          upstream_pressure            3000  
+                                                                          00    
+  Pipe 1              DarcyWeisbach          downstream_pressure          2999  
+                                                                          48    
+  Pipe 1              DarcyWeisbach          length                       5     
+  Pipe 1              DarcyWeisbach          hydraulic_diameter           0.05  
+                                                                          0800  
+                                                                          1     
+  Pipe 1              DarcyWeisbach          density                      744.  
+                                                                          511   
+  Pipe 1              DarcyWeisbach          cross_sectional_area         0.00  
+                                                                          2026  
+                                                                          84    
+  Pipe 1              DarcyWeisbach          friction_factor              1.71  
+                                                                          33e+  
+                                                                          06    
+  Pipe 1              DarcyWeisbach          gravitational_acceleration   9.80  
+                                                                          665   
+  Pipe 1              DarcyWeisbach          height_change                <uni  
+                                                                          niti  
+                                                                          aliz  
+                                                                          ed>   
+  Pipe 1              DarcyWeisbach          effective_area               7.05  
+                                                                          589e  
+                                                                          -12   
+  Pipe 1              DarcyWeisbach          momentum_error               0.10  
+                                                                          5609  
+  Pipe 1              DarcyWeisbach          mass_flow_dot                0.02  
+                                                                          1121  
+                                                                          9     
+  Pipe 1 Friction     Churchill              mass_flow                    1.96  
+                                                                          537e  
+                                                                          -09   
+  Pipe 1 Friction     Churchill              friction_factor              1.71  
+                                                                          33e+  
+                                                                          06    
+  Pipe 1 Friction     Churchill              hydraulic_diameter           0.05  
+                                                                          0800  
+                                                                          1     
+  Pipe 1 Friction     Churchill              dynamic_viscosity            0.00  
+                                                                          1318  
+                                                                          69    
+  Pipe 1 Friction     Churchill              cross_sectional_area         0.00  
+                                                                          2026  
+                                                                          84    
+  Pipe 1 Friction     Churchill              roughness                    1e-0  
+                                                                          5     
+  Pipe 1 Friction     Churchill              poiseuille_number            16    
+  Pipe 1 Friction     Churchill              reynolds_number              3.73  
+                                                                          548e  
+                                                                          -05   
+  Node                Volume                 mass_dot                     1.93  
+                                                                          051e  
+                                                                          -09   
+  Node                Volume                 total_internal_energy_dot    -0.0  
+                                                                          0094  
+                                                                          2505  
+  Node                Volume                 pressure                     2999  
+                                                                          48    
+  Node                Volume                 volume                       0.00  
+                                                                          0102  
+                                                                          964   
+  Node                Volume                 enthalpy                     -488  
+                                                                          405   
+  Node                Volume                 total_enthalpy_in            -488  
+                                                                          219   
+  Node                Volume                 total_enthalpy_out           <uni  
+                                                                          niti  
+                                                                          aliz  
+                                                                          ed>   
+  Node                Volume                 heat_rate                    <uni  
+                                                                          niti  
+                                                                          aliz  
+                                                                          ed>   
+  Node                Volume                 work_rate                    <uni  
+                                                                          niti  
+                                                                          aliz  
+                                                                          ed>   
+  Node                Volume                 work_pressure                <uni  
+                                                                          niti  
+                                                                          aliz  
+                                                                          ed>   
+  Node                Volume                 temperature                  299.  
+                                                                          916   
+  Node                Volume                 density                      744.  
+                                                                          573   
+  Node                Volume                 internal_energy              -488  
+                                                                          808   
+  Node                Volume                 mass_flow_in                 1.96  
+                                                                          537e  
+                                                                          -09   
+  Node                Volume                 mass_flow_out                3.48  
+                                                                          58e-  
+                                                                          11    
+  Node                Volume                 energy_variable              enth  
+                                                                          alpy  
+  Node                Volume                 mass                         0.07  
+                                                                          6663  
+                                                                          9     
+  Node                Volume                 total_internal_energy        -374  
+                                                                          73.9  
+  Node                Volume                 volume_derivative            0     
+  Node                Volume                 boundary_work_rate           -0    
+  Valve Cd Sequence   Sequence               target                       1e-1  
+                                                                          2     
+  Valve Cd Sequence   Sequence               times                        arra  
+                                                                          y(sh  
+                                                                          ape=  
+                                                                          (104  
+                                                                          ,),   
+                                                                          min=  
+                                                                          0,    
+                                                                          max=  
+                                                                          100)  
+  Valve Cd Sequence   Sequence               values                       arra  
+                                                                          y(sh  
+                                                                          ape=  
+                                                                          (104  
+                                                                          ,),   
+                                                                          min=  
+                                                                          1e-1  
+                                                                          2,    
+                                                                          max=  
+                                                                          1)    
+  Valve Cd Sequence   Sequence               function                     <uni  
+                                                                          niti  
+                                                                          aliz  
+                                                                          ed>   
+  Valve Cd Sequence   Sequence               inputs                       <uni  
+                                                                          niti  
+                                                                          aliz  
+                                                                          ed>   
+  Valve Cd Sequence   Sequence               evaluate_in_pre_evaluation   True  
+  Pipe 2              DischargeCoefficient   upstream_pressure            2999  
+                                                                          48    
+  Pipe 2              DischargeCoefficient   downstream_pressure          1013  
+                                                                          25    
+  Pipe 2              DischargeCoefficient   density                      744.  
+                                                                          573   
+  Pipe 2              DischargeCoefficient   discharge_coefficient        1e-1  
+                                                                          2     
+  Pipe 2              DischargeCoefficient   cross_sectional_area         0.00  
+                                                                          2026  
+                                                                          84    
+  Pipe 2              DischargeCoefficient   length                       <uni  
+                                                                          niti  
+                                                                          aliz  
+                                                                          ed>   
+  Pipe 2              DischargeCoefficient   mass_flow                    3.48  
+                                                                          58e-  
+                                                                          11    
+                                                                                
+
+
+                            Transient Solver Summary                            
+                                                                                
+  Quantity                                                               Value  
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Success                                                                 True  
+  Last nonlinear status                                                      1  
+  Last nonlinear message                       Newton/Broyden accepted after 1  
+                                                                    iteration.  
+  Solver type                               Fixed-step implicit backward Euler  
+  Nonlinear solver                                              Newton/Broyden  
+  Solver method                                                            trf  
+  Requested Jacobian method                                            3-point  
+  Temporary Jacobian recovery                 2-point near command transitions  
+  Start time                                                                 0  
+  Final time                                                                 5  
+  Requested dt                                                            0.01  
+  Accepted steps                                                           501  
+  Automatic retries                                                          0  
+  Minimum dt used                                                 0.0099009901  
+  Maximum dt used                                                         0.01  
+  Solve time                                                           5.413 s  
+  Accepted-step reported function                                         1074  
+  evaluations                                                                   
+  Accepted-step reported Jacobian                                           52  
+  evaluations                                                                   
+  All implicit residual calls (incl.                                      1976  
+  probes/retries)                                                               
+  Implicit step solve calls (incl.                                         501  
+  probes/retries)                                                               
+  Newton Jacobian builds (incl. failed                                      46  
+  attempts)                                                                     
+  Verified event-probe Jacobian reuses                                       0  
+  Colored numerical Jacobian builds                                          0  
+  Dense numerical Jacobian builds                                           50  
+  Rejected colored Jacobians                                                 0  
+  Rejected Newton solves                                                     2  
+  SciPy solver calls                                                         2  
+  SciPy refinement solves                                                    0  
+  Localized event probe solves                                               0  
+  Post-switch algebraic residual calls                                       0  
+  Command-transition one-sided                                              23  
+  Jacobian steps                                                                
+  Fast-path Jacobian retentions                                            171  
+  Reused runtime cache                                                       0  
+  Initial consistency residual calls                                         0  
+  Colored consistency Jacobians                                              0  
+  Rejected consistency coloring                                              0  
+  Initialization (incl. initial                                        0.006 s  
+  history)                                                                      
+  Step work (incl. events/retries)                                     4.930 s  
+  Initial consistency (part of                                         0.000 s  
+  initialization)                                                               
+  Reconciliation (part of step work)                                   0.000 s  
+  Accepted-step history collection                                     0.457 s  
+  Total cost                                                      9.862682e-16  
+  Last scaled optimality                                             1.166e-14  
+  Final max |raw residual|                                           9.981e-09  
+  Final max |scaled residual|                                        9.981e-09  
+  Final RMS residual                                                 5.767e-09  
+  Scaled residual tolerance                                          1.000e-08  
+  ftol                                                               1.000e-12  
+  xtol                                                               1.000e-12  
+  gtol                                                                disabled  
+                                                                                
+                           Final Transient Variables                            
+                                                                                
+          Solver        Integrated       Variable                        State  
+  Index   Variable      State               Value   State Value       Previous  
+ ────────────────────────────────────────────────────────────────────────────── 
+   x[0]   Pipe          Pipe          2.182998e+…   2.182998e+…   2.182998e+01  
+          1:mass_flow   1:mass_flow                                             
+   x[1]   Node:press…   Node:mass     1.792439e+…   7.664426e-…   7.664426e-02  
+   x[2]   Node:entha…   Node:total…   -4.882187e…   -3.743762e…   -3.743762e+…  
+                                                                                
+                         Final Residuals                          
+                                                                  
+  Index   Residual                                         Value  
+ ──────────────────────────────────────────────────────────────── 
+   r[0]   Pipe 1:mass_flow.integration             -9.981464e-09  
+   r[1]   Node:mass.integration                    -2.867040e-11  
+   r[2]   Node:total_internal_energy.integration    3.716074e-10  
+                                                                  
+
+
+                             Pipe Network Solution                              
+                                                                                
+                                                                          Valu  
+  Component           Type                   Attribute                    e     
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Pipe 1              DarcyWeisbach          mass_flow                    21.8  
+                                                                          3     
+  Pipe 1              DarcyWeisbach          upstream_pressure            3000  
+                                                                          00    
+  Pipe 1              DarcyWeisbach          downstream_pressure          1792  
+                                                                          44    
+  Pipe 1              DarcyWeisbach          length                       5     
+  Pipe 1              DarcyWeisbach          hydraulic_diameter           0.05  
+                                                                          0800  
+                                                                          1     
+  Pipe 1              DarcyWeisbach          density                      744.  
+                                                                          511   
+  Pipe 1              DarcyWeisbach          cross_sectional_area         0.00  
+                                                                          2026  
+                                                                          84    
+  Pipe 1              DarcyWeisbach          friction_factor              0.01  
+                                                                          5748  
+                                                                          4     
+  Pipe 1              DarcyWeisbach          gravitational_acceleration   9.80  
+                                                                          665   
+  Pipe 1              DarcyWeisbach          height_change                <uni  
+                                                                          niti  
+                                                                          aliz  
+                                                                          ed>   
+  Pipe 1              DarcyWeisbach          effective_area               0.00  
+                                                                          1627  
+                                                                          98    
+  Pipe 1              DarcyWeisbach          momentum_error               1.08  
+                                                                          948e  
+                                                                          -06   
+  Pipe 1              DarcyWeisbach          mass_flow_dot                2.17  
+                                                                          895e  
+                                                                          -07   
+  Pipe 1 Friction     Churchill              mass_flow                    21.8  
+                                                                          3     
+  Pipe 1 Friction     Churchill              friction_factor              0.01  
+                                                                          5748  
+                                                                          4     
+  Pipe 1 Friction     Churchill              hydraulic_diameter           0.05  
+                                                                          0800  
+                                                                          1     
+  Pipe 1 Friction     Churchill              dynamic_viscosity            0.00  
+                                                                          1318  
+                                                                          69    
+  Pipe 1 Friction     Churchill              cross_sectional_area         0.00  
+                                                                          2026  
+                                                                          84    
+  Pipe 1 Friction     Churchill              roughness                    1e-0  
+                                                                          5     
+  Pipe 1 Friction     Churchill              poiseuille_number            16    
+  Pipe 1 Friction     Churchill              reynolds_number              4149  
+                                                                          12    
+  Node                Volume                 mass_dot                     2.86  
+                                                                          704e  
+                                                                          -11   
+  Node                Volume                 total_internal_energy_dot    -1.3  
+                                                                          9121  
+                                                                          e-05  
+  Node                Volume                 pressure                     1792  
+                                                                          44    
+  Node                Volume                 volume                       0.00  
+                                                                          0102  
+                                                                          964   
+  Node                Volume                 enthalpy                     -488  
+                                                                          219   
+  Node                Volume                 total_enthalpy_in            -488  
+                                                                          219   
+  Node                Volume                 total_enthalpy_out           <uni  
+                                                                          niti  
+                                                                          aliz  
+                                                                          ed>   
+  Node                Volume                 heat_rate                    <uni  
+                                                                          niti  
+                                                                          aliz  
+                                                                          ed>   
+  Node                Volume                 work_rate                    <uni  
+                                                                          niti  
+                                                                          aliz  
+                                                                          ed>   
+  Node                Volume                 work_pressure                <uni  
+                                                                          niti  
+                                                                          aliz  
+                                                                          ed>   
+  Node                Volume                 temperature                  300.  
+                                                                          051   
+  Node                Volume                 density                      744.  
+                                                                          382   
+  Node                Volume                 internal_energy              -488  
+                                                                          459   
+  Node                Volume                 mass_flow_in                 21.8  
+                                                                          3     
+  Node                Volume                 mass_flow_out                21.8  
+                                                                          3     
+  Node                Volume                 energy_variable              enth  
+                                                                          alpy  
+  Node                Volume                 mass                         0.07  
+                                                                          6644  
+                                                                          3     
+  Node                Volume                 total_internal_energy        -374  
+                                                                          37.6  
+  Node                Volume                 volume_derivative            0     
+  Node                Volume                 boundary_work_rate           -0    
+  Valve Cd Sequence   Sequence               target                       1     
+  Valve Cd Sequence   Sequence               times                        arra  
+                                                                          y(sh  
+                                                                          ape=  
+                                                                          (104  
+                                                                          ,),   
+                                                                          min=  
+                                                                          0,    
+                                                                          max=  
+                                                                          100)  
+  Valve Cd Sequence   Sequence               values                       arra  
+                                                                          y(sh  
+                                                                          ape=  
+                                                                          (104  
+                                                                          ,),   
+                                                                          min=  
+                                                                          1e-1  
+                                                                          2,    
+                                                                          max=  
+                                                                          1)    
+  Valve Cd Sequence   Sequence               function                     <uni  
+                                                                          niti  
+                                                                          aliz  
+                                                                          ed>   
+  Valve Cd Sequence   Sequence               inputs                       <uni  
+                                                                          niti  
+                                                                          aliz  
+                                                                          ed>   
+  Valve Cd Sequence   Sequence               evaluate_in_pre_evaluation   True  
+  Pipe 2              DischargeCoefficient   upstream_pressure            1792  
+                                                                          44    
+  Pipe 2              DischargeCoefficient   downstream_pressure          1013  
+                                                                          25    
+  Pipe 2              DischargeCoefficient   density                      744.  
+                                                                          382   
+  Pipe 2              DischargeCoefficient   discharge_coefficient        1     
+  Pipe 2              DischargeCoefficient   cross_sectional_area         0.00  
+                                                                          2026  
+                                                                          84    
+  Pipe 2              DischargeCoefficient   length                       <uni  
+                                                                          niti  
+                                                                          aliz  
+                                                                          ed>   
+  Pipe 2              DischargeCoefficient   mass_flow                    21.8  
+                                                                          3     
+                                                                                
+

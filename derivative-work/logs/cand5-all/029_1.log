@@ -1,0 +1,287 @@
+
+========================================================================
+REDLINE EVENT
+========================================================================
+Time:     1.28 s
+Sensor:   CHPT
+Line:     High Pc Abort
+Value:    350.836519
+Limit:    350
+Crossing: upward
+Action:   event
+========================================================================
+
+
+========================================================================
+SEQUENCE ABORT
+========================================================================
+Time:      2.03 s
+Sequence:  Start Sequence
+Condition: CHPT:High Pc Abort
+Delay:     0.75 s
+High Pc abort sequence complete.
+Transient stopped cleanly. HDF5 export will still be written if filename was 
+provided.
+========================================================================
+
+
+                            Transient Solver Summary                            
+                                                                                
+  Quantity                                                               Value  
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Success                                                                False  
+  Stop reason                                 High Pc abort sequence complete.  
+  Last nonlinear status                                                      1  
+  Last nonlinear message                       Newton/Broyden accepted after 2  
+                                                                   iterations.  
+  Solver type                               Fixed-step implicit backward Euler  
+  Nonlinear solver                                              Newton/Broyden  
+  Solver method                                                            trf  
+  Requested Jacobian method                                            3-point  
+  Temporary Jacobian recovery                 2-point near command transitions  
+  Start time                                                                 0  
+  Final time                                                              2.03  
+  Requested dt                                                            0.01  
+  Accepted steps                                                           203  
+  Automatic retries                                                          0  
+  Minimum dt used                                                         0.01  
+  Maximum dt used                                                         0.01  
+  Solve time                                                           0.373 s  
+  Accepted-step reported function                                          463  
+  evaluations                                                                   
+  Accepted-step reported Jacobian                                           10  
+  evaluations                                                                   
+  All implicit residual calls (incl.                                       834  
+  probes/retries)                                                               
+  Implicit step solve calls (incl.                                         203  
+  probes/retries)                                                               
+  Newton Jacobian builds (incl. failed                                      10  
+  attempts)                                                                     
+  Verified event-probe Jacobian reuses                                       0  
+  Colored numerical Jacobian builds                                          0  
+  Dense numerical Jacobian builds                                           10  
+  Rejected colored Jacobians                                                 0  
+  Rejected Newton solves                                                     0  
+  SciPy solver calls                                                         0  
+  SciPy refinement solves                                                    0  
+  Localized event probe solves                                               0  
+  Post-switch algebraic residual calls                                       0  
+  Command-transition one-sided Jacobian                                     55  
+  steps                                                                         
+  Fast-path Jacobian retentions                                              0  
+  Reused runtime cache                                                       0  
+  Initial consistency residual calls                                         0  
+  Colored consistency Jacobians                                              0  
+  Rejected consistency coloring                                              0  
+  Initialization (incl. initial                                        0.002 s  
+  history)                                                                      
+  Step work (incl. events/retries)                                     0.294 s  
+  Initial consistency (part of                                         0.000 s  
+  initialization)                                                               
+  Reconciliation (part of step work)                                   0.000 s  
+  Accepted-step history collection                                     0.069 s  
+  Total cost                                                      2.901634e-16  
+  Last scaled optimality                                             1.180e-14  
+  Final max |raw residual|                                           1.180e-14  
+  Final max |scaled residual|                                        1.180e-14  
+  Final RMS residual                                                 1.180e-14  
+  Scaled residual tolerance                                          1.000e-08  
+  ftol                                                               1.000e-12  
+  xtol                                                               1.000e-12  
+  gtol                                                                disabled  
+                                                                                
+                           Final Transient Variables                            
+                                                                                
+          Solver        Integrated       Variable                        State  
+  Index   Variable      State               Value    State Value      Previous  
+ ────────────────────────────────────────────────────────────────────────────── 
+   x[0]   Simple        Simple        9.184549e+…   9.184549e+01   9.184549e+…  
+          Pressure      Pressure                                                
+          Plant:pres…   Plant:pres…                                             
+                                                                                
+                           Final Residuals                           
+                                                                     
+  Index   Residual                                            Value  
+ ─────────────────────────────────────────────────────────────────── 
+   r[0]   Simple Pressure Plant:pressure.integration   1.180465e-14  
+                                                                     
+
+
+                              Sensor Event Details                              
+                                                                                
+  Role      Time   Sensor   Condition       Reading   Line   Crossing   Action  
+ ────────────────────────────────────────────────────────────────────────────── 
+  REDLINE   1.28   CHPT     High Pc Abort   350.837    350   upward     event   
+                                                                                
+
+
+                      Sequence Commands And Abort Solution                      
+                                                                                
+                                                                             V  
+                                                                             a  
+                                                                             l  
+                                                                             u  
+  Component                     Type            Attribute                    e  
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Simple Pressure Plant         PressurePlant   pressure_dot                 -  
+                                                                             2  
+                                                                             2  
+                                                                             0  
+                                                                             .  
+                                                                             4  
+                                                                             1  
+                                                                             6  
+  Simple Pressure Plant         PressurePlant   pressure                     9  
+                                                                             1  
+                                                                             .  
+                                                                             8  
+                                                                             4  
+                                                                             5  
+                                                                             5  
+  Simple Pressure Plant         PressurePlant   valve_command                0  
+  Simple Pressure Plant         PressurePlant   ambient_pressure             1  
+                                                                             4  
+                                                                             .  
+                                                                             7  
+  Simple Pressure Plant         PressurePlant   full_open_pressure           3  
+                                                                             8  
+                                                                             0  
+  Simple Pressure Plant         PressurePlant   response_time                0  
+                                                                             .  
+                                                                             3  
+                                                                             5  
+  CHPT                          Sensor          reading                      9  
+                                                                             1  
+                                                                             .  
+                                                                             8  
+                                                                             4  
+                                                                             5  
+                                                                             5  
+  CHPT                          Sensor          variable                     <  
+                                                                             u  
+                                                                             n  
+                                                                             i  
+                                                                             n  
+                                                                             i  
+                                                                             t  
+                                                                             i  
+                                                                             a  
+                                                                             l  
+                                                                             i  
+                                                                             z  
+                                                                             e  
+                                                                             d  
+                                                                             >  
+  CHPT                          Sensor          data_value                   n  
+                                                                             a  
+                                                                             n  
+  CHPT                          Sensor          error                        n  
+                                                                             a  
+                                                                             n  
+  CHPT                          Sensor          active                       F  
+                                                                             a  
+                                                                             l  
+                                                                             s  
+                                                                             e  
+  CHPT                          Sensor          variable_value               n  
+                                                                             a  
+                                                                             n  
+  Start Sequence                Sequence        target                       <  
+                                                                             u  
+                                                                             n  
+                                                                             i  
+                                                                             n  
+                                                                             i  
+                                                                             t  
+                                                                             i  
+                                                                             a  
+                                                                             l  
+                                                                             i  
+                                                                             z  
+                                                                             e  
+                                                                             d  
+                                                                             >  
+  Start Sequence                Sequence        times                        <  
+                                                                             u  
+                                                                             n  
+                                                                             i  
+                                                                             n  
+                                                                             i  
+                                                                             t  
+                                                                             i  
+                                                                             a  
+                                                                             l  
+                                                                             i  
+                                                                             z  
+                                                                             e  
+                                                                             d  
+                                                                             >  
+  Start Sequence                Sequence        values                       <  
+                                                                             u  
+                                                                             n  
+                                                                             i  
+                                                                             n  
+                                                                             i  
+                                                                             t  
+                                                                             i  
+                                                                             a  
+                                                                             l  
+                                                                             i  
+                                                                             z  
+                                                                             e  
+                                                                             d  
+                                                                             >  
+  Start Sequence                Sequence        function                     <  
+                                                                             u  
+                                                                             n  
+                                                                             i  
+                                                                             n  
+                                                                             i  
+                                                                             t  
+                                                                             i  
+                                                                             a  
+                                                                             l  
+                                                                             i  
+                                                                             z  
+                                                                             e  
+                                                                             d  
+                                                                             >  
+  Start Sequence                Sequence        inputs                       <  
+                                                                             u  
+                                                                             n  
+                                                                             i  
+                                                                             n  
+                                                                             i  
+                                                                             t  
+                                                                             i  
+                                                                             a  
+                                                                             l  
+                                                                             i  
+                                                                             z  
+                                                                             e  
+                                                                             d  
+                                                                             >  
+  Start Sequence                Sequence        evaluate_in_pre_evaluation   T  
+                                                                             r  
+                                                                             u  
+                                                                             e  
+  Sequence Commands And Abort   TrackedState    Valve Command                0  
+  Sequence Commands And Abort   TrackedState    Chamber Pressure             9  
+                                                                             1  
+                                                                             .  
+                                                                             8  
+                                                                             4  
+                                                                             5  
+                                                                             5  
+                                                                                
+
+
+Abort metadata saved in the result HDF5 file:
+  sequence_aborted: True
+  abort_sequence: Start Sequence
+  abort_condition: CHPT:High Pc Abort
+  abort_time: 2.0300000000000002
+  abort_trigger_time: 1.2800000000000005
+  abort_delay: 0.75
+  abort_message: High Pc abort sequence complete.
+  stop_reason: High Pc abort sequence complete.

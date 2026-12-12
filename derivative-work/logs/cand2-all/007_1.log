@@ -1,0 +1,57 @@
+
+                          Steady-State Solver Summary                           
+                                                                                
+  Quantity                                                               Value  
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Success                                                                 True  
+  Status                                                                     1  
+  Message                                      `gtol` termination condition is  
+                                                                    satisfied.  
+  Solver method                                                            trf  
+  Jacobian method                                                      3-point  
+  Solve time                                                           0.004 s  
+  Function evaluations                                                       6  
+  Jacobian evaluations                                                       6  
+  Cost                                                            4.336875e-19  
+  Scaled optimality                                                  2.183e-11  
+  Max |raw residual|                                                 9.313e-10  
+  Max |scaled residual|                                              5.821e-11  
+  RMS residual                                                       6.585e-10  
+  Max normalized variable adjustment                                 5.000e-01  
+  Scaled residual tolerance                                          1.000e-02  
+  ftol                                                               1.000e-08  
+  xtol                                                               1.000e-08  
+  gtol                                                               1.000e-08  
+                                                                                
+                               Solution Variables                               
+                                                                                
+                                                                    Normalized  
+                                                   Variable           Variable  
+  Index   Variable                  Value        Adjustment         Adjustment  
+ ────────────────────────────────────────────────────────────────────────────── 
+   x[0]   Sum                4.000000e+00     +2.000000e+00          5.000e-01  
+          Balance.variable                                                      
+   x[1]   Product            6.000000e+00     -2.000000e+00          3.333e-01  
+          Balance.variable                                                      
+                                                                                
+                      Residuals                       
+                                                      
+  Index   Residual                             Value  
+ ──────────────────────────────────────────────────── 
+   r[0]   Sum Balance.balance[0]        0.000000e+00  
+   r[1]   Product Balance.balance[0]   -9.313297e-10  
+                                                      
+
+
+               Multiple Balance Example Solution               
+                                                               
+  Component                  Type           Attribute   Value  
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Sum Balance                Balance        variable    4      
+  Product Balance            Balance        variable    6      
+  Multiple Balance Example   TrackedState   x           4      
+  Multiple Balance Example   TrackedState   y           6      
+  Multiple Balance Example   TrackedState   x + y       10     
+  Multiple Balance Example   TrackedState   x*y         24     
+                                                               
+

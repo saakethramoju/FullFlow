@@ -1,0 +1,53 @@
+
+ Linearized State-Space Model at t = 0 s  
+                                          
+  Quantity          Value                 
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  State equation    δx_dot = A δx + B δu  
+  Output equation   δy = C δx + D δu      
+  States            0                     
+  Inputs            3                     
+  Outputs           3                     
+                                          
+                           State-Space Variables                           
+                                                                           
+  Index   Kind     Variable                  Operating Point   Derivative  
+ ───────────────────────────────────────────────────────────────────────── 
+   u[0]   Input    Inlet Pipe.upstream_pr…      4.000000e+05            —  
+   u[1]   Input    Inlet Pipe.cross_secti…      1.500000e-04            —  
+   u[2]   Input    Outlet Restriction.eff…      1.200000e-04            —  
+   y[0]   Output   Manifold.pressure            3.132277e+05            —  
+   y[1]   Output   Outlet Pipe.mass_flow        1.679861e+00            —  
+   y[2]   Output   pressure_drop                8.677232e+04            —  
+                                                                           
+ A Matrix (0 × 0) 
+                  
+             Row  
+ ──────────────── 
+               —  
+                  
+      B Matrix (0 × 3)      
+                            
+  Row   u[0]   u[1]   u[2]  
+ ────────────────────────── 
+    —      —      —      —  
+                            
+ C Matrix (3 × 0) 
+                  
+             Row  
+ ──────────────── 
+               —  
+                  
+                   D Matrix (3 × 3)                    
+                                                       
+   Row           u[0]            u[1]            u[2]  
+ ───────────────────────────────────────────────────── 
+  y[0]   7.094485e-01    8.208065e+08   -6.567323e+08  
+  y[1]   2.812081e-06    3.253477e+03    6.356133e+03  
+  y[2]   2.905515e-01   -8.208065e+08    6.567323e+08  
+                                                       
+
+Direct input/output sensitivities:
+ [[ 7.09448455e-01  8.20806481e+08 -6.56732289e+08]
+ [ 2.81208070e-06  3.25347677e+03  6.35613276e+03]
+ [ 2.90551545e-01 -8.20806481e+08  6.56732289e+08]]

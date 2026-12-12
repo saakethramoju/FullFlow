@@ -1,0 +1,53 @@
+
+                          Steady-State Solver Summary                           
+                                                                                
+  Quantity                                                               Value  
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Success                                                                 True  
+  Status                                                                     1  
+  Message                                      `gtol` termination condition is  
+                                                                    satisfied.  
+  Solver method                                                            trf  
+  Jacobian method                                                      3-point  
+  Solve time                                                           0.001 s  
+  Function evaluations                                                       2  
+  Jacobian evaluations                                                       2  
+  Cost                                                            9.277990e-28  
+  Scaled optimality                                                  4.666e-14  
+  Max |raw residual|                                                 4.308e-14  
+  Max |scaled residual|                                              3.660e-14  
+  RMS residual                                                       4.308e-14  
+  Max normalized variable adjustment                                 2.154e-01  
+  Scaled residual tolerance                                          1.000e-02  
+  ftol                                                               1.000e-08  
+  xtol                                                               1.000e-08  
+  gtol                                                               1.000e-08  
+                                                                                
+                               Solution Variables                               
+                                                                                
+                                                                    Normalized  
+                                                   Variable           Variable  
+  Index   Variable                  Value        Adjustment         Adjustment  
+ ────────────────────────────────────────────────────────────────────────────── 
+   x[0]   Density            1.291500e+05     +2.782500e+04          2.154e-01  
+          Balance.variable                                                      
+                                                                                
+                      Residuals                      
+                                                     
+  Index   Residual                            Value  
+ ─────────────────────────────────────────────────── 
+   r[0]   Density Balance.balance[0]   4.307665e-14  
+                                                     
+
+
+                      Basic Balance Example Solution                      
+                                                                          
+  Component               Type           Attribute                Value   
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Density Balance         Balance        variable                 129150  
+  Basic Balance Example   TrackedState   Pressure [Pa]            129150  
+  Basic Balance Example   TrackedState   Temperature [K]          300     
+  Basic Balance Example   TrackedState   Density [kg/m3]          1.5     
+  Basic Balance Example   TrackedState   Target Density [kg/m3]   1.5     
+                                                                          
+

@@ -1,0 +1,59 @@
+
+                          Steady-State Solver Summary                           
+                                                                                
+  Quantity                                                               Value  
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Success                                                                 True  
+  Status                                                                     1  
+  Message                                      `gtol` termination condition is  
+                                                                    satisfied.  
+  Solver method                                                            trf  
+  Jacobian method                                                      3-point  
+  Solve time                                                           0.004 s  
+  Function evaluations                                                       3  
+  Jacobian evaluations                                                       3  
+  Cost                                                            8.551174e-05  
+  Scaled optimality                                                  5.227e-11  
+  Max |raw residual|                                                 1.308e-02  
+  Max |scaled residual|                                              2.616e-10  
+  RMS residual                                                       1.308e-02  
+  Max normalized variable adjustment                                 1.038e-02  
+  Scaled residual tolerance                                          1.000e-02  
+  ftol                                                               1.000e-08  
+  xtol                                                               1.000e-08  
+  gtol                                                               1.000e-08  
+                                                                                
+                               Solution Variables                               
+                                                                                
+                                                                    Normalized  
+                                                   Variable           Variable  
+  Index   Variable                  Value        Adjustment         Adjustment  
+ ────────────────────────────────────────────────────────────────────────────── 
+   x[0]   Column Area        1.896158e-01     -1.038417e-02          1.038e-02  
+          Balance.variable                                                      
+                                                                                
+                        Residuals                         
+                                                          
+  Index   Residual                                 Value  
+ ──────────────────────────────────────────────────────── 
+   r[0]   Column Area Balance.balance[0]   -1.307759e-02  
+                                                          
+
+
+                        Concrete Column Design Solution                         
+                                                                                
+  Component                Type           Attribute                             
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Column Area Balance      Balance        variable                              
+  Concrete Column Design   TrackedState   Applied Load [N]                      
+  Concrete Column Design   TrackedState   Curing Days [day]                     
+  Concrete Column Design   TrackedState   Curing Temperature [K]                
+  Concrete Column Design   TrackedState   Water Cement Ratio [-]                
+  Concrete Column Design   TrackedState   Concrete Compressive Strength [Pa]    
+  Concrete Column Design   TrackedState   Concrete Allowable Stress [Pa]        
+  Concrete Column Design   TrackedState   Concrete Elastic Modulus [Pa]         
+  Concrete Column Design   TrackedState   Required Column Area [m2]             
+  Concrete Column Design   TrackedState   Equivalent Round Column Diameter […   
+  Concrete Column Design   TrackedState   Applied Stress [Pa]                   
+                                                                                
+

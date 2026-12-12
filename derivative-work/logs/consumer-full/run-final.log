@@ -1,0 +1,578 @@
+Transient initialization started.
+Initialization call    1 | t=0 | max|residual|=1.453e+04
+Initialization call    2 | t=0 | max|residual|=1.453e+04
+Initialization call    3 | t=0 | max|residual|=1.453e+04
+Initialization call    4 | t=0 | max|residual|=1.453e+04
+Initialization call    5 | t=0 | max|residual|=1.453e+04
+Initialization call    6 | t=0 | max|residual|=1.453e+04
+Initialization call    7 | t=0 | max|residual|=1.453e+04
+Initialization call    8 | t=0 | max|residual|=1.453e+04
+Initialization call    9 | t=0 | max|residual|=1.453e+04
+Initialization call   10 | t=0 | max|residual|=1.453e+04
+Initialization call   11 | t=0 | max|residual|=1.453e+04
+Initialization call   12 | t=0 | max|residual|=1.453e+04
+Initialization call   13 | t=0 | max|residual|=1.453e+04
+Initialization call   14 | t=0 | max|residual|=1.453e+04
+Initialization call   15 | t=0 | max|residual|=1.453e+04
+Initialization call   16 | t=0 | max|residual|=1.453e+04
+Initialization call   17 | t=0 | max|residual|=1.453e+04
+Initialization call   18 | t=0 | max|residual|=1.453e+04
+Initialization call   19 | t=0 | max|residual|=1.453e+04
+Initialization call   20 | t=0 | max|residual|=1.453e+04
+Initialization call   21 | t=0 | max|residual|=1.453e+04
+Initialization call   22 | t=0 | max|residual|=1.453e+04
+Initialization call   23 | t=0 | max|residual|=1.453e+04
+Initialization call   24 | t=0 | max|residual|=1.453e+04
+Initialization call   25 | t=0 | max|residual|=1.453e+04
+Initialization call   26 | t=0 | max|residual|=1.453e+04
+Initialization call   27 | t=0 | max|residual|=1.453e+04
+Initialization call   28 | t=0 | max|residual|=1.453e+04
+Initialization call   29 | t=0 | max|residual|=1.453e+04
+Initialization call   30 | t=0 | max|residual|=1.453e+04
+Initialization call   31 | t=0 | max|residual|=0.000e+00
+Initialization call   32 | t=0 | max|residual|=0.000e+00
+Initialization call   33 | t=0 | max|residual|=1.510e+01
+Initialization call   34 | t=0 | max|residual|=1.510e+01
+Initialization call   35 | t=0 | max|residual|=6.136e-01
+Initialization call   36 | t=0 | max|residual|=6.136e-01
+Initialization call   37 | t=0 | max|residual|=1.510e+01
+Initialization call   38 | t=0 | max|residual|=1.510e+01
+Initialization call   39 | t=0 | max|residual|=3.020e+01
+Initialization call   40 | t=0 | max|residual|=3.020e+01
+Initialization call   41 | t=0 | max|residual|=2.871e+01
+Initialization call   42 | t=0 | max|residual|=6.136e-01
+Initialization call   43 | t=0 | max|residual|=2.871e+01
+Initialization call   44 | t=0 | max|residual|=0.000e+00
+Transient initialization accepted: t=0, max|scaled residual|=0.000e+00, 
+elapsed=2.374 s
+Transient step accepted: t=0.1, dt=0.1, max|scaled residual|=0.000e+00, 
+wall=47.6185 s, residuals=1, Jacobians=0, SciPy=0, consistency=357
+Transient step accepted: t=0.2, dt=0.1, max|scaled residual|=2.077e-11, 
+wall=38.9491 s, residuals=393, Jacobians=2, SciPy=1, consistency=0
+  Newton recovery: Modified Newton evaluation budget exhausted.
+Transient step accepted: t=0.3, dt=0.1, max|scaled residual|=8.720e-09, 
+wall=8.1166 s, residuals=60, Jacobians=1, SciPy=0, consistency=0
+Transient step accepted: t=0.4, dt=0.1, max|scaled residual|=1.351e-09, 
+wall=1.9566 s, residuals=11, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.5, dt=0.1, max|scaled residual|=1.978e-10, 
+wall=8.1379 s, residuals=57, Jacobians=1, SciPy=0, consistency=0
+Transient step accepted: t=0.6, dt=0.1, max|scaled residual|=4.053e-09, 
+wall=4.6817 s, residuals=34, Jacobians=1, SciPy=0, consistency=0
+Transient step accepted: t=0.7, dt=0.1, max|scaled residual|=1.077e-09, 
+wall=1.8708 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.8, dt=0.1, max|scaled residual|=2.548e-09, 
+wall=2.1266 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.9, dt=0.1, max|scaled residual|=2.632e-09, 
+wall=1.8881 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1, dt=0.1, max|scaled residual|=3.037e-09, 
+wall=2.0399 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.1, dt=0.1, max|scaled residual|=6.627e-09, 
+wall=1.7394 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.2, dt=0.1, max|scaled residual|=5.328e-10, 
+wall=1.7588 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.3, dt=0.1, max|scaled residual|=1.754e-09, 
+wall=1.8231 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.4, dt=0.1, max|scaled residual|=8.165e-10, 
+wall=1.5301 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.5, dt=0.1, max|scaled residual|=2.032e-10, 
+wall=1.8112 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.6, dt=0.1, max|scaled residual|=5.808e-09, 
+wall=1.7842 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.7, dt=0.1, max|scaled residual|=5.919e-09, 
+wall=1.5032 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.8, dt=0.1, max|scaled residual|=6.572e-09, 
+wall=1.9947 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.9, dt=0.1, max|scaled residual|=1.841e-09, 
+wall=1.7298 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2, dt=0.1, max|scaled residual|=3.261e-09, 
+wall=1.7935 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.1, dt=0.1, max|scaled residual|=6.942e-09, 
+wall=2.4089 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.2, dt=0.1, max|scaled residual|=1.090e-09, 
+wall=1.4171 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.3, dt=0.1, max|scaled residual|=2.000e-09, 
+wall=1.4279 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.4, dt=0.1, max|scaled residual|=7.539e-09, 
+wall=1.4309 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.5, dt=0.1, max|scaled residual|=1.908e-10, 
+wall=1.5680 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.6, dt=0.1, max|scaled residual|=1.933e-09, 
+wall=1.5811 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.7, dt=0.1, max|scaled residual|=2.851e-09, 
+wall=1.3331 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.8, dt=0.1, max|scaled residual|=6.281e-10, 
+wall=1.8620 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.9, dt=0.1, max|scaled residual|=7.543e-09, 
+wall=1.9527 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3, dt=0.1, max|scaled residual|=4.034e-09, 
+wall=1.6305 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.1, dt=0.1, max|scaled residual|=9.818e-10, 
+wall=1.4843 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.2, dt=0.1, max|scaled residual|=2.455e-09, 
+wall=1.4131 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.3, dt=0.1, max|scaled residual|=2.308e-09, 
+wall=1.5972 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.4, dt=0.1, max|scaled residual|=4.499e-10, 
+wall=1.6732 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.5, dt=0.1, max|scaled residual|=5.037e-09, 
+wall=1.2149 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.58787434, dt=0.0878743352, max|scaled 
+residual|=1.900e-09, wall=14.1421 s, residuals=78, Jacobians=1, SciPy=0, 
+consistency=1
+Transient step accepted: t=3.6, dt=0.0121256648, max|scaled residual|=1.140e-09,
+wall=4.7846 s, residuals=33, Jacobians=1, SciPy=0, consistency=0
+Transient step accepted: t=3.7, dt=0.1, max|scaled residual|=1.065e-09, 
+wall=12.8270 s, residuals=83, Jacobians=1, SciPy=0, consistency=0
+Transient step accepted: t=3.8, dt=0.1, max|scaled residual|=4.191e-10, 
+wall=2.9407 s, residuals=26, Jacobians=1, SciPy=0, consistency=0
+Transient step accepted: t=3.9, dt=0.1, max|scaled residual|=8.999e-10, 
+wall=1.0191 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4, dt=0.1, max|scaled residual|=2.538e-09, 
+wall=1.4417 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.1, dt=0.1, max|scaled residual|=6.708e-09, 
+wall=1.8884 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.2, dt=0.1, max|scaled residual|=4.893e-09, 
+wall=1.5369 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.3, dt=0.1, max|scaled residual|=1.057e-09, 
+wall=0.8548 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.4, dt=0.1, max|scaled residual|=8.552e-10, 
+wall=1.8243 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.5, dt=0.1, max|scaled residual|=4.496e-09, 
+wall=1.7289 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.6, dt=0.1, max|scaled residual|=1.780e-09, 
+wall=1.0263 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.7, dt=0.1, max|scaled residual|=2.559e-09, 
+wall=2.0202 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.8, dt=0.1, max|scaled residual|=2.909e-09, 
+wall=2.1405 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.9, dt=0.1, max|scaled residual|=6.662e-09, 
+wall=2.0711 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=5, dt=0.1, max|scaled residual|=2.565e-09, 
+wall=2.0088 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=5.1, dt=0.1, max|scaled residual|=2.814e-09, 
+wall=2.0786 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=5.2, dt=0.1, max|scaled residual|=5.159e-10, 
+wall=1.6734 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=5.3, dt=0.1, max|scaled residual|=6.586e-10, 
+wall=1.9363 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=5.4, dt=0.1, max|scaled residual|=1.230e-09, 
+wall=1.6745 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=5.5, dt=0.1, max|scaled residual|=4.147e-09, 
+wall=2.9516 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=5.6, dt=0.1, max|scaled residual|=1.253e-09, 
+wall=2.1169 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=5.7, dt=0.1, max|scaled residual|=2.835e-09, 
+wall=1.6416 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=5.8, dt=0.1, max|scaled residual|=5.660e-09, 
+wall=1.5415 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=5.9, dt=0.1, max|scaled residual|=6.874e-11, 
+wall=1.7542 s, residuals=11, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=6, dt=0.1, max|scaled residual|=4.985e-09, 
+wall=2.9669 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=6.1, dt=0.1, max|scaled residual|=1.339e-09, 
+wall=1.2557 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=6.2, dt=0.1, max|scaled residual|=4.491e-10, 
+wall=2.0861 s, residuals=11, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=6.3, dt=0.1, max|scaled residual|=4.697e-09, 
+wall=1.3792 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=6.4, dt=0.1, max|scaled residual|=2.052e-09, 
+wall=1.7188 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=6.5, dt=0.1, max|scaled residual|=9.836e-09, 
+wall=1.7909 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=6.6, dt=0.1, max|scaled residual|=7.488e-09, 
+wall=3.8237 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=6.7, dt=0.1, max|scaled residual|=3.864e-09, 
+wall=4.0294 s, residuals=11, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=6.8, dt=0.1, max|scaled residual|=1.509e-09, 
+wall=2.6981 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=6.9, dt=0.1, max|scaled residual|=1.196e-09, 
+wall=3.2553 s, residuals=11, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=7, dt=0.1, max|scaled residual|=5.698e-10, 
+wall=2.1073 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=7.1, dt=0.1, max|scaled residual|=1.795e-09, 
+wall=3.8129 s, residuals=11, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=7.2, dt=0.1, max|scaled residual|=8.944e-09, 
+wall=3.9761 s, residuals=11, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=7.3, dt=0.1, max|scaled residual|=6.793e-11, 
+wall=3.9159 s, residuals=11, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=7.4, dt=0.1, max|scaled residual|=2.094e-09, 
+wall=2.7908 s, residuals=11, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=7.5, dt=0.1, max|scaled residual|=1.313e-09, 
+wall=3.2318 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=7.6, dt=0.1, max|scaled residual|=3.179e-09, 
+wall=2.5369 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=7.7, dt=0.1, max|scaled residual|=8.977e-09, 
+wall=3.6576 s, residuals=11, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=7.8, dt=0.1, max|scaled residual|=7.135e-09, 
+wall=3.2394 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=7.9, dt=0.1, max|scaled residual|=6.359e-09, 
+wall=2.9211 s, residuals=11, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=8, dt=0.1, max|scaled residual|=5.807e-09, 
+wall=3.0009 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=8.1, dt=0.1, max|scaled residual|=2.165e-09, 
+wall=4.4927 s, residuals=11, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=8.2, dt=0.1, max|scaled residual|=8.033e-09, 
+wall=1.6422 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=8.3, dt=0.1, max|scaled residual|=8.613e-09, 
+wall=2.1734 s, residuals=11, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=8.4, dt=0.1, max|scaled residual|=5.375e-09, 
+wall=1.5666 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=8.5, dt=0.1, max|scaled residual|=2.735e-09, 
+wall=3.2537 s, residuals=11, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=8.6, dt=0.1, max|scaled residual|=6.887e-09, 
+wall=1.5743 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=8.7, dt=0.1, max|scaled residual|=1.982e-09, 
+wall=4.9282 s, residuals=11, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=8.8, dt=0.1, max|scaled residual|=1.542e-09, 
+wall=2.6597 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=8.9, dt=0.1, max|scaled residual|=2.038e-09, 
+wall=2.0641 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=9, dt=0.1, max|scaled residual|=2.020e-09, 
+wall=3.6819 s, residuals=11, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=9.1, dt=0.1, max|scaled residual|=4.463e-09, 
+wall=3.5125 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=9.2, dt=0.1, max|scaled residual|=2.955e-09, 
+wall=3.2092 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=9.3, dt=0.1, max|scaled residual|=2.893e-09, 
+wall=5.6544 s, residuals=12, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=9.4, dt=0.1, max|scaled residual|=5.240e-10, 
+wall=2.3705 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=9.5, dt=0.1, max|scaled residual|=9.208e-09, 
+wall=3.8151 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=9.6, dt=0.1, max|scaled residual|=4.073e-09, 
+wall=3.1688 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=9.7, dt=0.1, max|scaled residual|=3.928e-09, 
+wall=2.7557 s, residuals=11, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=9.8, dt=0.1, max|scaled residual|=1.327e-09, 
+wall=3.9731 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=9.9, dt=0.1, max|scaled residual|=2.957e-09, 
+wall=3.7665 s, residuals=12, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=10, dt=0.1, max|scaled residual|=6.778e-10, 
+wall=2.6259 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=10.1, dt=0.1, max|scaled residual|=5.956e-09, 
+wall=2.1966 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=10.2, dt=0.1, max|scaled residual|=1.851e-09, 
+wall=4.9017 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=10.3, dt=0.1, max|scaled residual|=3.909e-09, 
+wall=3.5910 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=10.4, dt=0.1, max|scaled residual|=5.223e-09, 
+wall=3.2597 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=10.5, dt=0.1, max|scaled residual|=1.159e-09, 
+wall=2.3520 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=10.6, dt=0.1, max|scaled residual|=2.339e-09, 
+wall=2.4885 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=10.7, dt=0.1, max|scaled residual|=2.581e-09, 
+wall=3.8548 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=10.8, dt=0.1, max|scaled residual|=1.811e-09, 
+wall=2.1851 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=10.9, dt=0.1, max|scaled residual|=5.901e-09, 
+wall=3.2505 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=11, dt=0.1, max|scaled residual|=1.640e-09, 
+wall=2.8502 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=11.1, dt=0.1, max|scaled residual|=4.729e-10, 
+wall=2.8456 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=11.2, dt=0.1, max|scaled residual|=1.939e-09, 
+wall=3.8253 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=11.3, dt=0.1, max|scaled residual|=2.955e-10, 
+wall=3.2958 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=11.4, dt=0.1, max|scaled residual|=3.167e-09, 
+wall=2.6048 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=11.5, dt=0.1, max|scaled residual|=2.457e-09, 
+wall=2.6009 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=11.6, dt=0.1, max|scaled residual|=3.016e-09, 
+wall=1.8260 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=11.7, dt=0.1, max|scaled residual|=3.872e-09, 
+wall=2.5608 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=11.8, dt=0.1, max|scaled residual|=2.045e-10, 
+wall=2.5975 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=11.9, dt=0.1, max|scaled residual|=4.175e-09, 
+wall=3.1820 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=12, dt=0.1, max|scaled residual|=1.624e-09, 
+wall=2.4302 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=12.1, dt=0.1, max|scaled residual|=3.255e-09, 
+wall=4.4337 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=12.2, dt=0.1, max|scaled residual|=1.593e-09, 
+wall=2.7014 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=12.3, dt=0.1, max|scaled residual|=4.446e-09, 
+wall=2.5317 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=12.4, dt=0.1, max|scaled residual|=4.111e-09, 
+wall=2.2103 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=12.5, dt=0.1, max|scaled residual|=1.416e-09, 
+wall=2.4899 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=12.6, dt=0.1, max|scaled residual|=6.446e-09, 
+wall=2.0551 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=12.7, dt=0.1, max|scaled residual|=1.883e-09, 
+wall=3.1719 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=12.8, dt=0.1, max|scaled residual|=2.900e-09, 
+wall=3.7153 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=12.9, dt=0.1, max|scaled residual|=4.229e-09, 
+wall=2.6505 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=13, dt=0.1, max|scaled residual|=2.044e-09, 
+wall=3.6739 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=13.1, dt=0.1, max|scaled residual|=4.098e-09, 
+wall=2.1755 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=13.2, dt=0.1, max|scaled residual|=1.760e-09, 
+wall=1.9006 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=13.3, dt=0.1, max|scaled residual|=3.018e-10, 
+wall=3.0769 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=13.4, dt=0.1, max|scaled residual|=2.268e-09, 
+wall=2.8067 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=13.5, dt=0.1, max|scaled residual|=3.232e-09, 
+wall=1.8534 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=13.6, dt=0.1, max|scaled residual|=4.205e-09, 
+wall=2.9570 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=13.7, dt=0.1, max|scaled residual|=5.181e-10, 
+wall=2.7638 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=13.8, dt=0.1, max|scaled residual|=1.684e-09, 
+wall=2.2376 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=13.9, dt=0.1, max|scaled residual|=1.098e-09, 
+wall=2.2756 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=14, dt=0.1, max|scaled residual|=1.361e-09, 
+wall=2.3873 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=14.1, dt=0.1, max|scaled residual|=8.771e-09, 
+wall=2.3198 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=14.2, dt=0.1, max|scaled residual|=5.571e-09, 
+wall=2.4699 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=14.3, dt=0.1, max|scaled residual|=3.093e-09, 
+wall=2.3666 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=14.4, dt=0.1, max|scaled residual|=1.298e-09, 
+wall=2.3184 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=14.5, dt=0.1, max|scaled residual|=3.518e-09, 
+wall=1.4819 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=14.6, dt=0.1, max|scaled residual|=8.232e-11, 
+wall=7.3964 s, residuals=32, Jacobians=1, SciPy=0, consistency=0
+Transient step accepted: t=14.7, dt=0.1, max|scaled residual|=9.986e-09, 
+wall=1.6011 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=14.8, dt=0.1, max|scaled residual|=1.430e-10, 
+wall=1.6497 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=14.9, dt=0.1, max|scaled residual|=9.384e-09, 
+wall=1.8917 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=15, dt=0.1, max|scaled residual|=8.900e-10, 
+wall=1.6995 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=15.1, dt=0.1, max|scaled residual|=2.464e-09, 
+wall=1.2868 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=15.2, dt=0.1, max|scaled residual|=2.225e-09, 
+wall=1.3804 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=15.3, dt=0.1, max|scaled residual|=2.195e-09, 
+wall=1.5767 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=15.4, dt=0.1, max|scaled residual|=2.476e-09, 
+wall=1.3267 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=15.5, dt=0.1, max|scaled residual|=4.086e-09, 
+wall=1.9771 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=15.6, dt=0.1, max|scaled residual|=5.975e-09, 
+wall=1.7281 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=15.7, dt=0.1, max|scaled residual|=8.353e-09, 
+wall=1.2886 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=15.8, dt=0.1, max|scaled residual|=5.562e-09, 
+wall=2.5342 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=15.9, dt=0.1, max|scaled residual|=8.956e-09, 
+wall=7.7508 s, residuals=33, Jacobians=1, SciPy=0, consistency=0
+Transient step accepted: t=16, dt=0.1, max|scaled residual|=8.653e-09, 
+wall=4.2362 s, residuals=33, Jacobians=1, SciPy=0, consistency=0
+Transient step accepted: t=16.1, dt=0.1, max|scaled residual|=2.449e-10, 
+wall=1.7891 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=16.2, dt=0.1, max|scaled residual|=1.654e-10, 
+wall=1.0526 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=16.3, dt=0.1, max|scaled residual|=6.792e-10, 
+wall=1.5926 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=16.4, dt=0.1, max|scaled residual|=2.983e-09, 
+wall=1.7600 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=16.5, dt=0.1, max|scaled residual|=3.678e-10, 
+wall=1.8412 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=16.6, dt=0.1, max|scaled residual|=7.198e-10, 
+wall=1.6758 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=16.7, dt=0.1, max|scaled residual|=1.786e-09, 
+wall=2.1729 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=16.8, dt=0.1, max|scaled residual|=2.351e-09, 
+wall=1.6791 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=16.9, dt=0.1, max|scaled residual|=9.141e-09, 
+wall=1.8022 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=17, dt=0.1, max|scaled residual|=5.218e-09, 
+wall=1.8530 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=17.1, dt=0.1, max|scaled residual|=5.484e-10, 
+wall=1.8402 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=17.2, dt=0.1, max|scaled residual|=5.721e-09, 
+wall=1.7942 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=17.3, dt=0.1, max|scaled residual|=2.428e-09, 
+wall=2.1648 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=17.4, dt=0.1, max|scaled residual|=1.276e-09, 
+wall=2.3166 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=17.5, dt=0.1, max|scaled residual|=2.647e-09, 
+wall=2.4751 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=17.6, dt=0.1, max|scaled residual|=4.908e-09, 
+wall=2.0790 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=17.7, dt=0.1, max|scaled residual|=4.510e-09, 
+wall=2.0857 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=17.8, dt=0.1, max|scaled residual|=5.975e-09, 
+wall=1.3599 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=17.9, dt=0.1, max|scaled residual|=6.553e-09, 
+wall=1.5390 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=18, dt=0.1, max|scaled residual|=2.335e-09, 
+wall=2.2590 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=18.1, dt=0.1, max|scaled residual|=1.350e-09, 
+wall=2.1354 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=18.2, dt=0.1, max|scaled residual|=7.937e-09, 
+wall=1.8638 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=18.3, dt=0.1, max|scaled residual|=1.205e-09, 
+wall=2.6675 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=18.4, dt=0.1, max|scaled residual|=8.117e-09, 
+wall=1.6501 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=18.5, dt=0.1, max|scaled residual|=2.181e-09, 
+wall=2.4086 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=18.6, dt=0.1, max|scaled residual|=8.863e-10, 
+wall=2.9000 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=18.7, dt=0.1, max|scaled residual|=4.405e-09, 
+wall=2.0814 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=18.8, dt=0.1, max|scaled residual|=2.850e-09, 
+wall=2.6135 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=18.9, dt=0.1, max|scaled residual|=1.772e-09, 
+wall=2.2489 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=19, dt=0.1, max|scaled residual|=9.678e-09, 
+wall=1.7894 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=19.1, dt=0.1, max|scaled residual|=1.097e-10, 
+wall=6.0914 s, residuals=36, Jacobians=1, SciPy=0, consistency=0
+Transient step accepted: t=19.2, dt=0.1, max|scaled residual|=4.246e-09, 
+wall=0.7664 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=19.3, dt=0.1, max|scaled residual|=5.642e-10, 
+wall=1.0542 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=19.4, dt=0.1, max|scaled residual|=4.947e-09, 
+wall=1.2170 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=19.5, dt=0.1, max|scaled residual|=8.929e-10, 
+wall=1.9663 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=19.6, dt=0.1, max|scaled residual|=1.014e-10, 
+wall=8.1021 s, residuals=36, Jacobians=1, SciPy=0, consistency=0
+Transient step accepted: t=19.7, dt=0.1, max|scaled residual|=1.848e-10, 
+wall=1.6505 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=19.8, dt=0.1, max|scaled residual|=3.604e-10, 
+wall=1.4925 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=19.9, dt=0.1, max|scaled residual|=1.434e-09, 
+wall=1.3667 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=20, dt=0.1, max|scaled residual|=8.501e-10, 
+wall=1.0568 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=20.1, dt=0.1, max|scaled residual|=7.039e-09, 
+wall=2.0397 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=20.2, dt=0.1, max|scaled residual|=5.357e-10, 
+wall=2.0387 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=20.3, dt=0.1, max|scaled residual|=8.294e-10, 
+wall=2.2883 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=20.4, dt=0.1, max|scaled residual|=2.261e-09, 
+wall=1.9123 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=20.5, dt=0.1, max|scaled residual|=9.438e-09, 
+wall=2.0655 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=20.6, dt=0.1, max|scaled residual|=2.023e-10, 
+wall=8.0411 s, residuals=40, Jacobians=1, SciPy=0, consistency=0
+Transient step accepted: t=20.7, dt=0.1, max|scaled residual|=2.951e-09, 
+wall=1.4150 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=20.8, dt=0.1, max|scaled residual|=2.819e-09, 
+wall=1.1727 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=20.9, dt=0.1, max|scaled residual|=1.062e-09, 
+wall=1.5356 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=21, dt=0.1, max|scaled residual|=4.335e-10, 
+wall=1.4812 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=21.1, dt=0.1, max|scaled residual|=6.053e-09, 
+wall=2.3008 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=21.2, dt=0.1, max|scaled residual|=5.480e-09, 
+wall=1.7215 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=21.3, dt=0.1, max|scaled residual|=8.734e-09, 
+wall=1.8659 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=21.4, dt=0.1, max|scaled residual|=5.406e-09, 
+wall=1.8651 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=21.5, dt=0.1, max|scaled residual|=5.287e-09, 
+wall=2.9697 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=21.6, dt=0.1, max|scaled residual|=1.547e-09, 
+wall=2.0058 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=21.7, dt=0.1, max|scaled residual|=6.870e-11, 
+wall=8.1048 s, residuals=37, Jacobians=1, SciPy=0, consistency=0
+Transient step accepted: t=21.8, dt=0.1, max|scaled residual|=6.608e-09, 
+wall=1.1363 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=21.9, dt=0.1, max|scaled residual|=1.853e-09, 
+wall=1.2429 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=22, dt=0.1, max|scaled residual|=3.380e-09, 
+wall=1.6213 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=22.1, dt=0.1, max|scaled residual|=9.604e-09, 
+wall=1.4233 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=22.2, dt=0.1, max|scaled residual|=1.093e-09, 
+wall=2.5586 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=22.3, dt=0.1, max|scaled residual|=2.036e-09, 
+wall=2.3594 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=22.4, dt=0.1, max|scaled residual|=4.406e-09, 
+wall=2.4856 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=22.5, dt=0.1, max|scaled residual|=1.896e-09, 
+wall=2.8056 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=22.6, dt=0.1, max|scaled residual|=5.342e-09, 
+wall=2.7339 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=22.7, dt=0.1, max|scaled residual|=6.199e-09, 
+wall=3.0763 s, residuals=11, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=22.8, dt=0.1, max|scaled residual|=7.001e-12, 
+wall=9.7094 s, residuals=39, Jacobians=1, SciPy=0, consistency=0
+Transient step accepted: t=22.9, dt=0.1, max|scaled residual|=7.764e-10, 
+wall=1.4356 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=23, dt=0.1, max|scaled residual|=7.818e-10, 
+wall=1.0058 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=23.1, dt=0.1, max|scaled residual|=7.040e-09, 
+wall=1.8261 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=23.2, dt=0.1, max|scaled residual|=1.689e-11, 
+wall=9.3062 s, residuals=39, Jacobians=1, SciPy=0, consistency=0
+Transient step accepted: t=23.3, dt=0.1, max|scaled residual|=8.430e-10, 
+wall=1.8646 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=23.4, dt=0.1, max|scaled residual|=2.243e-09, 
+wall=1.5563 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=23.5, dt=0.1, max|scaled residual|=3.034e-09, 
+wall=1.9739 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=23.6, dt=0.1, max|scaled residual|=3.451e-09, 
+wall=3.4068 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=23.7, dt=0.1, max|scaled residual|=2.890e-09, 
+wall=3.5478 s, residuals=11, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=23.8, dt=0.1, max|scaled residual|=2.493e-09, 
+wall=2.9950 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=23.9, dt=0.1, max|scaled residual|=9.219e-09, 
+wall=2.9901 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=24, dt=0.1, max|scaled residual|=7.580e-09, 
+wall=3.2839 s, residuals=11, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=24.1, dt=0.1, max|scaled residual|=1.636e-10, 
+wall=8.9577 s, residuals=38, Jacobians=1, SciPy=0, consistency=0
+Transient step accepted: t=24.2, dt=0.1, max|scaled residual|=3.499e-10, 
+wall=1.8802 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=24.3, dt=0.1, max|scaled residual|=1.812e-09, 
+wall=1.8783 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=24.4, dt=0.1, max|scaled residual|=1.467e-10, 
+wall=2.4101 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=24.5, dt=0.1, max|scaled residual|=4.077e-09, 
+wall=2.8721 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=24.6, dt=0.1, max|scaled residual|=4.677e-09, 
+wall=3.6133 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=24.7, dt=0.1, max|scaled residual|=1.981e-11, 
+wall=9.7186 s, residuals=41, Jacobians=1, SciPy=0, consistency=0
+Transient step accepted: t=24.8, dt=0.1, max|scaled residual|=7.059e-11, 
+wall=2.1820 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=24.9, dt=0.1, max|scaled residual|=1.026e-09, 
+wall=2.9349 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=25, dt=0.1, max|scaled residual|=4.574e-09, 
+wall=2.7166 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=25.1, dt=0.1, max|scaled residual|=5.750e-13, 
+wall=12.6998 s, residuals=42, Jacobians=1, SciPy=0, consistency=0
+Transient step accepted: t=25.124857, dt=0.0248569734, max|scaled 
+residual|=2.589e-09, wall=50.0840 s, residuals=50, Jacobians=1, SciPy=0, 
+consistency=43
+Transient step accepted: t=25.2, dt=0.0751430266, max|scaled 
+residual|=8.456e-11, wall=4.2786 s, residuals=80, Jacobians=1, SciPy=0, 
+consistency=0
+Transient step accepted: t=25.3, dt=0.1, max|scaled residual|=1.151e-09, 
+wall=1.2059 s, residuals=32, Jacobians=1, SciPy=0, consistency=0
+Transient step accepted: t=25.4, dt=0.1, max|scaled residual|=2.537e-09, 
+wall=0.2252 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=25.5, dt=0.1, max|scaled residual|=4.799e-13, 
+wall=0.2672 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=25.6, dt=0.1, max|scaled residual|=6.749e-13, 
+wall=0.3003 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=25.7, dt=0.1, max|scaled residual|=9.655e-09, 
+wall=0.2155 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=25.8, dt=0.1, max|scaled residual|=9.029e-09, 
+wall=0.2649 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=25.9, dt=0.1, max|scaled residual|=3.368e-12, 
+wall=0.2250 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=26, dt=0.1, max|scaled residual|=5.486e-12, 
+wall=0.2979 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+init=2.38s solve=2222.42s stats={'network_samples': 375223, 'matrix_builds': 1215, 'factorizations': 1891, 'operating_points': 4540, 'iterations': 40152}
+{'o1:curve_coefficient': 197824, 'o2:curve_coefficient': 73516, 'dir:_matrices': 40630, 'o1:_one_sided': 29389, 'o0:center': 16806, 'dir:_confirm_order': 7475, 'o0:_confirm_order': 4003, 'dir:sample_direction': 3331, 'o2:_one_sided': 2020, 'o0:_matrices': 229}
+pos [ 7.37623620e-10 -9.01067764e-10  2.05594504e+04] vel [-7.38288970e-11  6.27799666e-11  1.78322117e+03] acc [ 1.25951173e-23  1.92157934e-23 -9.73569612e+00]

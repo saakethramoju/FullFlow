@@ -1,0 +1,1201 @@
+
+                          Steady-State Solver Summary                           
+                                                                                
+  Quantity                                                               Value  
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Success                                                                 True  
+  Status                                                                     1  
+  Message                                      `gtol` termination condition is  
+                                                                    satisfied.  
+  Solver method                                                            trf  
+  Jacobian method                                                      3-point  
+  Solve time                                                           1.105 s  
+  Function evaluations                                                       4  
+  Jacobian evaluations                                                       4  
+  Cost                                                            1.369165e-11  
+  Scaled optimality                                                  1.055e-11  
+  Max |raw residual|                                                 3.920e-06  
+  Max |scaled residual|                                              2.500e-11  
+  RMS residual                                                       1.308e-06  
+  Max normalized variable adjustment                                 2.293e-02  
+  Scaled residual tolerance                                          1.000e-02  
+  ftol                                                               1.000e-08  
+  xtol                                                               1.000e-08  
+  gtol                                                               1.000e-08  
+                                                                                
+                               Solution Variables                               
+                                                                                
+                                                                    Normalized  
+                                                   Variable           Variable  
+  Index   Variable                  Value        Adjustment         Adjustment  
+ ────────────────────────────────────────────────────────────────────────────── 
+   x[0]   Hot Fluid Tube     2.229287e-01     +2.292871e-02          2.293e-02  
+          1.mass_flow                                                           
+          Hot Fluid                                                             
+          Friction                                                              
+          1.mass_flow                                                           
+          Hot Fluid Node                                                        
+          1.mass_flow_in                                                        
+          Hot Fluid Node 1                                                      
+          to Solid Node 1                                                       
+          Gnielinski.mass…                                                      
+   x[1]   Gasoline Map       3.488018e+05     +1.848509e+00          5.300e-06  
+          1.inputs.pressu…                                                      
+          Hot Fluid Tube                                                        
+          1.downstream_pr…                                                      
+          Hot Fluid Node                                                        
+          1.pressure                                                            
+          Hot Fluid Tube                                                        
+          2.upstream_pres…                                                      
+   x[2]   Gasoline Map       3.184967e+02     -1.503255e+00          4.720e-03  
+          1.inputs.temper…                                                      
+          Hot Fluid Node                                                        
+          1.temperature                                                         
+          Hot Fluid Node 1                                                      
+          to Solid Node 1                                                       
+          Convection.flui…                                                      
+   x[3]   Hot Fluid Node     2.229287e-01     +2.292871e-02          2.293e-02  
+          1.mass_flow_out                                                       
+          Hot Fluid Tube                                                        
+          2.mass_flow                                                           
+          Hot Fluid                                                             
+          Friction                                                              
+          2.mass_flow                                                           
+          Hot Fluid Node                                                        
+          2.mass_flow_in                                                        
+          Hot Fluid Node 2                                                      
+          to Solid Node 2                                                       
+          Gnielinski.mass…                                                      
+   x[4]   Gasoline Map       3.476018e+05     +1.823527e+00          5.246e-06  
+          2.inputs.pressu…                                                      
+          Hot Fluid Tube                                                        
+          2.downstream_pr…                                                      
+          Hot Fluid Node                                                        
+          2.pressure                                                            
+          Hot Fluid Tube                                                        
+          3.upstream_pres…                                                      
+   x[5]   Gasoline Map       3.170327e+02     -2.967328e+00          9.360e-03  
+          2.inputs.temper…                                                      
+          Hot Fluid Node                                                        
+          2.temperature                                                         
+          Hot Fluid Node 2                                                      
+          to Solid Node 2                                                       
+          Convection.flui…                                                      
+   x[6]   Hot Fluid Node     2.229287e-01     +2.292871e-02          2.293e-02  
+          2.mass_flow_out                                                       
+          Hot Fluid Tube                                                        
+          3.mass_flow                                                           
+          Hot Fluid                                                             
+          Friction                                                              
+          3.mass_flow                                                           
+   x[7]   Coolant Tube       1.393349e-01     -1.066514e-02          1.067e-02  
+          1.mass_flow                                                           
+          Coolant Tube 1                                                        
+          Friction.mass_f…                                                      
+          Coolant Node                                                          
+          1.mass_flow_in                                                        
+          Coolant Node 1                                                        
+          to Solid Node 2                                                       
+          Gnielinski.mass…                                                      
+   x[8]   Coolant Node 1     2.495953e+05     -4.735991e+00          1.897e-05  
+          Fluid.kwargs.pr…                                                      
+          Coolant Tube                                                          
+          1.downstream_pr…                                                      
+          Coolant Node                                                          
+          1.pressure                                                            
+          Coolant Tube                                                          
+          2.upstream_pres…                                                      
+   x[9]   Coolant Node 1     2.812433e+02     +1.243287e+00          4.421e-03  
+          Fluid.kwargs.te…                                                      
+          Coolant Node                                                          
+          1.temperature                                                         
+          Coolant Node 1                                                        
+          to Solid Node 2                                                       
+          Convection.flui…                                                      
+  x[10]   Coolant Node       1.393349e-01     -1.066514e-02          1.067e-02  
+          1.mass_flow_out                                                       
+          Coolant Tube                                                          
+          2.mass_flow                                                           
+          Coolant Tube 2                                                        
+          Friction.mass_f…                                                      
+          Coolant Node                                                          
+          2.mass_flow_in                                                        
+          Coolant Node 2                                                        
+          to Solid Node 1                                                       
+          Gnielinski.mass…                                                      
+  x[11]   Coolant Node 2     2.491953e+05     -4.712702e+00          1.891e-05  
+          Fluid.kwargs.pr…                                                      
+          Coolant Tube                                                          
+          2.downstream_pr…                                                      
+          Coolant Node                                                          
+          2.pressure                                                            
+          Coolant Tube                                                          
+          3.upstream_pres…                                                      
+  x[12]   Coolant Node 2     2.825204e+02     +2.520375e+00          8.921e-03  
+          Fluid.kwargs.te…                                                      
+          Coolant Node                                                          
+          2.temperature                                                         
+          Coolant Node 2                                                        
+          to Solid Node 1                                                       
+          Convection.flui…                                                      
+  x[13]   Coolant Node       1.393349e-01     -1.066514e-02          1.067e-02  
+          2.mass_flow_out                                                       
+          Coolant Tube                                                          
+          3.mass_flow                                                           
+          Coolant Tube 3                                                        
+          Friction.mass_f…                                                      
+  x[14]   Solid Node 1       3.018347e+02     +1.834656e+00          6.078e-03  
+          Metal.kwargs.te…                                                      
+          Tube Node                                                             
+          1.temperature                                                         
+          Inter-Tube                                                            
+          Conduction.temp…                                                      
+          Hot Fluid Node 1                                                      
+          to Solid Node 1                                                       
+          Convection.surf…                                                      
+          Coolant Node 2                                                        
+          to Solid Node 1                                                       
+          Convection.surf…                                                      
+  x[15]   Solid Node 2       3.007324e+02     +7.324105e-01          2.435e-03  
+          Metal.kwargs.te…                                                      
+          Tube Node                                                             
+          2.temperature                                                         
+          Inter-Tube                                                            
+          Conduction.temp…                                                      
+          Hot Fluid Node 2                                                      
+          to Solid Node 2                                                       
+          Convection.surf…                                                      
+          Coolant Node 1                                                        
+          to Solid Node 2                                                       
+          Convection.surf…                                                      
+                                                                                
+                       Residuals                       
+                                                       
+  Index   Residual                              Value  
+ ───────────────────────────────────────────────────── 
+   r[0]   Hot Fluid Tube 1.dynamic[0]   -2.322396e-11  
+   r[1]   Hot Fluid Node 1.dynamic[0]    0.000000e+00  
+   r[2]   Hot Fluid Node 1.dynamic[1]    3.920035e-06  
+   r[3]   Hot Fluid Tube 2.dynamic[0]   -2.720535e-11  
+   r[4]   Hot Fluid Node 2.dynamic[0]    0.000000e+00  
+   r[5]   Hot Fluid Node 2.dynamic[1]    3.404035e-06  
+   r[6]   Hot Fluid Tube 3.dynamic[0]   -2.767611e-11  
+   r[7]   Coolant Tube 1.dynamic[0]     -2.232794e-12  
+   r[8]   Coolant Node 1.dynamic[0]      0.000000e+00  
+   r[9]   Coolant Node 1.dynamic[1]      5.366583e-07  
+  r[10]   Coolant Tube 2.dynamic[0]     -7.607186e-12  
+  r[11]   Coolant Node 2.dynamic[0]      0.000000e+00  
+  r[12]   Coolant Node 2.dynamic[1]      3.757059e-07  
+  r[13]   Coolant Tube 3.dynamic[0]     -1.424967e-11  
+  r[14]   Tube Node 1.dynamic[0]        -1.366317e-09  
+  r[15]   Tube Node 2.dynamic[0]        -2.070284e-09  
+                                                       
+
+
+                            Heat Exchanger Solution                             
+                                                                                
+  Component                     Type        Attribute                           
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Hot Source Temperature Seq…   Sequence    target                              
+  Hot Source Temperature Seq…   Sequence    times                               
+  Hot Source Temperature Seq…   Sequence    values                              
+  Hot Source Temperature Seq…   Sequence    function                            
+  Hot Source Temperature Seq…   Sequence    inputs                              
+  Hot Source Temperature Seq…   Sequence    evaluate_in_pre_evaluation          
+  Source Gasoline Map           Map         extrapolate                         
+  Source Gasoline Map           Map         density                             
+  Source Gasoline Map           Map         dynamic_viscosity                   
+  Source Gasoline Map           Map         enthalpy                            
+  Source Gasoline Map           Map         conductivity                        
+  Source Gasoline Map           Map         thermal_conductivity                
+  Source Gasoline Map           Map         specific_heat_cp                    
+  Source Gasoline Map           Map         specific_heat                       
+  Source Gasoline Map           Map         pressure                            
+  Source Gasoline Map           Map         temperature                         
+  Gasoline Map 1                Map         extrapolate                         
+  Gasoline Map 1                Map         density                             
+  Gasoline Map 1                Map         dynamic_viscosity                   
+  Gasoline Map 1                Map         enthalpy                            
+  Gasoline Map 1                Map         conductivity                        
+  Gasoline Map 1                Map         thermal_conductivity                
+  Gasoline Map 1                Map         specific_heat_cp                    
+  Gasoline Map 1                Map         specific_heat                       
+  Gasoline Map 1                Map         pressure                            
+  Gasoline Map 1                Map         temperature                         
+  Gasoline Map 2                Map         extrapolate                         
+  Gasoline Map 2                Map         density                             
+  Gasoline Map 2                Map         dynamic_viscosity                   
+  Gasoline Map 2                Map         enthalpy                            
+  Gasoline Map 2                Map         conductivity                        
+  Gasoline Map 2                Map         thermal_conductivity                
+  Gasoline Map 2                Map         specific_heat_cp                    
+  Gasoline Map 2                Map         specific_heat                       
+  Gasoline Map 2                Map         pressure                            
+  Gasoline Map 2                Map         temperature                         
+  Hot Fluid Tube 1              DarcyWei…   mass_flow                           
+  Hot Fluid Tube 1              DarcyWei…   upstream_pressure                   
+  Hot Fluid Tube 1              DarcyWei…   downstream_pressure                 
+  Hot Fluid Tube 1              DarcyWei…   length                              
+  Hot Fluid Tube 1              DarcyWei…   hydraulic_diameter                  
+  Hot Fluid Tube 1              DarcyWei…   density                             
+  Hot Fluid Tube 1              DarcyWei…   cross_sectional_area                
+  Hot Fluid Tube 1              DarcyWei…   friction_factor                     
+  Hot Fluid Tube 1              DarcyWei…   gravitational_acceleration          
+  Hot Fluid Tube 1              DarcyWei…   height_change                       
+  Hot Fluid Tube 1              DarcyWei…   effective_area                      
+  Hot Fluid Tube 1              DarcyWei…   momentum_error                      
+  Hot Fluid Tube 1              DarcyWei…   mass_flow_dot                       
+  Hot Fluid Friction 1          Colebrook   mass_flow                           
+  Hot Fluid Friction 1          Colebrook   friction_factor                     
+  Hot Fluid Friction 1          Colebrook   hydraulic_diameter                  
+  Hot Fluid Friction 1          Colebrook   dynamic_viscosity                   
+  Hot Fluid Friction 1          Colebrook   cross_sectional_area                
+  Hot Fluid Friction 1          Colebrook   poiseuille_number                   
+  Hot Fluid Friction 1          Colebrook   roughness                           
+  Hot Fluid Friction 1          Colebrook   reynolds_number                     
+  Hot Fluid Friction 1          Colebrook   reynolds_number_threshold           
+  Hot Fluid Friction 1          Colebrook   Deff                                
+  Hot Fluid Node 1              Volume      mass_dot                            
+  Hot Fluid Node 1              Volume      total_internal_energy_dot           
+  Hot Fluid Node 1              Volume      pressure                            
+  Hot Fluid Node 1              Volume      volume                              
+  Hot Fluid Node 1              Volume      enthalpy                            
+  Hot Fluid Node 1              Volume      total_enthalpy_in                   
+  Hot Fluid Node 1              Volume      total_enthalpy_out                  
+  Hot Fluid Node 1              Volume      heat_rate                           
+  Hot Fluid Node 1              Volume      work_rate                           
+  Hot Fluid Node 1              Volume      work_pressure                       
+  Hot Fluid Node 1              Volume      temperature                         
+  Hot Fluid Node 1              Volume      density                             
+  Hot Fluid Node 1              Volume      internal_energy                     
+  Hot Fluid Node 1              Volume      mass_flow_in                        
+  Hot Fluid Node 1              Volume      mass_flow_out                       
+  Hot Fluid Node 1              Volume      energy_variable                     
+  Hot Fluid Node 1              Volume      mass                                
+  Hot Fluid Node 1              Volume      total_internal_energy               
+  Hot Fluid Node 1              Volume      volume_derivative                   
+  Hot Fluid Node 1              Volume      boundary_work_rate                  
+  Hot Fluid Tube 2              DarcyWei…   mass_flow                           
+  Hot Fluid Tube 2              DarcyWei…   upstream_pressure                   
+  Hot Fluid Tube 2              DarcyWei…   downstream_pressure                 
+  Hot Fluid Tube 2              DarcyWei…   length                              
+  Hot Fluid Tube 2              DarcyWei…   hydraulic_diameter                  
+  Hot Fluid Tube 2              DarcyWei…   density                             
+  Hot Fluid Tube 2              DarcyWei…   cross_sectional_area                
+  Hot Fluid Tube 2              DarcyWei…   friction_factor                     
+  Hot Fluid Tube 2              DarcyWei…   gravitational_acceleration          
+  Hot Fluid Tube 2              DarcyWei…   height_change                       
+  Hot Fluid Tube 2              DarcyWei…   effective_area                      
+  Hot Fluid Tube 2              DarcyWei…   momentum_error                      
+  Hot Fluid Tube 2              DarcyWei…   mass_flow_dot                       
+  Hot Fluid Friction 2          Colebrook   mass_flow                           
+  Hot Fluid Friction 2          Colebrook   friction_factor                     
+  Hot Fluid Friction 2          Colebrook   hydraulic_diameter                  
+  Hot Fluid Friction 2          Colebrook   dynamic_viscosity                   
+  Hot Fluid Friction 2          Colebrook   cross_sectional_area                
+  Hot Fluid Friction 2          Colebrook   poiseuille_number                   
+  Hot Fluid Friction 2          Colebrook   roughness                           
+  Hot Fluid Friction 2          Colebrook   reynolds_number                     
+  Hot Fluid Friction 2          Colebrook   reynolds_number_threshold           
+  Hot Fluid Friction 2          Colebrook   Deff                                
+  Hot Fluid Node 2              Volume      mass_dot                            
+  Hot Fluid Node 2              Volume      total_internal_energy_dot           
+  Hot Fluid Node 2              Volume      pressure                            
+  Hot Fluid Node 2              Volume      volume                              
+  Hot Fluid Node 2              Volume      enthalpy                            
+  Hot Fluid Node 2              Volume      total_enthalpy_in                   
+  Hot Fluid Node 2              Volume      total_enthalpy_out                  
+  Hot Fluid Node 2              Volume      heat_rate                           
+  Hot Fluid Node 2              Volume      work_rate                           
+  Hot Fluid Node 2              Volume      work_pressure                       
+  Hot Fluid Node 2              Volume      temperature                         
+  Hot Fluid Node 2              Volume      density                             
+  Hot Fluid Node 2              Volume      internal_energy                     
+  Hot Fluid Node 2              Volume      mass_flow_in                        
+  Hot Fluid Node 2              Volume      mass_flow_out                       
+  Hot Fluid Node 2              Volume      energy_variable                     
+  Hot Fluid Node 2              Volume      mass                                
+  Hot Fluid Node 2              Volume      total_internal_energy               
+  Hot Fluid Node 2              Volume      volume_derivative                   
+  Hot Fluid Node 2              Volume      boundary_work_rate                  
+  Hot Fluid Tube 3              DarcyWei…   mass_flow                           
+  Hot Fluid Tube 3              DarcyWei…   upstream_pressure                   
+  Hot Fluid Tube 3              DarcyWei…   downstream_pressure                 
+  Hot Fluid Tube 3              DarcyWei…   length                              
+  Hot Fluid Tube 3              DarcyWei…   hydraulic_diameter                  
+  Hot Fluid Tube 3              DarcyWei…   density                             
+  Hot Fluid Tube 3              DarcyWei…   cross_sectional_area                
+  Hot Fluid Tube 3              DarcyWei…   friction_factor                     
+  Hot Fluid Tube 3              DarcyWei…   gravitational_acceleration          
+  Hot Fluid Tube 3              DarcyWei…   height_change                       
+  Hot Fluid Tube 3              DarcyWei…   effective_area                      
+  Hot Fluid Tube 3              DarcyWei…   momentum_error                      
+  Hot Fluid Tube 3              DarcyWei…   mass_flow_dot                       
+  Hot Fluid Friction 3          Colebrook   mass_flow                           
+  Hot Fluid Friction 3          Colebrook   friction_factor                     
+  Hot Fluid Friction 3          Colebrook   hydraulic_diameter                  
+  Hot Fluid Friction 3          Colebrook   dynamic_viscosity                   
+  Hot Fluid Friction 3          Colebrook   cross_sectional_area                
+  Hot Fluid Friction 3          Colebrook   poiseuille_number                   
+  Hot Fluid Friction 3          Colebrook   roughness                           
+  Hot Fluid Friction 3          Colebrook   reynolds_number                     
+  Hot Fluid Friction 3          Colebrook   reynolds_number_threshold           
+  Hot Fluid Friction 3          Colebrook   Deff                                
+  Circular Annulus Poiseuille   Circular…   inner_diameter                      
+  Circular Annulus Poiseuille   Circular…   outer_diameter                      
+  Circular Annulus Poiseuille   Circular…   poiseuille_number                   
+  Annulus Hydraulic Diameter    Hydrauli…   cross_sectional_area                
+  Annulus Hydraulic Diameter    Hydrauli…   wetted_perimeter                    
+  Annulus Hydraulic Diameter    Hydrauli…   hydraulic_diameter                  
+  Coolant Tube 1                DarcyWei…   mass_flow                           
+  Coolant Tube 1                DarcyWei…   upstream_pressure                   
+  Coolant Tube 1                DarcyWei…   downstream_pressure                 
+  Coolant Tube 1                DarcyWei…   length                              
+  Coolant Tube 1                DarcyWei…   hydraulic_diameter                  
+  Coolant Tube 1                DarcyWei…   density                             
+  Coolant Tube 1                DarcyWei…   cross_sectional_area                
+  Coolant Tube 1                DarcyWei…   friction_factor                     
+  Coolant Tube 1                DarcyWei…   gravitational_acceleration          
+  Coolant Tube 1                DarcyWei…   height_change                       
+  Coolant Tube 1                DarcyWei…   effective_area                      
+  Coolant Tube 1                DarcyWei…   momentum_error                      
+  Coolant Tube 1                DarcyWei…   mass_flow_dot                       
+  Coolant Tube 1 Friction       Colebrook   mass_flow                           
+  Coolant Tube 1 Friction       Colebrook   friction_factor                     
+  Coolant Tube 1 Friction       Colebrook   hydraulic_diameter                  
+  Coolant Tube 1 Friction       Colebrook   dynamic_viscosity                   
+  Coolant Tube 1 Friction       Colebrook   cross_sectional_area                
+  Coolant Tube 1 Friction       Colebrook   poiseuille_number                   
+  Coolant Tube 1 Friction       Colebrook   roughness                           
+  Coolant Tube 1 Friction       Colebrook   reynolds_number                     
+  Coolant Tube 1 Friction       Colebrook   reynolds_number_threshold           
+  Coolant Tube 1 Friction       Colebrook   Deff                                
+  Coolant Node 1                Volume      mass_dot                            
+  Coolant Node 1                Volume      total_internal_energy_dot           
+  Coolant Node 1                Volume      pressure                            
+  Coolant Node 1                Volume      volume                              
+  Coolant Node 1                Volume      enthalpy                            
+  Coolant Node 1                Volume      total_enthalpy_in                   
+  Coolant Node 1                Volume      total_enthalpy_out                  
+  Coolant Node 1                Volume      heat_rate                           
+  Coolant Node 1                Volume      work_rate                           
+  Coolant Node 1                Volume      work_pressure                       
+  Coolant Node 1                Volume      temperature                         
+  Coolant Node 1                Volume      density                             
+  Coolant Node 1                Volume      internal_energy                     
+  Coolant Node 1                Volume      mass_flow_in                        
+  Coolant Node 1                Volume      mass_flow_out                       
+  Coolant Node 1                Volume      energy_variable                     
+  Coolant Node 1                Volume      mass                                
+  Coolant Node 1                Volume      total_internal_energy               
+  Coolant Node 1                Volume      volume_derivative                   
+  Coolant Node 1                Volume      boundary_work_rate                  
+  Coolant Tube 2                DarcyWei…   mass_flow                           
+  Coolant Tube 2                DarcyWei…   upstream_pressure                   
+  Coolant Tube 2                DarcyWei…   downstream_pressure                 
+  Coolant Tube 2                DarcyWei…   length                              
+  Coolant Tube 2                DarcyWei…   hydraulic_diameter                  
+  Coolant Tube 2                DarcyWei…   density                             
+  Coolant Tube 2                DarcyWei…   cross_sectional_area                
+  Coolant Tube 2                DarcyWei…   friction_factor                     
+  Coolant Tube 2                DarcyWei…   gravitational_acceleration          
+  Coolant Tube 2                DarcyWei…   height_change                       
+  Coolant Tube 2                DarcyWei…   effective_area                      
+  Coolant Tube 2                DarcyWei…   momentum_error                      
+  Coolant Tube 2                DarcyWei…   mass_flow_dot                       
+  Coolant Tube 2 Friction       Colebrook   mass_flow                           
+  Coolant Tube 2 Friction       Colebrook   friction_factor                     
+  Coolant Tube 2 Friction       Colebrook   hydraulic_diameter                  
+  Coolant Tube 2 Friction       Colebrook   dynamic_viscosity                   
+  Coolant Tube 2 Friction       Colebrook   cross_sectional_area                
+  Coolant Tube 2 Friction       Colebrook   poiseuille_number                   
+  Coolant Tube 2 Friction       Colebrook   roughness                           
+  Coolant Tube 2 Friction       Colebrook   reynolds_number                     
+  Coolant Tube 2 Friction       Colebrook   reynolds_number_threshold           
+  Coolant Tube 2 Friction       Colebrook   Deff                                
+  Coolant Node 2                Volume      mass_dot                            
+  Coolant Node 2                Volume      total_internal_energy_dot           
+  Coolant Node 2                Volume      pressure                            
+  Coolant Node 2                Volume      volume                              
+  Coolant Node 2                Volume      enthalpy                            
+  Coolant Node 2                Volume      total_enthalpy_in                   
+  Coolant Node 2                Volume      total_enthalpy_out                  
+  Coolant Node 2                Volume      heat_rate                           
+  Coolant Node 2                Volume      work_rate                           
+  Coolant Node 2                Volume      work_pressure                       
+  Coolant Node 2                Volume      temperature                         
+  Coolant Node 2                Volume      density                             
+  Coolant Node 2                Volume      internal_energy                     
+  Coolant Node 2                Volume      mass_flow_in                        
+  Coolant Node 2                Volume      mass_flow_out                       
+  Coolant Node 2                Volume      energy_variable                     
+  Coolant Node 2                Volume      mass                                
+  Coolant Node 2                Volume      total_internal_energy               
+  Coolant Node 2                Volume      volume_derivative                   
+  Coolant Node 2                Volume      boundary_work_rate                  
+  Coolant Tube 3                DarcyWei…   mass_flow                           
+  Coolant Tube 3                DarcyWei…   upstream_pressure                   
+  Coolant Tube 3                DarcyWei…   downstream_pressure                 
+  Coolant Tube 3                DarcyWei…   length                              
+  Coolant Tube 3                DarcyWei…   hydraulic_diameter                  
+  Coolant Tube 3                DarcyWei…   density                             
+  Coolant Tube 3                DarcyWei…   cross_sectional_area                
+  Coolant Tube 3                DarcyWei…   friction_factor                     
+  Coolant Tube 3                DarcyWei…   gravitational_acceleration          
+  Coolant Tube 3                DarcyWei…   height_change                       
+  Coolant Tube 3                DarcyWei…   effective_area                      
+  Coolant Tube 3                DarcyWei…   momentum_error                      
+  Coolant Tube 3                DarcyWei…   mass_flow_dot                       
+  Coolant Tube 3 Friction       Colebrook   mass_flow                           
+  Coolant Tube 3 Friction       Colebrook   friction_factor                     
+  Coolant Tube 3 Friction       Colebrook   hydraulic_diameter                  
+  Coolant Tube 3 Friction       Colebrook   dynamic_viscosity                   
+  Coolant Tube 3 Friction       Colebrook   cross_sectional_area                
+  Coolant Tube 3 Friction       Colebrook   poiseuille_number                   
+  Coolant Tube 3 Friction       Colebrook   roughness                           
+  Coolant Tube 3 Friction       Colebrook   reynolds_number                     
+  Coolant Tube 3 Friction       Colebrook   reynolds_number_threshold           
+  Coolant Tube 3 Friction       Colebrook   Deff                                
+  Tube Node 1                   Solid       temperature_dot                     
+  Tube Node 1                   Solid       temperature                         
+  Tube Node 1                   Solid       mass                                
+  Tube Node 1                   Solid       specific_heat                       
+  Tube Node 1                   Solid       characteristic_length               
+  Tube Node 1                   Solid       thermal_conductivity                
+  Tube Node 1                   Solid       convection_coefficient              
+  Tube Node 1                   Solid       biot_number                         
+  Tube Node 1                   Solid       heat_rate                           
+  Tube Node 2                   Solid       temperature_dot                     
+  Tube Node 2                   Solid       temperature                         
+  Tube Node 2                   Solid       mass                                
+  Tube Node 2                   Solid       specific_heat                       
+  Tube Node 2                   Solid       characteristic_length               
+  Tube Node 2                   Solid       thermal_conductivity                
+  Tube Node 2                   Solid       convection_coefficient              
+  Tube Node 2                   Solid       biot_number                         
+  Tube Node 2                   Solid       heat_rate                           
+  Inter-Tube Conduction         Conducti…   temperature1                        
+  Inter-Tube Conduction         Conducti…   temperature2                        
+  Inter-Tube Conduction         Conducti…   thermal_conductivity                
+  Inter-Tube Conduction         Conducti…   length                              
+  Inter-Tube Conduction         Conducti…   conductive_area                     
+  Inter-Tube Conduction         Conducti…   heat_rate                           
+  Hot Fluid Node 1 to Solid …   Convecti…   surface_temperature                 
+  Hot Fluid Node 1 to Solid …   Convecti…   fluid_temperature                   
+  Hot Fluid Node 1 to Solid …   Convecti…   convective_area                     
+  Hot Fluid Node 1 to Solid …   Convecti…   convection_coefficient              
+  Hot Fluid Node 1 to Solid …   Convecti…   heat_rate                           
+  Coolant Node 2 to Solid No…   Convecti…   surface_temperature                 
+  Coolant Node 2 to Solid No…   Convecti…   fluid_temperature                   
+  Coolant Node 2 to Solid No…   Convecti…   convective_area                     
+  Coolant Node 2 to Solid No…   Convecti…   convection_coefficient              
+  Coolant Node 2 to Solid No…   Convecti…   heat_rate                           
+  Hot Fluid Node 2 to Solid …   Convecti…   surface_temperature                 
+  Hot Fluid Node 2 to Solid …   Convecti…   fluid_temperature                   
+  Hot Fluid Node 2 to Solid …   Convecti…   convective_area                     
+  Hot Fluid Node 2 to Solid …   Convecti…   convection_coefficient              
+  Hot Fluid Node 2 to Solid …   Convecti…   heat_rate                           
+  Coolant Node 1 to Solid No…   Convecti…   surface_temperature                 
+  Coolant Node 1 to Solid No…   Convecti…   fluid_temperature                   
+  Coolant Node 1 to Solid No…   Convecti…   convective_area                     
+  Coolant Node 1 to Solid No…   Convecti…   convection_coefficient              
+  Coolant Node 1 to Solid No…   Convecti…   heat_rate                           
+  Hot Fluid Node 1 to Solid …   Gnielins…   mass_flow                           
+  Hot Fluid Node 1 to Solid …   Gnielins…   hydraulic_diameter                  
+  Hot Fluid Node 1 to Solid …   Gnielins…   friction_factor                     
+  Hot Fluid Node 1 to Solid …   Gnielins…   fluid_conductivity                  
+  Hot Fluid Node 1 to Solid …   Gnielins…   fluid_specific_heat                 
+  Hot Fluid Node 1 to Solid …   Gnielins…   fluid_dynamic_viscosity             
+  Hot Fluid Node 1 to Solid …   Gnielins…   cross_sectional_area                
+  Hot Fluid Node 1 to Solid …   Gnielins…   reynolds_number                     
+  Hot Fluid Node 1 to Solid …   Gnielins…   prandtl_number                      
+  Hot Fluid Node 1 to Solid …   Gnielins…   nusselt_number                      
+  Hot Fluid Node 1 to Solid …   Gnielins…   stanton_number                      
+  Hot Fluid Node 1 to Solid …   Gnielins…   convection_coefficient              
+  Hot Fluid Node 1 to Solid …   Gnielins…   Re_given                            
+  Hot Fluid Node 1 to Solid …   Gnielins…   Pr_given                            
+  Hot Fluid Node 2 to Solid …   Gnielins…   mass_flow                           
+  Hot Fluid Node 2 to Solid …   Gnielins…   hydraulic_diameter                  
+  Hot Fluid Node 2 to Solid …   Gnielins…   friction_factor                     
+  Hot Fluid Node 2 to Solid …   Gnielins…   fluid_conductivity                  
+  Hot Fluid Node 2 to Solid …   Gnielins…   fluid_specific_heat                 
+  Hot Fluid Node 2 to Solid …   Gnielins…   fluid_dynamic_viscosity             
+  Hot Fluid Node 2 to Solid …   Gnielins…   cross_sectional_area                
+  Hot Fluid Node 2 to Solid …   Gnielins…   reynolds_number                     
+  Hot Fluid Node 2 to Solid …   Gnielins…   prandtl_number                      
+  Hot Fluid Node 2 to Solid …   Gnielins…   nusselt_number                      
+  Hot Fluid Node 2 to Solid …   Gnielins…   stanton_number                      
+  Hot Fluid Node 2 to Solid …   Gnielins…   convection_coefficient              
+  Hot Fluid Node 2 to Solid …   Gnielins…   Re_given                            
+  Hot Fluid Node 2 to Solid …   Gnielins…   Pr_given                            
+  Coolant Node 1 to Solid No…   Gnielins…   mass_flow                           
+  Coolant Node 1 to Solid No…   Gnielins…   hydraulic_diameter                  
+  Coolant Node 1 to Solid No…   Gnielins…   friction_factor                     
+  Coolant Node 1 to Solid No…   Gnielins…   fluid_conductivity                  
+  Coolant Node 1 to Solid No…   Gnielins…   fluid_specific_heat                 
+  Coolant Node 1 to Solid No…   Gnielins…   fluid_dynamic_viscosity             
+  Coolant Node 1 to Solid No…   Gnielins…   cross_sectional_area                
+  Coolant Node 1 to Solid No…   Gnielins…   reynolds_number                     
+  Coolant Node 1 to Solid No…   Gnielins…   prandtl_number                      
+  Coolant Node 1 to Solid No…   Gnielins…   nusselt_number                      
+  Coolant Node 1 to Solid No…   Gnielins…   stanton_number                      
+  Coolant Node 1 to Solid No…   Gnielins…   convection_coefficient              
+  Coolant Node 1 to Solid No…   Gnielins…   Re_given                            
+  Coolant Node 1 to Solid No…   Gnielins…   Pr_given                            
+  Coolant Node 2 to Solid No…   Gnielins…   mass_flow                           
+  Coolant Node 2 to Solid No…   Gnielins…   hydraulic_diameter                  
+  Coolant Node 2 to Solid No…   Gnielins…   friction_factor                     
+  Coolant Node 2 to Solid No…   Gnielins…   fluid_conductivity                  
+  Coolant Node 2 to Solid No…   Gnielins…   fluid_specific_heat                 
+  Coolant Node 2 to Solid No…   Gnielins…   fluid_dynamic_viscosity             
+  Coolant Node 2 to Solid No…   Gnielins…   cross_sectional_area                
+  Coolant Node 2 to Solid No…   Gnielins…   reynolds_number                     
+  Coolant Node 2 to Solid No…   Gnielins…   prandtl_number                      
+  Coolant Node 2 to Solid No…   Gnielins…   nusselt_number                      
+  Coolant Node 2 to Solid No…   Gnielins…   stanton_number                      
+  Coolant Node 2 to Solid No…   Gnielins…   convection_coefficient              
+  Coolant Node 2 to Solid No…   Gnielins…   Re_given                            
+  Coolant Node 2 to Solid No…   Gnielins…   Pr_given                            
+  Heat Exchanger                TrackedS…   Hot Fluid Source Pressure [psia]    
+  Heat Exchanger                TrackedS…   Hot Fluid Node 1 Pressure [psia]    
+  Heat Exchanger                TrackedS…   Hot Fluid Node 2 Pressure [psia]    
+  Heat Exchanger                TrackedS…   Coolant Source Pressure [psia]      
+  Heat Exchanger                TrackedS…   Coolant Node 1 Pressure [psia]      
+  Heat Exchanger                TrackedS…   Coolant Node 2 Pressure [psia]      
+  Heat Exchanger                TrackedS…   Hot Fluid Source Temperature [K]    
+  Heat Exchanger                TrackedS…   Hot Fluid Node 1 Temperature [K]    
+  Heat Exchanger                TrackedS…   Hot Fluid Node 2 Temperature [K]    
+  Heat Exchanger                TrackedS…   Coolant Source Temperature [K]      
+  Heat Exchanger                TrackedS…   Coolant Node 1 Temperature [K]      
+  Heat Exchanger                TrackedS…   Coolant Node 2 Temperature [K]      
+  Heat Exchanger                TrackedS…   Solid Node 1 Temperature [K]        
+  Heat Exchanger                TrackedS…   Solid Node 2 Temperature [K]        
+  Heat Exchanger                TrackedS…   Hot Fluid Mass Flow 1 [kg/s]        
+  Heat Exchanger                TrackedS…   Hot Fluid Mass Flow 2 [kg/s]        
+  Heat Exchanger                TrackedS…   Hot Fluid Mass Flow 3 [kg/s]        
+  Heat Exchanger                TrackedS…   Coolant Mass Flow 1 [kg/s]          
+  Heat Exchanger                TrackedS…   Coolant Mass Flow 2 [kg/s]          
+  Heat Exchanger                TrackedS…   Coolant Mass Flow 3 [kg/s]          
+  Heat Exchanger                TrackedS…   Hot Fluid Node 1 Heat Rate [W]      
+  Heat Exchanger                TrackedS…   Hot Fluid Node 2 Heat Rate [W]      
+  Heat Exchanger                TrackedS…   Coolant Node 1 Heat Rate [W]        
+  Heat Exchanger                TrackedS…   Coolant Node 2 Heat Rate [W]        
+  Heat Exchanger                TrackedS…   Tube Node 1 Heat Rate [W]           
+  Heat Exchanger                TrackedS…   Tube Node 2 Heat Rate [W]           
+  Heat Exchanger                TrackedS…   Hot Fluid Node 1 Convection Coef…   
+  Heat Exchanger                TrackedS…   Coolant Node 2 Convection Coeffi…   
+                                                                                
+
+Transient step accepted: t=0.1, dt=0.1, max|scaled residual|=1.862e-09, 
+wall=0.0116 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.2, dt=0.1, max|scaled residual|=1.862e-09, 
+wall=0.0062 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.3, dt=0.1, max|scaled residual|=2.853e-09, 
+wall=0.3648 s, residuals=38, Jacobians=1, SciPy=0, consistency=0
+Transient step accepted: t=0.4, dt=0.1, max|scaled residual|=9.538e-09, 
+wall=0.0937 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.5, dt=0.1, max|scaled residual|=1.148e-09, 
+wall=0.1061 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.6, dt=0.1, max|scaled residual|=2.440e-10, 
+wall=0.0995 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.7, dt=0.1, max|scaled residual|=4.897e-10, 
+wall=0.1005 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.8, dt=0.1, max|scaled residual|=2.305e-09, 
+wall=0.0900 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.9, dt=0.1, max|scaled residual|=2.988e-09, 
+wall=0.0974 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1, dt=0.1, max|scaled residual|=4.239e-09, 
+wall=0.0960 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.1, dt=0.1, max|scaled residual|=4.654e-11, 
+wall=0.1110 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.2, dt=0.1, max|scaled residual|=8.440e-10, 
+wall=0.1121 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.3, dt=0.1, max|scaled residual|=1.171e-09, 
+wall=0.1148 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.4, dt=0.1, max|scaled residual|=1.325e-09, 
+wall=0.1130 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.5, dt=0.1, max|scaled residual|=2.945e-09, 
+wall=0.0947 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.6, dt=0.1, max|scaled residual|=2.508e-09, 
+wall=0.0934 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.7, dt=0.1, max|scaled residual|=2.545e-10, 
+wall=0.0854 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.8, dt=0.1, max|scaled residual|=6.021e-09, 
+wall=0.0861 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.9, dt=0.1, max|scaled residual|=4.535e-09, 
+wall=0.0932 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2, dt=0.1, max|scaled residual|=9.665e-10, 
+wall=0.0769 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.1, dt=0.1, max|scaled residual|=8.313e-10, 
+wall=0.0680 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.2, dt=0.1, max|scaled residual|=2.622e-10, 
+wall=0.0661 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.3, dt=0.1, max|scaled residual|=2.536e-09, 
+wall=0.0734 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.4, dt=0.1, max|scaled residual|=1.293e-10, 
+wall=0.0754 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.5, dt=0.1, max|scaled residual|=4.111e-11, 
+wall=0.0650 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.6, dt=0.1, max|scaled residual|=1.179e-09, 
+wall=0.0634 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.7, dt=0.1, max|scaled residual|=3.862e-09, 
+wall=0.0578 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.8, dt=0.1, max|scaled residual|=1.805e-09, 
+wall=0.0497 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.9, dt=0.1, max|scaled residual|=1.043e-10, 
+wall=0.0657 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3, dt=0.1, max|scaled residual|=9.744e-11, 
+wall=0.0778 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.1, dt=0.1, max|scaled residual|=4.382e-10, 
+wall=0.0758 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.2, dt=0.1, max|scaled residual|=5.466e-09, 
+wall=0.0640 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.3, dt=0.1, max|scaled residual|=9.272e-09, 
+wall=0.0654 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.4, dt=0.1, max|scaled residual|=1.721e-09, 
+wall=0.0681 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.5, dt=0.1, max|scaled residual|=7.204e-09, 
+wall=0.0629 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.6, dt=0.1, max|scaled residual|=1.285e-09, 
+wall=0.0634 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.7, dt=0.1, max|scaled residual|=4.404e-09, 
+wall=0.0629 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.8, dt=0.1, max|scaled residual|=3.620e-09, 
+wall=0.1275 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.9, dt=0.1, max|scaled residual|=1.378e-09, 
+wall=0.0656 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4, dt=0.1, max|scaled residual|=1.065e-10, 
+wall=0.0754 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+
+                            Transient Solver Summary                            
+                                                                                
+  Quantity                                                               Value  
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Success                                                                 True  
+  Last nonlinear status                                                      1  
+  Last nonlinear message                       Newton/Broyden accepted after 5  
+                                                                   iterations.  
+  Solver type                               Fixed-step implicit backward Euler  
+  Nonlinear solver                                              Newton/Broyden  
+  Solver method                                                            trf  
+  Requested Jacobian method                                            3-point  
+  Start time                                                                 0  
+  Final time                                                                 4  
+  Requested dt                                                             0.1  
+  Accepted steps                                                            40  
+  Automatic retries                                                          0  
+  Minimum dt used                                                          0.1  
+  Maximum dt used                                                          0.1  
+  Solve time                                                           3.641 s  
+  Accepted-step reported function                                          249  
+  evaluations                                                                   
+  Accepted-step reported Jacobian                                            1  
+  evaluations                                                                   
+  All implicit residual calls (incl.                                       326  
+  probes/retries)                                                               
+  Implicit step solve calls (incl.                                          40  
+  probes/retries)                                                               
+  Newton Jacobian builds (incl. failed                                       1  
+  attempts)                                                                     
+  Verified event-probe Jacobian reuses                                       0  
+  Colored numerical Jacobian builds                                          0  
+  Dense numerical Jacobian builds                                            1  
+  Rejected colored Jacobians                                                 0  
+  Rejected Newton solves                                                     0  
+  SciPy solver calls                                                         0  
+  SciPy refinement solves                                                    0  
+  Localized event probe solves                                               0  
+  Post-switch algebraic residual calls                                       0  
+  Command-transition one-sided Jacobian                                      0  
+  steps                                                                         
+  Fast-path Jacobian retentions                                              0  
+  Reused runtime cache                                                       0  
+  Initial consistency residual calls                                         0  
+  Colored consistency Jacobians                                              0  
+  Rejected consistency coloring                                              0  
+  Initialization (incl. initial                                        0.021 s  
+  history)                                                                      
+  Step work (incl. events/retries)                                     3.440 s  
+  Initial consistency (part of                                         0.000 s  
+  initialization)                                                               
+  Reconciliation (part of step work)                                   0.000 s  
+  Accepted-step history collection                                     0.147 s  
+  Total cost                                                      3.561733e-16  
+  Last scaled optimality                                             1.065e-10  
+  Final max |raw residual|                                           1.065e-10  
+  Final max |scaled residual|                                        1.065e-10  
+  Final RMS residual                                                 3.244e-11  
+  Scaled residual tolerance                                          1.000e-08  
+  ftol                                                               1.000e-12  
+  xtol                                                               1.000e-12  
+  gtol                                                                disabled  
+                                                                                
+                           Final Transient Variables                            
+                                                                                
+          Solver        Integrated       Variable                        State  
+  Index   Variable      State               Value    State Value      Previous  
+ ────────────────────────────────────────────────────────────────────────────── 
+   x[0]   Hot Fluid     Hot Fluid     2.291479e-…   2.291479e-01   2.291479e-…  
+          Tube          Tube                                                    
+          1:mass_flow   1:mass_flow                                             
+   x[1]   Hot Fluid     Hot Fluid     3.487979e+…   2.738884e-02   2.738884e-…  
+          Node          Node 1:mass                                             
+          1:pressure                                                            
+   x[2]   Hot Fluid     Hot Fluid     5.085226e+…   1.385083e+04   1.385083e+…  
+          Node          Node                                                    
+          1:temperat…   1:total_in…                                             
+   x[3]   Hot Fluid     Hot Fluid     2.291447e-…   2.291447e-01   2.291447e-…  
+          Tube          Tube                                                    
+          2:mass_flow   2:mass_flow                                             
+   x[4]   Hot Fluid     Hot Fluid     3.475979e+…   2.760493e-02   2.760493e-…  
+          Node          Node 2:mass                                             
+          2:pressure                                                            
+   x[5]   Hot Fluid     Hot Fluid     4.981219e+…   1.327985e+04   1.327985e+…  
+          Node          Node                                                    
+          2:temperat…   2:total_in…                                             
+   x[6]   Hot Fluid     Hot Fluid     2.291408e-…   2.291408e-01   2.291408e-…  
+          Tube          Tube                                                    
+          3:mass_flow   3:mass_flow                                             
+   x[7]   Coolant       Coolant       1.444009e-…   1.444009e-01   1.444009e-…  
+          Tube          Tube                                                    
+          1:mass_flow   1:mass_flow                                             
+   x[8]   Coolant       Coolant       2.495693e+…   7.555570e-02   7.555570e-…  
+          Node          Node 1:mass                                             
+          1:pressure                                                            
+   x[9]   Coolant       Coolant       2.891814e+…   5.083994e+03   5.083994e+…  
+          Node          Node                                                    
+          1:temperat…   1:total_in…                                             
+  x[10]   Coolant       Coolant       1.444059e-…   1.444059e-01   1.444059e-…  
+          Tube          Tube                                                    
+          2:mass_flow   2:mass_flow                                             
+  x[11]   Coolant       Coolant       2.491715e+…   7.539790e-02   7.539790e-…  
+          Node          Node 2:mass                                             
+          2:pressure                                                            
+  x[12]   Coolant       Coolant       2.988840e+…   8.133589e+03   8.133589e+…  
+          Node          Node                                                    
+          2:temperat…   2:total_in…                                             
+  x[13]   Coolant       Coolant       1.444340e-…   1.444340e-01   1.444340e-…  
+          Tube          Tube                                                    
+          3:mass_flow   3:mass_flow                                             
+  x[14]   Tube Node     Tube Node     4.058260e+…   4.058260e+02   4.058260e+…  
+          1:temperat…   1:temperat…                                             
+  x[15]   Tube Node     Tube Node     4.044126e+…   4.044126e+02   4.044126e+…  
+          2:temperat…   2:temperat…                                             
+                                                                                
+                               Final Residuals                                
+                                                                              
+  Index   Residual                                                     Value  
+ ──────────────────────────────────────────────────────────────────────────── 
+   r[0]   Hot Fluid Tube 1:mass_flow.integration                4.584040e-15  
+   r[1]   Hot Fluid Node 1:mass.integration                     1.394534e-17  
+   r[2]   Hot Fluid Node 1:total_internal_energy.integration   -1.842988e-11  
+   r[3]   Hot Fluid Tube 2:mass_flow.integration                1.587972e-14  
+   r[4]   Hot Fluid Node 2:mass.integration                     5.559342e-17  
+   r[5]   Hot Fluid Node 2:total_internal_energy.integration    1.955145e-11  
+   r[6]   Hot Fluid Tube 3:mass_flow.integration                1.080502e-14  
+   r[7]   Coolant Tube 1:mass_flow.integration                  5.499568e-14  
+   r[8]   Coolant Node 1:mass.integration                       1.232337e-14  
+   r[9]   Coolant Node 1:total_internal_energy.integration     -6.906462e-11  
+  r[10]   Coolant Tube 2:mass_flow.integration                 -1.959546e-14  
+  r[11]   Coolant Node 2:mass.integration                       1.404372e-14  
+  r[12]   Coolant Node 2:total_internal_energy.integration      1.065011e-10  
+  r[13]   Coolant Tube 3:mass_flow.integration                 -7.982256e-14  
+  r[14]   Tube Node 1:temperature.integration                   1.574201e-12  
+  r[15]   Tube Node 2:temperature.integration                  -6.592655e-13  
+                                                                              
+
+
+                            Heat Exchanger Solution                             
+                                                                                
+  Component                     Type        Attribute                           
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Hot Source Temperature Seq…   Sequence    target                              
+  Hot Source Temperature Seq…   Sequence    times                               
+  Hot Source Temperature Seq…   Sequence    values                              
+  Hot Source Temperature Seq…   Sequence    function                            
+  Hot Source Temperature Seq…   Sequence    inputs                              
+  Hot Source Temperature Seq…   Sequence    evaluate_in_pre_evaluation          
+  Source Gasoline Map           Map         extrapolate                         
+  Source Gasoline Map           Map         density                             
+  Source Gasoline Map           Map         dynamic_viscosity                   
+  Source Gasoline Map           Map         enthalpy                            
+  Source Gasoline Map           Map         conductivity                        
+  Source Gasoline Map           Map         thermal_conductivity                
+  Source Gasoline Map           Map         specific_heat_cp                    
+  Source Gasoline Map           Map         specific_heat                       
+  Source Gasoline Map           Map         pressure                            
+  Source Gasoline Map           Map         temperature                         
+  Gasoline Map 1                Map         extrapolate                         
+  Gasoline Map 1                Map         density                             
+  Gasoline Map 1                Map         dynamic_viscosity                   
+  Gasoline Map 1                Map         enthalpy                            
+  Gasoline Map 1                Map         conductivity                        
+  Gasoline Map 1                Map         thermal_conductivity                
+  Gasoline Map 1                Map         specific_heat_cp                    
+  Gasoline Map 1                Map         specific_heat                       
+  Gasoline Map 1                Map         pressure                            
+  Gasoline Map 1                Map         temperature                         
+  Gasoline Map 2                Map         extrapolate                         
+  Gasoline Map 2                Map         density                             
+  Gasoline Map 2                Map         dynamic_viscosity                   
+  Gasoline Map 2                Map         enthalpy                            
+  Gasoline Map 2                Map         conductivity                        
+  Gasoline Map 2                Map         thermal_conductivity                
+  Gasoline Map 2                Map         specific_heat_cp                    
+  Gasoline Map 2                Map         specific_heat                       
+  Gasoline Map 2                Map         pressure                            
+  Gasoline Map 2                Map         temperature                         
+  Hot Fluid Tube 1              DarcyWei…   mass_flow                           
+  Hot Fluid Tube 1              DarcyWei…   upstream_pressure                   
+  Hot Fluid Tube 1              DarcyWei…   downstream_pressure                 
+  Hot Fluid Tube 1              DarcyWei…   length                              
+  Hot Fluid Tube 1              DarcyWei…   hydraulic_diameter                  
+  Hot Fluid Tube 1              DarcyWei…   density                             
+  Hot Fluid Tube 1              DarcyWei…   cross_sectional_area                
+  Hot Fluid Tube 1              DarcyWei…   friction_factor                     
+  Hot Fluid Tube 1              DarcyWei…   gravitational_acceleration          
+  Hot Fluid Tube 1              DarcyWei…   height_change                       
+  Hot Fluid Tube 1              DarcyWei…   effective_area                      
+  Hot Fluid Tube 1              DarcyWei…   momentum_error                      
+  Hot Fluid Tube 1              DarcyWei…   mass_flow_dot                       
+  Hot Fluid Friction 1          Colebrook   mass_flow                           
+  Hot Fluid Friction 1          Colebrook   friction_factor                     
+  Hot Fluid Friction 1          Colebrook   hydraulic_diameter                  
+  Hot Fluid Friction 1          Colebrook   dynamic_viscosity                   
+  Hot Fluid Friction 1          Colebrook   cross_sectional_area                
+  Hot Fluid Friction 1          Colebrook   poiseuille_number                   
+  Hot Fluid Friction 1          Colebrook   roughness                           
+  Hot Fluid Friction 1          Colebrook   reynolds_number                     
+  Hot Fluid Friction 1          Colebrook   reynolds_number_threshold           
+  Hot Fluid Friction 1          Colebrook   Deff                                
+  Hot Fluid Node 1              Volume      mass_dot                            
+  Hot Fluid Node 1              Volume      total_internal_energy_dot           
+  Hot Fluid Node 1              Volume      pressure                            
+  Hot Fluid Node 1              Volume      volume                              
+  Hot Fluid Node 1              Volume      enthalpy                            
+  Hot Fluid Node 1              Volume      total_enthalpy_in                   
+  Hot Fluid Node 1              Volume      total_enthalpy_out                  
+  Hot Fluid Node 1              Volume      heat_rate                           
+  Hot Fluid Node 1              Volume      work_rate                           
+  Hot Fluid Node 1              Volume      work_pressure                       
+  Hot Fluid Node 1              Volume      temperature                         
+  Hot Fluid Node 1              Volume      density                             
+  Hot Fluid Node 1              Volume      internal_energy                     
+  Hot Fluid Node 1              Volume      mass_flow_in                        
+  Hot Fluid Node 1              Volume      mass_flow_out                       
+  Hot Fluid Node 1              Volume      energy_variable                     
+  Hot Fluid Node 1              Volume      mass                                
+  Hot Fluid Node 1              Volume      total_internal_energy               
+  Hot Fluid Node 1              Volume      volume_derivative                   
+  Hot Fluid Node 1              Volume      boundary_work_rate                  
+  Hot Fluid Tube 2              DarcyWei…   mass_flow                           
+  Hot Fluid Tube 2              DarcyWei…   upstream_pressure                   
+  Hot Fluid Tube 2              DarcyWei…   downstream_pressure                 
+  Hot Fluid Tube 2              DarcyWei…   length                              
+  Hot Fluid Tube 2              DarcyWei…   hydraulic_diameter                  
+  Hot Fluid Tube 2              DarcyWei…   density                             
+  Hot Fluid Tube 2              DarcyWei…   cross_sectional_area                
+  Hot Fluid Tube 2              DarcyWei…   friction_factor                     
+  Hot Fluid Tube 2              DarcyWei…   gravitational_acceleration          
+  Hot Fluid Tube 2              DarcyWei…   height_change                       
+  Hot Fluid Tube 2              DarcyWei…   effective_area                      
+  Hot Fluid Tube 2              DarcyWei…   momentum_error                      
+  Hot Fluid Tube 2              DarcyWei…   mass_flow_dot                       
+  Hot Fluid Friction 2          Colebrook   mass_flow                           
+  Hot Fluid Friction 2          Colebrook   friction_factor                     
+  Hot Fluid Friction 2          Colebrook   hydraulic_diameter                  
+  Hot Fluid Friction 2          Colebrook   dynamic_viscosity                   
+  Hot Fluid Friction 2          Colebrook   cross_sectional_area                
+  Hot Fluid Friction 2          Colebrook   poiseuille_number                   
+  Hot Fluid Friction 2          Colebrook   roughness                           
+  Hot Fluid Friction 2          Colebrook   reynolds_number                     
+  Hot Fluid Friction 2          Colebrook   reynolds_number_threshold           
+  Hot Fluid Friction 2          Colebrook   Deff                                
+  Hot Fluid Node 2              Volume      mass_dot                            
+  Hot Fluid Node 2              Volume      total_internal_energy_dot           
+  Hot Fluid Node 2              Volume      pressure                            
+  Hot Fluid Node 2              Volume      volume                              
+  Hot Fluid Node 2              Volume      enthalpy                            
+  Hot Fluid Node 2              Volume      total_enthalpy_in                   
+  Hot Fluid Node 2              Volume      total_enthalpy_out                  
+  Hot Fluid Node 2              Volume      heat_rate                           
+  Hot Fluid Node 2              Volume      work_rate                           
+  Hot Fluid Node 2              Volume      work_pressure                       
+  Hot Fluid Node 2              Volume      temperature                         
+  Hot Fluid Node 2              Volume      density                             
+  Hot Fluid Node 2              Volume      internal_energy                     
+  Hot Fluid Node 2              Volume      mass_flow_in                        
+  Hot Fluid Node 2              Volume      mass_flow_out                       
+  Hot Fluid Node 2              Volume      energy_variable                     
+  Hot Fluid Node 2              Volume      mass                                
+  Hot Fluid Node 2              Volume      total_internal_energy               
+  Hot Fluid Node 2              Volume      volume_derivative                   
+  Hot Fluid Node 2              Volume      boundary_work_rate                  
+  Hot Fluid Tube 3              DarcyWei…   mass_flow                           
+  Hot Fluid Tube 3              DarcyWei…   upstream_pressure                   
+  Hot Fluid Tube 3              DarcyWei…   downstream_pressure                 
+  Hot Fluid Tube 3              DarcyWei…   length                              
+  Hot Fluid Tube 3              DarcyWei…   hydraulic_diameter                  
+  Hot Fluid Tube 3              DarcyWei…   density                             
+  Hot Fluid Tube 3              DarcyWei…   cross_sectional_area                
+  Hot Fluid Tube 3              DarcyWei…   friction_factor                     
+  Hot Fluid Tube 3              DarcyWei…   gravitational_acceleration          
+  Hot Fluid Tube 3              DarcyWei…   height_change                       
+  Hot Fluid Tube 3              DarcyWei…   effective_area                      
+  Hot Fluid Tube 3              DarcyWei…   momentum_error                      
+  Hot Fluid Tube 3              DarcyWei…   mass_flow_dot                       
+  Hot Fluid Friction 3          Colebrook   mass_flow                           
+  Hot Fluid Friction 3          Colebrook   friction_factor                     
+  Hot Fluid Friction 3          Colebrook   hydraulic_diameter                  
+  Hot Fluid Friction 3          Colebrook   dynamic_viscosity                   
+  Hot Fluid Friction 3          Colebrook   cross_sectional_area                
+  Hot Fluid Friction 3          Colebrook   poiseuille_number                   
+  Hot Fluid Friction 3          Colebrook   roughness                           
+  Hot Fluid Friction 3          Colebrook   reynolds_number                     
+  Hot Fluid Friction 3          Colebrook   reynolds_number_threshold           
+  Hot Fluid Friction 3          Colebrook   Deff                                
+  Circular Annulus Poiseuille   Circular…   inner_diameter                      
+  Circular Annulus Poiseuille   Circular…   outer_diameter                      
+  Circular Annulus Poiseuille   Circular…   poiseuille_number                   
+  Annulus Hydraulic Diameter    Hydrauli…   cross_sectional_area                
+  Annulus Hydraulic Diameter    Hydrauli…   wetted_perimeter                    
+  Annulus Hydraulic Diameter    Hydrauli…   hydraulic_diameter                  
+  Coolant Tube 1                DarcyWei…   mass_flow                           
+  Coolant Tube 1                DarcyWei…   upstream_pressure                   
+  Coolant Tube 1                DarcyWei…   downstream_pressure                 
+  Coolant Tube 1                DarcyWei…   length                              
+  Coolant Tube 1                DarcyWei…   hydraulic_diameter                  
+  Coolant Tube 1                DarcyWei…   density                             
+  Coolant Tube 1                DarcyWei…   cross_sectional_area                
+  Coolant Tube 1                DarcyWei…   friction_factor                     
+  Coolant Tube 1                DarcyWei…   gravitational_acceleration          
+  Coolant Tube 1                DarcyWei…   height_change                       
+  Coolant Tube 1                DarcyWei…   effective_area                      
+  Coolant Tube 1                DarcyWei…   momentum_error                      
+  Coolant Tube 1                DarcyWei…   mass_flow_dot                       
+  Coolant Tube 1 Friction       Colebrook   mass_flow                           
+  Coolant Tube 1 Friction       Colebrook   friction_factor                     
+  Coolant Tube 1 Friction       Colebrook   hydraulic_diameter                  
+  Coolant Tube 1 Friction       Colebrook   dynamic_viscosity                   
+  Coolant Tube 1 Friction       Colebrook   cross_sectional_area                
+  Coolant Tube 1 Friction       Colebrook   poiseuille_number                   
+  Coolant Tube 1 Friction       Colebrook   roughness                           
+  Coolant Tube 1 Friction       Colebrook   reynolds_number                     
+  Coolant Tube 1 Friction       Colebrook   reynolds_number_threshold           
+  Coolant Tube 1 Friction       Colebrook   Deff                                
+  Coolant Node 1                Volume      mass_dot                            
+  Coolant Node 1                Volume      total_internal_energy_dot           
+  Coolant Node 1                Volume      pressure                            
+  Coolant Node 1                Volume      volume                              
+  Coolant Node 1                Volume      enthalpy                            
+  Coolant Node 1                Volume      total_enthalpy_in                   
+  Coolant Node 1                Volume      total_enthalpy_out                  
+  Coolant Node 1                Volume      heat_rate                           
+  Coolant Node 1                Volume      work_rate                           
+  Coolant Node 1                Volume      work_pressure                       
+  Coolant Node 1                Volume      temperature                         
+  Coolant Node 1                Volume      density                             
+  Coolant Node 1                Volume      internal_energy                     
+  Coolant Node 1                Volume      mass_flow_in                        
+  Coolant Node 1                Volume      mass_flow_out                       
+  Coolant Node 1                Volume      energy_variable                     
+  Coolant Node 1                Volume      mass                                
+  Coolant Node 1                Volume      total_internal_energy               
+  Coolant Node 1                Volume      volume_derivative                   
+  Coolant Node 1                Volume      boundary_work_rate                  
+  Coolant Tube 2                DarcyWei…   mass_flow                           
+  Coolant Tube 2                DarcyWei…   upstream_pressure                   
+  Coolant Tube 2                DarcyWei…   downstream_pressure                 
+  Coolant Tube 2                DarcyWei…   length                              
+  Coolant Tube 2                DarcyWei…   hydraulic_diameter                  
+  Coolant Tube 2                DarcyWei…   density                             
+  Coolant Tube 2                DarcyWei…   cross_sectional_area                
+  Coolant Tube 2                DarcyWei…   friction_factor                     
+  Coolant Tube 2                DarcyWei…   gravitational_acceleration          
+  Coolant Tube 2                DarcyWei…   height_change                       
+  Coolant Tube 2                DarcyWei…   effective_area                      
+  Coolant Tube 2                DarcyWei…   momentum_error                      
+  Coolant Tube 2                DarcyWei…   mass_flow_dot                       
+  Coolant Tube 2 Friction       Colebrook   mass_flow                           
+  Coolant Tube 2 Friction       Colebrook   friction_factor                     
+  Coolant Tube 2 Friction       Colebrook   hydraulic_diameter                  
+  Coolant Tube 2 Friction       Colebrook   dynamic_viscosity                   
+  Coolant Tube 2 Friction       Colebrook   cross_sectional_area                
+  Coolant Tube 2 Friction       Colebrook   poiseuille_number                   
+  Coolant Tube 2 Friction       Colebrook   roughness                           
+  Coolant Tube 2 Friction       Colebrook   reynolds_number                     
+  Coolant Tube 2 Friction       Colebrook   reynolds_number_threshold           
+  Coolant Tube 2 Friction       Colebrook   Deff                                
+  Coolant Node 2                Volume      mass_dot                            
+  Coolant Node 2                Volume      total_internal_energy_dot           
+  Coolant Node 2                Volume      pressure                            
+  Coolant Node 2                Volume      volume                              
+  Coolant Node 2                Volume      enthalpy                            
+  Coolant Node 2                Volume      total_enthalpy_in                   
+  Coolant Node 2                Volume      total_enthalpy_out                  
+  Coolant Node 2                Volume      heat_rate                           
+  Coolant Node 2                Volume      work_rate                           
+  Coolant Node 2                Volume      work_pressure                       
+  Coolant Node 2                Volume      temperature                         
+  Coolant Node 2                Volume      density                             
+  Coolant Node 2                Volume      internal_energy                     
+  Coolant Node 2                Volume      mass_flow_in                        
+  Coolant Node 2                Volume      mass_flow_out                       
+  Coolant Node 2                Volume      energy_variable                     
+  Coolant Node 2                Volume      mass                                
+  Coolant Node 2                Volume      total_internal_energy               
+  Coolant Node 2                Volume      volume_derivative                   
+  Coolant Node 2                Volume      boundary_work_rate                  
+  Coolant Tube 3                DarcyWei…   mass_flow                           
+  Coolant Tube 3                DarcyWei…   upstream_pressure                   
+  Coolant Tube 3                DarcyWei…   downstream_pressure                 
+  Coolant Tube 3                DarcyWei…   length                              
+  Coolant Tube 3                DarcyWei…   hydraulic_diameter                  
+  Coolant Tube 3                DarcyWei…   density                             
+  Coolant Tube 3                DarcyWei…   cross_sectional_area                
+  Coolant Tube 3                DarcyWei…   friction_factor                     
+  Coolant Tube 3                DarcyWei…   gravitational_acceleration          
+  Coolant Tube 3                DarcyWei…   height_change                       
+  Coolant Tube 3                DarcyWei…   effective_area                      
+  Coolant Tube 3                DarcyWei…   momentum_error                      
+  Coolant Tube 3                DarcyWei…   mass_flow_dot                       
+  Coolant Tube 3 Friction       Colebrook   mass_flow                           
+  Coolant Tube 3 Friction       Colebrook   friction_factor                     
+  Coolant Tube 3 Friction       Colebrook   hydraulic_diameter                  
+  Coolant Tube 3 Friction       Colebrook   dynamic_viscosity                   
+  Coolant Tube 3 Friction       Colebrook   cross_sectional_area                
+  Coolant Tube 3 Friction       Colebrook   poiseuille_number                   
+  Coolant Tube 3 Friction       Colebrook   roughness                           
+  Coolant Tube 3 Friction       Colebrook   reynolds_number                     
+  Coolant Tube 3 Friction       Colebrook   reynolds_number_threshold           
+  Coolant Tube 3 Friction       Colebrook   Deff                                
+  Tube Node 1                   Solid       temperature_dot                     
+  Tube Node 1                   Solid       temperature                         
+  Tube Node 1                   Solid       mass                                
+  Tube Node 1                   Solid       specific_heat                       
+  Tube Node 1                   Solid       characteristic_length               
+  Tube Node 1                   Solid       thermal_conductivity                
+  Tube Node 1                   Solid       convection_coefficient              
+  Tube Node 1                   Solid       biot_number                         
+  Tube Node 1                   Solid       heat_rate                           
+  Tube Node 2                   Solid       temperature_dot                     
+  Tube Node 2                   Solid       temperature                         
+  Tube Node 2                   Solid       mass                                
+  Tube Node 2                   Solid       specific_heat                       
+  Tube Node 2                   Solid       characteristic_length               
+  Tube Node 2                   Solid       thermal_conductivity                
+  Tube Node 2                   Solid       convection_coefficient              
+  Tube Node 2                   Solid       biot_number                         
+  Tube Node 2                   Solid       heat_rate                           
+  Inter-Tube Conduction         Conducti…   temperature1                        
+  Inter-Tube Conduction         Conducti…   temperature2                        
+  Inter-Tube Conduction         Conducti…   thermal_conductivity                
+  Inter-Tube Conduction         Conducti…   length                              
+  Inter-Tube Conduction         Conducti…   conductive_area                     
+  Inter-Tube Conduction         Conducti…   heat_rate                           
+  Hot Fluid Node 1 to Solid …   Convecti…   surface_temperature                 
+  Hot Fluid Node 1 to Solid …   Convecti…   fluid_temperature                   
+  Hot Fluid Node 1 to Solid …   Convecti…   convective_area                     
+  Hot Fluid Node 1 to Solid …   Convecti…   convection_coefficient              
+  Hot Fluid Node 1 to Solid …   Convecti…   heat_rate                           
+  Coolant Node 2 to Solid No…   Convecti…   surface_temperature                 
+  Coolant Node 2 to Solid No…   Convecti…   fluid_temperature                   
+  Coolant Node 2 to Solid No…   Convecti…   convective_area                     
+  Coolant Node 2 to Solid No…   Convecti…   convection_coefficient              
+  Coolant Node 2 to Solid No…   Convecti…   heat_rate                           
+  Hot Fluid Node 2 to Solid …   Convecti…   surface_temperature                 
+  Hot Fluid Node 2 to Solid …   Convecti…   fluid_temperature                   
+  Hot Fluid Node 2 to Solid …   Convecti…   convective_area                     
+  Hot Fluid Node 2 to Solid …   Convecti…   convection_coefficient              
+  Hot Fluid Node 2 to Solid …   Convecti…   heat_rate                           
+  Coolant Node 1 to Solid No…   Convecti…   surface_temperature                 
+  Coolant Node 1 to Solid No…   Convecti…   fluid_temperature                   
+  Coolant Node 1 to Solid No…   Convecti…   convective_area                     
+  Coolant Node 1 to Solid No…   Convecti…   convection_coefficient              
+  Coolant Node 1 to Solid No…   Convecti…   heat_rate                           
+  Hot Fluid Node 1 to Solid …   Gnielins…   mass_flow                           
+  Hot Fluid Node 1 to Solid …   Gnielins…   hydraulic_diameter                  
+  Hot Fluid Node 1 to Solid …   Gnielins…   friction_factor                     
+  Hot Fluid Node 1 to Solid …   Gnielins…   fluid_conductivity                  
+  Hot Fluid Node 1 to Solid …   Gnielins…   fluid_specific_heat                 
+  Hot Fluid Node 1 to Solid …   Gnielins…   fluid_dynamic_viscosity             
+  Hot Fluid Node 1 to Solid …   Gnielins…   cross_sectional_area                
+  Hot Fluid Node 1 to Solid …   Gnielins…   reynolds_number                     
+  Hot Fluid Node 1 to Solid …   Gnielins…   prandtl_number                      
+  Hot Fluid Node 1 to Solid …   Gnielins…   nusselt_number                      
+  Hot Fluid Node 1 to Solid …   Gnielins…   stanton_number                      
+  Hot Fluid Node 1 to Solid …   Gnielins…   convection_coefficient              
+  Hot Fluid Node 1 to Solid …   Gnielins…   Re_given                            
+  Hot Fluid Node 1 to Solid …   Gnielins…   Pr_given                            
+  Hot Fluid Node 2 to Solid …   Gnielins…   mass_flow                           
+  Hot Fluid Node 2 to Solid …   Gnielins…   hydraulic_diameter                  
+  Hot Fluid Node 2 to Solid …   Gnielins…   friction_factor                     
+  Hot Fluid Node 2 to Solid …   Gnielins…   fluid_conductivity                  
+  Hot Fluid Node 2 to Solid …   Gnielins…   fluid_specific_heat                 
+  Hot Fluid Node 2 to Solid …   Gnielins…   fluid_dynamic_viscosity             
+  Hot Fluid Node 2 to Solid …   Gnielins…   cross_sectional_area                
+  Hot Fluid Node 2 to Solid …   Gnielins…   reynolds_number                     
+  Hot Fluid Node 2 to Solid …   Gnielins…   prandtl_number                      
+  Hot Fluid Node 2 to Solid …   Gnielins…   nusselt_number                      
+  Hot Fluid Node 2 to Solid …   Gnielins…   stanton_number                      
+  Hot Fluid Node 2 to Solid …   Gnielins…   convection_coefficient              
+  Hot Fluid Node 2 to Solid …   Gnielins…   Re_given                            
+  Hot Fluid Node 2 to Solid …   Gnielins…   Pr_given                            
+  Coolant Node 1 to Solid No…   Gnielins…   mass_flow                           
+  Coolant Node 1 to Solid No…   Gnielins…   hydraulic_diameter                  
+  Coolant Node 1 to Solid No…   Gnielins…   friction_factor                     
+  Coolant Node 1 to Solid No…   Gnielins…   fluid_conductivity                  
+  Coolant Node 1 to Solid No…   Gnielins…   fluid_specific_heat                 
+  Coolant Node 1 to Solid No…   Gnielins…   fluid_dynamic_viscosity             
+  Coolant Node 1 to Solid No…   Gnielins…   cross_sectional_area                
+  Coolant Node 1 to Solid No…   Gnielins…   reynolds_number                     
+  Coolant Node 1 to Solid No…   Gnielins…   prandtl_number                      
+  Coolant Node 1 to Solid No…   Gnielins…   nusselt_number                      
+  Coolant Node 1 to Solid No…   Gnielins…   stanton_number                      
+  Coolant Node 1 to Solid No…   Gnielins…   convection_coefficient              
+  Coolant Node 1 to Solid No…   Gnielins…   Re_given                            
+  Coolant Node 1 to Solid No…   Gnielins…   Pr_given                            
+  Coolant Node 2 to Solid No…   Gnielins…   mass_flow                           
+  Coolant Node 2 to Solid No…   Gnielins…   hydraulic_diameter                  
+  Coolant Node 2 to Solid No…   Gnielins…   friction_factor                     
+  Coolant Node 2 to Solid No…   Gnielins…   fluid_conductivity                  
+  Coolant Node 2 to Solid No…   Gnielins…   fluid_specific_heat                 
+  Coolant Node 2 to Solid No…   Gnielins…   fluid_dynamic_viscosity             
+  Coolant Node 2 to Solid No…   Gnielins…   cross_sectional_area                
+  Coolant Node 2 to Solid No…   Gnielins…   reynolds_number                     
+  Coolant Node 2 to Solid No…   Gnielins…   prandtl_number                      
+  Coolant Node 2 to Solid No…   Gnielins…   nusselt_number                      
+  Coolant Node 2 to Solid No…   Gnielins…   stanton_number                      
+  Coolant Node 2 to Solid No…   Gnielins…   convection_coefficient              
+  Coolant Node 2 to Solid No…   Gnielins…   Re_given                            
+  Coolant Node 2 to Solid No…   Gnielins…   Pr_given                            
+  Heat Exchanger                TrackedS…   Hot Fluid Source Pressure [psia]    
+  Heat Exchanger                TrackedS…   Hot Fluid Node 1 Pressure [psia]    
+  Heat Exchanger                TrackedS…   Hot Fluid Node 2 Pressure [psia]    
+  Heat Exchanger                TrackedS…   Coolant Source Pressure [psia]      
+  Heat Exchanger                TrackedS…   Coolant Node 1 Pressure [psia]      
+  Heat Exchanger                TrackedS…   Coolant Node 2 Pressure [psia]      
+  Heat Exchanger                TrackedS…   Hot Fluid Source Temperature [K]    
+  Heat Exchanger                TrackedS…   Hot Fluid Node 1 Temperature [K]    
+  Heat Exchanger                TrackedS…   Hot Fluid Node 2 Temperature [K]    
+  Heat Exchanger                TrackedS…   Coolant Source Temperature [K]      
+  Heat Exchanger                TrackedS…   Coolant Node 1 Temperature [K]      
+  Heat Exchanger                TrackedS…   Coolant Node 2 Temperature [K]      
+  Heat Exchanger                TrackedS…   Solid Node 1 Temperature [K]        
+  Heat Exchanger                TrackedS…   Solid Node 2 Temperature [K]        
+  Heat Exchanger                TrackedS…   Hot Fluid Mass Flow 1 [kg/s]        
+  Heat Exchanger                TrackedS…   Hot Fluid Mass Flow 2 [kg/s]        
+  Heat Exchanger                TrackedS…   Hot Fluid Mass Flow 3 [kg/s]        
+  Heat Exchanger                TrackedS…   Coolant Mass Flow 1 [kg/s]          
+  Heat Exchanger                TrackedS…   Coolant Mass Flow 2 [kg/s]          
+  Heat Exchanger                TrackedS…   Coolant Mass Flow 3 [kg/s]          
+  Heat Exchanger                TrackedS…   Hot Fluid Node 1 Heat Rate [W]      
+  Heat Exchanger                TrackedS…   Hot Fluid Node 2 Heat Rate [W]      
+  Heat Exchanger                TrackedS…   Coolant Node 1 Heat Rate [W]        
+  Heat Exchanger                TrackedS…   Coolant Node 2 Heat Rate [W]        
+  Heat Exchanger                TrackedS…   Tube Node 1 Heat Rate [W]           
+  Heat Exchanger                TrackedS…   Tube Node 2 Heat Rate [W]           
+  Heat Exchanger                TrackedS…   Hot Fluid Node 1 Convection Coef…   
+  Heat Exchanger                TrackedS…   Coolant Node 2 Convection Coeffi…   
+                                                                                
+

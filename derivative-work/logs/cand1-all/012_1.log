@@ -1,0 +1,57 @@
+
+                          Steady-State Solver Summary                           
+                                                                                
+  Quantity                                                               Value  
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Success                                                                 True  
+  Status                                                                     1  
+  Message                                      `gtol` termination condition is  
+                                                                    satisfied.  
+  Solver method                                                            trf  
+  Jacobian method                                                      3-point  
+  Solve time                                                           0.003 s  
+  Function evaluations                                                       5  
+  Jacobian evaluations                                                       5  
+  Cost                                                            2.172690e-23  
+  Scaled optimality                                                  4.223e-12  
+  Max |raw residual|                                                 6.592e-12  
+  Max |scaled residual|                                              8.240e-12  
+  RMS residual                                                       6.592e-12  
+  Max normalized variable adjustment                                 1.375e-01  
+  Scaled residual tolerance                                          1.000e-02  
+  ftol                                                               1.000e-08  
+  xtol                                                               1.000e-08  
+  gtol                                                               1.000e-08  
+                                                                                
+                               Solution Variables                               
+                                                                                
+                                                                    Normalized  
+                                                   Variable           Variable  
+  Index   Variable                  Value        Adjustment         Adjustment  
+ ────────────────────────────────────────────────────────────────────────────── 
+   x[0]   Valve              4.875000e-01     +1.375000e-01          1.375e-01  
+          Map.inputs.area                                                       
+          Cd                                                                    
+          Balance.variable                                                      
+                                                                                
+                    Residuals                    
+                                                 
+  Index   Residual                        Value  
+ ─────────────────────────────────────────────── 
+   r[0]   Cd Balance.balance[0]   -6.591949e-12  
+                                                 
+
+
+                     Manual Map Example Solution                      
+                                                                      
+  Component            Type           Attribute               Value   
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Valve Map            Map            extrapolate             False   
+  Valve Map            Map            discharge_coefficient   0.74    
+  Valve Map            Map            area                    0.4875  
+  Cd Balance           Balance        variable                0.4875  
+  Manual Map Example   TrackedState   Valve Area              0.4875  
+  Manual Map Example   TrackedState   Discharge Coefficient   0.74    
+  Manual Map Example   TrackedState   Target Cd               0.74    
+                                                                      
+

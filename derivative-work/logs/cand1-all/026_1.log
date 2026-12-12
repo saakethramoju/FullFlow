@@ -1,0 +1,325 @@
+
+                          Steady-State Solver Summary                           
+                                                                                
+  Quantity                                                               Value  
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Success                                                                 True  
+  Status                                                                     1  
+  Message                                      `gtol` termination condition is  
+                                                                    satisfied.  
+  Solver method                                                            trf  
+  Jacobian method                                                      3-point  
+  Solve time                                                           0.029 s  
+  Function evaluations                                                      11  
+  Jacobian evaluations                                                       6  
+  Cost                                                            1.664329e-12  
+  Scaled optimality                                                  4.013e-13  
+  Max |raw residual|                                                 1.824e-06  
+  Max |scaled residual|                                              8.789e-13  
+  RMS residual                                                       9.122e-07  
+  Max normalized variable adjustment                                 3.228e-01  
+  Scaled residual tolerance                                          1.000e-02  
+  ftol                                                               1.000e-08  
+  xtol                                                               1.000e-08  
+  gtol                                                               1.000e-08  
+                                                                                
+                               Solution Variables                               
+                                                                                
+                                                                    Normalized  
+                                                   Variable           Variable  
+  Index   Variable                  Value        Adjustment         Adjustment  
+ ────────────────────────────────────────────────────────────────────────────── 
+   x[0]   Chamber            2.727144e+06     +1.750459e+04          6.419e-03  
+          Map.inputs.pres…                                                      
+          Combustion                                                            
+          Chamber.pressure                                                      
+   x[1]   Chamber            3.458775e+03     +7.748740e-01          2.240e-04  
+          Map.inputs.temp…                                                      
+          Combustion                                                            
+          Chamber.tempera…                                                      
+   x[2]   Throat             1.563706e+06     -5.047216e+05          3.228e-01  
+          Map.inputs.pres…                                                      
+          Throat.pressure                                                       
+   x[3]   Exit               7.133916e+04     +2.391584e+03          3.352e-02  
+          Map.inputs.pres…                                                      
+          Jet                                                                   
+          Boundary.variab…                                                      
+                                                                                
+                        Residuals                        
+                                                         
+  Index   Residual                                Value  
+ ─────────────────────────────────────────────────────── 
+   r[0]   Combustion Chamber.balance[0]    2.311040e-12  
+   r[1]   Combustion Chamber.balance[1]   -1.824461e-06  
+   r[2]   Throat.balance[0]               -6.288303e-13  
+   r[3]   Jet Boundary.balance[0]         -7.993606e-15  
+                                                         
+
+
+                          Equilibrium Nozzle Solution                           
+                                                                                
+  Component            Type            Attribute                         Value  
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Chamber Map          Map             extrapolate                       False  
+  Chamber Map          Map             density                           2.095  
+                                                                         71     
+  Chamber Map          Map             enthalpy                          -8331  
+                                                                         92     
+  Chamber Map          Map             entropy                           11894  
+                                                                         .7     
+  Chamber Map          Map             gas_constant                      376.2  
+                                                                         31     
+  Chamber Map          Map             specific_heat_ratio               1.176  
+                                                                         31     
+  Chamber Map          Map             speed_of_sound                    1218.  
+                                                                         85     
+  Chamber Map          Map             pressure                          2.727  
+                                                                         14e+0  
+                                                                         6      
+  Chamber Map          Map             temperature                       3458.  
+                                                                         77     
+  Chamber Map          Map             mixture_ratio                     2.3    
+  Throat Map           Map             extrapolate                       False  
+  Throat Map           Map             density                           1.318  
+                                                                         54     
+  Throat Map           Map             enthalpy                          -1.50  
+                                                                         794e+  
+                                                                         06     
+  Throat Map           Map             gas_constant                      374.7  
+                                                                         52     
+  Throat Map           Map             specific_heat_ratio               1.181  
+                                                                         19     
+  Throat Map           Map             speed_of_sound                    1174.  
+                                                                         16     
+  Throat Map           Map             temperature                       3202.  
+                                                                         09     
+  Throat Map           Map             pressure                          1.563  
+                                                                         71e+0  
+                                                                         6      
+  Throat Map           Map             entropy                           11894  
+                                                                         .7     
+  Throat Map           Map             mixture_ratio                     2.3    
+  Exit Map             Map             extrapolate                       False  
+  Exit Map             Map             density                           0.094  
+                                                                         7428   
+  Exit Map             Map             enthalpy                          -4.52  
+                                                                         727e+  
+                                                                         06     
+  Exit Map             Map             gas_constant                      360.1  
+                                                                         96     
+  Exit Map             Map             specific_heat_ratio               1.191  
+                                                                         89     
+  Exit Map             Map             speed_of_sound                    956.5  
+                                                                         25     
+  Exit Map             Map             temperature                       2177.  
+                                                                         31     
+  Exit Map             Map             pressure                          71339  
+                                                                         .2     
+  Exit Map             Map             entropy                           11894  
+                                                                         .7     
+  Exit Map             Map             mixture_ratio                     2.3    
+  Chamber Cylinder     AdiabaticFlow   upstream_static_enthalpy          -8186  
+                                                                         24     
+  Chamber Cylinder     AdiabaticFlow   downstream_static_enthalpy        -8331  
+                                                                         92     
+  Chamber Cylinder     AdiabaticFlow   downstream_density                2.095  
+                                                                         71     
+  Chamber Cylinder     AdiabaticFlow   downstream_cross_sectional_area   0.016  
+                                                                         7531   
+  Chamber Cylinder     AdiabaticFlow   upstream_density                  <unin  
+                                                                         itial  
+                                                                         ized>  
+  Chamber Cylinder     AdiabaticFlow   upstream_cross_sectional_area     <unin  
+                                                                         itial  
+                                                                         ized>  
+  Chamber Cylinder     AdiabaticFlow   mass_flow                         5.992  
+                                                                         93     
+  Chamber Cylinder     AdiabaticFlow   total_enthalpy                    -8186  
+                                                                         24     
+  Combustion Chamber   Volume          mass_dot                          2.311  
+                                                                         04e-1  
+                                                                         2      
+  Combustion Chamber   Volume          total_internal_energy_dot         -1.82  
+                                                                         446e-  
+                                                                         06     
+  Combustion Chamber   Volume          pressure                          2.727  
+                                                                         14e+0  
+                                                                         6      
+  Combustion Chamber   Volume          volume                            <unin  
+                                                                         itial  
+                                                                         ized>  
+  Combustion Chamber   Volume          enthalpy                          -8331  
+                                                                         92     
+  Combustion Chamber   Volume          total_enthalpy_in                 -8186  
+                                                                         24     
+  Combustion Chamber   Volume          total_enthalpy_out                -8186  
+                                                                         24     
+  Combustion Chamber   Volume          heat_rate                         <unin  
+                                                                         itial  
+                                                                         ized>  
+  Combustion Chamber   Volume          work_rate                         <unin  
+                                                                         itial  
+                                                                         ized>  
+  Combustion Chamber   Volume          work_pressure                     <unin  
+                                                                         itial  
+                                                                         ized>  
+  Combustion Chamber   Volume          temperature                       3458.  
+                                                                         77     
+  Combustion Chamber   Volume          density                           <unin  
+                                                                         itial  
+                                                                         ized>  
+  Combustion Chamber   Volume          internal_energy                   <unin  
+                                                                         itial  
+                                                                         ized>  
+  Combustion Chamber   Volume          mass_flow_in                      5.992  
+                                                                         93     
+  Combustion Chamber   Volume          mass_flow_out                     5.992  
+                                                                         93     
+  Combustion Chamber   Volume          energy_variable                   tempe  
+                                                                         ratur  
+                                                                         e      
+  Combustion Chamber   Volume          mass                              <unin  
+                                                                         itial  
+                                                                         ized>  
+  Combustion Chamber   Volume          total_internal_energy             <unin  
+                                                                         itial  
+                                                                         ized>  
+  Combustion Chamber   Volume          volume_derivative                 <unin  
+                                                                         itial  
+                                                                         ized>  
+  Combustion Chamber   Volume          boundary_work_rate                <unin  
+                                                                         itial  
+                                                                         ized>  
+  Converging Section   AdiabaticFlow   upstream_static_enthalpy          -8331  
+                                                                         92     
+  Converging Section   AdiabaticFlow   downstream_static_enthalpy        -1.50  
+                                                                         794e+  
+                                                                         06     
+  Converging Section   AdiabaticFlow   downstream_density                1.318  
+                                                                         54     
+  Converging Section   AdiabaticFlow   downstream_cross_sectional_area   0.003  
+                                                                         87097  
+  Converging Section   AdiabaticFlow   upstream_density                  2.095  
+                                                                         71     
+  Converging Section   AdiabaticFlow   upstream_cross_sectional_area     0.016  
+                                                                         7531   
+  Converging Section   AdiabaticFlow   mass_flow                         5.992  
+                                                                         93     
+  Converging Section   AdiabaticFlow   total_enthalpy                    -8186  
+                                                                         24     
+  Throat               Volume          mass_dot                          -6.28  
+                                                                         83e-1  
+                                                                         3      
+  Throat               Volume          total_internal_energy_dot         0      
+  Throat               Volume          pressure                          1.563  
+                                                                         71e+0  
+                                                                         6      
+  Throat               Volume          volume                            <unin  
+                                                                         itial  
+                                                                         ized>  
+  Throat               Volume          enthalpy                          <unin  
+                                                                         itial  
+                                                                         ized>  
+  Throat               Volume          total_enthalpy_in                 <unin  
+                                                                         itial  
+                                                                         ized>  
+  Throat               Volume          total_enthalpy_out                <unin  
+                                                                         itial  
+                                                                         ized>  
+  Throat               Volume          heat_rate                         <unin  
+                                                                         itial  
+                                                                         ized>  
+  Throat               Volume          work_rate                         <unin  
+                                                                         itial  
+                                                                         ized>  
+  Throat               Volume          work_pressure                     <unin  
+                                                                         itial  
+                                                                         ized>  
+  Throat               Volume          temperature                       <unin  
+                                                                         itial  
+                                                                         ized>  
+  Throat               Volume          density                           <unin  
+                                                                         itial  
+                                                                         ized>  
+  Throat               Volume          internal_energy                   <unin  
+                                                                         itial  
+                                                                         ized>  
+  Throat               Volume          mass_flow_in                      5.992  
+                                                                         93     
+  Throat               Volume          mass_flow_out                     5.992  
+                                                                         93     
+  Throat               Volume          energy_variable                   entha  
+                                                                         lpy    
+  Throat               Volume          mass                              <unin  
+                                                                         itial  
+                                                                         ized>  
+  Throat               Volume          total_internal_energy             <unin  
+                                                                         itial  
+                                                                         ized>  
+  Throat               Volume          volume_derivative                 <unin  
+                                                                         itial  
+                                                                         ized>  
+  Throat               Volume          boundary_work_rate                <unin  
+                                                                         itial  
+                                                                         ized>  
+  Diverging Section    AdiabaticFlow   upstream_static_enthalpy          -1.50  
+                                                                         794e+  
+                                                                         06     
+  Diverging Section    AdiabaticFlow   downstream_static_enthalpy        -4.52  
+                                                                         727e+  
+                                                                         06     
+  Diverging Section    AdiabaticFlow   downstream_density                0.094  
+                                                                         7428   
+  Diverging Section    AdiabaticFlow   downstream_cross_sectional_area   0.023  
+                                                                         2258   
+  Diverging Section    AdiabaticFlow   upstream_density                  1.318  
+                                                                         54     
+  Diverging Section    AdiabaticFlow   upstream_cross_sectional_area     0.003  
+                                                                         87097  
+  Diverging Section    AdiabaticFlow   mass_flow                         5.992  
+                                                                         93     
+  Diverging Section    AdiabaticFlow   total_enthalpy                    -8186  
+                                                                         24     
+  Jet Boundary         Balance         variable                          71339  
+                                                                         .2     
+  Equilibrium Nozzle   TrackedState    Injector Face Pressure [psia]     400    
+  Equilibrium Nozzle   TrackedState    Chamber Pressure [psia]           395.5  
+                                                                         39     
+  Equilibrium Nozzle   TrackedState    Throat Pressure [psia]            226.7  
+                                                                         96     
+  Equilibrium Nozzle   TrackedState    Exit Pressure [psia]              10.34  
+                                                                         69     
+  Equilibrium Nozzle   TrackedState    Ambient Pressure [psia]           14.69  
+                                                                         59     
+  Equilibrium Nozzle   TrackedState    Injector Face Temperature [K]     3462.  
+                                                                         64     
+  Equilibrium Nozzle   TrackedState    Chamber Temperature [K]           3458.  
+                                                                         77     
+  Equilibrium Nozzle   TrackedState    Throat Temperature [K]            3202.  
+                                                                         09     
+  Equilibrium Nozzle   TrackedState    Exit Temperature [K]              2177.  
+                                                                         31     
+  Equilibrium Nozzle   TrackedState    Chamber Gamma                     1.176  
+                                                                         31     
+  Equilibrium Nozzle   TrackedState    Throat Gamma                      1.181  
+                                                                         19     
+  Equilibrium Nozzle   TrackedState    Exit Gamma                        1.191  
+                                                                         89     
+  Equilibrium Nozzle   TrackedState    Chamber Mach                      0.140  
+                                                                         044    
+  Equilibrium Nozzle   TrackedState    Throat Mach                       1      
+  Equilibrium Nozzle   TrackedState    Exit Mach                         2.847  
+                                                                         25     
+  Equilibrium Nozzle   TrackedState    Cylinder Mass Flow [kg/s]         5.992  
+                                                                         93     
+  Equilibrium Nozzle   TrackedState    Nozzle Mass Flow [kg/s]           5.992  
+                                                                         93     
+  Equilibrium Nozzle   TrackedState    Thrust [lbf]                      3512.  
+                                                                         84     
+  Equilibrium Nozzle   TrackedState    Specific Impulse [s]              265.8  
+                                                                         66     
+                                                                                
+
+Predicted Line Loss: 1.011
+Rayleigh Line Loss: 1.023
+Empirical Loss: 1.022

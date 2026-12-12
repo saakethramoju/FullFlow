@@ -1,0 +1,21 @@
+
+Completed: 96/96
+Apogee, mean:       4852.1 m
+Apogee, P05:        4172.9 m
+Apogee, median:     4869.2 m
+Apogee, P95:        5621.4 m
+Maximum q, P95:      24596 Pa
+Peak Pc, P95:        20.17 bar
+Meets both limits:    70.8% of completed flights
+Pass-rate 95% CI:  61.1% to  79.0%
+
+Correlation with apogee:
+  tank_pressure       -0.200
+  bottle_pressure     +0.087
+  propellant_mass     +0.392
+  injector_cda        +0.146
+  throat_area         +0.126
+  cstar               +0.488
+  dry_mass            -0.209
+  drag_cda            -0.758
+  wind                +0.100

@@ -1,0 +1,1921 @@
+
+                          Steady-State Solver Summary                           
+                                                                                
+  Quantity                                                               Value  
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Success                                                                 True  
+  Status                                                                     1  
+  Message                                      `gtol` termination condition is  
+                                                                    satisfied.  
+  Solver method                                                            trf  
+  Jacobian method                                                      3-point  
+  Solve time                                                           0.342 s  
+  Function evaluations                                                       5  
+  Jacobian evaluations                                                       5  
+  Cost                                                            1.168663e-10  
+  Scaled optimality                                                  2.918e-09  
+  Max |raw residual|                                                 1.099e-05  
+  Max |scaled residual|                                              1.521e-09  
+  RMS residual                                                       5.096e-06  
+  Max normalized variable adjustment                                 7.665e-01  
+  Scaled residual tolerance                                          1.000e-02  
+  ftol                                                               1.000e-08  
+  xtol                                                               1.000e-08  
+  gtol                                                               1.000e-08  
+                                                                                
+                               Solution Variables                               
+                                                                                
+                                                                    Normalized  
+                                                   Variable           Variable  
+  Index   Variable                  Value        Adjustment         Adjustment  
+ ────────────────────────────────────────────────────────────────────────────── 
+   x[0]   Fuel Feed          3.868026e-01     +1.368026e-01          1.368e-01  
+          Line.mass_flow                                                        
+          Fuel Feed Line                                                        
+          Friction.mass_f…                                                      
+          Fuel Venturi                                                          
+          Upstream                                                              
+          Plenum.mass_flo…                                                      
+   x[1]   Ox Feed            9.378523e-01     +2.878523e-01          2.879e-01  
+          Line.mass_flow                                                        
+          Ox Feed Line                                                          
+          Friction.mass_f…                                                      
+          Ox Venturi                                                            
+          Upstream                                                              
+          Plenum.mass_flo…                                                      
+   x[2]   Fuel Venturi       3.099251e+06     +1.039946e+04          3.355e-03  
+          Upstream                                                              
+          Fluid.kwargs.pr…                                                      
+          Fuel Feed                                                             
+          Line.downstream…                                                      
+          Fuel Venturi                                                          
+          Upstream                                                              
+          Plenum.pressure                                                       
+          Fuel Cavitating                                                       
+          Venturi.upstrea…                                                      
+   x[3]   Ox Venturi         3.093515e+06     +4.663242e+03          1.507e-03  
+          Upstream                                                              
+          Fluid.kwargs.pr…                                                      
+          Ox Feed                                                               
+          Line.downstream…                                                      
+          Ox Venturi                                                            
+          Upstream                                                              
+          Plenum.pressure                                                       
+          Ox Cavitating                                                         
+          Venturi.upstrea…                                                      
+   x[4]   Fuel Manifold      2.671979e+06     -3.272404e+05          1.225e-01  
+          Fluid.kwargs.pr…                                                      
+          Fuel Cavitating                                                       
+          Venturi.downstr…                                                      
+          Fuel Injector                                                         
+          Manifold.pressu…                                                      
+          Fuel Injector                                                         
+          Orifices.upstre…                                                      
+   x[5]   Ox Manifold        2.290879e+06     -7.083407e+05          3.092e-01  
+          Fluid.kwargs.pr…                                                      
+          Ox Cavitating                                                         
+          Venturi.downstr…                                                      
+          Ox Injector                                                           
+          Manifold.pressu…                                                      
+          Ox Injector                                                           
+          Orifices.upstre…                                                      
+   x[6]   Fuel Injector      3.868026e-01     +1.368026e-01          1.368e-01  
+          Manifold.mass_f…                                                      
+          Fuel Injector                                                         
+          Orifices.mass_f…                                                      
+   x[7]   Ox Injector        9.378523e-01     +2.878523e-01          2.879e-01  
+          Manifold.mass_f…                                                      
+          Ox Injector                                                           
+          Orifices.mass_f…                                                      
+   x[8]   Combustion         5.854467e+05     -4.487669e+05          7.665e-01  
+          Products                                                              
+          Map.inputs.cham…                                                      
+          Fuel Injector                                                         
+          Orifices.downst…                                                      
+          Ox Injector                                                           
+          Orifices.downst…                                                      
+          Combustion                                                            
+          Chamber.pressure                                                      
+          Nozzle.upstream…                                                      
+                                                                                
+                             Residuals                             
+                                                                   
+  Index   Residual                                          Value  
+ ───────────────────────────────────────────────────────────────── 
+   r[0]   Fuel Feed Line.dynamic[0]                 -1.298966e-09  
+   r[1]   Ox Feed Line.dynamic[0]                   -1.024840e-10  
+   r[2]   Fuel Venturi Upstream Plenum.dynamic[0]    1.244877e-09  
+   r[3]   Ox Venturi Upstream Plenum.dynamic[0]      3.895517e-11  
+   r[4]   Fuel Injector Manifold.dynamic[0]         -1.244877e-09  
+   r[5]   Ox Injector Manifold.dynamic[0]           -3.895517e-11  
+   r[6]   Fuel Injector Orifices.dynamic[0]         -1.098520e-05  
+   r[7]   Ox Injector Orifices.dynamic[0]           -1.063288e-05  
+   r[8]   Combustion Chamber.dynamic[0]             -1.524412e-09  
+                                                                   
+
+
+                   Transient Cavitating Feed System Solution                    
+                                                                                
+  Component                Type         Attribute                               
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Combustion Products M…   Map          extrapolate                             
+  Combustion Products M…   Map          chamber_temperature                     
+  Combustion Products M…   Map          gamma                                   
+  Combustion Products M…   Map          gas_constant                            
+  Combustion Products M…   Map          chamber_pressure                        
+  Combustion Products M…   Map          mixture_ratio                           
+  Fuel Injector Cd Sche…   Sequence     target                                  
+  Fuel Injector Cd Sche…   Sequence     times                                   
+  Fuel Injector Cd Sche…   Sequence     values                                  
+  Fuel Injector Cd Sche…   Sequence     function                                
+  Fuel Injector Cd Sche…   Sequence     inputs                                  
+  Fuel Injector Cd Sche…   Sequence     evaluate_in_pre_evaluation              
+  Ox Injector Cd Schedu…   Sequence     target                                  
+  Ox Injector Cd Schedu…   Sequence     times                                   
+  Ox Injector Cd Schedu…   Sequence     values                                  
+  Ox Injector Cd Schedu…   Sequence     function                                
+  Ox Injector Cd Schedu…   Sequence     inputs                                  
+  Ox Injector Cd Schedu…   Sequence     evaluate_in_pre_evaluation              
+  Fuel Feed Line           DarcyWeis…   mass_flow                               
+  Fuel Feed Line           DarcyWeis…   upstream_pressure                       
+  Fuel Feed Line           DarcyWeis…   downstream_pressure                     
+  Fuel Feed Line           DarcyWeis…   length                                  
+  Fuel Feed Line           DarcyWeis…   hydraulic_diameter                      
+  Fuel Feed Line           DarcyWeis…   density                                 
+  Fuel Feed Line           DarcyWeis…   cross_sectional_area                    
+  Fuel Feed Line           DarcyWeis…   friction_factor                         
+  Fuel Feed Line           DarcyWeis…   gravitational_acceleration              
+  Fuel Feed Line           DarcyWeis…   height_change                           
+  Fuel Feed Line           DarcyWeis…   effective_area                          
+  Fuel Feed Line           DarcyWeis…   momentum_error                          
+  Fuel Feed Line           DarcyWeis…   mass_flow_dot                           
+  Fuel Feed Line Fricti…   Churchill    mass_flow                               
+  Fuel Feed Line Fricti…   Churchill    friction_factor                         
+  Fuel Feed Line Fricti…   Churchill    hydraulic_diameter                      
+  Fuel Feed Line Fricti…   Churchill    dynamic_viscosity                       
+  Fuel Feed Line Fricti…   Churchill    cross_sectional_area                    
+  Fuel Feed Line Fricti…   Churchill    roughness                               
+  Fuel Feed Line Fricti…   Churchill    poiseuille_number                       
+  Fuel Feed Line Fricti…   Churchill    reynolds_number                         
+  Ox Feed Line             DarcyWeis…   mass_flow                               
+  Ox Feed Line             DarcyWeis…   upstream_pressure                       
+  Ox Feed Line             DarcyWeis…   downstream_pressure                     
+  Ox Feed Line             DarcyWeis…   length                                  
+  Ox Feed Line             DarcyWeis…   hydraulic_diameter                      
+  Ox Feed Line             DarcyWeis…   density                                 
+  Ox Feed Line             DarcyWeis…   cross_sectional_area                    
+  Ox Feed Line             DarcyWeis…   friction_factor                         
+  Ox Feed Line             DarcyWeis…   gravitational_acceleration              
+  Ox Feed Line             DarcyWeis…   height_change                           
+  Ox Feed Line             DarcyWeis…   effective_area                          
+  Ox Feed Line             DarcyWeis…   momentum_error                          
+  Ox Feed Line             DarcyWeis…   mass_flow_dot                           
+  Ox Feed Line Friction    Churchill    mass_flow                               
+  Ox Feed Line Friction    Churchill    friction_factor                         
+  Ox Feed Line Friction    Churchill    hydraulic_diameter                      
+  Ox Feed Line Friction    Churchill    dynamic_viscosity                       
+  Ox Feed Line Friction    Churchill    cross_sectional_area                    
+  Ox Feed Line Friction    Churchill    roughness                               
+  Ox Feed Line Friction    Churchill    poiseuille_number                       
+  Ox Feed Line Friction    Churchill    reynolds_number                         
+  Fuel Venturi Upstream…   Volume       mass_dot                                
+  Fuel Venturi Upstream…   Volume       total_internal_energy_dot               
+  Fuel Venturi Upstream…   Volume       pressure                                
+  Fuel Venturi Upstream…   Volume       volume                                  
+  Fuel Venturi Upstream…   Volume       enthalpy                                
+  Fuel Venturi Upstream…   Volume       total_enthalpy_in                       
+  Fuel Venturi Upstream…   Volume       total_enthalpy_out                      
+  Fuel Venturi Upstream…   Volume       heat_rate                               
+  Fuel Venturi Upstream…   Volume       work_rate                               
+  Fuel Venturi Upstream…   Volume       work_pressure                           
+  Fuel Venturi Upstream…   Volume       temperature                             
+  Fuel Venturi Upstream…   Volume       density                                 
+  Fuel Venturi Upstream…   Volume       internal_energy                         
+  Fuel Venturi Upstream…   Volume       mass_flow_in                            
+  Fuel Venturi Upstream…   Volume       mass_flow_out                           
+  Fuel Venturi Upstream…   Volume       energy_variable                         
+  Fuel Venturi Upstream…   Volume       mass                                    
+  Fuel Venturi Upstream…   Volume       total_internal_energy                   
+  Fuel Venturi Upstream…   Volume       volume_derivative                       
+  Fuel Venturi Upstream…   Volume       boundary_work_rate                      
+  Ox Venturi Upstream P…   Volume       mass_dot                                
+  Ox Venturi Upstream P…   Volume       total_internal_energy_dot               
+  Ox Venturi Upstream P…   Volume       pressure                                
+  Ox Venturi Upstream P…   Volume       volume                                  
+  Ox Venturi Upstream P…   Volume       enthalpy                                
+  Ox Venturi Upstream P…   Volume       total_enthalpy_in                       
+  Ox Venturi Upstream P…   Volume       total_enthalpy_out                      
+  Ox Venturi Upstream P…   Volume       heat_rate                               
+  Ox Venturi Upstream P…   Volume       work_rate                               
+  Ox Venturi Upstream P…   Volume       work_pressure                           
+  Ox Venturi Upstream P…   Volume       temperature                             
+  Ox Venturi Upstream P…   Volume       density                                 
+  Ox Venturi Upstream P…   Volume       internal_energy                         
+  Ox Venturi Upstream P…   Volume       mass_flow_in                            
+  Ox Venturi Upstream P…   Volume       mass_flow_out                           
+  Ox Venturi Upstream P…   Volume       energy_variable                         
+  Ox Venturi Upstream P…   Volume       mass                                    
+  Ox Venturi Upstream P…   Volume       total_internal_energy                   
+  Ox Venturi Upstream P…   Volume       volume_derivative                       
+  Ox Venturi Upstream P…   Volume       boundary_work_rate                      
+  Fuel Cavitating Ventu…   Cavitatin…   upstream_pressure                       
+  Fuel Cavitating Ventu…   Cavitatin…   downstream_pressure                     
+  Fuel Cavitating Ventu…   Cavitatin…   density                                 
+  Fuel Cavitating Ventu…   Cavitatin…   throat_area                             
+  Fuel Cavitating Ventu…   Cavitatin…   vapor_pressure                          
+  Fuel Cavitating Ventu…   Cavitatin…   pressure_recovery_factor                
+  Fuel Cavitating Ventu…   Cavitatin…   cavitating_discharge_coefficient        
+  Fuel Cavitating Ventu…   Cavitatin…   noncavitating_discharge_coefficient     
+  Fuel Cavitating Ventu…   Cavitatin…   mass_flow                               
+  Fuel Cavitating Ventu…   Cavitatin…   is_cavitating                           
+  Fuel Cavitating Ventu…   Cavitatin…   throat_pressure                         
+  Ox Cavitating Venturi    Cavitatin…   upstream_pressure                       
+  Ox Cavitating Venturi    Cavitatin…   downstream_pressure                     
+  Ox Cavitating Venturi    Cavitatin…   density                                 
+  Ox Cavitating Venturi    Cavitatin…   throat_area                             
+  Ox Cavitating Venturi    Cavitatin…   vapor_pressure                          
+  Ox Cavitating Venturi    Cavitatin…   pressure_recovery_factor                
+  Ox Cavitating Venturi    Cavitatin…   cavitating_discharge_coefficient        
+  Ox Cavitating Venturi    Cavitatin…   noncavitating_discharge_coefficient     
+  Ox Cavitating Venturi    Cavitatin…   mass_flow                               
+  Ox Cavitating Venturi    Cavitatin…   is_cavitating                           
+  Ox Cavitating Venturi    Cavitatin…   throat_pressure                         
+  Fuel Injector Manifold   Volume       mass_dot                                
+  Fuel Injector Manifold   Volume       total_internal_energy_dot               
+  Fuel Injector Manifold   Volume       pressure                                
+  Fuel Injector Manifold   Volume       volume                                  
+  Fuel Injector Manifold   Volume       enthalpy                                
+  Fuel Injector Manifold   Volume       total_enthalpy_in                       
+  Fuel Injector Manifold   Volume       total_enthalpy_out                      
+  Fuel Injector Manifold   Volume       heat_rate                               
+  Fuel Injector Manifold   Volume       work_rate                               
+  Fuel Injector Manifold   Volume       work_pressure                           
+  Fuel Injector Manifold   Volume       temperature                             
+  Fuel Injector Manifold   Volume       density                                 
+  Fuel Injector Manifold   Volume       internal_energy                         
+  Fuel Injector Manifold   Volume       mass_flow_in                            
+  Fuel Injector Manifold   Volume       mass_flow_out                           
+  Fuel Injector Manifold   Volume       energy_variable                         
+  Fuel Injector Manifold   Volume       mass                                    
+  Fuel Injector Manifold   Volume       total_internal_energy                   
+  Fuel Injector Manifold   Volume       volume_derivative                       
+  Fuel Injector Manifold   Volume       boundary_work_rate                      
+  Ox Injector Manifold     Volume       mass_dot                                
+  Ox Injector Manifold     Volume       total_internal_energy_dot               
+  Ox Injector Manifold     Volume       pressure                                
+  Ox Injector Manifold     Volume       volume                                  
+  Ox Injector Manifold     Volume       enthalpy                                
+  Ox Injector Manifold     Volume       total_enthalpy_in                       
+  Ox Injector Manifold     Volume       total_enthalpy_out                      
+  Ox Injector Manifold     Volume       heat_rate                               
+  Ox Injector Manifold     Volume       work_rate                               
+  Ox Injector Manifold     Volume       work_pressure                           
+  Ox Injector Manifold     Volume       temperature                             
+  Ox Injector Manifold     Volume       density                                 
+  Ox Injector Manifold     Volume       internal_energy                         
+  Ox Injector Manifold     Volume       mass_flow_in                            
+  Ox Injector Manifold     Volume       mass_flow_out                           
+  Ox Injector Manifold     Volume       energy_variable                         
+  Ox Injector Manifold     Volume       mass                                    
+  Ox Injector Manifold     Volume       total_internal_energy                   
+  Ox Injector Manifold     Volume       volume_derivative                       
+  Ox Injector Manifold     Volume       boundary_work_rate                      
+  Fuel Injector Orifices   Discharge…   upstream_pressure                       
+  Fuel Injector Orifices   Discharge…   downstream_pressure                     
+  Fuel Injector Orifices   Discharge…   density                                 
+  Fuel Injector Orifices   Discharge…   discharge_coefficient                   
+  Fuel Injector Orifices   Discharge…   cross_sectional_area                    
+  Fuel Injector Orifices   Discharge…   length                                  
+  Fuel Injector Orifices   Discharge…   mass_flow                               
+  Fuel Injector Orifices   Discharge…   mass_flow_dot                           
+  Ox Injector Orifices     Discharge…   upstream_pressure                       
+  Ox Injector Orifices     Discharge…   downstream_pressure                     
+  Ox Injector Orifices     Discharge…   density                                 
+  Ox Injector Orifices     Discharge…   discharge_coefficient                   
+  Ox Injector Orifices     Discharge…   cross_sectional_area                    
+  Ox Injector Orifices     Discharge…   length                                  
+  Ox Injector Orifices     Discharge…   mass_flow                               
+  Ox Injector Orifices     Discharge…   mass_flow_dot                           
+  Combustion Chamber       Volume       mass_dot                                
+  Combustion Chamber       Volume       total_internal_energy_dot               
+  Combustion Chamber       Volume       pressure                                
+  Combustion Chamber       Volume       volume                                  
+  Combustion Chamber       Volume       enthalpy                                
+  Combustion Chamber       Volume       total_enthalpy_in                       
+  Combustion Chamber       Volume       total_enthalpy_out                      
+  Combustion Chamber       Volume       heat_rate                               
+  Combustion Chamber       Volume       work_rate                               
+  Combustion Chamber       Volume       work_pressure                           
+  Combustion Chamber       Volume       temperature                             
+  Combustion Chamber       Volume       density                                 
+  Combustion Chamber       Volume       internal_energy                         
+  Combustion Chamber       Volume       mass_flow_in                            
+  Combustion Chamber       Volume       mass_flow_out                           
+  Combustion Chamber       Volume       energy_variable                         
+  Combustion Chamber       Volume       mass                                    
+  Combustion Chamber       Volume       total_internal_energy                   
+  Combustion Chamber       Volume       volume_derivative                       
+  Combustion Chamber       Volume       boundary_work_rate                      
+  Nozzle                   Isentropi…   upstream_total_pressure                 
+  Nozzle                   Isentropi…   upstream_total_temperature              
+  Nozzle                   Isentropi…   ambient_pressure                        
+  Nozzle                   Isentropi…   specific_heat_ratio                     
+  Nozzle                   Isentropi…   gas_constant                            
+  Nozzle                   Isentropi…   throat_area                             
+  Nozzle                   Isentropi…   expansion_ratio                         
+  Nozzle                   Isentropi…   upstream_total_enthalpy                 
+  Nozzle                   Isentropi…   upstream_static_enthalpy                
+  Nozzle                   Isentropi…   upstream_static_temperature             
+  Nozzle                   Isentropi…   total_enthalpy                          
+  Nozzle                   Isentropi…   mass_flow                               
+  Nozzle                   Isentropi…   exit_mach_number                        
+  Nozzle                   Isentropi…   exit_static_pressure                    
+  Nozzle                   Isentropi…   exit_static_temperature                 
+  Nozzle                   Isentropi…   exit_velocity                           
+  Nozzle                   Isentropi…   normal_shock                            
+  Nozzle                   Isentropi…   shock_mach_number                       
+  Transient Cavitating …   TrackedSt…   Fuel Source Pressure [psia]             
+  Transient Cavitating …   TrackedSt…   Fuel Venturi Upstream Pressure [psia]   
+  Transient Cavitating …   TrackedSt…   Fuel Manifold Pressure [psia]           
+  Transient Cavitating …   TrackedSt…   Fuel Venturi Critical Downstream Pre…   
+  Transient Cavitating …   TrackedSt…   Fuel Venturi Throat Pressure [psia]     
+  Transient Cavitating …   TrackedSt…   Fuel Cavitation Margin [psid]           
+  Transient Cavitating …   TrackedSt…   Fuel Cavitating Flag [-]                
+  Transient Cavitating …   TrackedSt…   Ox Source Pressure [psia]               
+  Transient Cavitating …   TrackedSt…   Ox Venturi Upstream Pressure [psia]     
+  Transient Cavitating …   TrackedSt…   Ox Manifold Pressure [psia]             
+  Transient Cavitating …   TrackedSt…   Ox Venturi Critical Downstream Press…   
+  Transient Cavitating …   TrackedSt…   Ox Venturi Throat Pressure [psia]       
+  Transient Cavitating …   TrackedSt…   Ox Cavitation Margin [psid]             
+  Transient Cavitating …   TrackedSt…   Ox Cavitating Flag [-]                  
+  Transient Cavitating …   TrackedSt…   Fuel Injector Cd [-]                    
+  Transient Cavitating …   TrackedSt…   Ox Injector Cd [-]                      
+  Transient Cavitating …   TrackedSt…   Fuel Line Mass Flow [kg/s]              
+  Transient Cavitating …   TrackedSt…   Fuel Venturi Mass Flow [kg/s]           
+  Transient Cavitating …   TrackedSt…   Fuel Injector Mass Flow [kg/s]          
+  Transient Cavitating …   TrackedSt…   Ox Line Mass Flow [kg/s]                
+  Transient Cavitating …   TrackedSt…   Ox Venturi Mass Flow [kg/s]             
+  Transient Cavitating …   TrackedSt…   Ox Injector Mass Flow [kg/s]            
+  Transient Cavitating …   TrackedSt…   Chamber Pressure [psia]                 
+  Transient Cavitating …   TrackedSt…   Chamber Temperature [K]                 
+  Transient Cavitating …   TrackedSt…   Mixture Ratio [-]                       
+  Transient Cavitating …   TrackedSt…   Nozzle Mass Flow [kg/s]                 
+                                                                                
+
+Transient step accepted: t=0.002, dt=0.002, max|scaled residual|=2.008e-12, 
+wall=0.0730 s, residuals=20, Jacobians=1, SciPy=0, consistency=0
+Transient step accepted: t=0.004, dt=0.002, max|scaled residual|=7.548e-13, 
+wall=0.0212 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.006, dt=0.002, max|scaled residual|=8.321e-13, 
+wall=0.0208 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.008, dt=0.002, max|scaled residual|=1.500e-12, 
+wall=0.0201 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.01, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0046 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.012, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0046 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.014, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0044 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.016, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0055 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.018, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0044 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.02, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0046 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.022, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0046 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.024, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0044 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.026, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0046 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.028, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0045 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.03, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0046 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.032, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0046 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.034, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0046 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.036, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0047 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.038, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0044 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.04, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0045 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.042, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0057 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.044, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0044 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.046, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0045 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.048, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0044 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.05, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0043 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.052, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0044 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.054, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0044 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.056, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0045 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.058, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0044 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.06, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0049 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.062, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0045 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.064, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0047 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.066, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0044 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.068, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0046 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.07, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0044 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.072, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0045 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.074, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0043 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.076, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0044 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.078, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0043 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.08, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0045 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.082, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0044 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.084, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0045 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.086, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0044 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.088, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0044 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.09, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0044 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.092, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0045 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.094, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0043 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.096, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0045 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.098, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0043 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.1, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0045 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.102, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0043 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.104, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0044 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.106, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0044 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.108, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0045 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.11, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0043 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.112, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0044 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.114, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0044 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.116, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0046 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.118, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0043 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.12, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0046 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.122, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0044 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.124, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0045 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.126, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0045 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.128, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0045 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.13, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0043 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.132, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0044 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.134, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0043 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.136, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0044 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.138, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0043 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.14, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0044 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.142, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0045 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.144, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0046 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.146, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0043 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.148, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0044 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.15, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0046 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.152, dt=0.002, max|scaled residual|=1.005e-09, 
+wall=0.0215 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.154, dt=0.002, max|scaled residual|=7.408e-10, 
+wall=0.0241 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.156, dt=0.002, max|scaled residual|=8.460e-10, 
+wall=0.0241 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.158, dt=0.002, max|scaled residual|=2.034e-09, 
+wall=0.0242 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.16, dt=0.002, max|scaled residual|=1.052e-10, 
+wall=0.0283 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.162, dt=0.002, max|scaled residual|=2.217e-10, 
+wall=0.0283 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.164, dt=0.002, max|scaled residual|=3.215e-10, 
+wall=0.0288 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.166, dt=0.002, max|scaled residual|=5.159e-10, 
+wall=0.0286 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.168, dt=0.002, max|scaled residual|=7.513e-10, 
+wall=0.0283 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.17, dt=0.002, max|scaled residual|=1.095e-09, 
+wall=0.0378 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.172, dt=0.002, max|scaled residual|=8.653e-13, 
+wall=0.1370 s, residuals=25, Jacobians=1, SciPy=0, consistency=0
+Transient step accepted: t=0.174, dt=0.002, max|scaled residual|=2.636e-10, 
+wall=0.0311 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.176, dt=0.002, max|scaled residual|=9.521e-10, 
+wall=0.1184 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.178, dt=0.002, max|scaled residual|=7.221e-09, 
+wall=0.0377 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.18, dt=0.002, max|scaled residual|=2.016e-09, 
+wall=0.0381 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.182, dt=0.002, max|scaled residual|=9.853e-10, 
+wall=0.0374 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.184, dt=0.002, max|scaled residual|=7.794e-11, 
+wall=0.0363 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.186, dt=0.002, max|scaled residual|=9.029e-10, 
+wall=0.0373 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.188, dt=0.002, max|scaled residual|=4.180e-10, 
+wall=0.0366 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.19, dt=0.002, max|scaled residual|=4.507e-09, 
+wall=0.0358 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.192, dt=0.002, max|scaled residual|=1.368e-09, 
+wall=0.0373 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.194, dt=0.002, max|scaled residual|=2.627e-10, 
+wall=0.0465 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.196, dt=0.002, max|scaled residual|=9.036e-10, 
+wall=0.1011 s, residuals=19, Jacobians=1, SciPy=0, consistency=0
+Transient step accepted: t=0.198, dt=0.002, max|scaled residual|=5.716e-10, 
+wall=0.0517 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.2, dt=0.002, max|scaled residual|=3.110e-10, 
+wall=0.0782 s, residuals=15, Jacobians=1, SciPy=0, consistency=0
+Transient step accepted: t=0.202, dt=0.002, max|scaled residual|=1.441e-09, 
+wall=0.0374 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.204, dt=0.002, max|scaled residual|=8.255e-09, 
+wall=0.0382 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.206, dt=0.002, max|scaled residual|=1.173e-09, 
+wall=0.0365 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.208, dt=0.002, max|scaled residual|=3.038e-09, 
+wall=0.0379 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.21, dt=0.002, max|scaled residual|=3.693e-09, 
+wall=0.0384 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.212, dt=0.002, max|scaled residual|=3.071e-10, 
+wall=0.0372 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.214, dt=0.002, max|scaled residual|=1.176e-10, 
+wall=0.0424 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.216, dt=0.002, max|scaled residual|=2.520e-10, 
+wall=0.0429 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.218, dt=0.002, max|scaled residual|=1.044e-11, 
+wall=0.0453 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.22, dt=0.002, max|scaled residual|=6.198e-09, 
+wall=0.0384 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.222, dt=0.002, max|scaled residual|=1.466e-10, 
+wall=0.0421 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.224, dt=0.002, max|scaled residual|=2.734e-10, 
+wall=0.0484 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.226, dt=0.002, max|scaled residual|=7.422e-11, 
+wall=0.0474 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.228, dt=0.002, max|scaled residual|=1.275e-09, 
+wall=0.1337 s, residuals=24, Jacobians=1, SciPy=0, consistency=0
+Transient step accepted: t=0.23, dt=0.002, max|scaled residual|=2.931e-11, 
+wall=0.0306 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.232, dt=0.002, max|scaled residual|=5.275e-09, 
+wall=0.0355 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.234, dt=0.002, max|scaled residual|=5.030e-10, 
+wall=0.0384 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.236, dt=0.002, max|scaled residual|=2.244e-09, 
+wall=0.0376 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.238, dt=0.002, max|scaled residual|=6.254e-11, 
+wall=0.0372 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.24, dt=0.002, max|scaled residual|=1.455e-12, 
+wall=0.1457 s, residuals=25, Jacobians=1, SciPy=0, consistency=0
+Transient step accepted: t=0.242, dt=0.002, max|scaled residual|=5.891e-09, 
+wall=0.0314 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.244, dt=0.002, max|scaled residual|=4.661e-11, 
+wall=0.0320 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.246, dt=0.002, max|scaled residual|=7.225e-10, 
+wall=0.0406 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.248, dt=0.002, max|scaled residual|=6.360e-11, 
+wall=0.0412 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.25, dt=0.002, max|scaled residual|=4.675e-10, 
+wall=0.0359 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.252, dt=0.002, max|scaled residual|=8.794e-10, 
+wall=0.0398 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.254, dt=0.002, max|scaled residual|=2.543e-10, 
+wall=0.0350 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.256, dt=0.002, max|scaled residual|=3.803e-11, 
+wall=0.0427 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.258, dt=0.002, max|scaled residual|=1.151e-10, 
+wall=0.0426 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.26, dt=0.002, max|scaled residual|=7.763e-11, 
+wall=0.0423 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.262, dt=0.002, max|scaled residual|=1.440e-10, 
+wall=0.0427 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.264, dt=0.002, max|scaled residual|=8.817e-09, 
+wall=0.0309 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.266, dt=0.002, max|scaled residual|=1.222e-11, 
+wall=0.0350 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.268, dt=0.002, max|scaled residual|=6.371e-09, 
+wall=0.0431 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.27, dt=0.002, max|scaled residual|=2.611e-11, 
+wall=0.0350 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.272, dt=0.002, max|scaled residual|=1.340e-10, 
+wall=0.0418 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.274, dt=0.002, max|scaled residual|=1.400e-09, 
+wall=0.0348 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.276, dt=0.002, max|scaled residual|=8.069e-09, 
+wall=0.0418 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.278, dt=0.002, max|scaled residual|=2.166e-09, 
+wall=0.0396 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.28, dt=0.002, max|scaled residual|=2.118e-12, 
+wall=0.0736 s, residuals=17, Jacobians=1, SciPy=0, consistency=0
+Transient step accepted: t=0.282, dt=0.002, max|scaled residual|=6.191e-10, 
+wall=0.0234 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.284, dt=0.002, max|scaled residual|=3.051e-09, 
+wall=0.0270 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.286, dt=0.002, max|scaled residual|=1.042e-09, 
+wall=0.0237 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.288, dt=0.002, max|scaled residual|=3.739e-09, 
+wall=0.0250 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.29, dt=0.002, max|scaled residual|=3.336e-09, 
+wall=0.0348 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.292, dt=0.002, max|scaled residual|=4.963e-09, 
+wall=0.0381 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.294, dt=0.002, max|scaled residual|=4.674e-10, 
+wall=0.0360 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.296, dt=0.002, max|scaled residual|=7.361e-10, 
+wall=0.0367 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.298, dt=0.002, max|scaled residual|=8.711e-13, 
+wall=0.0356 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.3, dt=0.002, max|scaled residual|=1.553e-11, 
+wall=0.0353 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.302, dt=0.002, max|scaled residual|=3.555e-10, 
+wall=0.0373 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.304, dt=0.002, max|scaled residual|=2.292e-10, 
+wall=0.0358 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.306, dt=0.002, max|scaled residual|=1.157e-09, 
+wall=0.0349 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.308, dt=0.002, max|scaled residual|=1.695e-10, 
+wall=0.0401 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.31, dt=0.002, max|scaled residual|=1.522e-10, 
+wall=0.0294 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.312, dt=0.002, max|scaled residual|=8.734e-10, 
+wall=0.0291 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.314, dt=0.002, max|scaled residual|=1.238e-10, 
+wall=0.0283 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.316, dt=0.002, max|scaled residual|=2.135e-09, 
+wall=0.0331 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.318, dt=0.002, max|scaled residual|=9.027e-09, 
+wall=0.0384 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.32, dt=0.002, max|scaled residual|=1.561e-10, 
+wall=0.0387 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.322, dt=0.002, max|scaled residual|=1.541e-10, 
+wall=0.0409 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.324, dt=0.002, max|scaled residual|=1.114e-10, 
+wall=0.0489 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.326, dt=0.002, max|scaled residual|=3.949e-11, 
+wall=0.0427 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.328, dt=0.002, max|scaled residual|=2.029e-09, 
+wall=0.0373 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.33, dt=0.002, max|scaled residual|=3.679e-09, 
+wall=0.0372 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.332, dt=0.002, max|scaled residual|=5.251e-09, 
+wall=0.0379 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.334, dt=0.002, max|scaled residual|=4.951e-11, 
+wall=0.0418 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.336, dt=0.002, max|scaled residual|=7.899e-10, 
+wall=0.0478 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.338, dt=0.002, max|scaled residual|=3.108e-09, 
+wall=0.0517 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.34, dt=0.002, max|scaled residual|=8.752e-10, 
+wall=0.0455 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.342, dt=0.002, max|scaled residual|=4.369e-09, 
+wall=0.0413 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.344, dt=0.002, max|scaled residual|=3.229e-09, 
+wall=0.0462 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.346, dt=0.002, max|scaled residual|=5.473e-10, 
+wall=0.0494 s, residuals=8, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.348, dt=0.002, max|scaled residual|=2.941e-09, 
+wall=0.0536 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.35, dt=0.002, max|scaled residual|=7.158e-09, 
+wall=0.0434 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.352, dt=0.002, max|scaled residual|=5.559e-09, 
+wall=0.0438 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.354, dt=0.002, max|scaled residual|=3.104e-10, 
+wall=0.0432 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.356, dt=0.002, max|scaled residual|=6.611e-10, 
+wall=0.0404 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.358, dt=0.002, max|scaled residual|=7.285e-10, 
+wall=0.0845 s, residuals=16, Jacobians=1, SciPy=0, consistency=0
+Transient step accepted: t=0.36, dt=0.002, max|scaled residual|=6.359e-09, 
+wall=0.0290 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.362, dt=0.002, max|scaled residual|=3.341e-10, 
+wall=0.0361 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.364, dt=0.002, max|scaled residual|=8.834e-11, 
+wall=0.0413 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.366, dt=0.002, max|scaled residual|=1.429e-10, 
+wall=0.0414 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.368, dt=0.002, max|scaled residual|=6.403e-10, 
+wall=0.0448 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.37, dt=0.002, max|scaled residual|=3.218e-09, 
+wall=0.0429 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.372, dt=0.002, max|scaled residual|=1.934e-10, 
+wall=0.0430 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.374, dt=0.002, max|scaled residual|=1.504e-09, 
+wall=0.0437 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.376, dt=0.002, max|scaled residual|=7.299e-09, 
+wall=0.0399 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.378, dt=0.002, max|scaled residual|=1.053e-09, 
+wall=0.0396 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.38, dt=0.002, max|scaled residual|=1.475e-11, 
+wall=0.0432 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.382, dt=0.002, max|scaled residual|=5.775e-09, 
+wall=0.0452 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.384, dt=0.002, max|scaled residual|=5.419e-10, 
+wall=0.0428 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.386, dt=0.002, max|scaled residual|=5.260e-11, 
+wall=0.0423 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.388, dt=0.002, max|scaled residual|=5.160e-11, 
+wall=0.0414 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.39, dt=0.002, max|scaled residual|=1.640e-10, 
+wall=0.0433 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.392, dt=0.002, max|scaled residual|=2.612e-11, 
+wall=0.0417 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.394, dt=0.002, max|scaled residual|=3.338e-11, 
+wall=0.0408 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.396, dt=0.002, max|scaled residual|=2.705e-13, 
+wall=0.0947 s, residuals=18, Jacobians=1, SciPy=0, consistency=0
+Transient step accepted: t=0.398, dt=0.002, max|scaled residual|=2.501e-10, 
+wall=0.0296 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.4, dt=0.002, max|scaled residual|=1.965e-09, 
+wall=0.1615 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.402, dt=0.002, max|scaled residual|=4.306e-09, 
+wall=0.0321 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.404, dt=0.002, max|scaled residual|=6.493e-09, 
+wall=0.0313 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.406, dt=0.002, max|scaled residual|=6.161e-09, 
+wall=0.0324 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.408, dt=0.002, max|scaled residual|=3.287e-09, 
+wall=0.0345 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.41, dt=0.002, max|scaled residual|=3.011e-09, 
+wall=0.0345 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.412, dt=0.002, max|scaled residual|=7.908e-12, 
+wall=0.0366 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.414, dt=0.002, max|scaled residual|=9.551e-10, 
+wall=0.0379 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.416, dt=0.002, max|scaled residual|=8.543e-10, 
+wall=0.0400 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.418, dt=0.002, max|scaled residual|=3.295e-10, 
+wall=0.0368 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.42, dt=0.002, max|scaled residual|=3.430e-09, 
+wall=0.0374 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.422, dt=0.002, max|scaled residual|=2.096e-10, 
+wall=0.0387 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.424, dt=0.002, max|scaled residual|=5.741e-09, 
+wall=0.0371 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.426, dt=0.002, max|scaled residual|=1.016e-09, 
+wall=0.0423 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.428, dt=0.002, max|scaled residual|=2.661e-09, 
+wall=0.0444 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.43, dt=0.002, max|scaled residual|=1.588e-12, 
+wall=0.0900 s, residuals=16, Jacobians=1, SciPy=0, consistency=0
+Transient step accepted: t=0.432, dt=0.002, max|scaled residual|=5.294e-11, 
+wall=0.0353 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.434, dt=0.002, max|scaled residual|=3.338e-10, 
+wall=0.0390 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.436, dt=0.002, max|scaled residual|=1.976e-10, 
+wall=0.0393 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.438, dt=0.002, max|scaled residual|=2.176e-10, 
+wall=0.0374 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.44, dt=0.002, max|scaled residual|=1.599e-10, 
+wall=0.0353 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.442, dt=0.002, max|scaled residual|=5.429e-10, 
+wall=0.0436 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.444, dt=0.002, max|scaled residual|=9.546e-10, 
+wall=0.0368 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.446, dt=0.002, max|scaled residual|=2.687e-09, 
+wall=0.0386 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.448, dt=0.002, max|scaled residual|=4.410e-09, 
+wall=0.0376 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.45, dt=0.002, max|scaled residual|=5.355e-09, 
+wall=0.0436 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.452, dt=0.002, max|scaled residual|=5.275e-10, 
+wall=0.0425 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.454, dt=0.002, max|scaled residual|=1.282e-10, 
+wall=0.0445 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.456, dt=0.002, max|scaled residual|=3.518e-09, 
+wall=0.0361 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.458, dt=0.002, max|scaled residual|=1.040e-11, 
+wall=0.0425 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.46, dt=0.002, max|scaled residual|=3.540e-12, 
+wall=0.0422 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.462, dt=0.002, max|scaled residual|=1.087e-10, 
+wall=0.0438 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.464, dt=0.002, max|scaled residual|=9.251e-09, 
+wall=0.0365 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.466, dt=0.002, max|scaled residual|=5.171e-11, 
+wall=0.0465 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.468, dt=0.002, max|scaled residual|=1.735e-10, 
+wall=0.0449 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.47, dt=0.002, max|scaled residual|=3.020e-10, 
+wall=0.0861 s, residuals=16, Jacobians=1, SciPy=0, consistency=0
+Transient step accepted: t=0.472, dt=0.002, max|scaled residual|=7.514e-10, 
+wall=0.0289 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.474, dt=0.002, max|scaled residual|=3.788e-09, 
+wall=0.0253 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.476, dt=0.002, max|scaled residual|=3.746e-10, 
+wall=0.0271 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.478, dt=0.002, max|scaled residual|=4.379e-10, 
+wall=0.0238 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.48, dt=0.002, max|scaled residual|=5.212e-10, 
+wall=0.0249 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.482, dt=0.002, max|scaled residual|=1.027e-09, 
+wall=0.0252 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.484, dt=0.002, max|scaled residual|=1.457e-09, 
+wall=0.0244 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.486, dt=0.002, max|scaled residual|=1.795e-09, 
+wall=0.0243 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.488, dt=0.002, max|scaled residual|=1.989e-09, 
+wall=0.0254 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.49, dt=0.002, max|scaled residual|=2.138e-09, 
+wall=0.0247 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.492, dt=0.002, max|scaled residual|=1.549e-09, 
+wall=0.0302 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.494, dt=0.002, max|scaled residual|=2.483e-09, 
+wall=0.0322 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.496, dt=0.002, max|scaled residual|=2.631e-09, 
+wall=0.0321 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.498, dt=0.002, max|scaled residual|=3.921e-09, 
+wall=0.0316 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.5, dt=0.002, max|scaled residual|=1.929e-09, 
+wall=0.0324 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.502, dt=0.002, max|scaled residual|=2.319e-09, 
+wall=0.0317 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.504, dt=0.002, max|scaled residual|=4.198e-09, 
+wall=0.0293 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.506, dt=0.002, max|scaled residual|=9.452e-11, 
+wall=0.0371 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.508, dt=0.002, max|scaled residual|=9.049e-10, 
+wall=0.0384 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.51, dt=0.002, max|scaled residual|=4.640e-10, 
+wall=0.0372 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.512, dt=0.002, max|scaled residual|=5.752e-09, 
+wall=0.0378 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.514, dt=0.002, max|scaled residual|=1.174e-10, 
+wall=0.0366 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.516, dt=0.002, max|scaled residual|=1.981e-09, 
+wall=0.0380 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.518, dt=0.002, max|scaled residual|=4.008e-10, 
+wall=0.0360 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.52, dt=0.002, max|scaled residual|=6.422e-09, 
+wall=0.0381 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.522, dt=0.002, max|scaled residual|=6.722e-10, 
+wall=0.0389 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.524, dt=0.002, max|scaled residual|=1.305e-10, 
+wall=0.0365 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.526, dt=0.002, max|scaled residual|=5.857e-09, 
+wall=0.0383 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.528, dt=0.002, max|scaled residual|=3.123e-10, 
+wall=0.0383 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.53, dt=0.002, max|scaled residual|=2.503e-11, 
+wall=0.0365 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.532, dt=0.002, max|scaled residual|=2.567e-10, 
+wall=0.0958 s, residuals=17, Jacobians=1, SciPy=0, consistency=0
+Transient step accepted: t=0.534, dt=0.002, max|scaled residual|=6.990e-09, 
+wall=0.0266 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.536, dt=0.002, max|scaled residual|=3.041e-12, 
+wall=0.0309 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.538, dt=0.002, max|scaled residual|=1.558e-10, 
+wall=0.0322 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.54, dt=0.002, max|scaled residual|=2.815e-11, 
+wall=0.0311 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.542, dt=0.002, max|scaled residual|=8.393e-12, 
+wall=0.0374 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.544, dt=0.002, max|scaled residual|=4.723e-09, 
+wall=0.0317 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.546, dt=0.002, max|scaled residual|=1.365e-09, 
+wall=0.0316 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.548, dt=0.002, max|scaled residual|=7.546e-10, 
+wall=0.0311 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.55, dt=0.002, max|scaled residual|=3.885e-10, 
+wall=0.1907 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.552, dt=0.002, max|scaled residual|=1.811e-10, 
+wall=0.0350 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.554, dt=0.002, max|scaled residual|=6.386e-11, 
+wall=0.0352 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.556, dt=0.002, max|scaled residual|=3.929e-11, 
+wall=0.0398 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.558, dt=0.002, max|scaled residual|=2.421e-09, 
+wall=0.0332 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.56, dt=0.002, max|scaled residual|=1.745e-09, 
+wall=0.0334 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.562, dt=0.002, max|scaled residual|=9.340e-10, 
+wall=0.0340 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.564, dt=0.002, max|scaled residual|=5.017e-10, 
+wall=0.0323 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.566, dt=0.002, max|scaled residual|=3.093e-10, 
+wall=0.0330 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.568, dt=0.002, max|scaled residual|=4.935e-10, 
+wall=0.0319 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.57, dt=0.002, max|scaled residual|=1.434e-09, 
+wall=0.0312 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.572, dt=0.002, max|scaled residual|=1.733e-09, 
+wall=0.0310 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.574, dt=0.002, max|scaled residual|=1.092e-10, 
+wall=0.0297 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.576, dt=0.002, max|scaled residual|=2.540e-10, 
+wall=0.0379 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.578, dt=0.002, max|scaled residual|=6.802e-09, 
+wall=0.0338 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.58, dt=0.002, max|scaled residual|=8.644e-10, 
+wall=0.0329 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.582, dt=0.002, max|scaled residual|=5.795e-10, 
+wall=0.0324 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.584, dt=0.002, max|scaled residual|=4.931e-10, 
+wall=0.0326 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.586, dt=0.002, max|scaled residual|=5.556e-10, 
+wall=0.0313 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.588, dt=0.002, max|scaled residual|=2.670e-09, 
+wall=0.0315 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.59, dt=0.002, max|scaled residual|=3.399e-09, 
+wall=0.0332 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.592, dt=0.002, max|scaled residual|=1.640e-09, 
+wall=0.0363 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.594, dt=0.002, max|scaled residual|=7.814e-10, 
+wall=0.0317 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.596, dt=0.002, max|scaled residual|=2.017e-09, 
+wall=0.0332 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.598, dt=0.002, max|scaled residual|=6.239e-10, 
+wall=0.0316 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.6, dt=0.002, max|scaled residual|=2.579e-11, 
+wall=0.0358 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.602, dt=0.002, max|scaled residual|=7.846e-10, 
+wall=0.0374 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.604, dt=0.002, max|scaled residual|=2.281e-09, 
+wall=0.0308 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.606, dt=0.002, max|scaled residual|=1.239e-09, 
+wall=0.0304 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.608, dt=0.002, max|scaled residual|=7.787e-10, 
+wall=0.0353 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.61, dt=0.002, max|scaled residual|=4.710e-10, 
+wall=0.0354 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.612, dt=0.002, max|scaled residual|=1.887e-10, 
+wall=0.0300 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.614, dt=0.002, max|scaled residual|=3.621e-10, 
+wall=0.0335 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.616, dt=0.002, max|scaled residual|=4.982e-10, 
+wall=0.0352 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.618, dt=0.002, max|scaled residual|=1.746e-09, 
+wall=0.0318 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.62, dt=0.002, max|scaled residual|=2.610e-09, 
+wall=0.0320 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.622, dt=0.002, max|scaled residual|=1.704e-10, 
+wall=0.0302 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.624, dt=0.002, max|scaled residual|=3.340e-10, 
+wall=0.0403 s, residuals=7, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.626, dt=0.002, max|scaled residual|=1.436e-13, 
+wall=0.0843 s, residuals=16, Jacobians=1, SciPy=0, consistency=0
+Transient step accepted: t=0.628, dt=0.002, max|scaled residual|=1.593e-10, 
+wall=0.0225 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.63, dt=0.002, max|scaled residual|=1.100e-10, 
+wall=0.0308 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.632, dt=0.002, max|scaled residual|=3.524e-12, 
+wall=0.0310 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.634, dt=0.002, max|scaled residual|=1.414e-12, 
+wall=0.0317 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.636, dt=0.002, max|scaled residual|=5.740e-12, 
+wall=0.0316 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.638, dt=0.002, max|scaled residual|=1.072e-11, 
+wall=0.0349 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.64, dt=0.002, max|scaled residual|=1.782e-11, 
+wall=0.0295 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.642, dt=0.002, max|scaled residual|=7.197e-10, 
+wall=0.0313 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.644, dt=0.002, max|scaled residual|=1.437e-10, 
+wall=0.0303 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.646, dt=0.002, max|scaled residual|=8.151e-11, 
+wall=0.0296 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.648, dt=0.002, max|scaled residual|=5.087e-11, 
+wall=0.0311 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.65, dt=0.002, max|scaled residual|=4.017e-11, 
+wall=0.0305 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.652, dt=0.002, max|scaled residual|=2.870e-11, 
+wall=0.0306 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.654, dt=0.002, max|scaled residual|=1.721e-11, 
+wall=0.0314 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.656, dt=0.002, max|scaled residual|=1.440e-11, 
+wall=0.0315 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.658, dt=0.002, max|scaled residual|=6.067e-11, 
+wall=0.0296 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.66, dt=0.002, max|scaled residual|=3.897e-09, 
+wall=0.0311 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.662, dt=0.002, max|scaled residual|=1.917e-10, 
+wall=0.0317 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.664, dt=0.002, max|scaled residual|=1.031e-10, 
+wall=0.0311 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.666, dt=0.002, max|scaled residual|=6.155e-11, 
+wall=0.0314 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.668, dt=0.002, max|scaled residual|=2.711e-11, 
+wall=0.0313 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.67, dt=0.002, max|scaled residual|=1.532e-11, 
+wall=0.0314 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.672, dt=0.002, max|scaled residual|=1.587e-11, 
+wall=0.0319 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.674, dt=0.002, max|scaled residual|=7.604e-09, 
+wall=0.0261 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.676, dt=0.002, max|scaled residual|=6.250e-09, 
+wall=0.0254 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.678, dt=0.002, max|scaled residual|=2.213e-09, 
+wall=0.0255 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.68, dt=0.002, max|scaled residual|=6.859e-10, 
+wall=0.0265 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.682, dt=0.002, max|scaled residual|=8.416e-10, 
+wall=0.0253 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.684, dt=0.002, max|scaled residual|=1.211e-09, 
+wall=0.0252 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.686, dt=0.002, max|scaled residual|=2.773e-09, 
+wall=0.0254 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.688, dt=0.002, max|scaled residual|=9.137e-09, 
+wall=0.0261 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.69, dt=0.002, max|scaled residual|=1.670e-09, 
+wall=0.0267 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.692, dt=0.002, max|scaled residual|=8.834e-09, 
+wall=0.0262 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.694, dt=0.002, max|scaled residual|=4.752e-11, 
+wall=0.0316 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.696, dt=0.002, max|scaled residual|=6.715e-11, 
+wall=0.0292 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.698, dt=0.002, max|scaled residual|=9.839e-10, 
+wall=0.0309 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.7, dt=0.002, max|scaled residual|=4.384e-11, 
+wall=0.0315 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.702, dt=0.002, max|scaled residual|=2.596e-11, 
+wall=0.0310 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.704, dt=0.002, max|scaled residual|=2.344e-11, 
+wall=0.0317 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.706, dt=0.002, max|scaled residual|=2.562e-11, 
+wall=0.0318 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.708, dt=0.002, max|scaled residual|=2.417e-11, 
+wall=0.0318 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.71, dt=0.002, max|scaled residual|=8.065e-09, 
+wall=0.0252 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.712, dt=0.002, max|scaled residual|=9.591e-11, 
+wall=0.0312 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.714, dt=0.002, max|scaled residual|=1.033e-10, 
+wall=0.0314 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.716, dt=0.002, max|scaled residual|=1.279e-10, 
+wall=0.0312 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.718, dt=0.002, max|scaled residual|=1.110e-10, 
+wall=0.0312 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.72, dt=0.002, max|scaled residual|=9.225e-09, 
+wall=0.0257 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.722, dt=0.002, max|scaled residual|=2.251e-10, 
+wall=0.0308 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.724, dt=0.002, max|scaled residual|=2.059e-11, 
+wall=0.0306 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.726, dt=0.002, max|scaled residual|=2.022e-11, 
+wall=0.0333 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.728, dt=0.002, max|scaled residual|=1.768e-09, 
+wall=0.0309 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.73, dt=0.002, max|scaled residual|=1.063e-10, 
+wall=0.0308 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.732, dt=0.002, max|scaled residual|=5.526e-11, 
+wall=0.2165 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.734, dt=0.002, max|scaled residual|=3.174e-11, 
+wall=0.0319 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.736, dt=0.002, max|scaled residual|=2.576e-11, 
+wall=0.0316 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.738, dt=0.002, max|scaled residual|=8.024e-09, 
+wall=0.0266 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.74, dt=0.002, max|scaled residual|=3.572e-09, 
+wall=0.0258 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.742, dt=0.002, max|scaled residual|=2.186e-09, 
+wall=0.0287 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.744, dt=0.002, max|scaled residual|=1.341e-09, 
+wall=0.0252 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.746, dt=0.002, max|scaled residual|=5.320e-10, 
+wall=0.0265 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.748, dt=0.002, max|scaled residual|=3.181e-10, 
+wall=0.0260 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.75, dt=0.002, max|scaled residual|=6.979e-11, 
+wall=0.0309 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.752, dt=0.002, max|scaled residual|=1.697e-11, 
+wall=0.0318 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.754, dt=0.002, max|scaled residual|=2.237e-11, 
+wall=0.0314 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.756, dt=0.002, max|scaled residual|=5.796e-11, 
+wall=0.0314 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.758, dt=0.002, max|scaled residual|=6.893e-09, 
+wall=0.0261 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.76, dt=0.002, max|scaled residual|=5.524e-09, 
+wall=0.0251 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.762, dt=0.002, max|scaled residual|=3.949e-09, 
+wall=0.0252 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.764, dt=0.002, max|scaled residual|=1.535e-09, 
+wall=0.0257 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.766, dt=0.002, max|scaled residual|=6.590e-10, 
+wall=0.0250 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.768, dt=0.002, max|scaled residual|=2.186e-09, 
+wall=0.0251 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.77, dt=0.002, max|scaled residual|=1.077e-09, 
+wall=0.0255 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.772, dt=0.002, max|scaled residual|=3.090e-10, 
+wall=0.0262 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.774, dt=0.002, max|scaled residual|=2.124e-10, 
+wall=0.0254 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.776, dt=0.002, max|scaled residual|=1.245e-09, 
+wall=0.0256 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.778, dt=0.002, max|scaled residual|=3.235e-09, 
+wall=0.0256 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.78, dt=0.002, max|scaled residual|=2.859e-11, 
+wall=0.0320 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.782, dt=0.002, max|scaled residual|=3.247e-09, 
+wall=0.0260 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.784, dt=0.002, max|scaled residual|=1.301e-09, 
+wall=0.0252 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.786, dt=0.002, max|scaled residual|=6.337e-09, 
+wall=0.0261 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.788, dt=0.002, max|scaled residual|=6.537e-10, 
+wall=0.0254 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.79, dt=0.002, max|scaled residual|=1.759e-09, 
+wall=0.0249 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.792, dt=0.002, max|scaled residual|=2.202e-09, 
+wall=0.0260 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.794, dt=0.002, max|scaled residual|=1.275e-09, 
+wall=0.0264 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.796, dt=0.002, max|scaled residual|=2.025e-09, 
+wall=0.0256 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.798, dt=0.002, max|scaled residual|=3.624e-09, 
+wall=0.0253 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.8, dt=0.002, max|scaled residual|=1.412e-10, 
+wall=0.0311 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.802, dt=0.002, max|scaled residual|=2.097e-10, 
+wall=0.0318 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.804, dt=0.002, max|scaled residual|=1.388e-10, 
+wall=0.0314 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.806, dt=0.002, max|scaled residual|=1.707e-10, 
+wall=0.0321 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.808, dt=0.002, max|scaled residual|=3.105e-09, 
+wall=0.0258 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.81, dt=0.002, max|scaled residual|=5.315e-09, 
+wall=0.0255 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.812, dt=0.002, max|scaled residual|=4.982e-09, 
+wall=0.0255 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.814, dt=0.002, max|scaled residual|=1.301e-11, 
+wall=0.0324 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.816, dt=0.002, max|scaled residual|=3.496e-09, 
+wall=0.0257 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.818, dt=0.002, max|scaled residual|=3.586e-09, 
+wall=0.0253 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.82, dt=0.002, max|scaled residual|=1.327e-11, 
+wall=0.0338 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.822, dt=0.002, max|scaled residual|=6.900e-09, 
+wall=0.0313 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.824, dt=0.002, max|scaled residual|=3.595e-09, 
+wall=0.0253 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.826, dt=0.002, max|scaled residual|=3.399e-10, 
+wall=0.0263 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.828, dt=0.002, max|scaled residual|=1.045e-10, 
+wall=0.0266 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.83, dt=0.002, max|scaled residual|=2.557e-10, 
+wall=0.0258 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.832, dt=0.002, max|scaled residual|=9.853e-10, 
+wall=0.0260 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.834, dt=0.002, max|scaled residual|=2.635e-11, 
+wall=0.0305 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.836, dt=0.002, max|scaled residual|=5.040e-11, 
+wall=0.0386 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.838, dt=0.002, max|scaled residual|=6.729e-10, 
+wall=0.0323 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.84, dt=0.002, max|scaled residual|=7.857e-09, 
+wall=0.0275 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.842, dt=0.002, max|scaled residual|=8.914e-10, 
+wall=0.0262 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.844, dt=0.002, max|scaled residual|=2.067e-10, 
+wall=0.0256 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.846, dt=0.002, max|scaled residual|=2.338e-10, 
+wall=0.0259 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.848, dt=0.002, max|scaled residual|=4.106e-10, 
+wall=0.0248 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.85, dt=0.002, max|scaled residual|=6.682e-09, 
+wall=0.0261 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.852, dt=0.002, max|scaled residual|=1.197e-10, 
+wall=0.0288 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.854, dt=0.002, max|scaled residual|=4.414e-11, 
+wall=0.0354 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.856, dt=0.002, max|scaled residual|=7.351e-09, 
+wall=0.0310 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.858, dt=0.002, max|scaled residual|=1.779e-11, 
+wall=0.0312 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.86, dt=0.002, max|scaled residual|=9.181e-09, 
+wall=0.0313 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.862, dt=0.002, max|scaled residual|=4.667e-10, 
+wall=0.0252 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.864, dt=0.002, max|scaled residual|=9.840e-11, 
+wall=0.0258 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.866, dt=0.002, max|scaled residual|=2.629e-10, 
+wall=0.0264 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.868, dt=0.002, max|scaled residual|=1.367e-09, 
+wall=0.0266 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.87, dt=0.002, max|scaled residual|=1.085e-11, 
+wall=0.0311 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.872, dt=0.002, max|scaled residual|=2.633e-09, 
+wall=0.0317 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.874, dt=0.002, max|scaled residual|=9.272e-09, 
+wall=0.0256 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.876, dt=0.002, max|scaled residual|=4.524e-09, 
+wall=0.0255 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.878, dt=0.002, max|scaled residual|=3.766e-09, 
+wall=0.0276 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.88, dt=0.002, max|scaled residual|=8.628e-12, 
+wall=0.0322 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.882, dt=0.002, max|scaled residual|=4.365e-10, 
+wall=0.0329 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.884, dt=0.002, max|scaled residual|=3.772e-09, 
+wall=0.0359 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.886, dt=0.002, max|scaled residual|=4.494e-12, 
+wall=0.0348 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.888, dt=0.002, max|scaled residual|=4.558e-09, 
+wall=0.0258 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.89, dt=0.002, max|scaled residual|=2.850e-09, 
+wall=0.0261 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.892, dt=0.002, max|scaled residual|=3.508e-09, 
+wall=0.0263 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.894, dt=0.002, max|scaled residual|=1.660e-11, 
+wall=0.0303 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.896, dt=0.002, max|scaled residual|=5.751e-10, 
+wall=0.0327 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.898, dt=0.002, max|scaled residual|=3.226e-09, 
+wall=0.0271 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.9, dt=0.002, max|scaled residual|=3.975e-09, 
+wall=0.0260 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.902, dt=0.002, max|scaled residual|=9.701e-09, 
+wall=0.0267 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.904, dt=0.002, max|scaled residual|=7.057e-10, 
+wall=0.0249 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.906, dt=0.002, max|scaled residual|=7.434e-09, 
+wall=0.0321 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.908, dt=0.002, max|scaled residual|=5.488e-12, 
+wall=0.0350 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.91, dt=0.002, max|scaled residual|=1.172e-11, 
+wall=0.0326 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.912, dt=0.002, max|scaled residual|=4.112e-09, 
+wall=0.0281 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.914, dt=0.002, max|scaled residual|=6.841e-09, 
+wall=0.0280 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.916, dt=0.002, max|scaled residual|=1.077e-10, 
+wall=0.0317 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.918, dt=0.002, max|scaled residual|=4.379e-09, 
+wall=0.0260 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.92, dt=0.002, max|scaled residual|=7.131e-12, 
+wall=0.0248 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.922, dt=0.002, max|scaled residual|=3.615e-09, 
+wall=0.0198 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.924, dt=0.002, max|scaled residual|=5.256e-10, 
+wall=0.0197 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.926, dt=0.002, max|scaled residual|=5.312e-11, 
+wall=0.0197 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.928, dt=0.002, max|scaled residual|=2.055e-10, 
+wall=0.0219 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.93, dt=0.002, max|scaled residual|=1.623e-09, 
+wall=0.0196 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.932, dt=0.002, max|scaled residual|=2.255e-10, 
+wall=0.0237 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.934, dt=0.002, max|scaled residual|=1.109e-13, 
+wall=0.0887 s, residuals=17, Jacobians=1, SciPy=0, consistency=0
+Transient step accepted: t=0.936, dt=0.002, max|scaled residual|=2.004e-10, 
+wall=0.0201 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.938, dt=0.002, max|scaled residual|=1.963e-10, 
+wall=0.0203 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.94, dt=0.002, max|scaled residual|=1.961e-10, 
+wall=0.0198 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.942, dt=0.002, max|scaled residual|=1.974e-10, 
+wall=0.0183 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.944, dt=0.002, max|scaled residual|=1.982e-10, 
+wall=0.0194 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.946, dt=0.002, max|scaled residual|=1.951e-10, 
+wall=0.0187 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.948, dt=0.002, max|scaled residual|=2.014e-10, 
+wall=0.0195 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.95, dt=0.002, max|scaled residual|=1.967e-10, 
+wall=0.0182 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.952, dt=0.002, max|scaled residual|=1.947e-10, 
+wall=0.0183 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.954, dt=0.002, max|scaled residual|=1.959e-10, 
+wall=0.0182 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.956, dt=0.002, max|scaled residual|=1.973e-10, 
+wall=0.0193 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.958, dt=0.002, max|scaled residual|=1.946e-10, 
+wall=0.0192 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.96, dt=0.002, max|scaled residual|=1.897e-10, 
+wall=0.0186 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.962, dt=0.002, max|scaled residual|=1.884e-10, 
+wall=0.0185 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.964, dt=0.002, max|scaled residual|=1.896e-10, 
+wall=0.0188 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.966, dt=0.002, max|scaled residual|=1.878e-10, 
+wall=0.0188 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.968, dt=0.002, max|scaled residual|=1.821e-10, 
+wall=0.0188 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.97, dt=0.002, max|scaled residual|=1.769e-10, 
+wall=0.0178 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.972, dt=0.002, max|scaled residual|=1.754e-10, 
+wall=0.0181 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.974, dt=0.002, max|scaled residual|=1.747e-10, 
+wall=0.0186 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.976, dt=0.002, max|scaled residual|=1.694e-10, 
+wall=0.0178 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.978, dt=0.002, max|scaled residual|=1.618e-10, 
+wall=0.0175 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.98, dt=0.002, max|scaled residual|=1.562e-10, 
+wall=0.0193 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.982, dt=0.002, max|scaled residual|=1.567e-10, 
+wall=0.0177 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.984, dt=0.002, max|scaled residual|=1.425e-10, 
+wall=0.0195 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.986, dt=0.002, max|scaled residual|=1.495e-10, 
+wall=0.0193 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.988, dt=0.002, max|scaled residual|=1.264e-10, 
+wall=0.0195 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.99, dt=0.002, max|scaled residual|=1.309e-10, 
+wall=0.0191 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.992, dt=0.002, max|scaled residual|=1.198e-10, 
+wall=0.0195 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.994, dt=0.002, max|scaled residual|=1.117e-10, 
+wall=0.0194 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.996, dt=0.002, max|scaled residual|=1.032e-10, 
+wall=0.0193 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.998, dt=0.002, max|scaled residual|=9.380e-11, 
+wall=0.0190 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1, dt=0.002, max|scaled residual|=9.402e-11, 
+wall=0.0318 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.002, dt=0.002, max|scaled residual|=3.134e-11, 
+wall=0.0313 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.004, dt=0.002, max|scaled residual|=3.679e-09, 
+wall=0.0297 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.006, dt=0.002, max|scaled residual|=2.114e-10, 
+wall=0.0211 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.008, dt=0.002, max|scaled residual|=1.317e-10, 
+wall=0.0211 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.01, dt=0.002, max|scaled residual|=3.361e-11, 
+wall=0.0209 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.012, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0044 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.014, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0046 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.016, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0055 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.018, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0044 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.02, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0046 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.022, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0044 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.024, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0049 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.026, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0046 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.028, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0043 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.03, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0045 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.032, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0044 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.034, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0049 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.036, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0051 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.038, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0043 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.04, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0050 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.042, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0044 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.044, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0045 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.046, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0046 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.048, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0045 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.05, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0059 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.052, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0045 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.054, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0050 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.056, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0046 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.058, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0048 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.06, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0051 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.062, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0047 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.064, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0058 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.066, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0066 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.068, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0045 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.07, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0049 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.072, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0045 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.074, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0058 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.076, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0047 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.078, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0045 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.08, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0045 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.082, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0065 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.084, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0050 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.086, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0047 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.088, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0045 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.09, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0049 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.092, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0048 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.094, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0048 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.096, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0046 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.098, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0059 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.1, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0050 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.102, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0046 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.104, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0047 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.106, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0054 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.108, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0051 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.11, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0048 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.112, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0045 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.114, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0055 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.116, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0047 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.118, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0047 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.12, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0047 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.122, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0050 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.124, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0045 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.126, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0062 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.128, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0063 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.13, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0082 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.132, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0064 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.134, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0066 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.136, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0065 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.138, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0065 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.14, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0063 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.142, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0065 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.144, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0063 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.146, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0083 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.148, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0064 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.15, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0059 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.152, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0057 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.154, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0059 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.156, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0057 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.158, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0057 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.16, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0057 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.162, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0068 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.164, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0062 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.166, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0058 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.168, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0059 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.17, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0057 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.172, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0057 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.174, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0061 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.176, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0060 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.178, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0071 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.18, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0058 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.182, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0069 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.184, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0045 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.186, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0045 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.188, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0045 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.19, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0045 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.192, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0045 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.194, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0057 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.196, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0045 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.198, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0045 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.2, dt=0.002, max|scaled residual|=8.495e-09, 
+wall=0.0049 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+
+                            Transient Solver Summary                            
+                                                                                
+  Quantity                                                               Value  
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Success                                                                 True  
+  Last nonlinear status                                                      1  
+  Last nonlinear message                       Newton/Broyden accepted after 1  
+                                                                    iteration.  
+  Solver type                               Fixed-step implicit backward Euler  
+  Nonlinear solver                                              Newton/Broyden  
+  Solver method                                                            trf  
+  Requested Jacobian method                                            3-point  
+  Start time                                                                 0  
+  Final time                                                               1.2  
+  Requested dt                                                           0.002  
+  Accepted steps                                                           600  
+  Automatic retries                                                          0  
+  Minimum dt used                                                        0.002  
+  Maximum dt used                                                        0.002  
+  Solve time                                                          20.591 s  
+  Accepted-step reported function                                         1553  
+  evaluations                                                                   
+  Accepted-step reported Jacobian                                           14  
+  evaluations                                                                   
+  All implicit residual calls (incl.                                      2593  
+  probes/retries)                                                               
+  Implicit step solve calls (incl.                                         600  
+  probes/retries)                                                               
+  Newton Jacobian builds (incl. failed                                      14  
+  attempts)                                                                     
+  Verified event-probe Jacobian reuses                                       0  
+  Colored numerical Jacobian builds                                         13  
+  Dense numerical Jacobian builds                                            1  
+  Rejected colored Jacobians                                                 0  
+  Rejected Newton solves                                                     0  
+  SciPy solver calls                                                         0  
+  SciPy refinement solves                                                    0  
+  Localized event probe solves                                               0  
+  Post-switch algebraic residual calls                                       0  
+  Command-transition one-sided                                               0  
+  Jacobian steps                                                                
+  Fast-path Jacobian retentions                                            166  
+  Reused runtime cache                                                       0  
+  Initial consistency residual calls                                         0  
+  Colored consistency Jacobians                                              0  
+  Rejected consistency coloring                                              0  
+  Initialization (incl. initial                                        0.014 s  
+  history)                                                                      
+  Step work (incl. events/retries)                                    16.121 s  
+  Initial consistency (part of                                         0.000 s  
+  initialization)                                                               
+  Reconciliation (part of step work)                                   0.000 s  
+  Accepted-step history collection                                     4.068 s  
+  Total cost                                                      1.898571e-15  
+  Last scaled optimality                                             3.361e-11  
+  Final max |raw residual|                                           8.495e-09  
+  Final max |scaled residual|                                        8.495e-09  
+  Final RMS residual                                                 2.988e-09  
+  Scaled residual tolerance                                          1.000e-08  
+  ftol                                                               1.000e-12  
+  xtol                                                               1.000e-12  
+  gtol                                                                disabled  
+                                                                                
+                           Final Transient Variables                            
+                                                                                
+          Solver        Integrated       Variable                        State  
+  Index   Variable      State               Value    State Value      Previous  
+ ────────────────────────────────────────────────────────────────────────────── 
+   x[0]   Fuel Feed     Fuel Feed     4.034504e-…   4.034504e-01   4.034504e-…  
+          Line:mass_…   Line:mass_…                                             
+   x[1]   Ox Feed       Ox Feed       9.378523e-…   9.378523e-01   9.378523e-…  
+          Line:mass_…   Line:mass_…                                             
+   x[2]   Fuel          Fuel          3.098988e+…   2.425797e-02   2.425797e-…  
+          Venturi       Venturi                                                 
+          Upstream      Upstream                                                
+          Plenum:pre…   Plenum:mass                                             
+   x[3]   Ox Venturi    Ox Venturi    3.093515e+…   3.443380e-02   3.443380e-…  
+          Upstream      Upstream                                                
+          Plenum:pre…   Plenum:mass                                             
+   x[4]   Fuel          Fuel          6.417922e+…   3.227565e-02   3.227565e-…  
+          Injector      Injector                                                
+          Manifold:p…   Manifold:m…                                             
+   x[5]   Ox Injector   Ox Injector   6.237673e+…   4.569946e-02   4.569946e-…  
+          Manifold:p…   Manifold:m…                                             
+   x[6]   Fuel          Fuel          4.034504e-…   4.034504e-01   4.034504e-…  
+          Injector      Injector                                                
+          Orifices:m…   Orifices:m…                                             
+   x[7]   Ox Injector   Ox Injector   9.378523e-…   9.378523e-01   9.378523e-…  
+          Orifices:m…   Orifices:m…                                             
+   x[8]   Combustion    Combustion    5.964699e+…   1.955738e-03   1.955738e-…  
+          Chamber:pr…   Chamber:ma…                                             
+                                                                                
+                             Final Residuals                             
+                                                                         
+  Index   Residual                                                Value  
+ ─────────────────────────────────────────────────────────────────────── 
+   r[0]   Fuel Feed Line:mass_flow.integration            -2.449152e-13  
+   r[1]   Ox Feed Line:mass_flow.integration               2.735145e-12  
+   r[2]   Fuel Venturi Upstream Plenum:mass.integration    0.000000e+00  
+   r[3]   Ox Venturi Upstream Plenum:mass.integration      2.109424e-15  
+   r[4]   Fuel Injector Manifold:mass.integration          4.015788e-12  
+   r[5]   Ox Injector Manifold:mass.integration            1.328038e-11  
+   r[6]   Fuel Injector Orifices:mass_flow.integration     2.825205e-09  
+   r[7]   Ox Injector Orifices:mass_flow.integration       8.495158e-09  
+   r[8]   Combustion Chamber:mass.integration              4.500347e-10  
+                                                                         
+
+
+                   Transient Cavitating Feed System Solution                    
+                                                                                
+  Component                Type         Attribute                               
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Combustion Products M…   Map          extrapolate                             
+  Combustion Products M…   Map          chamber_temperature                     
+  Combustion Products M…   Map          gamma                                   
+  Combustion Products M…   Map          gas_constant                            
+  Combustion Products M…   Map          chamber_pressure                        
+  Combustion Products M…   Map          mixture_ratio                           
+  Fuel Injector Cd Sche…   Sequence     target                                  
+  Fuel Injector Cd Sche…   Sequence     times                                   
+  Fuel Injector Cd Sche…   Sequence     values                                  
+  Fuel Injector Cd Sche…   Sequence     function                                
+  Fuel Injector Cd Sche…   Sequence     inputs                                  
+  Fuel Injector Cd Sche…   Sequence     evaluate_in_pre_evaluation              
+  Ox Injector Cd Schedu…   Sequence     target                                  
+  Ox Injector Cd Schedu…   Sequence     times                                   
+  Ox Injector Cd Schedu…   Sequence     values                                  
+  Ox Injector Cd Schedu…   Sequence     function                                
+  Ox Injector Cd Schedu…   Sequence     inputs                                  
+  Ox Injector Cd Schedu…   Sequence     evaluate_in_pre_evaluation              
+  Fuel Feed Line           DarcyWeis…   mass_flow                               
+  Fuel Feed Line           DarcyWeis…   upstream_pressure                       
+  Fuel Feed Line           DarcyWeis…   downstream_pressure                     
+  Fuel Feed Line           DarcyWeis…   length                                  
+  Fuel Feed Line           DarcyWeis…   hydraulic_diameter                      
+  Fuel Feed Line           DarcyWeis…   density                                 
+  Fuel Feed Line           DarcyWeis…   cross_sectional_area                    
+  Fuel Feed Line           DarcyWeis…   friction_factor                         
+  Fuel Feed Line           DarcyWeis…   gravitational_acceleration              
+  Fuel Feed Line           DarcyWeis…   height_change                           
+  Fuel Feed Line           DarcyWeis…   effective_area                          
+  Fuel Feed Line           DarcyWeis…   momentum_error                          
+  Fuel Feed Line           DarcyWeis…   mass_flow_dot                           
+  Fuel Feed Line Fricti…   Churchill    mass_flow                               
+  Fuel Feed Line Fricti…   Churchill    friction_factor                         
+  Fuel Feed Line Fricti…   Churchill    hydraulic_diameter                      
+  Fuel Feed Line Fricti…   Churchill    dynamic_viscosity                       
+  Fuel Feed Line Fricti…   Churchill    cross_sectional_area                    
+  Fuel Feed Line Fricti…   Churchill    roughness                               
+  Fuel Feed Line Fricti…   Churchill    poiseuille_number                       
+  Fuel Feed Line Fricti…   Churchill    reynolds_number                         
+  Ox Feed Line             DarcyWeis…   mass_flow                               
+  Ox Feed Line             DarcyWeis…   upstream_pressure                       
+  Ox Feed Line             DarcyWeis…   downstream_pressure                     
+  Ox Feed Line             DarcyWeis…   length                                  
+  Ox Feed Line             DarcyWeis…   hydraulic_diameter                      
+  Ox Feed Line             DarcyWeis…   density                                 
+  Ox Feed Line             DarcyWeis…   cross_sectional_area                    
+  Ox Feed Line             DarcyWeis…   friction_factor                         
+  Ox Feed Line             DarcyWeis…   gravitational_acceleration              
+  Ox Feed Line             DarcyWeis…   height_change                           
+  Ox Feed Line             DarcyWeis…   effective_area                          
+  Ox Feed Line             DarcyWeis…   momentum_error                          
+  Ox Feed Line             DarcyWeis…   mass_flow_dot                           
+  Ox Feed Line Friction    Churchill    mass_flow                               
+  Ox Feed Line Friction    Churchill    friction_factor                         
+  Ox Feed Line Friction    Churchill    hydraulic_diameter                      
+  Ox Feed Line Friction    Churchill    dynamic_viscosity                       
+  Ox Feed Line Friction    Churchill    cross_sectional_area                    
+  Ox Feed Line Friction    Churchill    roughness                               
+  Ox Feed Line Friction    Churchill    poiseuille_number                       
+  Ox Feed Line Friction    Churchill    reynolds_number                         
+  Fuel Venturi Upstream…   Volume       mass_dot                                
+  Fuel Venturi Upstream…   Volume       total_internal_energy_dot               
+  Fuel Venturi Upstream…   Volume       pressure                                
+  Fuel Venturi Upstream…   Volume       volume                                  
+  Fuel Venturi Upstream…   Volume       enthalpy                                
+  Fuel Venturi Upstream…   Volume       total_enthalpy_in                       
+  Fuel Venturi Upstream…   Volume       total_enthalpy_out                      
+  Fuel Venturi Upstream…   Volume       heat_rate                               
+  Fuel Venturi Upstream…   Volume       work_rate                               
+  Fuel Venturi Upstream…   Volume       work_pressure                           
+  Fuel Venturi Upstream…   Volume       temperature                             
+  Fuel Venturi Upstream…   Volume       density                                 
+  Fuel Venturi Upstream…   Volume       internal_energy                         
+  Fuel Venturi Upstream…   Volume       mass_flow_in                            
+  Fuel Venturi Upstream…   Volume       mass_flow_out                           
+  Fuel Venturi Upstream…   Volume       energy_variable                         
+  Fuel Venturi Upstream…   Volume       mass                                    
+  Fuel Venturi Upstream…   Volume       total_internal_energy                   
+  Fuel Venturi Upstream…   Volume       volume_derivative                       
+  Fuel Venturi Upstream…   Volume       boundary_work_rate                      
+  Ox Venturi Upstream P…   Volume       mass_dot                                
+  Ox Venturi Upstream P…   Volume       total_internal_energy_dot               
+  Ox Venturi Upstream P…   Volume       pressure                                
+  Ox Venturi Upstream P…   Volume       volume                                  
+  Ox Venturi Upstream P…   Volume       enthalpy                                
+  Ox Venturi Upstream P…   Volume       total_enthalpy_in                       
+  Ox Venturi Upstream P…   Volume       total_enthalpy_out                      
+  Ox Venturi Upstream P…   Volume       heat_rate                               
+  Ox Venturi Upstream P…   Volume       work_rate                               
+  Ox Venturi Upstream P…   Volume       work_pressure                           
+  Ox Venturi Upstream P…   Volume       temperature                             
+  Ox Venturi Upstream P…   Volume       density                                 
+  Ox Venturi Upstream P…   Volume       internal_energy                         
+  Ox Venturi Upstream P…   Volume       mass_flow_in                            
+  Ox Venturi Upstream P…   Volume       mass_flow_out                           
+  Ox Venturi Upstream P…   Volume       energy_variable                         
+  Ox Venturi Upstream P…   Volume       mass                                    
+  Ox Venturi Upstream P…   Volume       total_internal_energy                   
+  Ox Venturi Upstream P…   Volume       volume_derivative                       
+  Ox Venturi Upstream P…   Volume       boundary_work_rate                      
+  Fuel Cavitating Ventu…   Cavitatin…   upstream_pressure                       
+  Fuel Cavitating Ventu…   Cavitatin…   downstream_pressure                     
+  Fuel Cavitating Ventu…   Cavitatin…   density                                 
+  Fuel Cavitating Ventu…   Cavitatin…   throat_area                             
+  Fuel Cavitating Ventu…   Cavitatin…   vapor_pressure                          
+  Fuel Cavitating Ventu…   Cavitatin…   pressure_recovery_factor                
+  Fuel Cavitating Ventu…   Cavitatin…   cavitating_discharge_coefficient        
+  Fuel Cavitating Ventu…   Cavitatin…   noncavitating_discharge_coefficient     
+  Fuel Cavitating Ventu…   Cavitatin…   mass_flow                               
+  Fuel Cavitating Ventu…   Cavitatin…   is_cavitating                           
+  Fuel Cavitating Ventu…   Cavitatin…   throat_pressure                         
+  Ox Cavitating Venturi    Cavitatin…   upstream_pressure                       
+  Ox Cavitating Venturi    Cavitatin…   downstream_pressure                     
+  Ox Cavitating Venturi    Cavitatin…   density                                 
+  Ox Cavitating Venturi    Cavitatin…   throat_area                             
+  Ox Cavitating Venturi    Cavitatin…   vapor_pressure                          
+  Ox Cavitating Venturi    Cavitatin…   pressure_recovery_factor                
+  Ox Cavitating Venturi    Cavitatin…   cavitating_discharge_coefficient        
+  Ox Cavitating Venturi    Cavitatin…   noncavitating_discharge_coefficient     
+  Ox Cavitating Venturi    Cavitatin…   mass_flow                               
+  Ox Cavitating Venturi    Cavitatin…   is_cavitating                           
+  Ox Cavitating Venturi    Cavitatin…   throat_pressure                         
+  Fuel Injector Manifold   Volume       mass_dot                                
+  Fuel Injector Manifold   Volume       total_internal_energy_dot               
+  Fuel Injector Manifold   Volume       pressure                                
+  Fuel Injector Manifold   Volume       volume                                  
+  Fuel Injector Manifold   Volume       enthalpy                                
+  Fuel Injector Manifold   Volume       total_enthalpy_in                       
+  Fuel Injector Manifold   Volume       total_enthalpy_out                      
+  Fuel Injector Manifold   Volume       heat_rate                               
+  Fuel Injector Manifold   Volume       work_rate                               
+  Fuel Injector Manifold   Volume       work_pressure                           
+  Fuel Injector Manifold   Volume       temperature                             
+  Fuel Injector Manifold   Volume       density                                 
+  Fuel Injector Manifold   Volume       internal_energy                         
+  Fuel Injector Manifold   Volume       mass_flow_in                            
+  Fuel Injector Manifold   Volume       mass_flow_out                           
+  Fuel Injector Manifold   Volume       energy_variable                         
+  Fuel Injector Manifold   Volume       mass                                    
+  Fuel Injector Manifold   Volume       total_internal_energy                   
+  Fuel Injector Manifold   Volume       volume_derivative                       
+  Fuel Injector Manifold   Volume       boundary_work_rate                      
+  Ox Injector Manifold     Volume       mass_dot                                
+  Ox Injector Manifold     Volume       total_internal_energy_dot               
+  Ox Injector Manifold     Volume       pressure                                
+  Ox Injector Manifold     Volume       volume                                  
+  Ox Injector Manifold     Volume       enthalpy                                
+  Ox Injector Manifold     Volume       total_enthalpy_in                       
+  Ox Injector Manifold     Volume       total_enthalpy_out                      
+  Ox Injector Manifold     Volume       heat_rate                               
+  Ox Injector Manifold     Volume       work_rate                               
+  Ox Injector Manifold     Volume       work_pressure                           
+  Ox Injector Manifold     Volume       temperature                             
+  Ox Injector Manifold     Volume       density                                 
+  Ox Injector Manifold     Volume       internal_energy                         
+  Ox Injector Manifold     Volume       mass_flow_in                            
+  Ox Injector Manifold     Volume       mass_flow_out                           
+  Ox Injector Manifold     Volume       energy_variable                         
+  Ox Injector Manifold     Volume       mass                                    
+  Ox Injector Manifold     Volume       total_internal_energy                   
+  Ox Injector Manifold     Volume       volume_derivative                       
+  Ox Injector Manifold     Volume       boundary_work_rate                      
+  Fuel Injector Orifices   Discharge…   upstream_pressure                       
+  Fuel Injector Orifices   Discharge…   downstream_pressure                     
+  Fuel Injector Orifices   Discharge…   density                                 
+  Fuel Injector Orifices   Discharge…   discharge_coefficient                   
+  Fuel Injector Orifices   Discharge…   cross_sectional_area                    
+  Fuel Injector Orifices   Discharge…   length                                  
+  Fuel Injector Orifices   Discharge…   mass_flow                               
+  Fuel Injector Orifices   Discharge…   mass_flow_dot                           
+  Ox Injector Orifices     Discharge…   upstream_pressure                       
+  Ox Injector Orifices     Discharge…   downstream_pressure                     
+  Ox Injector Orifices     Discharge…   density                                 
+  Ox Injector Orifices     Discharge…   discharge_coefficient                   
+  Ox Injector Orifices     Discharge…   cross_sectional_area                    
+  Ox Injector Orifices     Discharge…   length                                  
+  Ox Injector Orifices     Discharge…   mass_flow                               
+  Ox Injector Orifices     Discharge…   mass_flow_dot                           
+  Combustion Chamber       Volume       mass_dot                                
+  Combustion Chamber       Volume       total_internal_energy_dot               
+  Combustion Chamber       Volume       pressure                                
+  Combustion Chamber       Volume       volume                                  
+  Combustion Chamber       Volume       enthalpy                                
+  Combustion Chamber       Volume       total_enthalpy_in                       
+  Combustion Chamber       Volume       total_enthalpy_out                      
+  Combustion Chamber       Volume       heat_rate                               
+  Combustion Chamber       Volume       work_rate                               
+  Combustion Chamber       Volume       work_pressure                           
+  Combustion Chamber       Volume       temperature                             
+  Combustion Chamber       Volume       density                                 
+  Combustion Chamber       Volume       internal_energy                         
+  Combustion Chamber       Volume       mass_flow_in                            
+  Combustion Chamber       Volume       mass_flow_out                           
+  Combustion Chamber       Volume       energy_variable                         
+  Combustion Chamber       Volume       mass                                    
+  Combustion Chamber       Volume       total_internal_energy                   
+  Combustion Chamber       Volume       volume_derivative                       
+  Combustion Chamber       Volume       boundary_work_rate                      
+  Nozzle                   Isentropi…   upstream_total_pressure                 
+  Nozzle                   Isentropi…   upstream_total_temperature              
+  Nozzle                   Isentropi…   ambient_pressure                        
+  Nozzle                   Isentropi…   specific_heat_ratio                     
+  Nozzle                   Isentropi…   gas_constant                            
+  Nozzle                   Isentropi…   throat_area                             
+  Nozzle                   Isentropi…   expansion_ratio                         
+  Nozzle                   Isentropi…   upstream_total_enthalpy                 
+  Nozzle                   Isentropi…   upstream_static_enthalpy                
+  Nozzle                   Isentropi…   upstream_static_temperature             
+  Nozzle                   Isentropi…   total_enthalpy                          
+  Nozzle                   Isentropi…   mass_flow                               
+  Nozzle                   Isentropi…   exit_mach_number                        
+  Nozzle                   Isentropi…   exit_static_pressure                    
+  Nozzle                   Isentropi…   exit_static_temperature                 
+  Nozzle                   Isentropi…   exit_velocity                           
+  Nozzle                   Isentropi…   normal_shock                            
+  Nozzle                   Isentropi…   shock_mach_number                       
+  Transient Cavitating …   TrackedSt…   Fuel Source Pressure [psia]             
+  Transient Cavitating …   TrackedSt…   Fuel Venturi Upstream Pressure [psia]   
+  Transient Cavitating …   TrackedSt…   Fuel Manifold Pressure [psia]           
+  Transient Cavitating …   TrackedSt…   Fuel Venturi Critical Downstream Pre…   
+  Transient Cavitating …   TrackedSt…   Fuel Venturi Throat Pressure [psia]     
+  Transient Cavitating …   TrackedSt…   Fuel Cavitation Margin [psid]           
+  Transient Cavitating …   TrackedSt…   Fuel Cavitating Flag [-]                
+  Transient Cavitating …   TrackedSt…   Ox Source Pressure [psia]               
+  Transient Cavitating …   TrackedSt…   Ox Venturi Upstream Pressure [psia]     
+  Transient Cavitating …   TrackedSt…   Ox Manifold Pressure [psia]             
+  Transient Cavitating …   TrackedSt…   Ox Venturi Critical Downstream Press…   
+  Transient Cavitating …   TrackedSt…   Ox Venturi Throat Pressure [psia]       
+  Transient Cavitating …   TrackedSt…   Ox Cavitation Margin [psid]             
+  Transient Cavitating …   TrackedSt…   Ox Cavitating Flag [-]                  
+  Transient Cavitating …   TrackedSt…   Fuel Injector Cd [-]                    
+  Transient Cavitating …   TrackedSt…   Ox Injector Cd [-]                      
+  Transient Cavitating …   TrackedSt…   Fuel Line Mass Flow [kg/s]              
+  Transient Cavitating …   TrackedSt…   Fuel Venturi Mass Flow [kg/s]           
+  Transient Cavitating …   TrackedSt…   Fuel Injector Mass Flow [kg/s]          
+  Transient Cavitating …   TrackedSt…   Ox Line Mass Flow [kg/s]                
+  Transient Cavitating …   TrackedSt…   Ox Venturi Mass Flow [kg/s]             
+  Transient Cavitating …   TrackedSt…   Ox Injector Mass Flow [kg/s]            
+  Transient Cavitating …   TrackedSt…   Chamber Pressure [psia]                 
+  Transient Cavitating …   TrackedSt…   Chamber Temperature [K]                 
+  Transient Cavitating …   TrackedSt…   Mixture Ratio [-]                       
+  Transient Cavitating …   TrackedSt…   Nozzle Mass Flow [kg/s]                 
+                                                                                
+

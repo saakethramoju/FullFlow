@@ -1,0 +1,242 @@
+Transient step accepted: t=0.02, dt=0.02, max|scaled residual|=3.574e-13, 
+wall=0.0023 s, residuals=10, Jacobians=1, SciPy=0, consistency=0
+Transient step accepted: t=0.04, dt=0.02, max|scaled residual|=9.322e-11, 
+wall=0.0011 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.06, dt=0.02, max|scaled residual|=1.260e-10, 
+wall=0.0010 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.08, dt=0.02, max|scaled residual|=9.262e-11, 
+wall=0.0009 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.1, dt=0.02, max|scaled residual|=9.932e-11, 
+wall=0.0008 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.12, dt=0.02, max|scaled residual|=1.193e-10, 
+wall=0.0008 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.14, dt=0.02, max|scaled residual|=1.068e-10, 
+wall=0.0008 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.16, dt=0.02, max|scaled residual|=1.034e-10, 
+wall=0.0008 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.18, dt=0.02, max|scaled residual|=1.136e-10, 
+wall=0.0008 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.2, dt=0.02, max|scaled residual|=1.112e-10, 
+wall=0.0009 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.22, dt=0.02, max|scaled residual|=3.199e-12, 
+wall=0.0010 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.24, dt=0.02, max|scaled residual|=1.850e-10, 
+wall=0.0009 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.26, dt=0.02, max|scaled residual|=4.078e-11, 
+wall=0.0012 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.28, dt=0.02, max|scaled residual|=5.300e-11, 
+wall=0.0012 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.3, dt=0.02, max|scaled residual|=5.187e-11, 
+wall=0.0010 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.32, dt=0.02, max|scaled residual|=4.709e-11, 
+wall=0.0010 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.34, dt=0.02, max|scaled residual|=4.317e-11, 
+wall=0.0010 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.36, dt=0.02, max|scaled residual|=3.995e-11, 
+wall=0.0010 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.38, dt=0.02, max|scaled residual|=3.725e-11, 
+wall=0.0010 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.4, dt=0.02, max|scaled residual|=3.493e-11, 
+wall=0.0010 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.42, dt=0.02, max|scaled residual|=3.292e-11, 
+wall=0.0010 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.44, dt=0.02, max|scaled residual|=3.116e-11, 
+wall=0.0011 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.46, dt=0.02, max|scaled residual|=2.964e-11, 
+wall=0.0010 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.48, dt=0.02, max|scaled residual|=2.828e-11, 
+wall=0.0014 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.5, dt=0.02, max|scaled residual|=2.706e-11, 
+wall=0.0011 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.52, dt=0.02, max|scaled residual|=2.600e-11, 
+wall=0.0011 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.54, dt=0.02, max|scaled residual|=2.505e-11, 
+wall=0.0012 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.56, dt=0.02, max|scaled residual|=2.424e-11, 
+wall=0.0010 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.58, dt=0.02, max|scaled residual|=2.356e-11, 
+wall=0.0011 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.6, dt=0.02, max|scaled residual|=2.301e-11, 
+wall=0.0011 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.62, dt=0.02, max|scaled residual|=2.268e-11, 
+wall=0.0013 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.64, dt=0.02, max|scaled residual|=2.262e-11, 
+wall=0.0011 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.66, dt=0.02, max|scaled residual|=2.206e-09, 
+wall=0.0012 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.68, dt=0.02, max|scaled residual|=2.850e-09, 
+wall=0.0012 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.7, dt=0.02, max|scaled residual|=2.582e-09, 
+wall=0.0012 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.72, dt=0.02, max|scaled residual|=1.929e-09, 
+wall=0.0013 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.74, dt=0.02, max|scaled residual|=1.730e-09, 
+wall=0.0013 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.76, dt=0.02, max|scaled residual|=1.289e-09, 
+wall=0.0011 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.78, dt=0.02, max|scaled residual|=1.190e-09, 
+wall=0.0013 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.8, dt=0.02, max|scaled residual|=8.664e-10, 
+wall=0.0027 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.82, dt=0.02, max|scaled residual|=8.460e-10, 
+wall=0.0013 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.84, dt=0.02, max|scaled residual|=5.379e-10, 
+wall=0.0013 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.86, dt=0.02, max|scaled residual|=6.703e-10, 
+wall=0.0012 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.88, dt=0.02, max|scaled residual|=1.064e-09, 
+wall=0.0012 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.9, dt=0.02, max|scaled residual|=1.245e-09, 
+wall=0.0024 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.92, dt=0.02, max|scaled residual|=7.049e-09, 
+wall=0.0013 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.94, dt=0.02, max|scaled residual|=3.113e-09, 
+wall=0.0014 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.96, dt=0.02, max|scaled residual|=6.216e-09, 
+wall=0.0013 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.98, dt=0.02, max|scaled residual|=2.404e-10, 
+wall=0.0012 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1, dt=0.02, max|scaled residual|=1.721e-10, 
+wall=0.0012 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+
+                            Transient Solver Summary                            
+                                                                                
+  Quantity                                                               Value  
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Success                                                                 True  
+  Last nonlinear status                                                      1  
+  Last nonlinear message                       Newton/Broyden accepted after 4  
+                                                                   iterations.  
+  Solver type                               Fixed-step implicit backward Euler  
+  Nonlinear solver                                              Newton/Broyden  
+  Solver method                                                            trf  
+  Requested Jacobian method                                            3-point  
+  Start time                                                                 0  
+  Final time                                                                 1  
+  Requested dt                                                            0.02  
+  Accepted steps                                                            50  
+  Automatic retries                                                          0  
+  Minimum dt used                                                         0.02  
+  Maximum dt used                                                         0.02  
+  Solve time                                                           0.099 s  
+  Accepted-step reported function                                          165  
+  evaluations                                                                   
+  Accepted-step reported Jacobian                                            1  
+  evaluations                                                                   
+  All implicit residual calls (incl.                                       264  
+  probes/retries)                                                               
+  Implicit step solve calls (incl.                                          50  
+  probes/retries)                                                               
+  Newton Jacobian builds (incl. failed                                       1  
+  attempts)                                                                     
+  Verified event-probe Jacobian reuses                                       0  
+  Colored numerical Jacobian builds                                          0  
+  Dense numerical Jacobian builds                                            1  
+  Rejected colored Jacobians                                                 0  
+  Rejected Newton solves                                                     0  
+  SciPy solver calls                                                         0  
+  SciPy refinement solves                                                    0  
+  Localized event probe solves                                               0  
+  Post-switch algebraic residual calls                                       0  
+  Command-transition one-sided Jacobian                                      0  
+  steps                                                                         
+  Fast-path Jacobian retentions                                              0  
+  Reused runtime cache                                                       0  
+  Initial consistency residual calls                                         0  
+  Colored consistency Jacobians                                              0  
+  Rejected consistency coloring                                              0  
+  Initialization (incl. initial                                        0.001 s  
+  history)                                                                      
+  Step work (incl. events/retries)                                     0.059 s  
+  Initial consistency (part of                                         0.000 s  
+  initialization)                                                               
+  Reconciliation (part of step work)                                   0.000 s  
+  Accepted-step history collection                                     0.007 s  
+  Total cost                                                      7.001511e-17  
+  Last scaled optimality                                             1.721e-10  
+  Final max |raw residual|                                           1.721e-10  
+  Final max |scaled residual|                                        1.721e-10  
+  Final RMS residual                                                 9.981e-11  
+  Scaled residual tolerance                                          1.000e-08  
+  ftol                                                               1.000e-12  
+  xtol                                                               1.000e-12  
+  gtol                                                                disabled  
+                                                                                
+                           Final Transient Variables                            
+                                                                                
+          Solver        Integrated       Variable                        State  
+  Index   Variable      State               Value    State Value      Previous  
+ ────────────────────────────────────────────────────────────────────────────── 
+   x[0]   Fuel          Fuel          9.367321e+…   9.367321e+00   9.367321e+…  
+          Tank:mass     Tank:mass                                               
+   x[1]   Rocket:alt…   Rocket:alt…   2.347097e+…   2.347097e+00   2.347097e+…  
+   x[2]   Rocket:vel…   Rocket:vel…   4.614752e+…   4.614752e+00   4.614752e+…  
+                                                                                
+                    Final Residuals                    
+                                                       
+  Index   Residual                              Value  
+ ───────────────────────────────────────────────────── 
+   r[0]   Fuel Tank:mass.integration    -2.592985e-12  
+   r[1]   Rocket:altitude.integration    1.567646e-11  
+   r[2]   Rocket:velocity.integration   -1.721418e-10  
+                                                       
+
+
+                       Coupled Vehicle and Tank Solution                        
+                                                                                
+                                                                          Valu  
+  Component                  Type             Attribute                   e     
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Fuel Tank                  PropellantTank   outlet_pressure             2013  
+                                                                          54    
+  Fuel Tank                  PropellantTank   mass_flow                   0.63  
+                                                                          2549  
+  Fuel Tank                  PropellantTank   mass_dot                    -0.6  
+                                                                          3254  
+                                                                          9     
+  Fuel Tank                  PropellantTank   mass                        9.36  
+                                                                          732   
+  Fuel Tank                  PropellantTank   ullage_pressure             2000  
+                                                                          00    
+  Fuel Tank                  PropellantTank   tank_area                   0.1   
+  Fuel Tank                  PropellantTank   flow_coefficient            0.00  
+                                                                          2     
+  Fuel Tank                  PropellantTank   vehicle                     <Veh  
+                                                                          icle  
+                                                                          :     
+                                                                          Rock  
+                                                                          et>   
+  Rocket                     Vehicle          acceleration                4.65  
+                                                                          262   
+  Rocket                     Vehicle          total_mass                  109.  
+                                                                          367   
+  Rocket                     Vehicle          altitude_dot                4.61  
+                                                                          475   
+  Rocket                     Vehicle          velocity_dot                4.65  
+                                                                          262   
+  Rocket                     Vehicle          fuel_tank                   <Pro  
+                                                                          pell  
+                                                                          antT  
+                                                                          ank:  
+                                                                                
+                                                                          Fuel  
+                                                                          Tank  
+                                                                          >     
+  Rocket                     Vehicle          dry_mass                    100   
+  Rocket                     Vehicle          exhaust_velocity            2500  
+  Rocket                     Vehicle          altitude                    2.34  
+                                                                          71    
+  Rocket                     Vehicle          velocity                    4.61  
+                                                                          475   
+  Coupled Vehicle and Tank   TrackedState     Tank Mass [kg]              9.36  
+                                                                          732   
+  Coupled Vehicle and Tank   TrackedState     Tank Outlet Pressure [Pa]   2013  
+                                                                          54    
+  Coupled Vehicle and Tank   TrackedState     Vehicle Mass [kg]           109.  
+                                                                          367   
+  Coupled Vehicle and Tank   TrackedState     Altitude [m]                2.34  
+                                                                          71    
+  Coupled Vehicle and Tank   TrackedState     Acceleration [m/s2]         4.65  
+                                                                          262   
+                                                                                
+

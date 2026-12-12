@@ -1,0 +1,1047 @@
+call    1 | initial | t=0.072 s | cost=2.623e+11 | max|r|=4.227e+05 | 
+rms=1.811e+05 | max|dx|=0.000e+00 | worst=Coolant Node 2.dynamic[1] (-4.227e+05)
+call    2 | solver | t=0.117 s | cost=2.623e+11 | max|r|=4.227e+05 | 
+rms=1.811e+05 | max|dx|=0.000e+00 | worst=Coolant Node 2.dynamic[1] (-4.227e+05)
+call    3 | solver | t=0.160 s | cost=2.623e+11 | max|r|=4.227e+05 | 
+rms=1.811e+05 | max|dx|=1.211e-04 | worst=Coolant Node 2.dynamic[1] (-4.227e+05)
+call    4 | solver | t=0.203 s | cost=2.623e+11 | max|r|=4.227e+05 | 
+rms=1.811e+05 | max|dx|=2.422e-04 | worst=Coolant Node 2.dynamic[1] (-4.227e+05)
+call    5 | solver | t=0.247 s | cost=2.623e+11 | max|r|=4.227e+05 | 
+rms=1.811e+05 | max|dx|=3.512e+00 | worst=Coolant Node 2.dynamic[1] (-4.227e+05)
+call    6 | solver | t=0.291 s | cost=2.623e+11 | max|r|=4.227e+05 | 
+rms=1.811e+05 | max|dx|=7.024e+00 | worst=Coolant Node 2.dynamic[1] (-4.227e+05)
+call    7 | solver | t=0.335 s | cost=2.623e+11 | max|r|=4.227e+05 | 
+rms=1.811e+05 | max|dx|=3.512e+00 | worst=Coolant Node 2.dynamic[1] (-4.227e+05)
+call    8 | solver | t=0.379 s | cost=2.623e+11 | max|r|=4.227e+05 | 
+rms=1.811e+05 | max|dx|=4.602e-03 | worst=Coolant Node 2.dynamic[1] (-4.227e+05)
+call    9 | solver | t=0.423 s | cost=2.623e+11 | max|r|=4.227e+05 | 
+rms=1.811e+05 | max|dx|=2.301e-03 | worst=Coolant Node 2.dynamic[1] (-4.227e+05)
+call   10 | solver | t=0.466 s | cost=2.623e+11 | max|r|=4.227e+05 | 
+rms=1.811e+05 | max|dx|=2.422e-04 | worst=Coolant Node 2.dynamic[1] (-4.227e+05)
+call   11 | solver | t=0.509 s | cost=2.623e+11 | max|r|=4.227e+05 | 
+rms=1.811e+05 | max|dx|=3.391e+00 | worst=Coolant Node 2.dynamic[1] (-4.227e+05)
+call   12 | solver | t=0.554 s | cost=2.623e+11 | max|r|=4.227e+05 | 
+rms=1.811e+05 | max|dx|=6.782e+00 | worst=Coolant Node 2.dynamic[1] (-4.227e+05)
+call   13 | solver | t=0.598 s | cost=2.623e+11 | max|r|=4.227e+05 | 
+rms=1.811e+05 | max|dx|=3.391e+00 | worst=Coolant Node 2.dynamic[1] (-4.227e+05)
+call   14 | solver | t=0.642 s | cost=2.623e+11 | max|r|=4.227e+05 | 
+rms=1.811e+05 | max|dx|=4.602e-03 | worst=Coolant Node 2.dynamic[1] (-4.227e+05)
+call   15 | solver | t=0.688 s | cost=2.623e+11 | max|r|=4.227e+05 | 
+rms=1.811e+05 | max|dx|=2.301e-03 | worst=Coolant Node 2.dynamic[1] (-4.227e+05)
+call   16 | solver | t=0.732 s | cost=2.623e+11 | max|r|=4.227e+05 | 
+rms=1.811e+05 | max|dx|=2.422e-04 | worst=Coolant Node 2.dynamic[1] (-4.227e+05)
+call   17 | solver | t=0.778 s | cost=2.623e+11 | max|r|=4.227e+05 | 
+rms=1.811e+05 | max|dx|=1.211e-04 | worst=Coolant Node 2.dynamic[1] (-4.227e+05)
+call   18 | solver | t=0.824 s | cost=2.623e+11 | max|r|=4.227e+05 | 
+rms=1.811e+05 | max|dx|=1.211e-04 | worst=Coolant Node 2.dynamic[1] (-4.227e+05)
+call   19 | solver | t=0.870 s | cost=2.623e+11 | max|r|=4.227e+05 | 
+rms=1.811e+05 | max|dx|=1.514e+00 | worst=Coolant Node 2.dynamic[1] (-4.227e+05)
+call   20 | solver | t=0.916 s | cost=2.623e+11 | max|r|=4.227e+05 | 
+rms=1.811e+05 | max|dx|=3.028e+00 | worst=Coolant Node 2.dynamic[1] (-4.227e+05)
+call   21 | solver | t=0.963 s | cost=2.623e+11 | max|r|=4.228e+05 | 
+rms=1.811e+05 | max|dx|=1.514e+00 | worst=Coolant Node 2.dynamic[1] (-4.228e+05)
+call   22 | solver | t=1.009 s | cost=2.623e+11 | max|r|=4.227e+05 | 
+rms=1.811e+05 | max|dx|=3.512e-03 | worst=Coolant Node 2.dynamic[1] (-4.227e+05)
+call   23 | solver | t=1.055 s | cost=2.623e+11 | max|r|=4.227e+05 | 
+rms=1.811e+05 | max|dx|=1.756e-03 | worst=Coolant Node 2.dynamic[1] (-4.227e+05)
+call   24 | solver | t=1.101 s | cost=2.623e+11 | max|r|=4.227e+05 | 
+rms=1.811e+05 | max|dx|=1.211e-04 | worst=Coolant Node 2.dynamic[1] (-4.227e+05)
+call   25 | solver | t=1.145 s | cost=2.623e+11 | max|r|=4.227e+05 | 
+rms=1.811e+05 | max|dx|=1.211e+00 | worst=Coolant Node 2.dynamic[1] (-4.227e+05)
+call   26 | solver | t=1.190 s | cost=2.623e+11 | max|r|=4.227e+05 | 
+rms=1.811e+05 | max|dx|=2.422e+00 | worst=Coolant Node 2.dynamic[1] (-4.227e+05)
+call   27 | solver | t=1.236 s | cost=2.622e+11 | max|r|=4.226e+05 | 
+rms=1.811e+05 | max|dx|=1.211e+00 | worst=Coolant Node 2.dynamic[1] (-4.226e+05)
+call   28 | solver | t=1.282 s | cost=2.623e+11 | max|r|=4.228e+05 | 
+rms=1.811e+05 | max|dx|=3.633e-03 | worst=Coolant Node 2.dynamic[1] (-4.228e+05)
+call   29 | solver | t=1.329 s | cost=2.623e+11 | max|r|=4.227e+05 | 
+rms=1.811e+05 | max|dx|=1.817e-03 | worst=Coolant Node 2.dynamic[1] (-4.227e+05)
+call   30 | solver | t=1.375 s | cost=2.623e+11 | max|r|=4.227e+05 | 
+rms=1.811e+05 | max|dx|=1.211e-04 | worst=Coolant Node 2.dynamic[1] (-4.227e+05)
+call   31 | solver | t=1.419 s | cost=2.623e+11 | max|r|=4.227e+05 | 
+rms=1.811e+05 | max|dx|=1.805e-03 | worst=Coolant Node 2.dynamic[1] (-4.227e+05)
+call   32 | solver | t=1.464 s | cost=2.623e+11 | max|r|=4.227e+05 | 
+rms=1.811e+05 | max|dx|=3.609e-03 | worst=Coolant Node 2.dynamic[1] (-4.227e+05)
+call   33 | solver | t=1.508 s | cost=2.623e+11 | max|r|=4.227e+05 | 
+rms=1.811e+05 | max|dx|=1.805e-03 | worst=Coolant Node 2.dynamic[1] (-4.227e+05)
+call   34 | solver | t=1.552 s | cost=2.623e+11 | max|r|=4.227e+05 | 
+rms=1.811e+05 | max|dx|=3.609e-03 | worst=Coolant Node 2.dynamic[1] (-4.227e+05)
+call   35 | solver | t=1.597 s | cost=2.623e+11 | max|r|=4.227e+05 | 
+rms=1.811e+05 | max|dx|=1.805e-03 | worst=Coolant Node 2.dynamic[1] (-4.227e+05)
+call   36 | solver | t=1.644 s | cost=1.621e+10 | max|r|=1.053e+05 | 
+rms=4.501e+04 | max|dx|=1.597e+05 | worst=Coolant Node 2.dynamic[1] (-1.053e+05)
+call   37 | solver | t=1.687 s | cost=1.621e+10 | max|r|=1.053e+05 | 
+rms=4.501e+04 | max|dx|=0.000e+00 | worst=Coolant Node 2.dynamic[1] (-1.053e+05)
+call   38 | solver | t=1.734 s | cost=1.621e+10 | max|r|=1.053e+05 | 
+rms=4.501e+04 | max|dx|=3.030e+00 | worst=Coolant Node 2.dynamic[1] (-1.053e+05)
+call   39 | solver | t=1.780 s | cost=1.621e+10 | max|r|=1.053e+05 | 
+rms=4.501e+04 | max|dx|=6.059e+00 | worst=Coolant Node 2.dynamic[1] (-1.053e+05)
+call   40 | solver | t=1.827 s | cost=1.621e+10 | max|r|=1.053e+05 | 
+rms=4.501e+04 | max|dx|=3.030e+00 | worst=Coolant Node 2.dynamic[1] (-1.053e+05)
+call   41 | solver | t=1.873 s | cost=1.621e+10 | max|r|=1.053e+05 | 
+rms=4.501e+04 | max|dx|=1.145e-04 | worst=Coolant Node 2.dynamic[1] (-1.053e+05)
+call   42 | solver | t=1.920 s | cost=1.621e+10 | max|r|=1.053e+05 | 
+rms=4.501e+04 | max|dx|=1.448e+00 | worst=Coolant Node 2.dynamic[1] (-1.053e+05)
+call   43 | solver | t=1.967 s | cost=1.621e+10 | max|r|=1.053e+05 | 
+rms=4.501e+04 | max|dx|=2.895e+00 | worst=Coolant Node 2.dynamic[1] (-1.053e+05)
+call   44 | solver | t=2.014 s | cost=1.621e+10 | max|r|=1.053e+05 | 
+rms=4.501e+04 | max|dx|=1.448e+00 | worst=Coolant Node 2.dynamic[1] (-1.053e+05)
+call   45 | solver | t=2.061 s | cost=1.621e+10 | max|r|=1.053e+05 | 
+rms=4.501e+04 | max|dx|=4.587e-03 | worst=Coolant Node 2.dynamic[1] (-1.053e+05)
+call   46 | solver | t=2.109 s | cost=1.621e+10 | max|r|=1.053e+05 | 
+rms=4.501e+04 | max|dx|=2.293e-03 | worst=Coolant Node 2.dynamic[1] (-1.053e+05)
+call   47 | solver | t=2.153 s | cost=1.621e+10 | max|r|=1.054e+05 | 
+rms=4.501e+04 | max|dx|=3.469e-03 | worst=Coolant Node 2.dynamic[1] (-1.054e+05)
+call   48 | solver | t=2.197 s | cost=1.621e+10 | max|r|=1.053e+05 | 
+rms=4.501e+04 | max|dx|=2.424e+00 | worst=Coolant Node 2.dynamic[1] (-1.053e+05)
+call   49 | solver | t=2.242 s | cost=1.621e+10 | max|r|=1.053e+05 | 
+rms=4.501e+04 | max|dx|=4.848e+00 | worst=Coolant Node 2.dynamic[1] (-1.053e+05)
+call   50 | solver | t=2.286 s | cost=1.621e+10 | max|r|=1.053e+05 | 
+rms=4.501e+04 | max|dx|=2.424e+00 | worst=Coolant Node 2.dynamic[1] (-1.053e+05)
+call   51 | solver | t=2.330 s | cost=1.621e+10 | max|r|=1.053e+05 | 
+rms=4.501e+04 | max|dx|=2.077e+00 | worst=Coolant Node 2.dynamic[1] (-1.053e+05)
+call   52 | solver | t=2.374 s | cost=1.621e+10 | max|r|=1.053e+05 | 
+rms=4.501e+04 | max|dx|=1.039e+00 | worst=Coolant Node 2.dynamic[1] (-1.053e+05)
+call   53 | solver | t=2.416 s | cost=1.621e+10 | max|r|=1.053e+05 | 
+rms=4.501e+04 | max|dx|=3.839e-03 | worst=Coolant Node 2.dynamic[1] (-1.053e+05)
+call   54 | solver | t=2.458 s | cost=1.621e+10 | max|r|=1.053e+05 | 
+rms=4.501e+04 | max|dx|=1.920e-03 | worst=Coolant Node 2.dynamic[1] (-1.053e+05)
+call   55 | solver | t=2.500 s | cost=1.621e+10 | max|r|=1.053e+05 | 
+rms=4.501e+04 | max|dx|=3.837e-03 | worst=Coolant Node 2.dynamic[1] (-1.053e+05)
+call   56 | solver | t=2.545 s | cost=1.621e+10 | max|r|=1.054e+05 | 
+rms=4.502e+04 | max|dx|=2.286e-03 | worst=Coolant Node 2.dynamic[1] (-1.054e+05)
+call   57 | solver | t=2.589 s | cost=1.620e+10 | max|r|=1.053e+05 | 
+rms=4.500e+04 | max|dx|=4.572e-03 | worst=Coolant Node 2.dynamic[1] (-1.053e+05)
+call   58 | solver | t=2.633 s | cost=1.621e+10 | max|r|=1.053e+05 | 
+rms=4.501e+04 | max|dx|=3.030e+00 | worst=Coolant Node 2.dynamic[1] (-1.053e+05)
+call   59 | solver | t=2.678 s | cost=1.620e+10 | max|r|=1.053e+05 | 
+rms=4.500e+04 | max|dx|=6.059e+00 | worst=Coolant Node 2.dynamic[1] (-1.053e+05)
+call   60 | solver | t=2.722 s | cost=1.621e+10 | max|r|=1.054e+05 | 
+rms=4.502e+04 | max|dx|=4.848e+00 | worst=Coolant Node 2.dynamic[1] (-1.054e+05)
+call   61 | solver | t=2.766 s | cost=1.621e+10 | max|r|=1.053e+05 | 
+rms=4.501e+04 | max|dx|=4.848e+00 | worst=Coolant Node 2.dynamic[1] (-1.053e+05)
+call   62 | solver | t=2.817 s | cost=1.621e+10 | max|r|=1.054e+05 | 
+rms=4.502e+04 | max|dx|=6.059e+00 | worst=Coolant Node 2.dynamic[1] (-1.054e+05)
+call   63 | solver | t=2.867 s | cost=8.655e+08 | max|r|=2.454e+04 | 
+rms=1.040e+04 | max|dx|=5.623e+03 | worst=Coolant Node 2.dynamic[1] (-2.454e+04)
+call   64 | solver | t=2.918 s | cost=8.655e+08 | max|r|=2.454e+04 | 
+rms=1.040e+04 | max|dx|=0.000e+00 | worst=Coolant Node 2.dynamic[1] (-2.454e+04)
+call   65 | solver | t=2.976 s | cost=8.655e+08 | max|r|=2.454e+04 | 
+rms=1.040e+04 | max|dx|=3.030e+00 | worst=Coolant Node 2.dynamic[1] (-2.454e+04)
+call   66 | solver | t=3.035 s | cost=8.655e+08 | max|r|=2.454e+04 | 
+rms=1.040e+04 | max|dx|=6.060e+00 | worst=Coolant Node 2.dynamic[1] (-2.454e+04)
+call   67 | solver | t=3.093 s | cost=8.655e+08 | max|r|=2.454e+04 | 
+rms=1.040e+04 | max|dx|=3.030e+00 | worst=Coolant Node 2.dynamic[1] (-2.454e+04)
+call   68 | solver | t=3.154 s | cost=8.655e+08 | max|r|=2.454e+04 | 
+rms=1.040e+04 | max|dx|=5.836e-05 | worst=Coolant Node 2.dynamic[1] (-2.454e+04)
+call   69 | solver | t=3.213 s | cost=8.656e+08 | max|r|=2.454e+04 | 
+rms=1.040e+04 | max|dx|=1.414e+00 | worst=Coolant Node 2.dynamic[1] (-2.454e+04)
+call   70 | solver | t=3.271 s | cost=8.654e+08 | max|r|=2.454e+04 | 
+rms=1.040e+04 | max|dx|=2.827e+00 | worst=Coolant Node 2.dynamic[1] (-2.454e+04)
+call   71 | solver | t=3.330 s | cost=8.656e+08 | max|r|=2.454e+04 | 
+rms=1.040e+04 | max|dx|=1.414e+00 | worst=Coolant Node 2.dynamic[1] (-2.454e+04)
+call   72 | solver | t=3.388 s | cost=8.655e+08 | max|r|=2.454e+04 | 
+rms=1.040e+04 | max|dx|=4.575e-03 | worst=Coolant Node 2.dynamic[1] (-2.454e+04)
+call   73 | solver | t=3.446 s | cost=8.655e+08 | max|r|=2.452e+04 | 
+rms=1.040e+04 | max|dx|=2.288e-03 | worst=Coolant Node 2.dynamic[1] (-2.452e+04)
+call   74 | solver | t=3.505 s | cost=8.655e+08 | max|r|=2.456e+04 | 
+rms=1.040e+04 | max|dx|=3.440e-03 | worst=Coolant Node 2.dynamic[1] (-2.456e+04)
+call   75 | solver | t=3.564 s | cost=8.654e+08 | max|r|=2.454e+04 | 
+rms=1.040e+04 | max|dx|=2.425e+00 | worst=Coolant Node 2.dynamic[1] (-2.454e+04)
+call   76 | solver | t=3.624 s | cost=8.656e+08 | max|r|=2.454e+04 | 
+rms=1.040e+04 | max|dx|=4.849e+00 | worst=Coolant Node 2.dynamic[1] (-2.454e+04)
+call   77 | solver | t=3.683 s | cost=8.655e+08 | max|r|=2.454e+04 | 
+rms=1.040e+04 | max|dx|=2.425e+00 | worst=Coolant Node 2.dynamic[1] (-2.454e+04)
+call   78 | solver | t=3.741 s | cost=8.655e+08 | max|r|=2.454e+04 | 
+rms=1.040e+04 | max|dx|=2.024e+00 | worst=Coolant Node 2.dynamic[1] (-2.454e+04)
+call   79 | solver | t=3.801 s | cost=8.654e+08 | max|r|=2.454e+04 | 
+rms=1.040e+04 | max|dx|=1.012e+00 | worst=Coolant Node 2.dynamic[1] (-2.454e+04)
+call   80 | solver | t=3.857 s | cost=8.656e+08 | max|r|=2.454e+04 | 
+rms=1.040e+04 | max|dx|=3.944e-03 | worst=Coolant Node 2.dynamic[1] (-2.454e+04)
+call   81 | solver | t=3.912 s | cost=8.654e+08 | max|r|=2.454e+04 | 
+rms=1.040e+04 | max|dx|=1.972e-03 | worst=Coolant Node 2.dynamic[1] (-2.454e+04)
+call   82 | solver | t=3.973 s | cost=8.656e+08 | max|r|=2.454e+04 | 
+rms=1.040e+04 | max|dx|=3.933e-03 | worst=Coolant Node 2.dynamic[1] (-2.454e+04)
+call   83 | solver | t=4.031 s | cost=8.665e+08 | max|r|=2.456e+04 | 
+rms=1.041e+04 | max|dx|=2.275e-03 | worst=Coolant Node 2.dynamic[1] (-2.456e+04)
+call   84 | solver | t=4.088 s | cost=8.645e+08 | max|r|=2.452e+04 | 
+rms=1.040e+04 | max|dx|=4.550e-03 | worst=Coolant Node 2.dynamic[1] (-2.452e+04)
+call   85 | solver | t=4.146 s | cost=8.653e+08 | max|r|=2.450e+04 | 
+rms=1.040e+04 | max|dx|=3.030e+00 | worst=Coolant Node 2.dynamic[1] (-2.450e+04)
+call   86 | solver | t=4.204 s | cost=8.646e+08 | max|r|=2.453e+04 | 
+rms=1.040e+04 | max|dx|=6.060e+00 | worst=Coolant Node 2.dynamic[1] (-2.453e+04)
+call   87 | solver | t=4.261 s | cost=8.665e+08 | max|r|=2.458e+04 | 
+rms=1.041e+04 | max|dx|=4.849e+00 | worst=Coolant Node 2.dynamic[1] (-2.458e+04)
+call   88 | solver | t=4.317 s | cost=8.655e+08 | max|r|=2.454e+04 | 
+rms=1.040e+04 | max|dx|=4.849e+00 | worst=Coolant Node 2.dynamic[1] (-2.454e+04)
+call   89 | solver | t=4.375 s | cost=8.663e+08 | max|r|=2.458e+04 | 
+rms=1.041e+04 | max|dx|=6.060e+00 | worst=Coolant Node 2.dynamic[1] (-2.458e+04)
+call   90 | solver | t=4.433 s | cost=2.029e+07 | max|r|=3.642e+03 | 
+rms=1.593e+03 | max|dx|=6.271e+02 | worst=Hot Fluid Node 1.dynamic[1] 
+(-3.642e+03)
+call   91 | solver | t=4.485 s | cost=2.029e+07 | max|r|=3.642e+03 | 
+rms=1.593e+03 | max|dx|=0.000e+00 | worst=Hot Fluid Node 1.dynamic[1] 
+(-3.642e+03)
+call   92 | solver | t=4.543 s | cost=2.029e+07 | max|r|=3.642e+03 | 
+rms=1.593e+03 | max|dx|=3.029e+00 | worst=Hot Fluid Node 1.dynamic[1] 
+(-3.642e+03)
+call   93 | solver | t=4.599 s | cost=2.029e+07 | max|r|=3.642e+03 | 
+rms=1.593e+03 | max|dx|=6.058e+00 | worst=Hot Fluid Node 1.dynamic[1] 
+(-3.642e+03)
+call   94 | solver | t=4.666 s | cost=2.029e+07 | max|r|=3.645e+03 | 
+rms=1.593e+03 | max|dx|=3.029e+00 | worst=Hot Fluid Node 1.dynamic[1] 
+(-3.645e+03)
+call   95 | solver | t=4.733 s | cost=2.029e+07 | max|r|=3.638e+03 | 
+rms=1.593e+03 | max|dx|=3.716e-05 | worst=Hot Fluid Node 1.dynamic[1] 
+(-3.638e+03)
+call   96 | solver | t=4.809 s | cost=2.031e+07 | max|r|=3.642e+03 | 
+rms=1.593e+03 | max|dx|=1.410e+00 | worst=Hot Fluid Node 1.dynamic[1] 
+(-3.642e+03)
+call   97 | solver | t=4.871 s | cost=2.028e+07 | max|r|=3.642e+03 | 
+rms=1.592e+03 | max|dx|=2.820e+00 | worst=Hot Fluid Node 1.dynamic[1] 
+(-3.642e+03)
+call   98 | solver | t=4.932 s | cost=2.030e+07 | max|r|=3.659e+03 | 
+rms=1.593e+03 | max|dx|=1.410e+00 | worst=Hot Fluid Node 1.dynamic[1] 
+(-3.659e+03)
+call   99 | solver | t=4.995 s | cost=2.029e+07 | max|r|=3.633e+03 | 
+rms=1.592e+03 | max|dx|=4.564e-03 | worst=Hot Fluid Node 2.dynamic[1] 
+(-3.633e+03)
+call  100 | solver | t=5.053 s | cost=2.029e+07 | max|r|=3.642e+03 | 
+rms=1.593e+03 | max|dx|=2.282e-03 | worst=Hot Fluid Node 1.dynamic[1] 
+(-3.642e+03)
+call  101 | solver | t=5.113 s | cost=2.030e+07 | max|r|=3.642e+03 | 
+rms=1.593e+03 | max|dx|=3.421e-03 | worst=Hot Fluid Node 1.dynamic[1] 
+(-3.642e+03)
+call  102 | solver | t=5.176 s | cost=2.028e+07 | max|r|=3.638e+03 | 
+rms=1.592e+03 | max|dx|=2.423e+00 | worst=Hot Fluid Node 1.dynamic[1] 
+(-3.638e+03)
+call  103 | solver | t=5.238 s | cost=2.031e+07 | max|r|=3.645e+03 | 
+rms=1.593e+03 | max|dx|=4.847e+00 | worst=Hot Fluid Node 1.dynamic[1] 
+(-3.645e+03)
+call  104 | solver | t=5.296 s | cost=2.029e+07 | max|r|=3.642e+03 | 
+rms=1.593e+03 | max|dx|=2.423e+00 | worst=Hot Fluid Node 1.dynamic[1] 
+(-3.642e+03)
+call  105 | solver | t=5.355 s | cost=2.029e+07 | max|r|=3.642e+03 | 
+rms=1.593e+03 | max|dx|=2.018e+00 | worst=Hot Fluid Node 1.dynamic[1] 
+(-3.642e+03)
+call  106 | solver | t=5.414 s | cost=2.029e+07 | max|r|=3.641e+03 | 
+rms=1.592e+03 | max|dx|=1.009e+00 | worst=Hot Fluid Node 1.dynamic[1] 
+(-3.641e+03)
+call  107 | solver | t=5.475 s | cost=2.030e+07 | max|r|=3.643e+03 | 
+rms=1.593e+03 | max|dx|=3.940e-03 | worst=Hot Fluid Node 1.dynamic[1] 
+(-3.643e+03)
+call  108 | solver | t=5.531 s | cost=2.029e+07 | max|r|=3.642e+03 | 
+rms=1.592e+03 | max|dx|=1.970e-03 | worst=Hot Fluid Node 1.dynamic[1] 
+(-3.642e+03)
+call  109 | solver | t=5.585 s | cost=2.030e+07 | max|r|=3.642e+03 | 
+rms=1.593e+03 | max|dx|=3.917e-03 | worst=Hot Fluid Node 1.dynamic[1] 
+(-3.642e+03)
+call  110 | solver | t=5.646 s | cost=2.041e+07 | max|r|=3.642e+03 | 
+rms=1.597e+03 | max|dx|=2.263e-03 | worst=Hot Fluid Node 1.dynamic[1] 
+(-3.642e+03)
+call  111 | solver | t=5.706 s | cost=2.018e+07 | max|r|=3.642e+03 | 
+rms=1.588e+03 | max|dx|=4.527e-03 | worst=Hot Fluid Node 1.dynamic[1] 
+(-3.642e+03)
+call  112 | solver | t=5.765 s | cost=2.029e+07 | max|r|=3.642e+03 | 
+rms=1.593e+03 | max|dx|=3.029e+00 | worst=Hot Fluid Node 2.dynamic[1] 
+(-3.642e+03)
+call  113 | solver | t=5.825 s | cost=2.020e+07 | max|r|=3.665e+03 | 
+rms=1.589e+03 | max|dx|=6.058e+00 | worst=Hot Fluid Node 1.dynamic[1] 
+(-3.665e+03)
+call  114 | solver | t=5.884 s | cost=2.042e+07 | max|r|=3.656e+03 | 
+rms=1.598e+03 | max|dx|=4.847e+00 | worst=Hot Fluid Node 2.dynamic[1] 
+(-3.656e+03)
+call  115 | solver | t=5.944 s | cost=2.027e+07 | max|r|=3.624e+03 | 
+rms=1.592e+03 | max|dx|=4.847e+00 | worst=Hot Fluid Node 1.dynamic[1] 
+(-3.624e+03)
+call  116 | solver | t=6.005 s | cost=2.039e+07 | max|r|=3.656e+03 | 
+rms=1.597e+03 | max|dx|=6.058e+00 | worst=Hot Fluid Node 2.dynamic[1] 
+(-3.656e+03)
+call  117 | solver | t=6.064 s | cost=2.306e+05 | max|r|=4.555e+02 | 
+rms=1.698e+02 | max|dx|=4.139e+01 | worst=Hot Fluid Node 1.dynamic[1] 
+(-4.555e+02)
+call  118 | solver | t=6.119 s | cost=2.306e+05 | max|r|=4.555e+02 | 
+rms=1.698e+02 | max|dx|=0.000e+00 | worst=Hot Fluid Node 1.dynamic[1] 
+(-4.555e+02)
+call  119 | solver | t=6.178 s | cost=2.306e+05 | max|r|=4.556e+02 | 
+rms=1.698e+02 | max|dx|=3.029e+00 | worst=Hot Fluid Node 1.dynamic[1] 
+(-4.556e+02)
+call  120 | solver | t=6.237 s | cost=2.306e+05 | max|r|=4.555e+02 | 
+rms=1.698e+02 | max|dx|=6.057e+00 | worst=Hot Fluid Node 1.dynamic[1] 
+(-4.555e+02)
+call  121 | solver | t=6.295 s | cost=2.307e+05 | max|r|=4.587e+02 | 
+rms=1.698e+02 | max|dx|=3.029e+00 | worst=Hot Fluid Node 1.dynamic[1] 
+(-4.587e+02)
+call  122 | solver | t=6.355 s | cost=2.305e+05 | max|r|=4.523e+02 | 
+rms=1.697e+02 | max|dx|=3.234e-05 | worst=Hot Fluid Node 1.dynamic[1] 
+(-4.523e+02)
+call  123 | solver | t=6.414 s | cost=2.320e+05 | max|r|=4.555e+02 | 
+rms=1.703e+02 | max|dx|=1.410e+00 | worst=Hot Fluid Node 1.dynamic[1] 
+(-4.555e+02)
+call  124 | solver | t=6.473 s | cost=2.292e+05 | max|r|=4.555e+02 | 
+rms=1.693e+02 | max|dx|=2.820e+00 | worst=Hot Fluid Node 1.dynamic[1] 
+(-4.555e+02)
+call  125 | solver | t=6.534 s | cost=2.312e+05 | max|r|=4.705e+02 | 
+rms=1.700e+02 | max|dx|=1.410e+00 | worst=Hot Fluid Node 1.dynamic[1] 
+(-4.705e+02)
+call  126 | solver | t=6.594 s | cost=2.304e+05 | max|r|=4.625e+02 | 
+rms=1.697e+02 | max|dx|=4.556e-03 | worst=Hot Fluid Node 2.dynamic[1] 
+(-4.625e+02)
+call  127 | solver | t=6.654 s | cost=2.309e+05 | max|r|=4.555e+02 | 
+rms=1.699e+02 | max|dx|=2.278e-03 | worst=Hot Fluid Node 1.dynamic[1] 
+(-4.555e+02)
+call  128 | solver | t=6.715 s | cost=2.310e+05 | max|r|=4.555e+02 | 
+rms=1.699e+02 | max|dx|=3.416e-03 | worst=Hot Fluid Node 1.dynamic[1] 
+(-4.555e+02)
+call  129 | solver | t=6.776 s | cost=2.291e+05 | max|r|=4.523e+02 | 
+rms=1.692e+02 | max|dx|=2.423e+00 | worst=Hot Fluid Node 1.dynamic[1] 
+(-4.523e+02)
+call  130 | solver | t=6.835 s | cost=2.321e+05 | max|r|=4.588e+02 | 
+rms=1.703e+02 | max|dx|=4.846e+00 | worst=Hot Fluid Node 1.dynamic[1] 
+(-4.588e+02)
+call  131 | solver | t=6.890 s | cost=2.306e+05 | max|r|=4.555e+02 | 
+rms=1.698e+02 | max|dx|=2.423e+00 | worst=Hot Fluid Node 1.dynamic[1] 
+(-4.555e+02)
+call  132 | solver | t=6.937 s | cost=2.306e+05 | max|r|=4.555e+02 | 
+rms=1.698e+02 | max|dx|=2.018e+00 | worst=Hot Fluid Node 1.dynamic[1] 
+(-4.555e+02)
+call  133 | solver | t=6.983 s | cost=2.305e+05 | max|r|=4.547e+02 | 
+rms=1.698e+02 | max|dx|=1.009e+00 | worst=Hot Fluid Node 1.dynamic[1] 
+(-4.547e+02)
+call  134 | solver | t=7.027 s | cost=2.306e+05 | max|r|=4.564e+02 | 
+rms=1.698e+02 | max|dx|=3.906e-03 | worst=Hot Fluid Node 1.dynamic[1] 
+(-4.564e+02)
+call  135 | solver | t=7.071 s | cost=2.305e+05 | max|r|=4.555e+02 | 
+rms=1.697e+02 | max|dx|=1.953e-03 | worst=Hot Fluid Node 1.dynamic[1] 
+(-4.555e+02)
+call  136 | solver | t=7.115 s | cost=2.307e+05 | max|r|=4.555e+02 | 
+rms=1.698e+02 | max|dx|=3.879e-03 | worst=Hot Fluid Node 1.dynamic[1] 
+(-4.555e+02)
+call  137 | solver | t=7.161 s | cost=2.375e+05 | max|r|=4.635e+02 | 
+rms=1.723e+02 | max|dx|=2.256e-03 | worst=Hot Fluid Node 2.dynamic[1] 
+(-4.635e+02)
+call  138 | solver | t=7.207 s | cost=2.243e+05 | max|r|=4.555e+02 | 
+rms=1.674e+02 | max|dx|=4.511e-03 | worst=Hot Fluid Node 1.dynamic[1] 
+(-4.555e+02)
+call  139 | solver | t=7.253 s | cost=2.376e+05 | max|r|=4.703e+02 | 
+rms=1.723e+02 | max|dx|=3.029e+00 | worst=Hot Fluid Node 2.dynamic[1] 
+(-4.703e+02)
+call  140 | solver | t=7.300 s | cost=2.281e+05 | max|r|=4.760e+02 | 
+rms=1.689e+02 | max|dx|=6.057e+00 | worst=Hot Fluid Node 1.dynamic[1] 
+(-4.760e+02)
+call  141 | solver | t=7.347 s | cost=2.411e+05 | max|r|=4.826e+02 | 
+rms=1.736e+02 | max|dx|=4.846e+00 | worst=Hot Fluid Node 2.dynamic[1] 
+(-4.826e+02)
+call  142 | solver | t=7.393 s | cost=2.240e+05 | max|r|=4.469e+02 | 
+rms=1.673e+02 | max|dx|=4.846e+00 | worst=Hot Fluid Node 2.dynamic[1] 
+(-4.469e+02)
+call  143 | solver | t=7.439 s | cost=2.382e+05 | max|r|=4.826e+02 | 
+rms=1.725e+02 | max|dx|=6.057e+00 | worst=Hot Fluid Node 2.dynamic[1] 
+(-4.826e+02)
+call  144 | solver | t=7.486 s | cost=1.982e+01 | max|r|=4.356e+00 | 
+rms=1.574e+00 | max|dx|=1.007e+01 | worst=Hot Fluid Node 1.dynamic[1] 
+(-4.356e+00)
+call  145 | solver | t=7.527 s | cost=1.982e+01 | max|r|=4.356e+00 | 
+rms=1.574e+00 | max|dx|=0.000e+00 | worst=Hot Fluid Node 1.dynamic[1] 
+(-4.356e+00)
+call  146 | solver | t=7.573 s | cost=1.999e+01 | max|r|=4.367e+00 | 
+rms=1.581e+00 | max|dx|=3.029e+00 | worst=Hot Fluid Node 1.dynamic[1] 
+(-4.367e+00)
+call  147 | solver | t=7.621 s | cost=2.023e+01 | max|r|=4.345e+00 | 
+rms=1.590e+00 | max|dx|=6.057e+00 | worst=Hot Fluid Node 1.dynamic[1] 
+(-4.345e+00)
+call  148 | solver | t=7.666 s | cost=3.088e+01 | max|r|=7.519e+00 | 
+rms=1.965e+00 | max|dx|=3.029e+00 | worst=Hot Fluid Node 1.dynamic[1] 
+(-7.519e+00)
+call  149 | solver | t=7.712 s | cost=2.894e+01 | max|r|=7.286e+00 | 
+rms=1.902e+00 | max|dx|=3.226e-05 | worst=Hot Fluid Node 2.dynamic[1] 
+(-7.286e+00)
+call  150 | solver | t=7.759 s | cost=3.722e+01 | max|r|=7.268e+00 | 
+rms=2.157e+00 | max|dx|=1.410e+00 | worst=Hot Fluid Node 2.dynamic[1] 
+(-7.268e+00)
+call  151 | solver | t=7.808 s | cost=1.156e+01 | max|r|=4.356e+00 | 
+rms=1.202e+00 | max|dx|=2.820e+00 | worst=Hot Fluid Node 1.dynamic[1] 
+(-4.356e+00)
+call  152 | solver | t=7.854 s | cost=2.284e+02 | max|r|=1.915e+01 | 
+rms=5.343e+00 | max|dx|=1.410e+00 | worst=Hot Fluid Node 1.dynamic[1] 
+(-1.915e+01)
+call  153 | solver | t=7.900 s | cost=2.185e+02 | max|r|=1.792e+01 | 
+rms=5.226e+00 | max|dx|=4.555e-03 | worst=Hot Fluid Node 2.dynamic[1] 
+(-1.792e+01)
+call  154 | solver | t=7.947 s | cost=3.864e+02 | max|r|=1.924e+01 | 
+rms=6.950e+00 | max|dx|=2.277e-03 | worst=Coolant Node 1.dynamic[1] (-1.924e+01)
+call  155 | solver | t=8.000 s | cost=3.853e+02 | max|r|=1.945e+01 | 
+rms=6.940e+00 | max|dx|=3.416e-03 | worst=Coolant Node 1.dynamic[1] (1.945e+01)
+call  156 | solver | t=8.059 s | cost=1.091e+01 | max|r|=4.254e+00 | 
+rms=1.168e+00 | max|dx|=2.423e+00 | worst=Hot Fluid Node 2.dynamic[1] 
+(-4.254e+00)
+call  157 | solver | t=8.119 s | cost=3.887e+01 | max|r|=7.537e+00 | 
+rms=2.204e+00 | max|dx|=4.846e+00 | worst=Hot Fluid Node 1.dynamic[1] 
+(-7.537e+00)
+call  158 | solver | t=8.179 s | cost=2.018e+01 | max|r|=4.356e+00 | 
+rms=1.588e+00 | max|dx|=2.423e+00 | worst=Hot Fluid Node 1.dynamic[1] 
+(-4.356e+00)
+call  159 | solver | t=8.244 s | cost=1.983e+01 | max|r|=4.356e+00 | 
+rms=1.574e+00 | max|dx|=2.018e+00 | worst=Hot Fluid Node 1.dynamic[1] 
+(-4.356e+00)
+call  160 | solver | t=8.308 s | cost=2.230e+01 | max|r|=4.245e+00 | 
+rms=1.670e+00 | max|dx|=1.009e+00 | worst=Hot Fluid Node 2.dynamic[1] 
+(-4.245e+00)
+call  161 | solver | t=8.364 s | cost=2.399e+01 | max|r|=5.221e+00 | 
+rms=1.732e+00 | max|dx|=3.901e-03 | worst=Hot Fluid Node 1.dynamic[1] 
+(-5.221e+00)
+call  162 | solver | t=8.419 s | cost=2.140e+01 | max|r|=4.356e+00 | 
+rms=1.636e+00 | max|dx|=1.951e-03 | worst=Hot Fluid Node 1.dynamic[1] 
+(-4.356e+00)
+call  163 | solver | t=8.476 s | cost=2.450e+01 | max|r|=5.097e+00 | 
+rms=1.750e+00 | max|dx|=3.874e-03 | worst=Hot Fluid Node 2.dynamic[1] 
+(-5.097e+00)
+call  164 | solver | t=8.536 s | cost=3.755e+02 | max|r|=1.936e+01 | 
+rms=6.851e+00 | max|dx|=2.254e-03 | worst=Coolant Node 2.dynamic[1] (-1.936e+01)
+call  165 | solver | t=8.599 s | cost=2.606e+02 | max|r|=1.968e+01 | 
+rms=5.707e+00 | max|dx|=4.509e-03 | worst=Coolant Node 2.dynamic[1] (1.968e+01)
+call  166 | solver | t=8.660 s | cost=1.120e+03 | max|r|=3.587e+01 | 
+rms=1.183e+01 | max|dx|=3.029e+00 | worst=Coolant Node 2.dynamic[1] (3.587e+01)
+call  167 | solver | t=8.720 s | cost=8.463e+02 | max|r|=2.492e+01 | 
+rms=1.029e+01 | max|dx|=6.057e+00 | worst=Hot Fluid Node 2.dynamic[1] 
+(2.492e+01)
+call  168 | solver | t=8.768 s | cost=1.771e+03 | max|r|=3.853e+01 | 
+rms=1.488e+01 | max|dx|=4.846e+00 | worst=Coolant Node 2.dynamic[1] (-3.853e+01)
+call  169 | solver | t=8.815 s | cost=2.694e+02 | max|r|=1.926e+01 | 
+rms=5.802e+00 | max|dx|=4.846e+00 | worst=Coolant Node 1.dynamic[1] (-1.926e+01)
+call  170 | solver | t=8.862 s | cost=1.777e+03 | max|r|=3.774e+01 | 
+rms=1.490e+01 | max|dx|=6.057e+00 | worst=Hot Fluid Node 2.dynamic[1] 
+(-3.774e+01)
+call  171 | solver | t=8.910 s | cost=2.391e-08 | max|r|=1.555e-04 | 
+rms=5.466e-05 | max|dx|=3.061e+00 | worst=Hot Fluid Node 1.dynamic[1] 
+(-1.555e-04)
+call  172 | solver | t=8.953 s | cost=2.391e-08 | max|r|=1.555e-04 | 
+rms=5.466e-05 | max|dx|=0.000e+00 | worst=Hot Fluid Node 1.dynamic[1] 
+(-1.555e-04)
+call  173 | solver | t=9.001 s | cost=2.840e-01 | max|r|=7.534e-01 | 
+rms=1.884e-01 | max|dx|=3.029e+00 | worst=Coolant Node 2.dynamic[1] (-7.534e-01)
+call  174 | solver | t=9.047 s | cost=2.840e-01 | max|r|=7.535e-01 | 
+rms=1.884e-01 | max|dx|=6.057e+00 | worst=Coolant Node 2.dynamic[1] (7.535e-01)
+call  175 | solver | t=9.092 s | cost=1.009e+01 | max|r|=3.162e+00 | 
+rms=1.123e+00 | max|dx|=3.029e+00 | worst=Hot Fluid Node 1.dynamic[1] 
+(-3.162e+00)
+call  176 | solver | t=9.138 s | cost=1.009e+01 | max|r|=3.162e+00 | 
+rms=1.123e+00 | max|dx|=3.226e-05 | worst=Hot Fluid Node 1.dynamic[1] 
+(3.162e+00)
+call  177 | solver | t=9.184 s | cost=4.568e+00 | max|r|=3.023e+00 | 
+rms=7.557e-01 | max|dx|=1.410e+00 | worst=Hot Fluid Node 2.dynamic[1] 
+(-3.023e+00)
+call  178 | solver | t=9.230 s | cost=4.567e+00 | max|r|=3.022e+00 | 
+rms=7.556e-01 | max|dx|=2.820e+00 | worst=Hot Fluid Node 2.dynamic[1] 
+(3.022e+00)
+call  179 | solver | t=9.277 s | cost=2.036e+02 | max|r|=1.480e+01 | 
+rms=5.044e+00 | max|dx|=1.410e+00 | worst=Hot Fluid Node 1.dynamic[1] 
+(-1.480e+01)
+call  180 | solver | t=9.322 s | cost=2.036e+02 | max|r|=1.480e+01 | 
+rms=5.044e+00 | max|dx|=4.555e-03 | worst=Hot Fluid Node 1.dynamic[1] 
+(1.480e+01)
+call  181 | solver | t=9.369 s | cost=3.660e+02 | max|r|=1.934e+01 | 
+rms=6.764e+00 | max|dx|=2.277e-03 | worst=Coolant Node 1.dynamic[1] (-1.934e+01)
+call  182 | solver | t=9.414 s | cost=3.660e+02 | max|r|=1.934e+01 | 
+rms=6.764e+00 | max|dx|=3.416e-03 | worst=Coolant Node 1.dynamic[1] (1.934e+01)
+call  183 | solver | t=9.459 s | cost=5.064e+00 | max|r|=3.180e+00 | 
+rms=7.957e-01 | max|dx|=2.423e+00 | worst=Hot Fluid Node 1.dynamic[1] 
+(3.180e+00)
+call  184 | solver | t=9.507 s | cost=5.065e+00 | max|r|=3.180e+00 | 
+rms=7.957e-01 | max|dx|=4.846e+00 | worst=Hot Fluid Node 1.dynamic[1] 
+(-3.180e+00)
+call  185 | solver | t=9.556 s | cost=1.816e-01 | max|r|=5.903e-01 | 
+rms=1.507e-01 | max|dx|=2.423e+00 | worst=Coolant Node 1.dynamic[1] (5.903e-01)
+call  186 | solver | t=9.604 s | cost=1.816e-01 | max|r|=5.903e-01 | 
+rms=1.507e-01 | max|dx|=2.018e+00 | worst=Coolant Node 1.dynamic[1] (-5.903e-01)
+call  187 | solver | t=9.649 s | cost=3.322e+00 | max|r|=2.094e+00 | 
+rms=6.444e-01 | max|dx|=1.009e+00 | worst=Tube Node 1.balance[0] (-2.094e+00)
+call  188 | solver | t=9.694 s | cost=3.322e+00 | max|r|=2.094e+00 | 
+rms=6.444e-01 | max|dx|=3.901e-03 | worst=Tube Node 1.balance[0] (2.094e+00)
+call  189 | solver | t=9.744 s | cost=3.127e+00 | max|r|=2.033e+00 | 
+rms=6.252e-01 | max|dx|=1.951e-03 | worst=Tube Node 2.balance[0] (-2.033e+00)
+call  190 | solver | t=9.790 s | cost=3.127e+00 | max|r|=2.033e+00 | 
+rms=6.252e-01 | max|dx|=3.874e-03 | worst=Tube Node 2.balance[0] (2.033e+00)
+call  191 | solver | t=9.838 s | cost=2.982e+02 | max|r|=1.952e+01 | 
+rms=6.105e+00 | max|dx|=2.254e-03 | worst=Coolant Node 2.dynamic[1] (-1.952e+01)
+call  192 | solver | t=9.888 s | cost=2.982e+02 | max|r|=1.952e+01 | 
+rms=6.105e+00 | max|dx|=4.509e-03 | worst=Coolant Node 2.dynamic[1] (1.952e+01)
+call  193 | solver | t=9.937 s | cost=1.039e+03 | max|r|=3.571e+01 | 
+rms=1.140e+01 | max|dx|=3.029e+00 | worst=Coolant Node 2.dynamic[1] (3.571e+01)
+call  194 | solver | t=9.987 s | cost=8.538e+02 | max|r|=2.917e+01 | 
+rms=1.033e+01 | max|dx|=6.057e+00 | worst=Hot Fluid Node 2.dynamic[1] 
+(2.917e+01)
+call  195 | solver | t=10.035 s | cost=1.675e+03 | max|r|=3.869e+01 | 
+rms=1.447e+01 | max|dx|=4.846e+00 | worst=Coolant Node 2.dynamic[1] (-3.869e+01)
+call  196 | solver | t=10.089 s | cost=3.206e+02 | max|r|=1.936e+01 | 
+rms=6.330e+00 | max|dx|=4.846e+00 | worst=Coolant Node 1.dynamic[1] (-1.936e+01)
+call  197 | solver | t=10.145 s | cost=1.710e+03 | max|r|=3.719e+01 | 
+rms=1.462e+01 | max|dx|=6.057e+00 | worst=Coolant Node 2.dynamic[1] (-3.719e+01)
+
+                          Steady-State Solver Summary                           
+                                                                                
+  Quantity                                                               Value  
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Success                                                                 True  
+  Status                                                                     1  
+  Message                                      `gtol` termination condition is  
+                                                                    satisfied.  
+  Solver method                                                            trf  
+  Jacobian method                                                      3-point  
+  Solve time                                                          10.071 s  
+  Function evaluations                                                       7  
+  Jacobian evaluations                                                       7  
+  Cost                                                            2.390518e-08  
+  Scaled optimality                                                  3.777e-12  
+  Max |raw residual|                                                 1.555e-04  
+  Max |scaled residual|                                              5.453e-11  
+  RMS residual                                                       5.466e-05  
+  Max normalized variable adjustment                                 6.558e+00  
+  Scaled residual tolerance                                          1.000e-02  
+  ftol                                                               1.000e-08  
+  xtol                                                               1.000e-08  
+  gtol                                                               1.000e-08  
+                                                                                
+                               Solution Variables                               
+                                                                                
+                                                                    Normalized  
+                                                   Variable           Variable  
+  Index   Variable                  Value        Adjustment         Adjustment  
+ ────────────────────────────────────────────────────────────────────────────── 
+   x[0]   Hot Fluid Tube     2.646148e+00     -1.735385e+01          6.558e+00  
+          1.mass_flow                                                           
+          Hot Fluid                                                             
+          Friction                                                              
+          1.mass_flow                                                           
+          Hot Fluid Node                                                        
+          1.mass_flow_in                                                        
+          Hot Fluid Node 1                                                      
+          to Solid Node 1                                                       
+          Gnielinski.mass…                                                      
+   x[1]   Gasoline Map       5.001625e+05     -7.983749e+04          1.596e-01  
+          1.inputs.pressu…                                                      
+          Hot Fluid Tube                                                        
+          1.downstream_pr…                                                      
+          Hot Fluid Node                                                        
+          1.pressure                                                            
+          Hot Fluid Tube                                                        
+          2.upstream_pres…                                                      
+   x[2]   Gasoline Map       3.760699e+02     -3.930107e+00          1.045e-02  
+          1.inputs.temper…                                                      
+          Hot Fluid Node                                                        
+          1.temperature                                                         
+          Hot Fluid Node 1                                                      
+          to Solid Node 1                                                       
+          Convection.flui…                                                      
+   x[3]   Hot Fluid Node     2.646148e+00     -1.735385e+01          6.558e+00  
+          1.mass_flow_out                                                       
+          Hot Fluid Tube                                                        
+          2.mass_flow                                                           
+          Hot Fluid                                                             
+          Friction                                                              
+          2.mass_flow                                                           
+          Hot Fluid Node                                                        
+          2.mass_flow_in                                                        
+          Hot Fluid Node 2                                                      
+          to Solid Node 2                                                       
+          Gnielinski.mass…                                                      
+   x[4]   Gasoline Map       4.001576e+05     -1.598424e+05          3.994e-01  
+          2.inputs.pressu…                                                      
+          Hot Fluid Tube                                                        
+          2.downstream_pr…                                                      
+          Hot Fluid Node                                                        
+          2.pressure                                                            
+          Hot Fluid Tube                                                        
+          3.upstream_pres…                                                      
+   x[5]   Gasoline Map       3.722812e+02     -7.718752e+00          2.073e-02  
+          2.inputs.temper…                                                      
+          Hot Fluid Node                                                        
+          2.temperature                                                         
+          Hot Fluid Node 2                                                      
+          to Solid Node 2                                                       
+          Convection.flui…                                                      
+   x[6]   Hot Fluid Node     2.646148e+00     -1.735385e+01          6.558e+00  
+          2.mass_flow_out                                                       
+          Hot Fluid Tube                                                        
+          3.mass_flow                                                           
+          Hot Fluid                                                             
+          Friction                                                              
+          3.mass_flow                                                           
+   x[7]   Coolant Tube       2.663403e+00     -7.336597e+00          2.755e+00  
+          1.mass_flow                                                           
+          Coolant Tube 1                                                        
+          Friction.mass_f…                                                      
+          Coolant Node                                                          
+          1.mass_flow_in                                                        
+          Coolant Node 1                                                        
+          to Solid Node 2                                                       
+          Gnielinski.mass…                                                      
+   x[8]   Coolant Node 1     2.328600e+05     -1.713997e+04          7.361e-02  
+          Fluid.kwargs.pr…                                                      
+          Coolant Tube                                                          
+          1.downstream_pr…                                                      
+          Coolant Node                                                          
+          1.pressure                                                            
+          Coolant Tube                                                          
+          2.upstream_pres…                                                      
+   x[9]   Coolant Node 1     2.820769e+02     -7.923073e+00          2.809e-02  
+          Fluid.kwargs.te…                                                      
+          Coolant Node                                                          
+          1.temperature                                                         
+          Coolant Node 1                                                        
+          to Solid Node 2                                                       
+          Convection.flui…                                                      
+  x[10]   Coolant Node       2.663403e+00     -7.336597e+00          2.755e+00  
+          1.mass_flow_out                                                       
+          Coolant Tube                                                          
+          2.mass_flow                                                           
+          Coolant Tube 2                                                        
+          Friction.mass_f…                                                      
+          Coolant Node                                                          
+          2.mass_flow_in                                                        
+          Coolant Node 2                                                        
+          to Solid Node 1                                                       
+          Gnielinski.mass…                                                      
+  x[11]   Coolant Node 2     1.666428e+05     -3.335716e+04          2.002e-01  
+          Fluid.kwargs.pr…                                                      
+          Coolant Tube                                                          
+          2.downstream_pr…                                                      
+          Coolant Node                                                          
+          2.pressure                                                            
+          Coolant Tube                                                          
+          3.upstream_pres…                                                      
+  x[12]   Coolant Node 2     2.842311e+02     -1.576894e+01          5.548e-02  
+          Fluid.kwargs.te…                                                      
+          Coolant Node                                                          
+          2.temperature                                                         
+          Coolant Node 2                                                        
+          to Solid Node 1                                                       
+          Convection.flui…                                                      
+  x[13]   Coolant Node       2.663403e+00     -7.336597e+00          2.755e+00  
+          2.mass_flow_out                                                       
+          Coolant Tube                                                          
+          3.mass_flow                                                           
+          Coolant Tube 3                                                        
+          Friction.mass_f…                                                      
+  x[14]   Solid Node 1       3.221397e+02     +2.413971e+01          7.494e-02  
+          Metal.kwargs.te…                                                      
+          Tube Node                                                             
+          1.temperature                                                         
+          Inter-Tube                                                            
+          Conduction.temp…                                                      
+          Hot Fluid Node 1                                                      
+          to Solid Node 1                                                       
+          Convection.surf…                                                      
+          Coolant Node 2                                                        
+          to Solid Node 1                                                       
+          Convection.surf…                                                      
+  x[15]   Solid Node 2       3.198703e+02     +2.187030e+01          6.837e-02  
+          Metal.kwargs.te…                                                      
+          Tube Node                                                             
+          2.temperature                                                         
+          Inter-Tube                                                            
+          Conduction.temp…                                                      
+          Hot Fluid Node 2                                                      
+          to Solid Node 2                                                       
+          Convection.surf…                                                      
+          Coolant Node 1                                                        
+          to Solid Node 2                                                       
+          Convection.surf…                                                      
+                                                                                
+                       Residuals                       
+                                                       
+  Index   Residual                              Value  
+ ───────────────────────────────────────────────────── 
+   r[0]   Hot Fluid Tube 1.dynamic[0]   -3.469510e-08  
+   r[1]   Hot Fluid Node 1.dynamic[0]    0.000000e+00  
+   r[2]   Hot Fluid Node 1.dynamic[1]   -1.554856e-04  
+   r[3]   Hot Fluid Tube 2.dynamic[0]   -3.390941e-08  
+   r[4]   Hot Fluid Node 2.dynamic[0]    0.000000e+00  
+   r[5]   Hot Fluid Node 2.dynamic[1]   -1.506638e-04  
+   r[6]   Hot Fluid Tube 3.dynamic[0]   -3.315655e-08  
+   r[7]   Coolant Tube 1.dynamic[0]     -5.984714e-12  
+   r[8]   Coolant Node 1.dynamic[0]      0.000000e+00  
+   r[9]   Coolant Node 1.dynamic[1]      3.454625e-06  
+  r[10]   Coolant Tube 2.dynamic[0]     -4.144192e-11  
+  r[11]   Coolant Node 2.dynamic[0]      0.000000e+00  
+  r[12]   Coolant Node 2.dynamic[1]      4.745627e-06  
+  r[13]   Coolant Tube 3.dynamic[0]     -1.608005e-10  
+  r[14]   Tube Node 1.balance[0]        -2.699816e-05  
+  r[15]   Tube Node 2.balance[0]        -1.310079e-05  
+                                                       
+
+
+                            Heat Exchanger Solution                             
+                                                                                
+  Component                           Type              Attribute               
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Source Gasoline Map                 Map               extrapolate             
+  Source Gasoline Map                 Map               density                 
+  Source Gasoline Map                 Map               dynamic_viscosity       
+  Source Gasoline Map                 Map               enthalpy                
+  Source Gasoline Map                 Map               conductivity            
+  Source Gasoline Map                 Map               thermal_conductivity    
+  Source Gasoline Map                 Map               specific_heat_cp        
+  Source Gasoline Map                 Map               specific_heat           
+  Source Gasoline Map                 Map               pressure                
+  Source Gasoline Map                 Map               temperature             
+  Gasoline Map 1                      Map               extrapolate             
+  Gasoline Map 1                      Map               density                 
+  Gasoline Map 1                      Map               dynamic_viscosity       
+  Gasoline Map 1                      Map               enthalpy                
+  Gasoline Map 1                      Map               conductivity            
+  Gasoline Map 1                      Map               thermal_conductivity    
+  Gasoline Map 1                      Map               specific_heat_cp        
+  Gasoline Map 1                      Map               specific_heat           
+  Gasoline Map 1                      Map               pressure                
+  Gasoline Map 1                      Map               temperature             
+  Gasoline Map 2                      Map               extrapolate             
+  Gasoline Map 2                      Map               density                 
+  Gasoline Map 2                      Map               dynamic_viscosity       
+  Gasoline Map 2                      Map               enthalpy                
+  Gasoline Map 2                      Map               conductivity            
+  Gasoline Map 2                      Map               thermal_conductivity    
+  Gasoline Map 2                      Map               specific_heat_cp        
+  Gasoline Map 2                      Map               specific_heat           
+  Gasoline Map 2                      Map               pressure                
+  Gasoline Map 2                      Map               temperature             
+  Hot Fluid Tube 1                    DarcyWeisbach     mass_flow               
+  Hot Fluid Tube 1                    DarcyWeisbach     upstream_pressure       
+  Hot Fluid Tube 1                    DarcyWeisbach     downstream_pressure     
+  Hot Fluid Tube 1                    DarcyWeisbach     length                  
+  Hot Fluid Tube 1                    DarcyWeisbach     hydraulic_diameter      
+  Hot Fluid Tube 1                    DarcyWeisbach     density                 
+  Hot Fluid Tube 1                    DarcyWeisbach     cross_sectional_area    
+  Hot Fluid Tube 1                    DarcyWeisbach     friction_factor         
+  Hot Fluid Tube 1                    DarcyWeisbach     gravitational_accele…   
+  Hot Fluid Tube 1                    DarcyWeisbach     height_change           
+  Hot Fluid Tube 1                    DarcyWeisbach     effective_area          
+  Hot Fluid Tube 1                    DarcyWeisbach     momentum_error          
+  Hot Fluid Tube 1                    DarcyWeisbach     mass_flow_dot           
+  Hot Fluid Friction 1                Colebrook         mass_flow               
+  Hot Fluid Friction 1                Colebrook         friction_factor         
+  Hot Fluid Friction 1                Colebrook         hydraulic_diameter      
+  Hot Fluid Friction 1                Colebrook         dynamic_viscosity       
+  Hot Fluid Friction 1                Colebrook         cross_sectional_area    
+  Hot Fluid Friction 1                Colebrook         poiseuille_number       
+  Hot Fluid Friction 1                Colebrook         roughness               
+  Hot Fluid Friction 1                Colebrook         reynolds_number         
+  Hot Fluid Friction 1                Colebrook         reynolds_number_thre…   
+  Hot Fluid Friction 1                Colebrook         Deff                    
+  Hot Fluid Node 1                    Volume            mass_dot                
+  Hot Fluid Node 1                    Volume            total_internal_energ…   
+  Hot Fluid Node 1                    Volume            pressure                
+  Hot Fluid Node 1                    Volume            volume                  
+  Hot Fluid Node 1                    Volume            enthalpy                
+  Hot Fluid Node 1                    Volume            total_enthalpy_in       
+  Hot Fluid Node 1                    Volume            total_enthalpy_out      
+  Hot Fluid Node 1                    Volume            heat_rate               
+  Hot Fluid Node 1                    Volume            work_rate               
+  Hot Fluid Node 1                    Volume            work_pressure           
+  Hot Fluid Node 1                    Volume            temperature             
+  Hot Fluid Node 1                    Volume            density                 
+  Hot Fluid Node 1                    Volume            internal_energy         
+  Hot Fluid Node 1                    Volume            mass_flow_in            
+  Hot Fluid Node 1                    Volume            mass_flow_out           
+  Hot Fluid Node 1                    Volume            energy_variable         
+  Hot Fluid Node 1                    Volume            mass                    
+  Hot Fluid Node 1                    Volume            total_internal_energy   
+  Hot Fluid Node 1                    Volume            volume_derivative       
+  Hot Fluid Node 1                    Volume            boundary_work_rate      
+  Hot Fluid Tube 2                    DarcyWeisbach     mass_flow               
+  Hot Fluid Tube 2                    DarcyWeisbach     upstream_pressure       
+  Hot Fluid Tube 2                    DarcyWeisbach     downstream_pressure     
+  Hot Fluid Tube 2                    DarcyWeisbach     length                  
+  Hot Fluid Tube 2                    DarcyWeisbach     hydraulic_diameter      
+  Hot Fluid Tube 2                    DarcyWeisbach     density                 
+  Hot Fluid Tube 2                    DarcyWeisbach     cross_sectional_area    
+  Hot Fluid Tube 2                    DarcyWeisbach     friction_factor         
+  Hot Fluid Tube 2                    DarcyWeisbach     gravitational_accele…   
+  Hot Fluid Tube 2                    DarcyWeisbach     height_change           
+  Hot Fluid Tube 2                    DarcyWeisbach     effective_area          
+  Hot Fluid Tube 2                    DarcyWeisbach     momentum_error          
+  Hot Fluid Tube 2                    DarcyWeisbach     mass_flow_dot           
+  Hot Fluid Friction 2                Colebrook         mass_flow               
+  Hot Fluid Friction 2                Colebrook         friction_factor         
+  Hot Fluid Friction 2                Colebrook         hydraulic_diameter      
+  Hot Fluid Friction 2                Colebrook         dynamic_viscosity       
+  Hot Fluid Friction 2                Colebrook         cross_sectional_area    
+  Hot Fluid Friction 2                Colebrook         poiseuille_number       
+  Hot Fluid Friction 2                Colebrook         roughness               
+  Hot Fluid Friction 2                Colebrook         reynolds_number         
+  Hot Fluid Friction 2                Colebrook         reynolds_number_thre…   
+  Hot Fluid Friction 2                Colebrook         Deff                    
+  Hot Fluid Node 2                    Volume            mass_dot                
+  Hot Fluid Node 2                    Volume            total_internal_energ…   
+  Hot Fluid Node 2                    Volume            pressure                
+  Hot Fluid Node 2                    Volume            volume                  
+  Hot Fluid Node 2                    Volume            enthalpy                
+  Hot Fluid Node 2                    Volume            total_enthalpy_in       
+  Hot Fluid Node 2                    Volume            total_enthalpy_out      
+  Hot Fluid Node 2                    Volume            heat_rate               
+  Hot Fluid Node 2                    Volume            work_rate               
+  Hot Fluid Node 2                    Volume            work_pressure           
+  Hot Fluid Node 2                    Volume            temperature             
+  Hot Fluid Node 2                    Volume            density                 
+  Hot Fluid Node 2                    Volume            internal_energy         
+  Hot Fluid Node 2                    Volume            mass_flow_in            
+  Hot Fluid Node 2                    Volume            mass_flow_out           
+  Hot Fluid Node 2                    Volume            energy_variable         
+  Hot Fluid Node 2                    Volume            mass                    
+  Hot Fluid Node 2                    Volume            total_internal_energy   
+  Hot Fluid Node 2                    Volume            volume_derivative       
+  Hot Fluid Node 2                    Volume            boundary_work_rate      
+  Hot Fluid Tube 3                    DarcyWeisbach     mass_flow               
+  Hot Fluid Tube 3                    DarcyWeisbach     upstream_pressure       
+  Hot Fluid Tube 3                    DarcyWeisbach     downstream_pressure     
+  Hot Fluid Tube 3                    DarcyWeisbach     length                  
+  Hot Fluid Tube 3                    DarcyWeisbach     hydraulic_diameter      
+  Hot Fluid Tube 3                    DarcyWeisbach     density                 
+  Hot Fluid Tube 3                    DarcyWeisbach     cross_sectional_area    
+  Hot Fluid Tube 3                    DarcyWeisbach     friction_factor         
+  Hot Fluid Tube 3                    DarcyWeisbach     gravitational_accele…   
+  Hot Fluid Tube 3                    DarcyWeisbach     height_change           
+  Hot Fluid Tube 3                    DarcyWeisbach     effective_area          
+  Hot Fluid Tube 3                    DarcyWeisbach     momentum_error          
+  Hot Fluid Tube 3                    DarcyWeisbach     mass_flow_dot           
+  Hot Fluid Friction 3                Colebrook         mass_flow               
+  Hot Fluid Friction 3                Colebrook         friction_factor         
+  Hot Fluid Friction 3                Colebrook         hydraulic_diameter      
+  Hot Fluid Friction 3                Colebrook         dynamic_viscosity       
+  Hot Fluid Friction 3                Colebrook         cross_sectional_area    
+  Hot Fluid Friction 3                Colebrook         poiseuille_number       
+  Hot Fluid Friction 3                Colebrook         roughness               
+  Hot Fluid Friction 3                Colebrook         reynolds_number         
+  Hot Fluid Friction 3                Colebrook         reynolds_number_thre…   
+  Hot Fluid Friction 3                Colebrook         Deff                    
+  Circular Annulus Poiseuille         CircularAnnulu…   inner_diameter          
+  Circular Annulus Poiseuille         CircularAnnulu…   outer_diameter          
+  Circular Annulus Poiseuille         CircularAnnulu…   poiseuille_number       
+  Annulus Hydraulic Diameter          HydraulicDiame…   cross_sectional_area    
+  Annulus Hydraulic Diameter          HydraulicDiame…   wetted_perimeter        
+  Annulus Hydraulic Diameter          HydraulicDiame…   hydraulic_diameter      
+  Coolant Tube 1                      DarcyWeisbach     mass_flow               
+  Coolant Tube 1                      DarcyWeisbach     upstream_pressure       
+  Coolant Tube 1                      DarcyWeisbach     downstream_pressure     
+  Coolant Tube 1                      DarcyWeisbach     length                  
+  Coolant Tube 1                      DarcyWeisbach     hydraulic_diameter      
+  Coolant Tube 1                      DarcyWeisbach     density                 
+  Coolant Tube 1                      DarcyWeisbach     cross_sectional_area    
+  Coolant Tube 1                      DarcyWeisbach     friction_factor         
+  Coolant Tube 1                      DarcyWeisbach     gravitational_accele…   
+  Coolant Tube 1                      DarcyWeisbach     height_change           
+  Coolant Tube 1                      DarcyWeisbach     effective_area          
+  Coolant Tube 1                      DarcyWeisbach     momentum_error          
+  Coolant Tube 1                      DarcyWeisbach     mass_flow_dot           
+  Coolant Tube 1 Friction             Colebrook         mass_flow               
+  Coolant Tube 1 Friction             Colebrook         friction_factor         
+  Coolant Tube 1 Friction             Colebrook         hydraulic_diameter      
+  Coolant Tube 1 Friction             Colebrook         dynamic_viscosity       
+  Coolant Tube 1 Friction             Colebrook         cross_sectional_area    
+  Coolant Tube 1 Friction             Colebrook         poiseuille_number       
+  Coolant Tube 1 Friction             Colebrook         roughness               
+  Coolant Tube 1 Friction             Colebrook         reynolds_number         
+  Coolant Tube 1 Friction             Colebrook         reynolds_number_thre…   
+  Coolant Tube 1 Friction             Colebrook         Deff                    
+  Coolant Node 1                      Volume            mass_dot                
+  Coolant Node 1                      Volume            total_internal_energ…   
+  Coolant Node 1                      Volume            pressure                
+  Coolant Node 1                      Volume            volume                  
+  Coolant Node 1                      Volume            enthalpy                
+  Coolant Node 1                      Volume            total_enthalpy_in       
+  Coolant Node 1                      Volume            total_enthalpy_out      
+  Coolant Node 1                      Volume            heat_rate               
+  Coolant Node 1                      Volume            work_rate               
+  Coolant Node 1                      Volume            work_pressure           
+  Coolant Node 1                      Volume            temperature             
+  Coolant Node 1                      Volume            density                 
+  Coolant Node 1                      Volume            internal_energy         
+  Coolant Node 1                      Volume            mass_flow_in            
+  Coolant Node 1                      Volume            mass_flow_out           
+  Coolant Node 1                      Volume            energy_variable         
+  Coolant Node 1                      Volume            mass                    
+  Coolant Node 1                      Volume            total_internal_energy   
+  Coolant Node 1                      Volume            volume_derivative       
+  Coolant Node 1                      Volume            boundary_work_rate      
+  Coolant Tube 2                      DarcyWeisbach     mass_flow               
+  Coolant Tube 2                      DarcyWeisbach     upstream_pressure       
+  Coolant Tube 2                      DarcyWeisbach     downstream_pressure     
+  Coolant Tube 2                      DarcyWeisbach     length                  
+  Coolant Tube 2                      DarcyWeisbach     hydraulic_diameter      
+  Coolant Tube 2                      DarcyWeisbach     density                 
+  Coolant Tube 2                      DarcyWeisbach     cross_sectional_area    
+  Coolant Tube 2                      DarcyWeisbach     friction_factor         
+  Coolant Tube 2                      DarcyWeisbach     gravitational_accele…   
+  Coolant Tube 2                      DarcyWeisbach     height_change           
+  Coolant Tube 2                      DarcyWeisbach     effective_area          
+  Coolant Tube 2                      DarcyWeisbach     momentum_error          
+  Coolant Tube 2                      DarcyWeisbach     mass_flow_dot           
+  Coolant Tube 2 Friction             Colebrook         mass_flow               
+  Coolant Tube 2 Friction             Colebrook         friction_factor         
+  Coolant Tube 2 Friction             Colebrook         hydraulic_diameter      
+  Coolant Tube 2 Friction             Colebrook         dynamic_viscosity       
+  Coolant Tube 2 Friction             Colebrook         cross_sectional_area    
+  Coolant Tube 2 Friction             Colebrook         poiseuille_number       
+  Coolant Tube 2 Friction             Colebrook         roughness               
+  Coolant Tube 2 Friction             Colebrook         reynolds_number         
+  Coolant Tube 2 Friction             Colebrook         reynolds_number_thre…   
+  Coolant Tube 2 Friction             Colebrook         Deff                    
+  Coolant Node 2                      Volume            mass_dot                
+  Coolant Node 2                      Volume            total_internal_energ…   
+  Coolant Node 2                      Volume            pressure                
+  Coolant Node 2                      Volume            volume                  
+  Coolant Node 2                      Volume            enthalpy                
+  Coolant Node 2                      Volume            total_enthalpy_in       
+  Coolant Node 2                      Volume            total_enthalpy_out      
+  Coolant Node 2                      Volume            heat_rate               
+  Coolant Node 2                      Volume            work_rate               
+  Coolant Node 2                      Volume            work_pressure           
+  Coolant Node 2                      Volume            temperature             
+  Coolant Node 2                      Volume            density                 
+  Coolant Node 2                      Volume            internal_energy         
+  Coolant Node 2                      Volume            mass_flow_in            
+  Coolant Node 2                      Volume            mass_flow_out           
+  Coolant Node 2                      Volume            energy_variable         
+  Coolant Node 2                      Volume            mass                    
+  Coolant Node 2                      Volume            total_internal_energy   
+  Coolant Node 2                      Volume            volume_derivative       
+  Coolant Node 2                      Volume            boundary_work_rate      
+  Coolant Tube 3                      DarcyWeisbach     mass_flow               
+  Coolant Tube 3                      DarcyWeisbach     upstream_pressure       
+  Coolant Tube 3                      DarcyWeisbach     downstream_pressure     
+  Coolant Tube 3                      DarcyWeisbach     length                  
+  Coolant Tube 3                      DarcyWeisbach     hydraulic_diameter      
+  Coolant Tube 3                      DarcyWeisbach     density                 
+  Coolant Tube 3                      DarcyWeisbach     cross_sectional_area    
+  Coolant Tube 3                      DarcyWeisbach     friction_factor         
+  Coolant Tube 3                      DarcyWeisbach     gravitational_accele…   
+  Coolant Tube 3                      DarcyWeisbach     height_change           
+  Coolant Tube 3                      DarcyWeisbach     effective_area          
+  Coolant Tube 3                      DarcyWeisbach     momentum_error          
+  Coolant Tube 3                      DarcyWeisbach     mass_flow_dot           
+  Coolant Tube 3 Friction             Colebrook         mass_flow               
+  Coolant Tube 3 Friction             Colebrook         friction_factor         
+  Coolant Tube 3 Friction             Colebrook         hydraulic_diameter      
+  Coolant Tube 3 Friction             Colebrook         dynamic_viscosity       
+  Coolant Tube 3 Friction             Colebrook         cross_sectional_area    
+  Coolant Tube 3 Friction             Colebrook         poiseuille_number       
+  Coolant Tube 3 Friction             Colebrook         roughness               
+  Coolant Tube 3 Friction             Colebrook         reynolds_number         
+  Coolant Tube 3 Friction             Colebrook         reynolds_number_thre…   
+  Coolant Tube 3 Friction             Colebrook         Deff                    
+  Tube Node 1                         Solid             temperature_dot         
+  Tube Node 1                         Solid             temperature             
+  Tube Node 1                         Solid             mass                    
+  Tube Node 1                         Solid             specific_heat           
+  Tube Node 1                         Solid             characteristic_length   
+  Tube Node 1                         Solid             thermal_conductivity    
+  Tube Node 1                         Solid             convection_coefficie…   
+  Tube Node 1                         Solid             biot_number             
+  Tube Node 1                         Solid             heat_rate               
+  Tube Node 2                         Solid             temperature_dot         
+  Tube Node 2                         Solid             temperature             
+  Tube Node 2                         Solid             mass                    
+  Tube Node 2                         Solid             specific_heat           
+  Tube Node 2                         Solid             characteristic_length   
+  Tube Node 2                         Solid             thermal_conductivity    
+  Tube Node 2                         Solid             convection_coefficie…   
+  Tube Node 2                         Solid             biot_number             
+  Tube Node 2                         Solid             heat_rate               
+  Inter-Tube Conduction               Conduction        temperature1            
+  Inter-Tube Conduction               Conduction        temperature2            
+  Inter-Tube Conduction               Conduction        thermal_conductivity    
+  Inter-Tube Conduction               Conduction        length                  
+  Inter-Tube Conduction               Conduction        conductive_area         
+  Inter-Tube Conduction               Conduction        heat_rate               
+  Hot Fluid Node 1 to Solid Node 1…   Convection        surface_temperature     
+  Hot Fluid Node 1 to Solid Node 1…   Convection        fluid_temperature       
+  Hot Fluid Node 1 to Solid Node 1…   Convection        convective_area         
+  Hot Fluid Node 1 to Solid Node 1…   Convection        convection_coefficie…   
+  Hot Fluid Node 1 to Solid Node 1…   Convection        heat_rate               
+  Coolant Node 2 to Solid Node 1 C…   Convection        surface_temperature     
+  Coolant Node 2 to Solid Node 1 C…   Convection        fluid_temperature       
+  Coolant Node 2 to Solid Node 1 C…   Convection        convective_area         
+  Coolant Node 2 to Solid Node 1 C…   Convection        convection_coefficie…   
+  Coolant Node 2 to Solid Node 1 C…   Convection        heat_rate               
+  Hot Fluid Node 2 to Solid Node 2…   Convection        surface_temperature     
+  Hot Fluid Node 2 to Solid Node 2…   Convection        fluid_temperature       
+  Hot Fluid Node 2 to Solid Node 2…   Convection        convective_area         
+  Hot Fluid Node 2 to Solid Node 2…   Convection        convection_coefficie…   
+  Hot Fluid Node 2 to Solid Node 2…   Convection        heat_rate               
+  Coolant Node 1 to Solid Node 2 C…   Convection        surface_temperature     
+  Coolant Node 1 to Solid Node 2 C…   Convection        fluid_temperature       
+  Coolant Node 1 to Solid Node 2 C…   Convection        convective_area         
+  Coolant Node 1 to Solid Node 2 C…   Convection        convection_coefficie…   
+  Coolant Node 1 to Solid Node 2 C…   Convection        heat_rate               
+  Hot Fluid Node 1 to Solid Node 1…   Gnielinski        mass_flow               
+  Hot Fluid Node 1 to Solid Node 1…   Gnielinski        hydraulic_diameter      
+  Hot Fluid Node 1 to Solid Node 1…   Gnielinski        friction_factor         
+  Hot Fluid Node 1 to Solid Node 1…   Gnielinski        fluid_conductivity      
+  Hot Fluid Node 1 to Solid Node 1…   Gnielinski        fluid_specific_heat     
+  Hot Fluid Node 1 to Solid Node 1…   Gnielinski        fluid_dynamic_viscos…   
+  Hot Fluid Node 1 to Solid Node 1…   Gnielinski        cross_sectional_area    
+  Hot Fluid Node 1 to Solid Node 1…   Gnielinski        reynolds_number         
+  Hot Fluid Node 1 to Solid Node 1…   Gnielinski        prandtl_number          
+  Hot Fluid Node 1 to Solid Node 1…   Gnielinski        nusselt_number          
+  Hot Fluid Node 1 to Solid Node 1…   Gnielinski        stanton_number          
+  Hot Fluid Node 1 to Solid Node 1…   Gnielinski        convection_coefficie…   
+  Hot Fluid Node 1 to Solid Node 1…   Gnielinski        Re_given                
+  Hot Fluid Node 1 to Solid Node 1…   Gnielinski        Pr_given                
+  Hot Fluid Node 2 to Solid Node 2…   Gnielinski        mass_flow               
+  Hot Fluid Node 2 to Solid Node 2…   Gnielinski        hydraulic_diameter      
+  Hot Fluid Node 2 to Solid Node 2…   Gnielinski        friction_factor         
+  Hot Fluid Node 2 to Solid Node 2…   Gnielinski        fluid_conductivity      
+  Hot Fluid Node 2 to Solid Node 2…   Gnielinski        fluid_specific_heat     
+  Hot Fluid Node 2 to Solid Node 2…   Gnielinski        fluid_dynamic_viscos…   
+  Hot Fluid Node 2 to Solid Node 2…   Gnielinski        cross_sectional_area    
+  Hot Fluid Node 2 to Solid Node 2…   Gnielinski        reynolds_number         
+  Hot Fluid Node 2 to Solid Node 2…   Gnielinski        prandtl_number          
+  Hot Fluid Node 2 to Solid Node 2…   Gnielinski        nusselt_number          
+  Hot Fluid Node 2 to Solid Node 2…   Gnielinski        stanton_number          
+  Hot Fluid Node 2 to Solid Node 2…   Gnielinski        convection_coefficie…   
+  Hot Fluid Node 2 to Solid Node 2…   Gnielinski        Re_given                
+  Hot Fluid Node 2 to Solid Node 2…   Gnielinski        Pr_given                
+  Coolant Node 1 to Solid Node 2 G…   Gnielinski        mass_flow               
+  Coolant Node 1 to Solid Node 2 G…   Gnielinski        hydraulic_diameter      
+  Coolant Node 1 to Solid Node 2 G…   Gnielinski        friction_factor         
+  Coolant Node 1 to Solid Node 2 G…   Gnielinski        fluid_conductivity      
+  Coolant Node 1 to Solid Node 2 G…   Gnielinski        fluid_specific_heat     
+  Coolant Node 1 to Solid Node 2 G…   Gnielinski        fluid_dynamic_viscos…   
+  Coolant Node 1 to Solid Node 2 G…   Gnielinski        cross_sectional_area    
+  Coolant Node 1 to Solid Node 2 G…   Gnielinski        reynolds_number         
+  Coolant Node 1 to Solid Node 2 G…   Gnielinski        prandtl_number          
+  Coolant Node 1 to Solid Node 2 G…   Gnielinski        nusselt_number          
+  Coolant Node 1 to Solid Node 2 G…   Gnielinski        stanton_number          
+  Coolant Node 1 to Solid Node 2 G…   Gnielinski        convection_coefficie…   
+  Coolant Node 1 to Solid Node 2 G…   Gnielinski        Re_given                
+  Coolant Node 1 to Solid Node 2 G…   Gnielinski        Pr_given                
+  Coolant Node 2 to Solid Node 1 G…   Gnielinski        mass_flow               
+  Coolant Node 2 to Solid Node 1 G…   Gnielinski        hydraulic_diameter      
+  Coolant Node 2 to Solid Node 1 G…   Gnielinski        friction_factor         
+  Coolant Node 2 to Solid Node 1 G…   Gnielinski        fluid_conductivity      
+  Coolant Node 2 to Solid Node 1 G…   Gnielinski        fluid_specific_heat     
+  Coolant Node 2 to Solid Node 1 G…   Gnielinski        fluid_dynamic_viscos…   
+  Coolant Node 2 to Solid Node 1 G…   Gnielinski        cross_sectional_area    
+  Coolant Node 2 to Solid Node 1 G…   Gnielinski        reynolds_number         
+  Coolant Node 2 to Solid Node 1 G…   Gnielinski        prandtl_number          
+  Coolant Node 2 to Solid Node 1 G…   Gnielinski        nusselt_number          
+  Coolant Node 2 to Solid Node 1 G…   Gnielinski        stanton_number          
+  Coolant Node 2 to Solid Node 1 G…   Gnielinski        convection_coefficie…   
+  Coolant Node 2 to Solid Node 1 G…   Gnielinski        Re_given                
+  Coolant Node 2 to Solid Node 1 G…   Gnielinski        Pr_given                
+  Heat Exchanger                      TrackedState      Hot Fluid Source Pre…   
+  Heat Exchanger                      TrackedState      Hot Fluid Node 1 Pre…   
+  Heat Exchanger                      TrackedState      Hot Fluid Node 2 Pre…   
+  Heat Exchanger                      TrackedState      Coolant Source Press…   
+  Heat Exchanger                      TrackedState      Coolant Node 1 Press…   
+  Heat Exchanger                      TrackedState      Coolant Node 2 Press…   
+  Heat Exchanger                      TrackedState      Hot Fluid Source Tem…   
+  Heat Exchanger                      TrackedState      Hot Fluid Node 1 Tem…   
+  Heat Exchanger                      TrackedState      Hot Fluid Node 2 Tem…   
+  Heat Exchanger                      TrackedState      Coolant Source Tempe…   
+  Heat Exchanger                      TrackedState      Coolant Node 1 Tempe…   
+  Heat Exchanger                      TrackedState      Coolant Node 2 Tempe…   
+  Heat Exchanger                      TrackedState      Solid Node 1 Tempera…   
+  Heat Exchanger                      TrackedState      Solid Node 2 Tempera…   
+                                                                                
+

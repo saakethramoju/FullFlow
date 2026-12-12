@@ -1,0 +1,170 @@
+Wrote synthetic test-data file: /home/user/FullFlow/examples/testing/test_data_anchoring_hotfire.h5
+
+========================================================================
+REDLINE EVENT
+========================================================================
+Time:     0.2 s
+Sensor:   FFLOW
+Line:     Low Fuel Flow Redline
+Value:    0.408240599
+Limit:    0.4
+Crossing: upward
+Action:   event
+========================================================================
+
+
+========================================================================
+YELLOWLINE EVENT
+========================================================================
+Time:     0.32 s
+Sensor:   FFLOW
+Line:     Low Fuel Flow Warning
+Value:    0.551998572
+Limit:    0.55
+Crossing: upward
+Action:   warning
+========================================================================
+
+
+                            Transient Solver Summary                            
+                                                                                
+  Quantity                                                               Value  
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Success                                                                 True  
+  Last nonlinear status                                                      1  
+  Last nonlinear message                       Newton/Broyden accepted after 2  
+                                                                   iterations.  
+  Solver type                               Fixed-step implicit backward Euler  
+  Nonlinear solver                                              Newton/Broyden  
+  Solver method                                                            trf  
+  Requested Jacobian method                                            3-point  
+  Start time                                                                 0  
+  Final time                                                               6.5  
+  Requested dt                                                            0.02  
+  Accepted steps                                                           325  
+  Automatic retries                                                          0  
+  Minimum dt used                                                         0.02  
+  Maximum dt used                                                         0.02  
+  Solve time                                                           1.534 s  
+  Accepted-step reported function                                          654  
+  evaluations                                                                   
+  Accepted-step reported Jacobian                                            4  
+  evaluations                                                                   
+  All implicit residual calls (incl.                                      1505  
+  probes/retries)                                                               
+  Implicit step solve calls (incl.                                         325  
+  probes/retries)                                                               
+  Newton Jacobian builds (incl. failed                                       4  
+  attempts)                                                                     
+  Verified event-probe Jacobian reuses                                       0  
+  Colored numerical Jacobian builds                                          0  
+  Dense numerical Jacobian builds                                            4  
+  Rejected colored Jacobians                                                 0  
+  Rejected Newton solves                                                     0  
+  SciPy solver calls                                                         0  
+  SciPy refinement solves                                                    0  
+  Localized event probe solves                                               0  
+  Post-switch algebraic residual calls                                       0  
+  Command-transition one-sided Jacobian                                      0  
+  steps                                                                         
+  Fast-path Jacobian retentions                                              0  
+  Reused runtime cache                                                       0  
+  Initial consistency residual calls                                         0  
+  Colored consistency Jacobians                                              0  
+  Rejected consistency coloring                                              0  
+  Initialization (incl. initial                                        0.003 s  
+  history)                                                                      
+  Step work (incl. events/retries)                                     1.388 s  
+  Initial consistency (part of                                         0.000 s  
+  initialization)                                                               
+  Reconciliation (part of step work)                                   0.000 s  
+  Accepted-step history collection                                     0.133 s  
+  Total cost                                                      2.968984e-24  
+  Last scaled optimality                                             0.000e+00  
+  Final max |raw residual|                                           0.000e+00  
+  Final max |scaled residual|                                        0.000e+00  
+  Final RMS residual                                                 0.000e+00  
+  Scaled residual tolerance                                          1.000e-08  
+  ftol                                                               1.000e-12  
+  xtol                                                               1.000e-12  
+  gtol                                                                disabled  
+                                                                                
+              Final Residuals              
+                                           
+  Index   Residual                  Value  
+ ───────────────────────────────────────── 
+   r[0]   FFLOW.balance[0]   0.000000e+00  
+                                           
+
+
+                              Sensor Event Details                              
+                                                                                
+  Role        Time   Sensor   Condition    Reading   Line   Crossing   Action   
+ ────────────────────────────────────────────────────────────────────────────── 
+  REDLINE      0.2   FFLOW    Low Fuel    0.408241    0.4   upward     event    
+                              Flow                                              
+                              Redline                                           
+  YELLOWLI…   0.32   FFLOW    Low Fuel    0.551999   0.55   upward     warning  
+                              Flow                                              
+                              Warning                                           
+                                                                                
+
+
+                          Test Data Anchoring Solution                          
+                                                                                
+  Component             Type                   Attribute                Value   
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Fuel Line             DischargeCoefficient   upstream_pressure        3.6190  
+                                                                        2e+06   
+  Fuel Line             DischargeCoefficient   downstream_pressure      2.1382  
+                                                                        6e+06   
+  Fuel Line             DischargeCoefficient   density                  810     
+  Fuel Line             DischargeCoefficient   discharge_coefficient    0.1805  
+                                                                        34      
+  Fuel Line             DischargeCoefficient   cross_sectional_area     3.1669  
+                                                                        3e-05   
+  Fuel Line             DischargeCoefficient   length                   <unini  
+                                                                        tializ  
+                                                                        ed>     
+  Fuel Line             DischargeCoefficient   mass_flow                0.2800  
+                                                                        25      
+  FTPT                  Sensor                 reading                  3.6190  
+                                                                        2e+06   
+  FTPT                  Sensor                 variable                 3.6190  
+                                                                        2e+06   
+  FTPT                  Sensor                 data_value               3.6190  
+                                                                        2e+06   
+  FTPT                  Sensor                 error                    0       
+  FTPT                  Sensor                 active                   True    
+  FTPT                  Sensor                 variable_value           3.6190  
+                                                                        2e+06   
+  FIPT                  Sensor                 reading                  2.1382  
+                                                                        6e+06   
+  FIPT                  Sensor                 variable                 2.1382  
+                                                                        6e+06   
+  FIPT                  Sensor                 data_value               2.1382  
+                                                                        6e+06   
+  FIPT                  Sensor                 error                    0       
+  FIPT                  Sensor                 active                   True    
+  FIPT                  Sensor                 variable_value           2.1382  
+                                                                        6e+06   
+  FFLOW                 Sensor                 reading                  0.2800  
+                                                                        25      
+  FFLOW                 Sensor                 variable                 0.1805  
+                                                                        34      
+  FFLOW                 Sensor                 data_value               0.2800  
+                                                                        25      
+  FFLOW                 Sensor                 error                    0       
+  FFLOW                 Sensor                 active                   True    
+  FFLOW                 Sensor                 variable_value           0.1805  
+                                                                        34      
+  Test Data Anchoring   TrackedState           Fuel Tank Pressure       3.6190  
+                                                                        2e+06   
+  Test Data Anchoring   TrackedState           Fuel Injector Pressure   2.1382  
+                                                                        6e+06   
+  Test Data Anchoring   TrackedState           Fuel Mass Flow           0.2800  
+                                                                        25      
+  Test Data Anchoring   TrackedState           Estimated Fuel Cd        0.1805  
+                                                                        34      
+                                                                                
+

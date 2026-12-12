@@ -1,0 +1,847 @@
+
+                   Steady-State Solver Summary                    
+                                                                  
+  Quantity                                                 Value  
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Success                                                   True  
+  Status                                                       1  
+  Message                              Initial residual is zero.  
+  Solver method                                              trf  
+  Jacobian method                                        3-point  
+  Solve time                                             0.000 s  
+  Function evaluations                                         1  
+  Jacobian evaluations                                         0  
+  Cost                                              0.000000e+00  
+  Scaled optimality                                    0.000e+00  
+  Max |raw residual|                                   0.000e+00  
+  Max |scaled residual|                                0.000e+00  
+  RMS residual                                         0.000e+00  
+  Max normalized variable adjustment                   0.000e+00  
+  Scaled residual tolerance                            1.000e-02  
+  ftol                                                 1.000e-08  
+  xtol                                                 1.000e-08  
+  gtol                                                 1.000e-08  
+                                                                  
+                               Solution Variables                               
+                                                                                
+                                                                    Normalized  
+                                                   Variable           Variable  
+  Index   Variable                  Value        Adjustment         Adjustment  
+ ────────────────────────────────────────────────────────────────────────────── 
+   x[0]   Metal              3.000000e+02     +0.000000e+00          0.000e+00  
+          Material.kwargs…                                                      
+          Metal                                                                 
+          Node.temperature                                                      
+          Hot Side                                                              
+          Convection.surf…                                                      
+          Cold Side                                                             
+          Convection.surf…                                                      
+                                                                                
+                   Residuals                    
+                                                
+  Index   Residual                       Value  
+ ────────────────────────────────────────────── 
+   r[0]   Metal Node.dynamic[0]   0.000000e+00  
+                                                
+
+
+                         Dynamic Solid Example Solution                         
+                                                                                
+  Component                  Type           Attribute                           
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Hot Temperature Schedule   Sequence       target                              
+  Hot Temperature Schedule   Sequence       times                               
+  Hot Temperature Schedule   Sequence       values                              
+  Hot Temperature Schedule   Sequence       function                            
+  Hot Temperature Schedule   Sequence       inputs                              
+  Hot Temperature Schedule   Sequence       evaluate_in_pre_evaluation          
+  Metal Node                 Solid          temperature_dot                     
+  Metal Node                 Solid          temperature                         
+  Metal Node                 Solid          mass                                
+  Metal Node                 Solid          specific_heat                       
+  Metal Node                 Solid          characteristic_length               
+  Metal Node                 Solid          thermal_conductivity                
+  Metal Node                 Solid          convection_coefficient              
+  Metal Node                 Solid          biot_number                         
+  Metal Node                 Solid          heat_rate                           
+  Hot Side Convection        Convection     surface_temperature                 
+  Hot Side Convection        Convection     fluid_temperature                   
+  Hot Side Convection        Convection     convective_area                     
+  Hot Side Convection        Convection     convection_coefficient              
+  Hot Side Convection        Convection     heat_rate                           
+  Cold Side Convection       Convection     surface_temperature                 
+  Cold Side Convection       Convection     fluid_temperature                   
+  Cold Side Convection       Convection     convective_area                     
+  Cold Side Convection       Convection     convection_coefficient              
+  Cold Side Convection       Convection     heat_rate                           
+  Dynamic Solid Example      TrackedState   Hot Boundary Temperature [K]        
+  Dynamic Solid Example      TrackedState   Cold Boundary Temperature [K]       
+  Dynamic Solid Example      TrackedState   Metal Temperature [K]               
+  Dynamic Solid Example      TrackedState   Quasi-Steady Metal Temperature […   
+  Dynamic Solid Example      TrackedState   Metal Heat Rate [W]                 
+  Dynamic Solid Example      TrackedState   Hot Side Heat Rate [W]              
+  Dynamic Solid Example      TrackedState   Cold Side Heat Rate [W]             
+                                                                                
+
+
+                            Transient Solver Summary                            
+                                                                                
+  Quantity                                                               Value  
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Success                                                                 True  
+  Last nonlinear status                                                      1  
+  Last nonlinear message                       Newton/Broyden accepted after 1  
+                                                                    iteration.  
+  Solver type                               Fixed-step implicit backward Euler  
+  Nonlinear solver                                              Newton/Broyden  
+  Solver method                                                            trf  
+  Requested Jacobian method                                            3-point  
+  Temporary Jacobian recovery                 2-point near command transitions  
+  Start time                                                                 0  
+  Final time                                                                20  
+  Requested dt                                                             0.1  
+  Accepted steps                                                           200  
+  Automatic retries                                                          0  
+  Minimum dt used                                                          0.1  
+  Maximum dt used                                                          0.1  
+  Solve time                                                           0.464 s  
+  Accepted-step reported function                                          194  
+  evaluations                                                                   
+  Accepted-step reported Jacobian                                            2  
+  evaluations                                                                   
+  All implicit residual calls (incl.                                       583  
+  probes/retries)                                                               
+  Implicit step solve calls (incl.                                         200  
+  probes/retries)                                                               
+  Newton Jacobian builds (incl. failed                                       2  
+  attempts)                                                                     
+  Verified event-probe Jacobian reuses                                       0  
+  Colored numerical Jacobian builds                                          0  
+  Dense numerical Jacobian builds                                            2  
+  Rejected colored Jacobians                                                 0  
+  Rejected Newton solves                                                     0  
+  SciPy solver calls                                                         0  
+  SciPy refinement solves                                                    0  
+  Localized event probe solves                                               0  
+  Post-switch algebraic residual calls                                       0  
+  Command-transition one-sided                                              17  
+  Jacobian steps                                                                
+  Fast-path Jacobian retentions                                              0  
+  Reused runtime cache                                                       0  
+  Initial consistency residual calls                                         0  
+  Colored consistency Jacobians                                              0  
+  Rejected consistency coloring                                              0  
+  Initialization (incl. initial                                        0.002 s  
+  history)                                                                      
+  Step work (incl. events/retries)                                     0.342 s  
+  Initial consistency (part of                                         0.000 s  
+  initialization)                                                               
+  Reconciliation (part of step work)                                   0.000 s  
+  Accepted-step history collection                                     0.114 s  
+  Total cost                                                      2.592343e-15  
+  Last scaled optimality                                             3.340e-09  
+  Final max |raw residual|                                           3.340e-09  
+  Final max |scaled residual|                                        3.340e-09  
+  Final RMS residual                                                 3.340e-09  
+  Scaled residual tolerance                                          1.000e-08  
+  ftol                                                               1.000e-12  
+  xtol                                                               1.000e-12  
+  gtol                                                                disabled  
+                                                                                
+                           Final Transient Variables                            
+                                                                                
+          Solver        Integrated       Variable                        State  
+  Index   Variable      State               Value    State Value      Previous  
+ ────────────────────────────────────────────────────────────────────────────── 
+   x[0]   Metal         Metal         3.340581e+…   3.340581e+02   3.340581e+…  
+          Node:tempe…   Node:tempe…                                             
+                                                                                
+                       Final Residuals                       
+                                                             
+  Index   Residual                                    Value  
+ ─────────────────────────────────────────────────────────── 
+   r[0]   Metal Node:temperature.integration   3.339902e-09  
+                                                             
+
+
+                         Dynamic Solid Example Solution                         
+                                                                                
+  Component                  Type           Attribute                           
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Hot Temperature Schedule   Sequence       target                              
+  Hot Temperature Schedule   Sequence       times                               
+  Hot Temperature Schedule   Sequence       values                              
+  Hot Temperature Schedule   Sequence       function                            
+  Hot Temperature Schedule   Sequence       inputs                              
+  Hot Temperature Schedule   Sequence       evaluate_in_pre_evaluation          
+  Metal Node                 Solid          temperature_dot                     
+  Metal Node                 Solid          temperature                         
+  Metal Node                 Solid          mass                                
+  Metal Node                 Solid          specific_heat                       
+  Metal Node                 Solid          characteristic_length               
+  Metal Node                 Solid          thermal_conductivity                
+  Metal Node                 Solid          convection_coefficient              
+  Metal Node                 Solid          biot_number                         
+  Metal Node                 Solid          heat_rate                           
+  Hot Side Convection        Convection     surface_temperature                 
+  Hot Side Convection        Convection     fluid_temperature                   
+  Hot Side Convection        Convection     convective_area                     
+  Hot Side Convection        Convection     convection_coefficient              
+  Hot Side Convection        Convection     heat_rate                           
+  Cold Side Convection       Convection     surface_temperature                 
+  Cold Side Convection       Convection     fluid_temperature                   
+  Cold Side Convection       Convection     convective_area                     
+  Cold Side Convection       Convection     convection_coefficient              
+  Cold Side Convection       Convection     heat_rate                           
+  Dynamic Solid Example      TrackedState   Hot Boundary Temperature [K]        
+  Dynamic Solid Example      TrackedState   Cold Boundary Temperature [K]       
+  Dynamic Solid Example      TrackedState   Metal Temperature [K]               
+  Dynamic Solid Example      TrackedState   Quasi-Steady Metal Temperature […   
+  Dynamic Solid Example      TrackedState   Metal Heat Rate [W]                 
+  Dynamic Solid Example      TrackedState   Hot Side Heat Rate [W]              
+  Dynamic Solid Example      TrackedState   Cold Side Heat Rate [W]             
+                                                                                
+
+
+                   Steady-State Solver Summary                    
+                                                                  
+  Quantity                                                 Value  
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Success                                                   True  
+  Status                                                       1  
+  Message                              Initial residual is zero.  
+  Solver method                                              trf  
+  Jacobian method                                        3-point  
+  Solve time                                             0.000 s  
+  Function evaluations                                         1  
+  Jacobian evaluations                                         0  
+  Cost                                              0.000000e+00  
+  Scaled optimality                                    0.000e+00  
+  Max |raw residual|                                   0.000e+00  
+  Max |scaled residual|                                0.000e+00  
+  RMS residual                                         0.000e+00  
+  Max normalized variable adjustment                   0.000e+00  
+  Scaled residual tolerance                            1.000e-02  
+  ftol                                                 1.000e-08  
+  xtol                                                 1.000e-08  
+  gtol                                                 1.000e-08  
+                                                                  
+                               Solution Variables                               
+                                                                                
+                                                                    Normalized  
+                                                   Variable           Variable  
+  Index   Variable                  Value        Adjustment         Adjustment  
+ ────────────────────────────────────────────────────────────────────────────── 
+   x[0]   Metal              3.000000e+02     +0.000000e+00          0.000e+00  
+          Material.kwargs…                                                      
+          Metal                                                                 
+          Node.temperature                                                      
+          Hot Side                                                              
+          Convection.surf…                                                      
+          Cold Side                                                             
+          Convection.surf…                                                      
+                                                                                
+                   Residuals                    
+                                                
+  Index   Residual                       Value  
+ ────────────────────────────────────────────── 
+   r[0]   Metal Node.dynamic[0]   0.000000e+00  
+                                                
+
+
+                      Force Steady Solid Example Solution                       
+                                                                                
+  Component                   Type          Attribute                           
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Hot Temperature Schedule    Sequence      target                              
+  Hot Temperature Schedule    Sequence      times                               
+  Hot Temperature Schedule    Sequence      values                              
+  Hot Temperature Schedule    Sequence      function                            
+  Hot Temperature Schedule    Sequence      inputs                              
+  Hot Temperature Schedule    Sequence      evaluate_in_pre_evaluation          
+  Metal Node                  Solid         temperature_dot                     
+  Metal Node                  Solid         temperature                         
+  Metal Node                  Solid         mass                                
+  Metal Node                  Solid         specific_heat                       
+  Metal Node                  Solid         characteristic_length               
+  Metal Node                  Solid         thermal_conductivity                
+  Metal Node                  Solid         convection_coefficient              
+  Metal Node                  Solid         biot_number                         
+  Metal Node                  Solid         heat_rate                           
+  Hot Side Convection         Convection    surface_temperature                 
+  Hot Side Convection         Convection    fluid_temperature                   
+  Hot Side Convection         Convection    convective_area                     
+  Hot Side Convection         Convection    convection_coefficient              
+  Hot Side Convection         Convection    heat_rate                           
+  Cold Side Convection        Convection    surface_temperature                 
+  Cold Side Convection        Convection    fluid_temperature                   
+  Cold Side Convection        Convection    convective_area                     
+  Cold Side Convection        Convection    convection_coefficient              
+  Cold Side Convection        Convection    heat_rate                           
+  Force Steady Solid Examp…   TrackedSta…   Hot Boundary Temperature [K]        
+  Force Steady Solid Examp…   TrackedSta…   Cold Boundary Temperature [K]       
+  Force Steady Solid Examp…   TrackedSta…   Metal Temperature [K]               
+  Force Steady Solid Examp…   TrackedSta…   Quasi-Steady Metal Temperature […   
+  Force Steady Solid Examp…   TrackedSta…   Metal Heat Rate [W]                 
+  Force Steady Solid Examp…   TrackedSta…   Hot Side Heat Rate [W]              
+  Force Steady Solid Examp…   TrackedSta…   Cold Side Heat Rate [W]             
+                                                                                
+
+Transient step accepted: t=0.1, dt=0.1, max|scaled residual|=0.000e+00, 
+wall=0.0008 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.2, dt=0.1, max|scaled residual|=0.000e+00, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.3, dt=0.1, max|scaled residual|=0.000e+00, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.4, dt=0.1, max|scaled residual|=0.000e+00, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.5, dt=0.1, max|scaled residual|=0.000e+00, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.6, dt=0.1, max|scaled residual|=0.000e+00, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.7, dt=0.1, max|scaled residual|=0.000e+00, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.8, dt=0.1, max|scaled residual|=0.000e+00, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.9, dt=0.1, max|scaled residual|=0.000e+00, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1, dt=0.1, max|scaled residual|=0.000e+00, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.1, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0018 s, residuals=3, Jacobians=1, SciPy=0, consistency=0
+Transient step accepted: t=1.2, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.3, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.4, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.5, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.6, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.7, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.8, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.9, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0008 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0007 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.1, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.2, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.3, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.4, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.5, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.6, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.7, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.8, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.9, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.1, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.2, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.3, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.4, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.5, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.6, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.7, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.8, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.9, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.1, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.2, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.3, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.4, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.5, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.6, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.7, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.8, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.9, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=5, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=5.1, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=5.2, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=5.3, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=5.4, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=5.5, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=5.6, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=5.7, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=5.8, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=5.9, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=6, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=6.1, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=6.2, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=6.3, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=6.4, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=6.5, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=6.6, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=6.7, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=6.8, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=6.9, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=7, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=7.1, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=7.2, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=7.3, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=7.4, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=7.5, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=7.6, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=7.7, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=7.8, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=7.9, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0007 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=8, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=8.1, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=8.2, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=8.3, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=8.4, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=8.5, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=8.6, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=8.7, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=8.8, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=8.9, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=9, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=9.1, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=9.2, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=9.3, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=9.4, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=9.5, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=9.6, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=9.7, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=9.8, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=9.9, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=10, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=10.1, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=10.2, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=10.3, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=10.4, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=10.5, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=10.6, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=10.7, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=10.8, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=10.9, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=11, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=11.1, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=11.2, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=11.3, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=11.4, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=11.5, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=11.6, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=11.7, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=11.8, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=11.9, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=12, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=12.1, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=12.2, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=12.3, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=12.4, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=12.5, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=12.6, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=12.7, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=12.8, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=12.9, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=13, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=13.1, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=13.2, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=13.3, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=13.4, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=13.5, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=13.6, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=13.7, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=13.8, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=13.9, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=14, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0006 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=14.1, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=14.2, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=14.3, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=14.4, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=14.5, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=14.6, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=14.7, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=14.8, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=14.9, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=15, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=15.1, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=15.2, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=15.3, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=15.4, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=15.5, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=15.6, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=15.7, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=15.8, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=15.9, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=16, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=16.1, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=16.2, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=16.3, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=16.4, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=16.5, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=16.6, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=16.7, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=16.8, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=16.9, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=17, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=17.1, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=17.2, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=17.3, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=17.4, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=17.5, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=17.6, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=17.7, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=17.8, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=17.9, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=18, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=18.1, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=18.2, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=18.3, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=18.4, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=18.5, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=18.6, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=18.7, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=18.8, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=18.9, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=19, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=19.1, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=19.2, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=19.3, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=19.4, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=19.5, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0006 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=19.6, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=19.7, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0005 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=19.8, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=19.9, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=20, dt=0.1, max|scaled residual|=7.076e-03, 
+wall=0.0004 s, residuals=1, Jacobians=0, SciPy=0, consistency=0
+
+                            Transient Solver Summary                            
+                                                                                
+  Quantity                                                               Value  
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Success                                                                 True  
+  Last nonlinear status                                                      1  
+  Last nonlinear message                       Newton/Broyden accepted after 1  
+                                                                    iteration.  
+  Solver type                               Fixed-step implicit backward Euler  
+  Nonlinear solver                                              Newton/Broyden  
+  Solver method                                                            trf  
+  Requested Jacobian method                                            3-point  
+  Temporary Jacobian recovery                 2-point near command transitions  
+  Start time                                                                 0  
+  Final time                                                                20  
+  Requested dt                                                             0.1  
+  Accepted steps                                                           200  
+  Automatic retries                                                          0  
+  Minimum dt used                                                          0.1  
+  Maximum dt used                                                          0.1  
+  Solve time                                                           0.302 s  
+  Accepted-step reported function                                            2  
+  evaluations                                                                   
+  Accepted-step reported Jacobian                                            1  
+  evaluations                                                                   
+  All implicit residual calls (incl.                                       202  
+  probes/retries)                                                               
+  Implicit step solve calls (incl.                                         200  
+  probes/retries)                                                               
+  Newton Jacobian builds (incl. failed                                       1  
+  attempts)                                                                     
+  Verified event-probe Jacobian reuses                                       0  
+  Colored numerical Jacobian builds                                          0  
+  Dense numerical Jacobian builds                                            1  
+  Rejected colored Jacobians                                                 0  
+  Rejected Newton solves                                                     0  
+  SciPy solver calls                                                         0  
+  SciPy refinement solves                                                    0  
+  Localized event probe solves                                               0  
+  Post-switch algebraic residual calls                                       0  
+  Command-transition one-sided                                               1  
+  Jacobian steps                                                                
+  Fast-path Jacobian retentions                                            189  
+  Reused runtime cache                                                       0  
+  Initial consistency residual calls                                         0  
+  Colored consistency Jacobians                                              0  
+  Rejected consistency coloring                                              0  
+  Initialization (incl. initial                                        0.002 s  
+  history)                                                                      
+  Step work (incl. events/retries)                                     0.093 s  
+  Initial consistency (part of                                         0.000 s  
+  initialization)                                                               
+  Reconciliation (part of step work)                                   0.000 s  
+  Accepted-step history collection                                     0.100 s  
+  Total cost                                                      5.646713e-04  
+  Last scaled optimality                                             3.361e-02  
+  Final max |raw residual|                                           3.361e-02  
+  Final max |scaled residual|                                        7.076e-03  
+  Final RMS residual                                                 3.361e-02  
+  Scaled residual tolerance                                          1.000e-02  
+  ftol                                                               1.000e-08  
+  xtol                                                               1.000e-08  
+  gtol                                                               1.000e-08  
+                                                                                
+                           Final Transient Variables                            
+                                                                                
+          Solver        Integrated       Variable                        State  
+  Index   Variable      State               Value    State Value      Previous  
+ ────────────────────────────────────────────────────────────────────────────── 
+   x[0]   Metal         Metal         4.311396e+…   4.311396e+02   4.311396e+…  
+          Node:tempe…   Node:tempe…                                             
+                                                                                
+                    Final Residuals                     
+                                                        
+  Index   Residual                               Value  
+ ────────────────────────────────────────────────────── 
+   r[0]   Metal Node:temperature.steady   3.360569e-02  
+                                                        
+
+
+                      Force Steady Solid Example Solution                       
+                                                                                
+  Component                   Type          Attribute                           
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Hot Temperature Schedule    Sequence      target                              
+  Hot Temperature Schedule    Sequence      times                               
+  Hot Temperature Schedule    Sequence      values                              
+  Hot Temperature Schedule    Sequence      function                            
+  Hot Temperature Schedule    Sequence      inputs                              
+  Hot Temperature Schedule    Sequence      evaluate_in_pre_evaluation          
+  Metal Node                  Solid         temperature_dot                     
+  Metal Node                  Solid         temperature                         
+  Metal Node                  Solid         mass                                
+  Metal Node                  Solid         specific_heat                       
+  Metal Node                  Solid         characteristic_length               
+  Metal Node                  Solid         thermal_conductivity                
+  Metal Node                  Solid         convection_coefficient              
+  Metal Node                  Solid         biot_number                         
+  Metal Node                  Solid         heat_rate                           
+  Hot Side Convection         Convection    surface_temperature                 
+  Hot Side Convection         Convection    fluid_temperature                   
+  Hot Side Convection         Convection    convective_area                     
+  Hot Side Convection         Convection    convection_coefficient              
+  Hot Side Convection         Convection    heat_rate                           
+  Cold Side Convection        Convection    surface_temperature                 
+  Cold Side Convection        Convection    fluid_temperature                   
+  Cold Side Convection        Convection    convective_area                     
+  Cold Side Convection        Convection    convection_coefficient              
+  Cold Side Convection        Convection    heat_rate                           
+  Force Steady Solid Examp…   TrackedSta…   Hot Boundary Temperature [K]        
+  Force Steady Solid Examp…   TrackedSta…   Cold Boundary Temperature [K]       
+  Force Steady Solid Examp…   TrackedSta…   Metal Temperature [K]               
+  Force Steady Solid Examp…   TrackedSta…   Quasi-Steady Metal Temperature […   
+  Force Steady Solid Examp…   TrackedSta…   Metal Heat Rate [W]                 
+  Force Steady Solid Examp…   TrackedSta…   Hot Side Heat Rate [W]              
+  Force Steady Solid Examp…   TrackedSta…   Cold Side Heat Rate [W]             
+                                                                                
+
+
+                      Force Steady Solid Example Solution                       
+                                                                                
+  Component                   Type          Attribute                           
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Hot Temperature Schedule    Sequence      target                              
+  Hot Temperature Schedule    Sequence      times                               
+  Hot Temperature Schedule    Sequence      values                              
+  Hot Temperature Schedule    Sequence      function                            
+  Hot Temperature Schedule    Sequence      inputs                              
+  Hot Temperature Schedule    Sequence      evaluate_in_pre_evaluation          
+  Metal Node                  Solid         temperature_dot                     
+  Metal Node                  Solid         temperature                         
+  Metal Node                  Solid         mass                                
+  Metal Node                  Solid         specific_heat                       
+  Metal Node                  Solid         characteristic_length               
+  Metal Node                  Solid         thermal_conductivity                
+  Metal Node                  Solid         convection_coefficient              
+  Metal Node                  Solid         biot_number                         
+  Metal Node                  Solid         heat_rate                           
+  Hot Side Convection         Convection    surface_temperature                 
+  Hot Side Convection         Convection    fluid_temperature                   
+  Hot Side Convection         Convection    convective_area                     
+  Hot Side Convection         Convection    convection_coefficient              
+  Hot Side Convection         Convection    heat_rate                           
+  Cold Side Convection        Convection    surface_temperature                 
+  Cold Side Convection        Convection    fluid_temperature                   
+  Cold Side Convection        Convection    convective_area                     
+  Cold Side Convection        Convection    convection_coefficient              
+  Cold Side Convection        Convection    heat_rate                           
+  Force Steady Solid Examp…   TrackedSta…   Hot Boundary Temperature [K]        
+  Force Steady Solid Examp…   TrackedSta…   Cold Boundary Temperature [K]       
+  Force Steady Solid Examp…   TrackedSta…   Metal Temperature [K]               
+  Force Steady Solid Examp…   TrackedSta…   Quasi-Steady Metal Temperature […   
+  Force Steady Solid Examp…   TrackedSta…   Metal Heat Rate [W]                 
+  Force Steady Solid Examp…   TrackedSta…   Hot Side Heat Rate [W]              
+  Force Steady Solid Examp…   TrackedSta…   Cold Side Heat Rate [W]             
+                                                                                
+

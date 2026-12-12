@@ -1,0 +1,14 @@
+{
+  "status": "PASS",
+  "seconds": 21.0,
+  "returncode": 0,
+  "timeout_seconds": 900.0,
+  "profile": false,
+  "script": "/tmp/claude-0/s/127660792279/scratchpad/consumer_manual/Flight.py",
+  "cwd": "/tmp/claude-0/s/127660792279/scratchpad/consumer_manual",
+  "python": "/root/ffenv/bin/python",
+  "source": "/home/user/FullFlow/src",
+  "args": [],
+  "git_head": "fe269a028e5c29075ee0d9d9230cef0cb977892f",
+  "tracked_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+}

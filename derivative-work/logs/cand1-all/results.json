@@ -1,0 +1,717 @@
+{
+  "label": "cand1-all",
+  "git_head": "fe269a028e5c29075ee0d9d9230cef0cb977892f",
+  "platform": "Linux-6.18.44-fc-v1607-x86_64-with-glibc2.39",
+  "environment": "/root/ffenv/bin/python\n3.13.18 (main, Oct 26 2026, 14:08:19) [Clang 23.1.3 ]\n/home/user/FullFlow/src/fullflow/__init__.py\n5.0.0\n2.5.5\n1.18.1\n",
+  "repeat": 1,
+  "cases": {
+    "examples/arrays/1draining_tank.py": {
+      "status": "PASS",
+      "median_seconds": 1.3705526659996394,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 1.3705526659996394,
+          "log": "logs/cand1-all/000_1.log"
+        }
+      ]
+    },
+    "examples/arrays/2thermal_cells.py": {
+      "status": "PASS",
+      "median_seconds": 1.3728742949997468,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 1.3728742949997468,
+          "log": "logs/cand1-all/001_1.log"
+        }
+      ]
+    },
+    "examples/arrays/3vector_math.py": {
+      "status": "PASS",
+      "median_seconds": 1.327309007000622,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 1.327309007000622,
+          "log": "logs/cand1-all/002_1.log"
+        }
+      ]
+    },
+    "examples/general/0state_basics.py": {
+      "status": "PASS",
+      "median_seconds": 1.225141889999577,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 1.225141889999577,
+          "log": "logs/cand1-all/003_1.log"
+        }
+      ]
+    },
+    "examples/general/10state_derivative.py": {
+      "status": "PASS",
+      "median_seconds": 1.1210603110002921,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 1.1210603110002921,
+          "log": "logs/cand1-all/004_1.log"
+        }
+      ]
+    },
+    "examples/general/1state_bounds_tracking.py": {
+      "status": "PASS",
+      "median_seconds": 1.2721080679993975,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 1.2721080679993975,
+          "log": "logs/cand1-all/005_1.log"
+        }
+      ]
+    },
+    "examples/general/2balance_basic.py": {
+      "status": "PASS",
+      "median_seconds": 1.1224781660002918,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 1.1224781660002918,
+          "log": "logs/cand1-all/006_1.log"
+        }
+      ]
+    },
+    "examples/general/3balance_multiple.py": {
+      "status": "PASS",
+      "median_seconds": 1.1706375120002122,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 1.1706375120002122,
+          "log": "logs/cand1-all/007_1.log"
+        }
+      ]
+    },
+    "examples/general/4composition_mixer.py": {
+      "status": "PASS",
+      "median_seconds": 1.1207834119995823,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 1.1207834119995823,
+          "log": "logs/cand1-all/008_1.log"
+        }
+      ]
+    },
+    "examples/general/5composition_splitter.py": {
+      "status": "PASS",
+      "median_seconds": 1.2774549149999075,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 1.2774549149999075,
+          "log": "logs/cand1-all/009_1.log"
+        }
+      ]
+    },
+    "examples/general/6lookup_function.py": {
+      "status": "PASS",
+      "median_seconds": 1.1763635690003866,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 1.1763635690003866,
+          "log": "logs/cand1-all/010_1.log"
+        }
+      ]
+    },
+    "examples/general/7lookup_class_chaining.py": {
+      "status": "PASS",
+      "median_seconds": 1.2734851100003652,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 1.2734851100003652,
+          "log": "logs/cand1-all/011_1.log"
+        }
+      ]
+    },
+    "examples/general/8map_manual.py": {
+      "status": "PASS",
+      "median_seconds": 1.2226025149993802,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 1.2226025149993802,
+          "log": "logs/cand1-all/012_1.log"
+        }
+      ]
+    },
+    "examples/general/9map_hdf5.py": {
+      "status": "PASS",
+      "median_seconds": 1.270763980999618,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 1.270763980999618,
+          "log": "logs/cand1-all/013_1.log"
+        }
+      ]
+    },
+    "examples/linearization/1steady_state.py": {
+      "status": "PASS",
+      "median_seconds": 1.1706150649997653,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 1.1706150649997653,
+          "log": "logs/cand1-all/014_1.log"
+        }
+      ]
+    },
+    "examples/linearization/2transient.py": {
+      "status": "PASS",
+      "median_seconds": 1.977369075999377,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 1.977369075999377,
+          "log": "logs/cand1-all/015_1.log"
+        }
+      ]
+    },
+    "examples/linearization/3steady_state_sweep.py": {
+      "status": "PASS",
+      "median_seconds": 1.579599259999668,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 1.579599259999668,
+          "log": "logs/cand1-all/016_1.log"
+        }
+      ]
+    },
+    "examples/steady_state/0function_lookup.py": {
+      "status": "PASS",
+      "median_seconds": 1.2220736059998671,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 1.2220736059998671,
+          "log": "logs/cand1-all/017_1.log"
+        }
+      ]
+    },
+    "examples/steady_state/1simple_pipe.py": {
+      "status": "PASS",
+      "median_seconds": 4.2867339089998495,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 4.2867339089998495,
+          "log": "logs/cand1-all/018_1.log"
+        }
+      ]
+    },
+    "examples/steady_state/2compressible_flow.py": {
+      "status": "PASS",
+      "median_seconds": 4.89503516700006,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 4.89503516700006,
+          "log": "logs/cand1-all/019_1.log"
+        }
+      ]
+    },
+    "examples/steady_state/3custom_component.py": {
+      "status": "PASS",
+      "median_seconds": 4.089875124000173,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 4.089875124000173,
+          "log": "logs/cand1-all/020_1.log"
+        }
+      ]
+    },
+    "examples/steady_state/4cavitating_venturi.py": {
+      "status": "PASS",
+      "median_seconds": 14.307387512999412,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 14.307387512999412,
+          "log": "logs/cand1-all/021_1.log"
+        }
+      ]
+    },
+    "examples/steady_state/5heat_exchanger.py": {
+      "status": "PASS",
+      "median_seconds": 15.491471913999703,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 15.491471913999703,
+          "log": "logs/cand1-all/022_1.log"
+        }
+      ]
+    },
+    "examples/steady_state/6flow_splitter.py": {
+      "status": "PASS",
+      "median_seconds": 4.13878584700069,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 4.13878584700069,
+          "log": "logs/cand1-all/023_1.log"
+        }
+      ]
+    },
+    "examples/steady_state/7flow_mixer.py": {
+      "status": "PASS",
+      "median_seconds": 1.3264464300000327,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 1.3264464300000327,
+          "log": "logs/cand1-all/024_1.log"
+        }
+      ]
+    },
+    "examples/steady_state/8turbopump.py": {
+      "status": "PASS",
+      "median_seconds": 4.540940470999885,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 4.540940470999885,
+          "log": "logs/cand1-all/025_1.log"
+        }
+      ]
+    },
+    "examples/steady_state/9equilibrium_nozzle.py": {
+      "status": "PASS",
+      "median_seconds": 4.034568521000438,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 4.034568521000438,
+          "log": "logs/cand1-all/026_1.log"
+        }
+      ]
+    },
+    "examples/testing/1test_data_anchoring.py": {
+      "status": "PASS",
+      "median_seconds": 2.532521115000236,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 2.532521115000236,
+          "log": "logs/cand1-all/027_1.log"
+        }
+      ]
+    },
+    "examples/testing/2sensor_events.py": {
+      "status": "PASS",
+      "median_seconds": 1.574399727999662,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 1.574399727999662,
+          "log": "logs/cand1-all/028_1.log"
+        }
+      ]
+    },
+    "examples/testing/3sequences_and_commands.py": {
+      "status": "PASS",
+      "median_seconds": 1.8263270810002723,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 1.8263270810002723,
+          "log": "logs/cand1-all/029_1.log"
+        }
+      ]
+    },
+    "examples/transient/10custom_component.py": {
+      "status": "PASS",
+      "median_seconds": 1.9250469170001452,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 1.9250469170001452,
+          "log": "logs/cand1-all/030_1.log"
+        }
+      ]
+    },
+    "examples/transient/12heat_transfer.py": {
+      "status": "PASS",
+      "median_seconds": 9.512246584999957,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 9.512246584999957,
+          "log": "logs/cand1-all/031_1.log"
+        }
+      ]
+    },
+    "examples/transient/13heat_exchanger.py": {
+      "status": "PASS",
+      "median_seconds": 9.164960514000086,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 9.164960514000086,
+          "log": "logs/cand1-all/032_1.log"
+        }
+      ]
+    },
+    "examples/transient/14force_steady_heat_transfer.py": {
+      "status": "PASS",
+      "median_seconds": 5.597198745999776,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 5.597198745999776,
+          "log": "logs/cand1-all/033_1.log"
+        }
+      ]
+    },
+    "examples/transient/15force_steady_fluid.py": {
+      "status": "PASS",
+      "median_seconds": 2.8833869579993916,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 2.8833869579993916,
+          "log": "logs/cand1-all/034_1.log"
+        }
+      ]
+    },
+    "examples/transient/16piston_cylinder.py": {
+      "status": "PASS",
+      "median_seconds": 10.26980570700016,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 10.26980570700016,
+          "log": "logs/cand1-all/035_1.log"
+        }
+      ]
+    },
+    "examples/transient/17balloon.py": {
+      "status": "PASS",
+      "median_seconds": 3.9354601479999474,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 3.9354601479999474,
+          "log": "logs/cand1-all/036_1.log"
+        }
+      ]
+    },
+    "examples/transient/18relief_valve.py": {
+      "status": "PASS",
+      "median_seconds": 9.418195987000217,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 9.418195987000217,
+          "log": "logs/cand1-all/037_1.log"
+        }
+      ]
+    },
+    "examples/transient/19combustion_nozzle.py": {
+      "status": "PASS",
+      "median_seconds": 119.87202409899965,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 119.87202409899965,
+          "log": "logs/cand1-all/038_1.log"
+        }
+      ]
+    },
+    "examples/transient/1simple_pipe.py": {
+      "status": "PASS",
+      "median_seconds": 4.939707730999544,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 4.939707730999544,
+          "log": "logs/cand1-all/039_1.log"
+        }
+      ]
+    },
+    "examples/transient/20cavitating_venturi.py": {
+      "status": "PASS",
+      "median_seconds": 26.838303392999478,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 26.838303392999478,
+          "log": "logs/cand1-all/040_1.log"
+        }
+      ]
+    },
+    "examples/transient/21gas_turbine.py": {
+      "status": "PASS",
+      "median_seconds": 12.680368164000356,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 12.680368164000356,
+          "log": "logs/cand1-all/041_1.log"
+        }
+      ]
+    },
+    "examples/transient/22heatsink_tca.py": {
+      "status": "PASS",
+      "median_seconds": 12.529151365999496,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 12.529151365999496,
+          "log": "logs/cand1-all/042_1.log"
+        }
+      ]
+    },
+    "examples/transient/23water_hammer.py": {
+      "status": "PASS",
+      "median_seconds": 8.756942132999939,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 8.756942132999939,
+          "log": "logs/cand1-all/043_1.log"
+        }
+      ]
+    },
+    "examples/transient/24closed_loop_control.py": {
+      "status": "PASS",
+      "median_seconds": 1.7797289199997977,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 1.7797289199997977,
+          "log": "logs/cand1-all/044_1.log"
+        }
+      ]
+    },
+    "examples/transient/25sudden_valve_opening.py": {
+      "status": "PASS",
+      "median_seconds": 17.049427208999987,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 17.049427208999987,
+          "log": "logs/cand1-all/045_1.log"
+        }
+      ]
+    },
+    "examples/transient/26engine_startup.py": {
+      "status": "PASS",
+      "median_seconds": 28.347052805999738,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 28.347052805999738,
+          "log": "logs/cand1-all/046_1.log"
+        }
+      ]
+    },
+    "examples/transient/27pid_throttle.py": {
+      "status": "PASS",
+      "median_seconds": 22.170301051000024,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 22.170301051000024,
+          "log": "logs/cand1-all/047_1.log"
+        }
+      ]
+    },
+    "examples/transient/28reaction_control.py": {
+      "status": "PASS",
+      "median_seconds": 2.7329919129997506,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 2.7329919129997506,
+          "log": "logs/cand1-all/048_1.log"
+        }
+      ]
+    },
+    "examples/transient/29thrust_vectoring_lqr.py": {
+      "status": "PASS",
+      "median_seconds": 1.6245135449998998,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 1.6245135449998998,
+          "log": "logs/cand1-all/049_1.log"
+        }
+      ]
+    },
+    "examples/transient/2node_inertia.py": {
+      "status": "PASS",
+      "median_seconds": 10.115094421999856,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 10.115094421999856,
+          "log": "logs/cand1-all/050_1.log"
+        }
+      ]
+    },
+    "examples/transient/30monte_carlo.py": {
+      "status": "PASS",
+      "median_seconds": 18.039838964999944,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 18.039838964999944,
+          "log": "logs/cand1-all/051_1.log"
+        }
+      ]
+    },
+    "examples/transient/3shock_tube.py": {
+      "status": "PASS",
+      "median_seconds": 3.1288724569994883,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 3.1288724569994883,
+          "log": "logs/cand1-all/052_1.log"
+        }
+      ]
+    },
+    "examples/transient/4copv_blowdown.py": {
+      "status": "PASS",
+      "median_seconds": 24.475692001000425,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 24.475692001000425,
+          "log": "logs/cand1-all/053_1.log"
+        }
+      ]
+    },
+    "examples/transient/5component_coupling.py": {
+      "status": "PASS",
+      "median_seconds": 1.3727028099992822,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 1.3727028099992822,
+          "log": "logs/cand1-all/054_1.log"
+        }
+      ]
+    },
+    "examples/transient/6bang_bang_control.py": {
+      "status": "PASS",
+      "median_seconds": 70.52830022200033,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 70.52830022200033,
+          "log": "logs/cand1-all/055_1.log"
+        }
+      ]
+    },
+    "examples/transient/7pump_transient.py": {
+      "status": "PASS",
+      "median_seconds": 4.486080738000055,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 4.486080738000055,
+          "log": "logs/cand1-all/056_1.log"
+        }
+      ]
+    },
+    "examples/transient/8flow_mixer.py": {
+      "status": "PASS",
+      "median_seconds": 39.98612510899966,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 39.98612510899966,
+          "log": "logs/cand1-all/057_1.log"
+        }
+      ]
+    },
+    "examples/transient/9flow_splitter.py": {
+      "status": "PASS",
+      "median_seconds": 22.971104118000767,
+      "runs": [
+        {
+          "status": "PASS",
+          "returncode": 0,
+          "seconds": 22.971104118000767,
+          "log": "logs/cand1-all/058_1.log"
+        }
+      ]
+    }
+  }
+}

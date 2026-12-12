@@ -1,0 +1,43 @@
+         632024278 function calls (527877772 primitive calls) in 353.181 seconds
+
+   Ordered by: cumulative time
+   List reduced from 1638 to 35 due to restriction <35>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+        1    0.000    0.000  353.195  353.195 <frozen runpy>:269(run_path)
+        1    0.000    0.000  353.195  353.195 <frozen runpy>:91(_run_module_code)
+        1    0.000    0.000  353.195  353.195 <frozen runpy>:65(_run_code)
+     34/1    0.000    0.000  353.195  353.195 {built-in method builtins.exec}
+        1    0.000    0.000  353.195  353.195 Flight.py:1(<module>)
+60780093/33254   19.677    0.000  351.899    0.011 State.py:355(value)
+38169/254    4.836    0.000  351.871    1.385 evaluation.py:21(run)
+5335358/2542   12.834    0.000  351.852    0.138 StateArray.py:66(value)
+81487/126    0.105    0.000  351.723    2.791 expression.py:71(__call__)
+81471/110    0.073    0.000  351.664    3.197 system.py:440(read)
+      107    0.002    0.000  351.437    3.284 system.py:465(_coupled)
+      131    0.001    0.000  351.004    2.679 coupled.py:385(derivative_value)
+      134    0.001    0.000  350.918    2.619 coupled.py:767(resolve_stage)
+       61    0.001    0.000  350.703    5.749 evaluation.py:7(run)
+81464/399    3.843    0.000  350.611    0.879 Kinetics.py:34(evaluate_states)
+212197/68218    0.305    0.000  348.767    0.005 taylor.py:30(__getitem__)
+   103264    0.120    0.000  348.119    0.003 coupled.py:80(next)
+    20093    4.070    0.000  346.589    0.017 coupled.py:497(_read)
+      114    0.017    0.000  346.246    3.037 coupled.py:807(_solve_stage)
+        1    0.000    0.000  342.559  342.559 Flight.py:31(fly)
+        1    0.000    0.000  342.559  342.559 solver.py:193(solve)
+        1    0.001    0.001  342.559  342.559 solver.py:346(_solve_once)
+       11    0.001    0.000  338.440   30.767 events.py:214(run_step)
+    20097    0.502    0.000  329.766    0.016 system.py:411(settle)
+68322/67407    0.075    0.000  327.597    0.005 coupled.py:589(sample)
+      350    0.084    0.000  323.510    0.924 coupled.py:670(_residual)
+    29737    0.032    0.000  322.654    0.011 coupled.py:168(sample)
+      643    0.221    0.000  320.627    0.499 sampling.py:29(curve_coefficient)
+    17717    0.244    0.000  320.063    0.018 sampling.py:44(remainder)
+    17717    0.148    0.000  319.819    0.018 coupled.py:605(read)
+       11    0.000    0.000  292.424   26.584 events.py:301(_run_event_step)
+       11    0.001    0.000  292.356   26.578 operations.py:707(run_once)
+       11    0.002    0.000  292.328   26.575 operations.py:584(residual)
+      479    0.099    0.000  160.153    0.334 sampling.py:108(_one_sided)
+15643052/4992289   14.631    0.000  106.295    0.000 expressions.py:37(__call__)
+
+

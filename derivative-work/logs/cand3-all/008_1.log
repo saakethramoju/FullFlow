@@ -1,0 +1,87 @@
+
+                          Steady-State Solver Summary                           
+                                                                                
+  Quantity                                                               Value  
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Success                                                                 True  
+  Status                                                                     1  
+  Message                                      `gtol` termination condition is  
+                                                                    satisfied.  
+  Solver method                                                            trf  
+  Jacobian method                                                      3-point  
+  Solve time                                                           0.002 s  
+  Function evaluations                                                       2  
+  Jacobian evaluations                                                       2  
+  Cost                                                            3.735383e-25  
+  Scaled optimality                                                  2.038e-13  
+  Max |raw residual|                                                 6.113e-13  
+  Max |scaled residual|                                              2.038e-13  
+  RMS residual                                                       6.112e-13  
+  Max normalized variable adjustment                                 1.333e-01  
+  Scaled residual tolerance                                          1.000e-02  
+  ftol                                                               1.000e-08  
+  xtol                                                               1.000e-08  
+  gtol                                                               1.000e-08  
+                                                                                
+                               Solution Variables                               
+                                                                                
+                                                                    Normalized  
+                                                   Variable           Variable  
+  Index   Variable                  Value        Adjustment         Adjustment  
+ ────────────────────────────────────────────────────────────────────────────── 
+   x[0]   Mixer              6.333333e-01     +1.333333e-01          1.333e-01  
+          Composition.out…                                                      
+          Mixer                                                                 
+          Composition.sol…                                                      
+   x[1]   Mixer              3.666667e-01     -1.333333e-01          1.333e-01  
+          Composition.out…                                                      
+          Mixer                                                                 
+          Composition.sol…                                                      
+                                                                                
+                       Residuals                        
+                                                        
+  Index   Residual                               Value  
+ ────────────────────────────────────────────────────── 
+   r[0]   Mixer Composition.balance[0]   -6.112888e-13  
+   r[1]   Mixer Composition.balance[1]    6.110668e-13  
+                                                        
+
+
+                       Composition Mixer Example Solution                       
+                                                                                
+  Component                   Type           Attribute                Value     
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Mixer Composition           Composition    inlets                   [0]       
+                                                                      mdot=2,   
+                                                                      x={water  
+                                                                      =0.9,     
+                                                                      alcohol=  
+                                                                      0.1}      
+                                                                      [1]       
+                                                                      mdot=1,   
+                                                                      x={water  
+                                                                      =0.1,     
+                                                                      alcohol=  
+                                                                      0.9}      
+  Mixer Composition           Composition    outlets                  [0]       
+                                                                      mdot=3,   
+                                                                      x={water  
+                                                                      =0.63333  
+                                                                      3,        
+                                                                      alcohol=  
+                                                                      0.366667  
+                                                                      }         
+  Mixer Composition           Composition    solve                    {water=0  
+                                                                      .633333,  
+                                                                                
+                                                                      alcohol=  
+                                                                      0.366667  
+                                                                      }         
+  Mixer Composition           Composition    names                    (water,   
+                                                                      alcohol)  
+  Mixer Composition           Composition    mass                     <uniniti  
+                                                                      alized>   
+  Composition Mixer Example   TrackedState   Mixed Water Fraction     0.633333  
+  Composition Mixer Example   TrackedState   Mixed Alcohol Fraction   0.366667  
+                                                                                
+

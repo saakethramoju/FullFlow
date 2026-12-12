@@ -1,0 +1,3 @@
+init=2.45s solve=96.09s stats={'network_samples': 17226, 'matrix_builds': 30, 'factorizations': 6, 'operating_points': 701, 'iterations': 3126}
+{'o1:curve_coefficient': 10772, 'o0:center': 2184, 'dir:_confirm_order': 1403, 'dir:sample_direction': 700, 'dir:_matrices': 680, 'o0:_confirm_order': 647, 'o2:curve_coefficient': 508, 'o2:_one_sided': 280, 'o0:_matrices': 28, 'o1:_one_sided': 24}
+pos [-4.06813509e-17 -1.03628436e-17  1.90291719e+01] vel [-1.38102476e-16 -3.52231723e-17  3.84058831e+01] acc [-4.63832515e-16 -1.18403730e-16  4.38001844e+01]

@@ -1,0 +1,189 @@
+
+                            Transient Solver Summary                            
+                                                                                
+  Quantity                                                               Value  
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Success                                                                 True  
+  Last nonlinear status                                                      1  
+  Last nonlinear message                       Newton/Broyden accepted after 1  
+                                                                    iteration.  
+  Solver type                               Fixed-step implicit backward Euler  
+  Nonlinear solver                                              Newton/Broyden  
+  Solver method                                                            trf  
+  Requested Jacobian method                                            3-point  
+  Temporary Jacobian recovery                 2-point near command transitions  
+  Start time                                                                 0  
+  Final time                                                                20  
+  Requested dt                                                            0.05  
+  Accepted steps                                                           400  
+  Automatic retries                                                          0  
+  Minimum dt used                                                         0.05  
+  Maximum dt used                                                         0.05  
+  Solve time                                                           0.360 s  
+  Accepted-step reported function                                          511  
+  evaluations                                                                   
+  Accepted-step reported Jacobian                                            4  
+  evaluations                                                                   
+  All implicit residual calls (incl.                                      1308  
+  probes/retries)                                                               
+  Implicit step solve calls (incl.                                         400  
+  probes/retries)                                                               
+  Newton Jacobian builds (incl. failed                                       4  
+  attempts)                                                                     
+  Verified event-probe Jacobian reuses                                       0  
+  Colored numerical Jacobian builds                                          0  
+  Dense numerical Jacobian builds                                            4  
+  Rejected colored Jacobians                                                 0  
+  Rejected Newton solves                                                     0  
+  SciPy solver calls                                                         0  
+  SciPy refinement solves                                                    0  
+  Localized event probe solves                                               0  
+  Post-switch algebraic residual calls                                       0  
+  Command-transition one-sided                                              18  
+  Jacobian steps                                                                
+  Fast-path Jacobian retentions                                              0  
+  Reused runtime cache                                                       0  
+  Initial consistency residual calls                                         0  
+  Colored consistency Jacobians                                              0  
+  Rejected consistency coloring                                              0  
+  Initialization (incl. initial                                        0.001 s  
+  history)                                                                      
+  Step work (incl. events/retries)                                     0.287 s  
+  Initial consistency (part of                                         0.000 s  
+  initialization)                                                               
+  Reconciliation (part of step work)                                   0.000 s  
+  Accepted-step history collection                                     0.064 s  
+  Total cost                                                      2.157321e-17  
+  Last scaled optimality                                             2.266e-16  
+  Final max |raw residual|                                           2.266e-16  
+  Final max |scaled residual|                                        2.266e-16  
+  Final RMS residual                                                 1.602e-16  
+  Scaled residual tolerance                                          1.000e-08  
+  ftol                                                               1.000e-12  
+  xtol                                                               1.000e-12  
+  gtol                                                                disabled  
+                                                                                
+                           Final Transient Variables                            
+                                                                                
+          Solver        Integrated       Variable                        State  
+  Index   Variable      State               Value    State Value      Previous  
+ ────────────────────────────────────────────────────────────────────────────── 
+   x[0]   Tank:level    Tank:level    3.054923e-…   3.054923e-02   3.054923e-…  
+                                                                                
+                 Final Residuals                  
+                                                  
+  Index   Residual                         Value  
+ ──────────────────────────────────────────────── 
+   r[0]   Tank:level.integration    2.265983e-16  
+   r[1]   Outlet Valve.balance[0]   8.673617e-19  
+                                                  
+
+
+                      Simple Tank Valve Transient Solution                      
+                                                                                
+                                                                            Va  
+                                                                            lu  
+  Component                     Type           Attribute                    e   
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Valve Opening Schedule        Sequence       target                       1   
+  Valve Opening Schedule        Sequence       times                        ar  
+                                                                            ra  
+                                                                            y(  
+                                                                            sh  
+                                                                            ap  
+                                                                            e=  
+                                                                            (3  
+                                                                            ,)  
+                                                                            ,   
+                                                                            mi  
+                                                                            n=  
+                                                                            0,  
+                                                                                
+                                                                            ma  
+                                                                            x=  
+                                                                            20  
+                                                                            )   
+  Valve Opening Schedule        Sequence       values                       ar  
+                                                                            ra  
+                                                                            y(  
+                                                                            sh  
+                                                                            ap  
+                                                                            e=  
+                                                                            (3  
+                                                                            ,)  
+                                                                            ,   
+                                                                            mi  
+                                                                            n=  
+                                                                            0,  
+                                                                                
+                                                                            ma  
+                                                                            x=  
+                                                                            1)  
+  Valve Opening Schedule        Sequence       function                     <u  
+                                                                            ni  
+                                                                            ni  
+                                                                            ti  
+                                                                            al  
+                                                                            iz  
+                                                                            ed  
+                                                                            >   
+  Valve Opening Schedule        Sequence       inputs                       <u  
+                                                                            ni  
+                                                                            ni  
+                                                                            ti  
+                                                                            al  
+                                                                            iz  
+                                                                            ed  
+                                                                            >   
+  Valve Opening Schedule        Sequence       evaluate_in_pre_evaluation   Tr  
+                                                                            ue  
+  Tank                          SimpleTank     level_dot                    -0  
+                                                                            .0  
+                                                                            06  
+                                                                            10  
+                                                                            98  
+                                                                            5   
+  Tank                          SimpleTank     level                        0.  
+                                                                            03  
+                                                                            05  
+                                                                            49  
+                                                                            2   
+  Tank                          SimpleTank     cross_sectional_area         1   
+  Tank                          SimpleTank     volume_flow_out              0.  
+                                                                            00  
+                                                                            61  
+                                                                            09  
+                                                                            85  
+  Outlet Valve                  SimpleValve    flow_error                   8.  
+                                                                            67  
+                                                                            36  
+                                                                            2e  
+                                                                            -1  
+                                                                            9   
+  Outlet Valve                  SimpleValve    upstream_level               0.  
+                                                                            03  
+                                                                            05  
+                                                                            49  
+                                                                            2   
+  Outlet Valve                  SimpleValve    downstream_level             0   
+  Outlet Valve                  SimpleValve    opening                      1   
+  Outlet Valve                  SimpleValve    max_conductance              0.  
+                                                                            2   
+  Outlet Valve                  SimpleValve    volume_flow                  0.  
+                                                                            00  
+                                                                            61  
+                                                                            09  
+                                                                            85  
+  Simple Tank Valve Transient   TrackedState   Tank Level                   0.  
+                                                                            03  
+                                                                            05  
+                                                                            49  
+                                                                            2   
+  Simple Tank Valve Transient   TrackedState   Valve Opening                1   
+  Simple Tank Valve Transient   TrackedState   Outlet Flow                  0.  
+                                                                            00  
+                                                                            61  
+                                                                            09  
+                                                                            85  
+                                                                                
+

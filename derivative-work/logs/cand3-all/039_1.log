@@ -1,0 +1,111 @@
+
+                            Transient Solver Summary                            
+                                                                                
+  Quantity                                                               Value  
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Success                                                                 True  
+  Last nonlinear status                                                      1  
+  Last nonlinear message                       Newton/Broyden accepted after 1  
+                                                                    iteration.  
+  Solver type                               Fixed-step implicit backward Euler  
+  Nonlinear solver                                              Newton/Broyden  
+  Solver method                                                            trf  
+  Requested Jacobian method                                            3-point  
+  Start time                                                                 0  
+  Final time                                                                 5  
+  Requested dt                                                            0.01  
+  Accepted steps                                                           500  
+  Automatic retries                                                          0  
+  Minimum dt used                                                         0.01  
+  Maximum dt used                                                         0.01  
+  Solve time                                                           0.837 s  
+  Accepted-step reported function                                          319  
+  evaluations                                                                   
+  Accepted-step reported Jacobian                                            1  
+  evaluations                                                                   
+  All implicit residual calls (incl.                                      1050  
+  probes/retries)                                                               
+  Implicit step solve calls (incl.                                         500  
+  probes/retries)                                                               
+  Newton Jacobian builds (incl. failed                                       1  
+  attempts)                                                                     
+  Verified event-probe Jacobian reuses                                       0  
+  Colored numerical Jacobian builds                                          0  
+  Dense numerical Jacobian builds                                            1  
+  Rejected colored Jacobians                                                 0  
+  Rejected Newton solves                                                     0  
+  SciPy solver calls                                                         0  
+  SciPy refinement solves                                                    0  
+  Localized event probe solves                                               0  
+  Post-switch algebraic residual calls                                       0  
+  Command-transition one-sided                                               0  
+  Jacobian steps                                                                
+  Fast-path Jacobian retentions                                            284  
+  Reused runtime cache                                                       0  
+  Initial consistency residual calls                                         0  
+  Colored consistency Jacobians                                              0  
+  Rejected consistency coloring                                              0  
+  Initialization (incl. initial                                        0.002 s  
+  history)                                                                      
+  Step work (incl. events/retries)                                     0.640 s  
+  Initial consistency (part of                                         0.000 s  
+  initialization)                                                               
+  Reconciliation (part of step work)                                   0.000 s  
+  Accepted-step history collection                                     0.183 s  
+  Total cost                                                      2.426891e-16  
+  Last scaled optimality                                             3.997e-15  
+  Final max |raw residual|                                           9.464e-09  
+  Final max |scaled residual|                                        9.464e-09  
+  Final RMS residual                                                 9.464e-09  
+  Scaled residual tolerance                                          1.000e-08  
+  ftol                                                               1.000e-12  
+  xtol                                                               1.000e-12  
+  gtol                                                                disabled  
+                                                                                
+                           Final Transient Variables                            
+                                                                                
+          Solver        Integrated       Variable                        State  
+  Index   Variable      State               Value    State Value      Previous  
+ ────────────────────────────────────────────────────────────────────────────── 
+   x[0]   Pipe:mass_…   Pipe:mass_…   9.589929e-…   9.589929e-01   9.589929e-…  
+                                                                                
+                   Final Residuals                    
+                                                      
+  Index   Residual                             Value  
+ ──────────────────────────────────────────────────── 
+   r[0]   Pipe:mass_flow.integration   -9.464154e-09  
+                                                      
+
+
+                             Pipe Network Solution                              
+                                                                                
+  Component       Type            Attribute                    Value            
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Pipe            DarcyWeisbach   mass_flow                    0.958993         
+  Pipe            DarcyWeisbach   upstream_pressure            300000           
+  Pipe            DarcyWeisbach   downstream_pressure          101325           
+  Pipe            DarcyWeisbach   length                       5                
+  Pipe            DarcyWeisbach   hydraulic_diameter           0.0127           
+  Pipe            DarcyWeisbach   density                      996.646          
+  Pipe            DarcyWeisbach   cross_sectional_area         0.000126677      
+  Pipe            DarcyWeisbach   friction_factor              0.0175516        
+  Pipe            DarcyWeisbach   gravitational_acceleration   9.80665          
+  Pipe            DarcyWeisbach   height_change                <uninitialized>  
+  Pipe            DarcyWeisbach   effective_area               4.81902e-05      
+  Pipe            DarcyWeisbach   momentum_error               4.73208e-08      
+  Pipe            DarcyWeisbach   mass_flow_dot                9.46415e-09      
+  Pipe Friction   Colebrook       mass_flow                    0.958993         
+  Pipe Friction   Colebrook       friction_factor              0.0175516        
+  Pipe Friction   Colebrook       hydraulic_diameter           0.0127           
+  Pipe Friction   Colebrook       dynamic_viscosity            0.000853725      
+  Pipe Friction   Colebrook       cross_sectional_area         0.000126677      
+  Pipe Friction   Colebrook       poiseuille_number            16               
+  Pipe Friction   Colebrook       roughness                    0                
+  Pipe Friction   Colebrook       reynolds_number              112617           
+  Pipe Friction   Colebrook       reynolds_number_threshold    2300             
+  Pipe Friction   Colebrook       Deff                         0.0127           
+  Pipe Network    TrackedState    Pipe Mass Flow [kg/s]        0.958993         
+  Pipe Network    TrackedState    Pipe Friction Factor [-]     0.0175516        
+  Pipe Network    TrackedState    Pipe Reynolds Number [-]     112617           
+                                                                                
+

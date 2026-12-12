@@ -1,0 +1,467 @@
+
+                          Steady-State Solver Summary                           
+                                                                                
+  Quantity                                                               Value  
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Success                                                                 True  
+  Status                                                                     1  
+  Message                                      `gtol` termination condition is  
+                                                                    satisfied.  
+  Solver method                                                            trf  
+  Jacobian method                                                      3-point  
+  Solve time                                                           0.221 s  
+  Function evaluations                                                      10  
+  Jacobian evaluations                                                       9  
+  Cost                                                            1.017236e-17  
+  Scaled optimality                                                  3.669e-13  
+  Max |raw residual|                                                 4.207e-09  
+  Max |scaled residual|                                              4.675e-13  
+  RMS residual                                                       1.360e-09  
+  Max normalized variable adjustment                                 5.445e-01  
+  Scaled residual tolerance                                          1.000e-02  
+  ftol                                                               1.000e-08  
+  xtol                                                               1.000e-08  
+  gtol                                                               1.000e-08  
+                                                                                
+                               Solution Variables                               
+                                                                                
+                                                                    Normalized  
+                                                   Variable           Variable  
+  Index   Variable                  Value        Adjustment         Adjustment  
+ ────────────────────────────────────────────────────────────────────────────── 
+   x[0]   Separator          2.270489e+06     +1.236275e+06          5.445e-01  
+          Node.pressure                                                         
+          Chamber to                                                            
+          Separator                                                             
+          Tube.downstream…                                                      
+          Separated H2O                                                         
+          Outlet                                                                
+          Tube.upstream_s…                                                      
+          Exhaust Outlet                                                        
+          Tube.upstream_s…                                                      
+   x[1]   Combustion         7.925383e+00     -2.074617e+00          2.618e-01  
+          Chamber.mass_fl…                                                      
+          Separator                                                             
+          Node.mass_flow_…                                                      
+          Chamber to                                                            
+          Separator                                                             
+          Tube.mass_flow                                                        
+          H2O                                                                   
+          Separator.inlet…                                                      
+   x[2]   Separated          1.923052e+00     +9.230524e-01          4.800e-01  
+          Product.mass_fl…                                                      
+          Separated H2O                                                         
+          Outlet                                                                
+          Tube.mass_flow                                                        
+          H2O                                                                   
+          Separator.outle…                                                      
+   x[3]   Exhaust            6.002330e+00     -2.997670e+00          4.994e-01  
+          Products.mass_f…                                                      
+          Exhaust Outlet                                                        
+          Tube.mass_flow                                                        
+          H2O                                                                   
+          Separator.outle…                                                      
+   x[4]   Exhaust            1.353632e-04     +3.284517e-05          3.285e-05  
+          Products.compos…                                                      
+          H2O                                                                   
+          Separator.outle…                                                      
+          H2O                                                                   
+          Separator.solve…                                                      
+   x[5]   Exhaust            5.768766e-01     +1.399761e-01          1.400e-01  
+          Products.compos…                                                      
+          H2O                                                                   
+          Separator.outle…                                                      
+          H2O                                                                   
+          Separator.solve…                                                      
+   x[6]   Exhaust            1.091843e-10     +2.649300e-11          2.649e-11  
+          Products.compos…                                                      
+          H2O                                                                   
+          Separator.outle…                                                      
+          H2O                                                                   
+          Separator.solve…                                                      
+   x[7]   Exhaust            8.297152e-12     +2.013260e-12          2.013e-12  
+          Products.compos…                                                      
+          H2O                                                                   
+          Separator.outle…                                                      
+          H2O                                                                   
+          Separator.solve…                                                      
+   x[8]   Exhaust            1.055883e-08     +2.562044e-09          2.562e-09  
+          Products.compos…                                                      
+          H2O                                                                   
+          Separator.outle…                                                      
+          H2O                                                                   
+          Separator.solve…                                                      
+   x[9]   Exhaust            1.311897e-09     +3.183248e-10          3.183e-10  
+          Products.compos…                                                      
+          H2O                                                                   
+          Separator.outle…                                                      
+          H2O                                                                   
+          Separator.solve…                                                      
+  x[10]   Exhaust            3.714467e-05     +9.012960e-06          9.013e-06  
+          Products.compos…                                                      
+          H2O                                                                   
+          Separator.outle…                                                      
+          H2O                                                                   
+          Separator.solve…                                                      
+                                                                                
+                           Residuals                            
+                                                                
+  Index   Residual                                       Value  
+ ────────────────────────────────────────────────────────────── 
+   r[0]   Separator Node.dynamic[0]               0.000000e+00  
+   r[1]   Chamber to Separator Tube.dynamic[0]   -4.207322e-09  
+   r[2]   Separated H2O Outlet Tube.dynamic[0]   -1.846274e-10  
+   r[3]   Exhaust Outlet Tube.dynamic[0]         -1.615263e-09  
+   r[4]   H2O Separator.balance[0]               -3.903128e-18  
+   r[5]   H2O Separator.balance[1]               -1.643130e-14  
+   r[6]   H2O Separator.balance[2]               -5.514513e-20  
+   r[7]   H2O Separator.balance[3]               -4.190594e-21  
+   r[8]   H2O Separator.balance[4]               -5.333925e-18  
+   r[9]   H2O Separator.balance[5]               -6.626081e-19  
+  r[10]   H2O Separator.balance[6]               -1.029992e-18  
+                                                                
+
+
+                           Splitter Network Solution                            
+                                                                                
+  Component                   Type          Attribute                    Value  
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Combustion Chamber          Component     composition                  {H=0.  
+                                                                         00010  
+                                                                         2518,  
+                                                                                
+                                                                         H2=0.  
+                                                                         43690  
+                                                                         1,     
+                                                                         H2O=0  
+                                                                         .5629  
+                                                                         69,    
+                                                                         H2O2=  
+                                                                         8.269  
+                                                                         13e-1  
+                                                                         1,     
+                                                                         HO2=6  
+                                                                         .2838  
+                                                                         9e-12  
+                                                                         ,      
+                                                                         O=7.9  
+                                                                         9678e  
+                                                                         -09,   
+                                                                         ...}   
+  Combustion Chamber          Component     pressure                     1.378  
+                                                                         95e+0  
+                                                                         6      
+  Combustion Chamber          Component     temperature                  2000   
+  Combustion Chamber          Component     density                      0.334  
+                                                                         264    
+  Combustion Chamber          Component     gas_constant                 2062.  
+                                                                         67     
+  Combustion Chamber          Component     mass_flow_out                7.925  
+                                                                         38     
+  Separator Node              Volume        mass_dot                     0      
+  Separator Node              Volume        total_internal_energy_dot    0      
+  Separator Node              Volume        pressure                     2.270  
+                                                                         49e+0  
+                                                                         6      
+  Separator Node              Volume        volume                       1      
+  Separator Node              Volume        enthalpy                     <unin  
+                                                                         itial  
+                                                                         ized>  
+  Separator Node              Volume        total_enthalpy_in            <unin  
+                                                                         itial  
+                                                                         ized>  
+  Separator Node              Volume        total_enthalpy_out           <unin  
+                                                                         itial  
+                                                                         ized>  
+  Separator Node              Volume        heat_rate                    <unin  
+                                                                         itial  
+                                                                         ized>  
+  Separator Node              Volume        work_rate                    <unin  
+                                                                         itial  
+                                                                         ized>  
+  Separator Node              Volume        work_pressure                <unin  
+                                                                         itial  
+                                                                         ized>  
+  Separator Node              Volume        temperature                  2000   
+  Separator Node              Volume        density                      0.550  
+                                                                         376    
+  Separator Node              Volume        internal_energy              <unin  
+                                                                         itial  
+                                                                         ized>  
+  Separator Node              Volume        mass_flow_in                 7.925  
+                                                                         38     
+  Separator Node              Volume        mass_flow_out                7.925  
+                                                                         38     
+  Separator Node              Volume        energy_variable              entha  
+                                                                         lpy    
+  Separator Node              Volume        mass                         0.550  
+                                                                         376    
+  Separator Node              Volume        total_internal_energy        <unin  
+                                                                         itial  
+                                                                         ized>  
+  Separator Node              Volume        volume_derivative            0      
+  Separator Node              Volume        boundary_work_rate           -0     
+  Separator Node              Volume        gas_constant                 2062.  
+                                                                         67     
+  Separated Product           Component     composition                  {H2O=  
+                                                                         1}     
+  Separated Product           Component     pressure                     13789  
+                                                                         5      
+  Separated Product           Component     temperature                  2000   
+  Separated Product           Component     gas_constant                 461.5  
+                                                                         2      
+  Separated Product           Component     mass_flow                    1.923  
+                                                                         05     
+  Separated Product           Component     upstream_density             2.459  
+                                                                         79     
+  Separated Product           Component     downstream_density           0.149  
+                                                                         392    
+  Exhaust Products            Component     composition                  {H=0.  
+                                                                         00013  
+                                                                         5363,  
+                                                                                
+                                                                         H2=0.  
+                                                                         57687  
+                                                                         7,     
+                                                                         H2O=0  
+                                                                         .4229  
+                                                                         51,    
+                                                                         H2O2=  
+                                                                         1.091  
+                                                                         84e-1  
+                                                                         0,     
+                                                                         HO2=8  
+                                                                         .2971  
+                                                                         5e-12  
+                                                                         ,      
+                                                                         O=1.0  
+                                                                         5588e  
+                                                                         -08,   
+                                                                         ...}   
+  Exhaust Products            Component     pressure                     10135  
+                                                                         3      
+  Exhaust Products            Component     temperature                  2000   
+  Exhaust Products            Component     gas_constant                 2062.  
+                                                                         67     
+  Exhaust Products            Component     mass_flow                    6.002  
+                                                                         33     
+  Exhaust Products            Component     upstream_density             0.550  
+                                                                         376    
+  Exhaust Products            Component     downstream_density           0.024  
+                                                                         5684   
+  Chamber to Separator Tube   FlowTube      mass_flow                    7.925  
+                                                                         38     
+  Chamber to Separator Tube   FlowTube      upstream_static_pressure     1.378  
+                                                                         95e+0  
+                                                                         6      
+  Chamber to Separator Tube   FlowTube      downstream_static_pressure   2.270  
+                                                                         49e+0  
+                                                                         6      
+  Chamber to Separator Tube   FlowTube      length                       1      
+  Chamber to Separator Tube   FlowTube      hydraulic_diameter           0.1    
+  Chamber to Separator Tube   FlowTube      cross_sectional_area         0.007  
+                                                                         85398  
+  Chamber to Separator Tube   FlowTube      upstream_density             0.334  
+                                                                         264    
+  Chamber to Separator Tube   FlowTube      downstream_density           0.550  
+                                                                         376    
+  Chamber to Separator Tube   FlowTube      friction_factor              0.02   
+  Chamber to Separator Tube   FlowTube      upstream_speed_of_sound      <unin  
+                                                                         itial  
+                                                                         ized>  
+  Chamber to Separator Tube   FlowTube      downstream_speed_of_sound    <unin  
+                                                                         itial  
+                                                                         ized>  
+  Chamber to Separator Tube   FlowTube      gravitational_acceleration   9.806  
+                                                                         65     
+  Chamber to Separator Tube   FlowTube      height_change                <unin  
+                                                                         itial  
+                                                                         ized>  
+  Chamber to Separator Tube   FlowTube      upstream_static_enthalpy     <unin  
+                                                                         itial  
+                                                                         ized>  
+  Chamber to Separator Tube   FlowTube      total_enthalpy               <unin  
+                                                                         itial  
+                                                                         ized>  
+  Chamber to Separator Tube   FlowTube      normal_shock                 False  
+  Chamber to Separator Tube   FlowTube      shock_mach_number            0      
+  Chamber to Separator Tube   FlowTube      momentum_error               -4.20  
+                                                                         732e-  
+                                                                         09     
+  Chamber to Separator Tube   FlowTube      mass_flow_dot                -4.20  
+                                                                         732e-  
+                                                                         09     
+  Separated H2O Outlet Tube   FlowTube      mass_flow                    1.923  
+                                                                         05     
+  Separated H2O Outlet Tube   FlowTube      upstream_static_pressure     2.270  
+                                                                         49e+0  
+                                                                         6      
+  Separated H2O Outlet Tube   FlowTube      downstream_static_pressure   13789  
+                                                                         5      
+  Separated H2O Outlet Tube   FlowTube      length                       1      
+  Separated H2O Outlet Tube   FlowTube      hydraulic_diameter           0.065  
+  Separated H2O Outlet Tube   FlowTube      cross_sectional_area         0.003  
+                                                                         31831  
+  Separated H2O Outlet Tube   FlowTube      upstream_density             2.459  
+                                                                         79     
+  Separated H2O Outlet Tube   FlowTube      downstream_density           0.149  
+                                                                         392    
+  Separated H2O Outlet Tube   FlowTube      friction_factor              0.02   
+  Separated H2O Outlet Tube   FlowTube      upstream_speed_of_sound      <unin  
+                                                                         itial  
+                                                                         ized>  
+  Separated H2O Outlet Tube   FlowTube      downstream_speed_of_sound    <unin  
+                                                                         itial  
+                                                                         ized>  
+  Separated H2O Outlet Tube   FlowTube      gravitational_acceleration   9.806  
+                                                                         65     
+  Separated H2O Outlet Tube   FlowTube      height_change                <unin  
+                                                                         itial  
+                                                                         ized>  
+  Separated H2O Outlet Tube   FlowTube      upstream_static_enthalpy     <unin  
+                                                                         itial  
+                                                                         ized>  
+  Separated H2O Outlet Tube   FlowTube      total_enthalpy               <unin  
+                                                                         itial  
+                                                                         ized>  
+  Separated H2O Outlet Tube   FlowTube      normal_shock                 False  
+  Separated H2O Outlet Tube   FlowTube      shock_mach_number            0      
+  Separated H2O Outlet Tube   FlowTube      momentum_error               -1.84  
+                                                                         627e-  
+                                                                         10     
+  Separated H2O Outlet Tube   FlowTube      mass_flow_dot                -1.84  
+                                                                         627e-  
+                                                                         10     
+  Exhaust Outlet Tube         FlowTube      mass_flow                    6.002  
+                                                                         33     
+  Exhaust Outlet Tube         FlowTube      upstream_static_pressure     2.270  
+                                                                         49e+0  
+                                                                         6      
+  Exhaust Outlet Tube         FlowTube      downstream_static_pressure   10135  
+                                                                         3      
+  Exhaust Outlet Tube         FlowTube      length                       1      
+  Exhaust Outlet Tube         FlowTube      hydraulic_diameter           0.18   
+  Exhaust Outlet Tube         FlowTube      cross_sectional_area         0.025  
+                                                                         4469   
+  Exhaust Outlet Tube         FlowTube      upstream_density             0.550  
+                                                                         376    
+  Exhaust Outlet Tube         FlowTube      downstream_density           0.024  
+                                                                         5684   
+  Exhaust Outlet Tube         FlowTube      friction_factor              0.02   
+  Exhaust Outlet Tube         FlowTube      upstream_speed_of_sound      <unin  
+                                                                         itial  
+                                                                         ized>  
+  Exhaust Outlet Tube         FlowTube      downstream_speed_of_sound    <unin  
+                                                                         itial  
+                                                                         ized>  
+  Exhaust Outlet Tube         FlowTube      gravitational_acceleration   9.806  
+                                                                         65     
+  Exhaust Outlet Tube         FlowTube      height_change                <unin  
+                                                                         itial  
+                                                                         ized>  
+  Exhaust Outlet Tube         FlowTube      upstream_static_enthalpy     <unin  
+                                                                         itial  
+                                                                         ized>  
+  Exhaust Outlet Tube         FlowTube      total_enthalpy               <unin  
+                                                                         itial  
+                                                                         ized>  
+  Exhaust Outlet Tube         FlowTube      normal_shock                 False  
+  Exhaust Outlet Tube         FlowTube      shock_mach_number            0      
+  Exhaust Outlet Tube         FlowTube      momentum_error               -1.61  
+                                                                         526e-  
+                                                                         09     
+  Exhaust Outlet Tube         FlowTube      mass_flow_dot                -1.61  
+                                                                         526e-  
+                                                                         09     
+  H2O Separator               Composition   inlets                       [0]    
+                                                                         mdot=  
+                                                                         7.925  
+                                                                         38,    
+                                                                         x={H=  
+                                                                         0.000  
+                                                                         10251  
+                                                                         8,     
+                                                                         H2=0.  
+                                                                         43690  
+                                                                         1,     
+                                                                         H2O=0  
+                                                                         .5629  
+                                                                         69,    
+                                                                         H2O2=  
+                                                                         8.269  
+                                                                         13e-1  
+                                                                         1,     
+                                                                         HO2=6  
+                                                                         .2838  
+                                                                         9e-12  
+                                                                         ,      
+                                                                         O=7.9  
+                                                                         9678e  
+                                                                         -09,   
+                                                                         ...}   
+  H2O Separator               Composition   outlets                      [0]    
+                                                                         mdot=  
+                                                                         1.923  
+                                                                         05,    
+                                                                         x={H2  
+                                                                         O=1}   
+                                                                         [1]    
+                                                                         mdot=  
+                                                                         6.002  
+                                                                         33,    
+                                                                         x={H=  
+                                                                         0.000  
+                                                                         13536  
+                                                                         3,     
+                                                                         H2=0.  
+                                                                         57687  
+                                                                         7,     
+                                                                         H2O=0  
+                                                                         .4229  
+                                                                         51,    
+                                                                         H2O2=  
+                                                                         1.091  
+                                                                         84e-1  
+                                                                         0,     
+                                                                         HO2=8  
+                                                                         .2971  
+                                                                         5e-12  
+                                                                         ,      
+                                                                         O=1.0  
+                                                                         5588e  
+                                                                         -08,   
+                                                                         ...}   
+  H2O Separator               Composition   solve                        {H=0.  
+                                                                         00013  
+                                                                         5363,  
+                                                                                
+                                                                         H2=0.  
+                                                                         57687  
+                                                                         7,     
+                                                                         H2O2=  
+                                                                         1.091  
+                                                                         84e-1  
+                                                                         0,     
+                                                                         HO2=8  
+                                                                         .2971  
+                                                                         5e-12  
+                                                                         ,      
+                                                                         O=1.0  
+                                                                         5588e  
+                                                                         -08,   
+                                                                         O2=1.  
+                                                                         3119e  
+                                                                         -09,   
+                                                                         ...}   
+  H2O Separator               Composition   names                        (H,    
+                                                                         H2,    
+                                                                         H2O2,  
+                                                                         HO2,   
+                                                                         O,     
+                                                                         O2,    
+                                                                         ...)   
+  H2O Separator               Composition   mass                         <unin  
+                                                                         itial  
+                                                                         ized>  
+                                                                                
+

@@ -1,0 +1,15 @@
+Pressure value: 300000.0
+Pressure bounds: (0.0, inf)
+Mixture ratio value: 2.3
+Mixture ratio bounds: (0.5, 8.0)
+
+O2 fraction: 0.21
+N2 fraction: 0.79
+Updated O2 fraction: 0.2
+Updated N2 fraction: 0.8
+
+Tracked outputs:
+Pressure [Pa]
+Mixture Ratio
+O2 Fraction
+N2 Fraction

@@ -1,0 +1,10 @@
+Initial pressure: 101325.0
+Initial temperature: 300.0
+Initial density: 1.1768292682926829
+Initial enthalpy: 301500.0
+
+After changing pressure and temperature:
+Pressure: 250000.0
+Temperature: 350.0
+Density: 2.4888003982080638
+Enthalpy: 351750.0

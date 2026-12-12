@@ -1,0 +1,637 @@
+FULLFLOW 5.0.0 /home/user/FullFlow/src/fullflow/__init__.py
+Transient initialization started.
+/home/user/FullFlow/src/fullflow/Solvers/derivatives/sampling.py:170: RuntimeWarning: invalid value encountered in subtract
+  return (samples[0][1] - samples[1][1]) / (2.0 * step)
+/home/user/FullFlow/src/fullflow/Solvers/derivatives/sampling.py:52: RuntimeWarning: invalid value encountered in subtract
+  values = values - coefficient * actual ** k
+/home/user/FullFlow/src/fullflow/Solvers/derivatives/sampling.py:89: RuntimeWarning: invalid value encountered in multiply
+  unfinished = inaccurate & demanded & ~broken & (best > allowed * np.abs(center))
+Initialization call    1 | t=0 | max|residual|=1.453e+04
+Initialization call    2 | t=0 | max|residual|=1.453e+04
+Initialization call    3 | t=0 | max|residual|=1.453e+04
+Initialization call    4 | t=0 | max|residual|=1.453e+04
+Initialization call    5 | t=0 | max|residual|=1.453e+04
+Initialization call    6 | t=0 | max|residual|=1.453e+04
+Initialization call    7 | t=0 | max|residual|=1.453e+04
+Initialization call    8 | t=0 | max|residual|=1.453e+04
+Initialization call    9 | t=0 | max|residual|=1.453e+04
+Initialization call   10 | t=0 | max|residual|=1.453e+04
+Initialization call   11 | t=0 | max|residual|=1.453e+04
+Initialization call   12 | t=0 | max|residual|=1.453e+04
+Initialization call   13 | t=0 | max|residual|=1.453e+04
+Initialization call   14 | t=0 | max|residual|=1.453e+04
+Initialization call   15 | t=0 | max|residual|=1.453e+04
+Initialization call   16 | t=0 | max|residual|=1.453e+04
+Initialization call   17 | t=0 | max|residual|=1.453e+04
+Initialization call   18 | t=0 | max|residual|=1.453e+04
+Initialization call   19 | t=0 | max|residual|=1.453e+04
+Initialization call   20 | t=0 | max|residual|=1.453e+04
+Initialization call   21 | t=0 | max|residual|=1.453e+04
+Initialization call   22 | t=0 | max|residual|=1.453e+04
+Initialization call   23 | t=0 | max|residual|=1.453e+04
+Initialization call   24 | t=0 | max|residual|=1.453e+04
+Initialization call   25 | t=0 | max|residual|=1.453e+04
+Initialization call   26 | t=0 | max|residual|=1.453e+04
+Initialization call   27 | t=0 | max|residual|=1.453e+04
+Initialization call   28 | t=0 | max|residual|=1.453e+04
+Initialization call   29 | t=0 | max|residual|=1.453e+04
+Initialization call   30 | t=0 | max|residual|=1.453e+04
+Initialization call   31 | t=0 | max|residual|=0.000e+00
+Initialization call   32 | t=0 | max|residual|=0.000e+00
+Initialization call   33 | t=0 | max|residual|=1.510e+01
+Initialization call   34 | t=0 | max|residual|=1.510e+01
+Initialization call   35 | t=0 | max|residual|=6.136e-01
+Initialization call   36 | t=0 | max|residual|=6.136e-01
+Initialization call   37 | t=0 | max|residual|=1.510e+01
+Initialization call   38 | t=0 | max|residual|=1.510e+01
+Initialization call   39 | t=0 | max|residual|=3.020e+01
+Initialization call   40 | t=0 | max|residual|=3.020e+01
+Initialization call   41 | t=0 | max|residual|=2.871e+01
+Initialization call   42 | t=0 | max|residual|=6.136e-01
+Initialization call   43 | t=0 | max|residual|=2.871e+01
+Initialization call   44 | t=0 | max|residual|=0.000e+00
+Transient initialization accepted: t=0, max|scaled residual|=0.000e+00, 
+elapsed=10.086 s
+
+           Transient Initialization Summary            
+                                                       
+  Quantity                                      Value  
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Success                                        True  
+  Time                                            0 s  
+  Solver method                                   trf  
+  Jacobian method                             3-point  
+  Initialization time                        10.086 s  
+  Runtime cache reused                          False  
+  Residual evaluations                             44  
+  Nonlinear solves                                  1  
+  Scaling Jacobian builds                           1  
+  Reported nonlinear Jacobian evaluations           2  
+  Final max |residual|                      0.000e+00  
+  Final max |scaled residual|               0.000e+00  
+  Scaled residual tolerance                 1.000e-08  
+                                                       
+
+
+                                Elytra Solution                                 
+                                                                                
+  Component                       Type            Attribute                     
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Atmosphere                      Map             extrapolate                   
+  Atmosphere                      Map             density                       
+  Atmosphere                      Map             gravity                       
+  Atmosphere                      Map             pressure                      
+  Atmosphere                      Map             temperature                   
+  Atmosphere                      Map             altitude                      
+  Vehicle Freestream              Freestream      velocity_body                 
+  Vehicle Freestream              Freestream      airspeed                      
+  Vehicle Freestream              Freestream      angle_of_attack               
+  Vehicle Freestream              Freestream      sideslip_angle                
+  Vehicle Freestream              Freestream      total_angle_of_attack         
+  Elytra Kinetics                 Kinetics        mass                          
+  Elytra Kinetics                 Kinetics        first_moment                  
+  Elytra Kinetics                 Kinetics        inertia                       
+  Elytra Kinetics                 Kinetics        linear_momentum               
+  Elytra Kinetics                 Kinetics        angular_momentum              
+  Elytra Kinetics                 Kinetics        force                         
+  Elytra Kinetics                 Kinetics        moment                        
+  Elytra Kinetics                 Kinetics        velocity                      
+  Elytra Kinetics                 Kinetics        angular_velocity              
+  Elytra Kinetics                 Kinetics        linear_rate                   
+  Elytra Kinetics                 Kinetics        angular_rate                  
+  Elytra Kinematics               Kinematics      position                      
+  Elytra Kinematics               Kinematics      quaternion                    
+  Elytra Kinematics               Kinematics      velocity_inertial             
+  Elytra Kinematics               Kinematics      angular_velocity              
+  Elytra Kinematics               Kinematics      quaternion_rate               
+  Ox Bang Bang                    Sequence        target                        
+  Ox Bang Bang                    Sequence        times                         
+  Ox Bang Bang                    Sequence        values                        
+  Ox Bang Bang                    Sequence        function                      
+  Ox Bang Bang                    Sequence        inputs                        
+  Ox Bang Bang                    Sequence        evaluate_in_pre_evaluation    
+  Fuel Bang Bang                  Sequence        target                        
+  Fuel Bang Bang                  Sequence        times                         
+  Fuel Bang Bang                  Sequence        values                        
+  Fuel Bang Bang                  Sequence        function                      
+  Fuel Bang Bang                  Sequence        inputs                        
+  Fuel Bang Bang                  Sequence        evaluate_in_pre_evaluation    
+  Ox Switch Valve Condition       Sequence        target                        
+  Ox Switch Valve Condition       Sequence        times                         
+  Ox Switch Valve Condition       Sequence        values                        
+  Ox Switch Valve Condition       Sequence        function                      
+  Ox Switch Valve Condition       Sequence        inputs                        
+  Ox Switch Valve Condition       Sequence        evaluate_in_pre_evaluation    
+  Fuel Switch Valve Condition     Sequence        target                        
+  Fuel Switch Valve Condition     Sequence        times                         
+  Fuel Switch Valve Condition     Sequence        values                        
+  Fuel Switch Valve Condition     Sequence        function                      
+  Fuel Switch Valve Condition     Sequence        inputs                        
+  Fuel Switch Valve Condition     Sequence        evaluate_in_pre_evaluation    
+  COPV Pressurant Gas             Map             extrapolate                   
+  COPV Pressurant Gas             Map             density                       
+  COPV Pressurant Gas             Map             enthalpy                      
+  COPV Pressurant Gas             Map             gamma                         
+  COPV Pressurant Gas             Map             gas_constant                  
+  COPV Pressurant Gas             Map             internal_energy               
+  COPV Pressurant Gas             Map             specific_heat_ratio           
+  COPV Pressurant Gas             Map             pressure                      
+  COPV Pressurant Gas             Map             temperature                   
+  COPV                            Volume          mass_dot                      
+  COPV                            Volume          total_internal_energy_dot     
+  COPV                            Volume          pressure                      
+  COPV                            Volume          volume                        
+  COPV                            Volume          enthalpy                      
+  COPV                            Volume          total_enthalpy_in             
+  COPV                            Volume          total_enthalpy_out            
+  COPV                            Volume          heat_rate                     
+  COPV                            Volume          work_rate                     
+  COPV                            Volume          work_pressure                 
+  COPV                            Volume          temperature                   
+  COPV                            Volume          density                       
+  COPV                            Volume          internal_energy               
+  COPV                            Volume          mass_flow_in                  
+  COPV                            Volume          mass_flow_out                 
+  COPV                            Volume          energy_variable               
+  COPV                            Volume          mass                          
+  COPV                            Volume          total_internal_energy         
+  COPV                            Volume          volume_derivative             
+  COPV                            Volume          boundary_work_rate            
+  Ox-Side Lo-Flow Orifice         Compressible…   upstream_total_pressure       
+  Ox-Side Lo-Flow Orifice         Compressible…   upstream_total_temperature    
+  Ox-Side Lo-Flow Orifice         Compressible…   downstream_pressure           
+  Ox-Side Lo-Flow Orifice         Compressible…   discharge_coefficient         
+  Ox-Side Lo-Flow Orifice         Compressible…   cross_sectional_area          
+  Ox-Side Lo-Flow Orifice         Compressible…   gas_constant                  
+  Ox-Side Lo-Flow Orifice         Compressible…   specific_heat_ratio           
+  Ox-Side Lo-Flow Orifice         Compressible…   upstream_static_enthalpy      
+  Ox-Side Lo-Flow Orifice         Compressible…   upstream_static_temperature   
+  Ox-Side Lo-Flow Orifice         Compressible…   total_enthalpy                
+  Ox-Side Lo-Flow Orifice         Compressible…   mass_flow                     
+  Ox-Side Lo-Flow Orifice         Compressible…   choked                        
+  Fuel-Side Lo-Flow Orifice       Compressible…   upstream_total_pressure       
+  Fuel-Side Lo-Flow Orifice       Compressible…   upstream_total_temperature    
+  Fuel-Side Lo-Flow Orifice       Compressible…   downstream_pressure           
+  Fuel-Side Lo-Flow Orifice       Compressible…   discharge_coefficient         
+  Fuel-Side Lo-Flow Orifice       Compressible…   cross_sectional_area          
+  Fuel-Side Lo-Flow Orifice       Compressible…   gas_constant                  
+  Fuel-Side Lo-Flow Orifice       Compressible…   specific_heat_ratio           
+  Fuel-Side Lo-Flow Orifice       Compressible…   upstream_static_enthalpy      
+  Fuel-Side Lo-Flow Orifice       Compressible…   upstream_static_temperature   
+  Fuel-Side Lo-Flow Orifice       Compressible…   total_enthalpy                
+  Fuel-Side Lo-Flow Orifice       Compressible…   mass_flow                     
+  Fuel-Side Lo-Flow Orifice       Compressible…   choked                        
+  Ox-Side Hi-Flow Orifice         Compressible…   upstream_total_pressure       
+  Ox-Side Hi-Flow Orifice         Compressible…   upstream_total_temperature    
+  Ox-Side Hi-Flow Orifice         Compressible…   downstream_pressure           
+  Ox-Side Hi-Flow Orifice         Compressible…   discharge_coefficient         
+  Ox-Side Hi-Flow Orifice         Compressible…   cross_sectional_area          
+  Ox-Side Hi-Flow Orifice         Compressible…   gas_constant                  
+  Ox-Side Hi-Flow Orifice         Compressible…   specific_heat_ratio           
+  Ox-Side Hi-Flow Orifice         Compressible…   upstream_static_enthalpy      
+  Ox-Side Hi-Flow Orifice         Compressible…   upstream_static_temperature   
+  Ox-Side Hi-Flow Orifice         Compressible…   total_enthalpy                
+  Ox-Side Hi-Flow Orifice         Compressible…   mass_flow                     
+  Ox-Side Hi-Flow Orifice         Compressible…   choked                        
+  Fuel-Side Hi-Flow Orifice       Compressible…   upstream_total_pressure       
+  Fuel-Side Hi-Flow Orifice       Compressible…   upstream_total_temperature    
+  Fuel-Side Hi-Flow Orifice       Compressible…   downstream_pressure           
+  Fuel-Side Hi-Flow Orifice       Compressible…   discharge_coefficient         
+  Fuel-Side Hi-Flow Orifice       Compressible…   cross_sectional_area          
+  Fuel-Side Hi-Flow Orifice       Compressible…   gas_constant                  
+  Fuel-Side Hi-Flow Orifice       Compressible…   specific_heat_ratio           
+  Fuel-Side Hi-Flow Orifice       Compressible…   upstream_static_enthalpy      
+  Fuel-Side Hi-Flow Orifice       Compressible…   upstream_static_temperature   
+  Fuel-Side Hi-Flow Orifice       Compressible…   total_enthalpy                
+  Fuel-Side Hi-Flow Orifice       Compressible…   mass_flow                     
+  Fuel-Side Hi-Flow Orifice       Compressible…   choked                        
+  Ox Tank Ullage                  Map             extrapolate                   
+  Ox Tank Ullage                  Map             density                       
+  Ox Tank Ullage                  Map             enthalpy                      
+  Ox Tank Ullage                  Map             gamma                         
+  Ox Tank Ullage                  Map             gas_constant                  
+  Ox Tank Ullage                  Map             internal_energy               
+  Ox Tank Ullage                  Map             specific_heat_ratio           
+  Ox Tank Ullage                  Map             pressure                      
+  Ox Tank Ullage                  Map             temperature                   
+  Fuel Tank Ullage                Map             extrapolate                   
+  Fuel Tank Ullage                Map             density                       
+  Fuel Tank Ullage                Map             enthalpy                      
+  Fuel Tank Ullage                Map             gamma                         
+  Fuel Tank Ullage                Map             gas_constant                  
+  Fuel Tank Ullage                Map             internal_energy               
+  Fuel Tank Ullage                Map             specific_heat_ratio           
+  Fuel Tank Ullage                Map             pressure                      
+  Fuel Tank Ullage                Map             temperature                   
+  Tank Fuel                       Map             extrapolate                   
+  Tank Fuel                       Map             density                       
+  Tank Fuel                       Map             pressure                      
+  Tank Fuel                       Map             temperature                   
+  Tank Ox                         Map             extrapolate                   
+  Tank Ox                         Map             density                       
+  Tank Ox                         Map             pressure                      
+  Tank Ox                         Map             temperature                   
+  Ox Relief Condition             Sequence        target                        
+  Ox Relief Condition             Sequence        times                         
+  Ox Relief Condition             Sequence        values                        
+  Ox Relief Condition             Sequence        function                      
+  Ox Relief Condition             Sequence        inputs                        
+  Ox Relief Condition             Sequence        evaluate_in_pre_evaluation    
+  Fuel Relief Condition           Sequence        target                        
+  Fuel Relief Condition           Sequence        times                         
+  Fuel Relief Condition           Sequence        values                        
+  Fuel Relief Condition           Sequence        function                      
+  Fuel Relief Condition           Sequence        inputs                        
+  Fuel Relief Condition           Sequence        evaluate_in_pre_evaluation    
+  Ox Ullage                       Volume          mass_dot                      
+  Ox Ullage                       Volume          total_internal_energy_dot     
+  Ox Ullage                       Volume          pressure                      
+  Ox Ullage                       Volume          volume                        
+  Ox Ullage                       Volume          enthalpy                      
+  Ox Ullage                       Volume          total_enthalpy_in             
+  Ox Ullage                       Volume          total_enthalpy_out            
+  Ox Ullage                       Volume          heat_rate                     
+  Ox Ullage                       Volume          work_rate                     
+  Ox Ullage                       Volume          work_pressure                 
+  Ox Ullage                       Volume          temperature                   
+  Ox Ullage                       Volume          density                       
+  Ox Ullage                       Volume          internal_energy               
+  Ox Ullage                       Volume          mass_flow_in                  
+  Ox Ullage                       Volume          mass_flow_out                 
+  Ox Ullage                       Volume          energy_variable               
+  Ox Ullage                       Volume          mass                          
+  Ox Ullage                       Volume          total_internal_energy         
+  Ox Ullage                       Volume          volume_derivative             
+  Ox Ullage                       Volume          boundary_work_rate            
+  Fuel Ullage                     Volume          mass_dot                      
+  Fuel Ullage                     Volume          total_internal_energy_dot     
+  Fuel Ullage                     Volume          pressure                      
+  Fuel Ullage                     Volume          volume                        
+  Fuel Ullage                     Volume          enthalpy                      
+  Fuel Ullage                     Volume          total_enthalpy_in             
+  Fuel Ullage                     Volume          total_enthalpy_out            
+  Fuel Ullage                     Volume          heat_rate                     
+  Fuel Ullage                     Volume          work_rate                     
+  Fuel Ullage                     Volume          work_pressure                 
+  Fuel Ullage                     Volume          temperature                   
+  Fuel Ullage                     Volume          density                       
+  Fuel Ullage                     Volume          internal_energy               
+  Fuel Ullage                     Volume          mass_flow_in                  
+  Fuel Ullage                     Volume          mass_flow_out                 
+  Fuel Ullage                     Volume          energy_variable               
+  Fuel Ullage                     Volume          mass                          
+  Fuel Ullage                     Volume          total_internal_energy         
+  Fuel Ullage                     Volume          volume_derivative             
+  Fuel Ullage                     Volume          boundary_work_rate            
+  Ox Tank Liquid Node             Volume          mass_dot                      
+  Ox Tank Liquid Node             Volume          total_internal_energy_dot     
+  Ox Tank Liquid Node             Volume          pressure                      
+  Ox Tank Liquid Node             Volume          volume                        
+  Ox Tank Liquid Node             Volume          enthalpy                      
+  Ox Tank Liquid Node             Volume          total_enthalpy_in             
+  Ox Tank Liquid Node             Volume          total_enthalpy_out            
+  Ox Tank Liquid Node             Volume          heat_rate                     
+  Ox Tank Liquid Node             Volume          work_rate                     
+  Ox Tank Liquid Node             Volume          work_pressure                 
+  Ox Tank Liquid Node             Volume          temperature                   
+  Ox Tank Liquid Node             Volume          density                       
+  Ox Tank Liquid Node             Volume          internal_energy               
+  Ox Tank Liquid Node             Volume          mass_flow_in                  
+  Ox Tank Liquid Node             Volume          mass_flow_out                 
+  Ox Tank Liquid Node             Volume          energy_variable               
+  Ox Tank Liquid Node             Volume          mass                          
+  Ox Tank Liquid Node             Volume          total_internal_energy         
+  Ox Tank Liquid Node             Volume          volume_derivative             
+  Ox Tank Liquid Node             Volume          boundary_work_rate            
+  Fuel Tank Liquid Node           Volume          mass_dot                      
+  Fuel Tank Liquid Node           Volume          total_internal_energy_dot     
+  Fuel Tank Liquid Node           Volume          pressure                      
+  Fuel Tank Liquid Node           Volume          volume                        
+  Fuel Tank Liquid Node           Volume          enthalpy                      
+  Fuel Tank Liquid Node           Volume          total_enthalpy_in             
+  Fuel Tank Liquid Node           Volume          total_enthalpy_out            
+  Fuel Tank Liquid Node           Volume          heat_rate                     
+  Fuel Tank Liquid Node           Volume          work_rate                     
+  Fuel Tank Liquid Node           Volume          work_pressure                 
+  Fuel Tank Liquid Node           Volume          temperature                   
+  Fuel Tank Liquid Node           Volume          density                       
+  Fuel Tank Liquid Node           Volume          internal_energy               
+  Fuel Tank Liquid Node           Volume          mass_flow_in                  
+  Fuel Tank Liquid Node           Volume          mass_flow_out                 
+  Fuel Tank Liquid Node           Volume          energy_variable               
+  Fuel Tank Liquid Node           Volume          mass                          
+  Fuel Tank Liquid Node           Volume          total_internal_energy         
+  Fuel Tank Liquid Node           Volume          volume_derivative             
+  Fuel Tank Liquid Node           Volume          boundary_work_rate            
+  Ox Tank Relief Valve            Compressible…   upstream_total_pressure       
+  Ox Tank Relief Valve            Compressible…   upstream_total_temperature    
+  Ox Tank Relief Valve            Compressible…   downstream_pressure           
+  Ox Tank Relief Valve            Compressible…   discharge_coefficient         
+  Ox Tank Relief Valve            Compressible…   cross_sectional_area          
+  Ox Tank Relief Valve            Compressible…   gas_constant                  
+  Ox Tank Relief Valve            Compressible…   specific_heat_ratio           
+  Ox Tank Relief Valve            Compressible…   upstream_static_enthalpy      
+  Ox Tank Relief Valve            Compressible…   upstream_static_temperature   
+  Ox Tank Relief Valve            Compressible…   total_enthalpy                
+  Ox Tank Relief Valve            Compressible…   mass_flow                     
+  Ox Tank Relief Valve            Compressible…   choked                        
+  Fuel Tank Relief Valve          Compressible…   upstream_total_pressure       
+  Fuel Tank Relief Valve          Compressible…   upstream_total_temperature    
+  Fuel Tank Relief Valve          Compressible…   downstream_pressure           
+  Fuel Tank Relief Valve          Compressible…   discharge_coefficient         
+  Fuel Tank Relief Valve          Compressible…   cross_sectional_area          
+  Fuel Tank Relief Valve          Compressible…   gas_constant                  
+  Fuel Tank Relief Valve          Compressible…   specific_heat_ratio           
+  Fuel Tank Relief Valve          Compressible…   upstream_static_enthalpy      
+  Fuel Tank Relief Valve          Compressible…   upstream_static_temperature   
+  Fuel Tank Relief Valve          Compressible…   total_enthalpy                
+  Fuel Tank Relief Valve          Compressible…   mass_flow                     
+  Fuel Tank Relief Valve          Compressible…   choked                        
+  Fuel System CdA                 DischargeCoe…   upstream_pressure             
+  Fuel System CdA                 DischargeCoe…   downstream_pressure           
+  Fuel System CdA                 DischargeCoe…   density                       
+  Fuel System CdA                 DischargeCoe…   discharge_coefficient         
+  Fuel System CdA                 DischargeCoe…   cross_sectional_area          
+  Fuel System CdA                 DischargeCoe…   length                        
+  Fuel System CdA                 DischargeCoe…   mass_flow                     
+  Ox System CdA                   DischargeCoe…   upstream_pressure             
+  Ox System CdA                   DischargeCoe…   downstream_pressure           
+  Ox System CdA                   DischargeCoe…   density                       
+  Ox System CdA                   DischargeCoe…   discharge_coefficient         
+  Ox System CdA                   DischargeCoe…   cross_sectional_area          
+  Ox System CdA                   DischargeCoe…   length                        
+  Ox System CdA                   DischargeCoe…   mass_flow                     
+  Manifold Ox                     Map             extrapolate                   
+  Manifold Ox                     Map             density                       
+  Manifold Ox                     Map             pressure                      
+  Manifold Ox                     Map             temperature                   
+  Manifold Fuel                   Map             extrapolate                   
+  Manifold Fuel                   Map             density                       
+  Manifold Fuel                   Map             pressure                      
+  Manifold Fuel                   Map             temperature                   
+  Combustion Chamber Gas          Map             extrapolate                   
+  Combustion Chamber Gas          Map             density                       
+  Combustion Chamber Gas          Map             enthalpy                      
+  Combustion Chamber Gas          Map             gamma                         
+  Combustion Chamber Gas          Map             gamma_s                       
+  Combustion Chamber Gas          Map             gas_constant                  
+  Combustion Chamber Gas          Map             internal_energy               
+  Combustion Chamber Gas          Map             temperature                   
+  Combustion Chamber Gas          Map             chamber_pressure              
+  Combustion Chamber Gas          Map             mixture_ratio                 
+  Ox Injector Orifices            DischargeCoe…   upstream_pressure             
+  Ox Injector Orifices            DischargeCoe…   downstream_pressure           
+  Ox Injector Orifices            DischargeCoe…   density                       
+  Ox Injector Orifices            DischargeCoe…   discharge_coefficient         
+  Ox Injector Orifices            DischargeCoe…   cross_sectional_area          
+  Ox Injector Orifices            DischargeCoe…   length                        
+  Ox Injector Orifices            DischargeCoe…   mass_flow                     
+  Fuel Injector Orifices          DischargeCoe…   upstream_pressure             
+  Fuel Injector Orifices          DischargeCoe…   downstream_pressure           
+  Fuel Injector Orifices          DischargeCoe…   density                       
+  Fuel Injector Orifices          DischargeCoe…   discharge_coefficient         
+  Fuel Injector Orifices          DischargeCoe…   cross_sectional_area          
+  Fuel Injector Orifices          DischargeCoe…   length                        
+  Fuel Injector Orifices          DischargeCoe…   mass_flow                     
+  Nozzle                          IsentropicNo…   upstream_total_pressure       
+  Nozzle                          IsentropicNo…   upstream_total_temperature    
+  Nozzle                          IsentropicNo…   ambient_pressure              
+  Nozzle                          IsentropicNo…   specific_heat_ratio           
+  Nozzle                          IsentropicNo…   gas_constant                  
+  Nozzle                          IsentropicNo…   throat_area                   
+  Nozzle                          IsentropicNo…   expansion_ratio               
+  Nozzle                          IsentropicNo…   upstream_total_enthalpy       
+  Nozzle                          IsentropicNo…   upstream_static_enthalpy      
+  Nozzle                          IsentropicNo…   upstream_static_temperature   
+  Nozzle                          IsentropicNo…   total_enthalpy                
+  Nozzle                          IsentropicNo…   mass_flow                     
+  Nozzle                          IsentropicNo…   exit_mach_number              
+  Nozzle                          IsentropicNo…   exit_static_pressure          
+  Nozzle                          IsentropicNo…   exit_static_temperature       
+  Nozzle                          IsentropicNo…   exit_velocity                 
+  Nozzle                          IsentropicNo…   normal_shock                  
+  Nozzle                          IsentropicNo…   shock_mach_number             
+  Ox Liquid Volume Sensor         Sensor          reading                       
+  Ox Liquid Volume Sensor         Sensor          variable                      
+  Ox Liquid Volume Sensor         Sensor          data_value                    
+  Ox Liquid Volume Sensor         Sensor          error                         
+  Ox Liquid Volume Sensor         Sensor          active                        
+  Ox Liquid Volume Sensor         Sensor          variable_value                
+  Fuel Liquid Volume Sensor       Sensor          reading                       
+  Fuel Liquid Volume Sensor       Sensor          variable                      
+  Fuel Liquid Volume Sensor       Sensor          data_value                    
+  Fuel Liquid Volume Sensor       Sensor          error                         
+  Fuel Liquid Volume Sensor       Sensor          active                        
+  Fuel Liquid Volume Sensor       Sensor          variable_value                
+  Low Propellant Threshold        Sequence        target                        
+  Low Propellant Threshold        Sequence        times                         
+  Low Propellant Threshold        Sequence        values                        
+  Low Propellant Threshold        Sequence        function                      
+  Low Propellant Threshold        Sequence        inputs                        
+  Low Propellant Threshold        Sequence        evaluate_in_pre_evaluation    
+  Main Valve Sequence             Sequence        target                        
+  Main Valve Sequence             Sequence        times                         
+  Main Valve Sequence             Sequence        values                        
+  Main Valve Sequence             Sequence        function                      
+  Main Valve Sequence             Sequence        inputs                        
+  Main Valve Sequence             Sequence        evaluate_in_pre_evaluation    
+  COPV Fluid Distribution         FluidDistrib…   group                         
+  COPV Fluid Distribution         FluidDistrib…   liquid_volume                 
+  COPV Fluid Distribution         FluidDistrib…   settling_direction            
+  COPV Fluid Distribution         FluidDistrib…   liquid_first_moment           
+  COPV Fluid Distribution         FluidDistrib…   liquid_inertia                
+  COPV Fluid Distribution         FluidDistrib…   surface_offset                
+  COPV Fluid Distribution         FluidDistrib…   total_volume                  
+  COPV Fluid Distribution         FluidDistrib…   total_first_moment            
+  COPV Fluid Distribution         FluidDistrib…   total_inertia                 
+  Ox Fluid Distribution           FluidDistrib…   group                         
+  Ox Fluid Distribution           FluidDistrib…   liquid_volume                 
+  Ox Fluid Distribution           FluidDistrib…   settling_direction            
+  Ox Fluid Distribution           FluidDistrib…   liquid_first_moment           
+  Ox Fluid Distribution           FluidDistrib…   liquid_inertia                
+  Ox Fluid Distribution           FluidDistrib…   surface_offset                
+  Ox Fluid Distribution           FluidDistrib…   total_volume                  
+  Ox Fluid Distribution           FluidDistrib…   total_first_moment            
+  Ox Fluid Distribution           FluidDistrib…   total_inertia                 
+  Fuel Fluid Distribution         FluidDistrib…   group                         
+  Fuel Fluid Distribution         FluidDistrib…   liquid_volume                 
+  Fuel Fluid Distribution         FluidDistrib…   settling_direction            
+  Fuel Fluid Distribution         FluidDistrib…   liquid_first_moment           
+  Fuel Fluid Distribution         FluidDistrib…   liquid_inertia                
+  Fuel Fluid Distribution         FluidDistrib…   surface_offset                
+  Fuel Fluid Distribution         FluidDistrib…   total_volume                  
+  Fuel Fluid Distribution         FluidDistrib…   total_first_moment            
+  Fuel Fluid Distribution         FluidDistrib…   total_inertia                 
+  Elytra Inertia                  Inertia         dry_mass                      
+  Elytra Inertia                  Inertia         dry_inertia                   
+  Elytra Inertia                  Inertia         wet_mass                      
+  Elytra Inertia                  Inertia         first_moment                  
+  Elytra Inertia                  Inertia         cg_wet_body                   
+  Elytra Inertia                  Inertia         inertia_about_dry_cg          
+  Elytra Inertia                  Inertia         inertia_about_wet_cg          
+  Ox Liquid Surface Pressure B…   Balance         variable                      
+  Fuel Liquid Surface Pressure…   Balance         variable                      
+  Ox Injector Manifold            Balance         variable                      
+  Fuel Injector Manifold          Balance         variable                      
+  Combustion Chamber              Balance         variable                      
+  Elytra                          TrackedState    Position Inertial [km]        
+  Elytra                          TrackedState    Velocity Inertial [m/s]       
+  Elytra                          TrackedState    Velocity Body [m/s]           
+  Elytra                          TrackedState    Altitude [ft]                 
+  Elytra                          TrackedState    Altitude [km]                 
+  Elytra                          TrackedState    Acceleration Inertial [m/s…   
+  Elytra                          TrackedState    Acceleration Body [m/s2]      
+  Elytra                          TrackedState    Quaternion                    
+  Elytra                          TrackedState    Angular Velocity Body [rad…   
+  Elytra                          TrackedState    Angular Acceleration Body …   
+  Elytra                          TrackedState    Ambient Pressure [psia]       
+  Elytra                          TrackedState    Ambient Temperature [K]       
+  Elytra                          TrackedState    Ambient Density [kg/m3]       
+  Elytra                          TrackedState    Gravity [m/s2]                
+  Elytra                          TrackedState    Angle of Attack [deg]         
+  Elytra                          TrackedState    Sideslip Angle [deg]          
+  Elytra                          TrackedState    Total AoA [deg]               
+  Elytra                          TrackedState    Wind Velocity Inertial [m/…   
+  Elytra                          TrackedState    Airspeed [m/s]                
+  Elytra                          TrackedState    Dynamic Pressure [psia]       
+  Elytra                          TrackedState    Liquid Settling Direction …   
+  Elytra                          TrackedState    Wet Mass [kg]                 
+  Elytra                          TrackedState    Wet CG Body [m]               
+  Elytra                          TrackedState    Inertia Tensor Dry CG [kg*…   
+  Elytra                          TrackedState    Inertia Tensor Wet CG [kg*…   
+                                                                                
+
+Transient step accepted: t=0.05, dt=0.05, max|scaled residual|=0.000e+00, 
+retries=1, wall=0.8018 s, residuals=2, Jacobians=0, SciPy=0, consistency=0
+Traceback (most recent call last):
+  File "/home/user/FullFlow/src/fullflow/Solvers/transient/operations.py", line 603, in residual
+    self.evaluator.run(
+    ~~~~~~~~~~~~~~~~~~^
+        max_passes=self._active_state_settings.max_passes,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        tolerance=self._active_state_settings.tolerance,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        cache=cache,
+        ^^^^^^^^^^^^
+    )
+    ^
+  File "/home/user/FullFlow/src/fullflow/Solvers/transient/evaluation.py", line 8, in run
+    return super().run(max_passes, tolerance, cache, transient=True)
+           ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/FullFlow/src/fullflow/Solvers/evaluation.py", line 60, in run
+    evaluate_states()
+    ~~~~~~~~~~~~~~~^^
+  File "/tmp/claude-0/s/127660792279/scratchpad/consumer/Dynamics/Kinetics.py", line 49, in evaluate_states
+    J = self.first_moment.derivative.value + L
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/FullFlow/src/fullflow/System/StateArray.py", line 74, in value
+    array = np.asarray(source.value)
+                       ^^^^^^^^^^^^
+  File "/home/user/FullFlow/src/fullflow/System/State.py", line 359, in value
+    value = self._expr()
+  File "/home/user/FullFlow/src/fullflow/Solvers/derivatives/expression.py", line 73, in __call__
+    return self.system().read(self)
+           ~~~~~~~~~~~~~~~~~~^^^^^^
+  File "/home/user/FullFlow/src/fullflow/Solvers/derivatives/system.py", line 451, in read
+    return self._coupled(expression)
+           ~~~~~~~~~~~~~^^^^^^^^^^^^
+  File "/home/user/FullFlow/src/fullflow/Solvers/derivatives/system.py", line 479, in _coupled
+    value = solution.derivative_value(expression)
+  File "/home/user/FullFlow/src/fullflow/Solvers/derivatives/coupled.py", line 398, in derivative_value
+    self.resolve_stage()
+    ~~~~~~~~~~~~~~~~~~^^
+  File "/home/user/FullFlow/src/fullflow/Solvers/derivatives/coupled.py", line 778, in resolve_stage
+    self._solve_stage(stage)
+    ~~~~~~~~~~~~~~~~~^^^^^^^
+  File "/home/user/FullFlow/src/fullflow/Solvers/derivatives/coupled.py", line 866, in _solve_stage
+    raise DerivativeError('The differentiated network equations did not converge.')
+fullflow.Exceptions.DerivativeError: The differentiated network equations did not converge.
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/home/user/FullFlow/src/fullflow/Solvers/transient/solver.py", line 530, in _solve_once
+    diagnostics, localized_event, step_events = switches.run_step(
+                                                ~~~~~~~~~~~~~~~~~^
+        t_new=t_new, dt=step_dt, settings=least_squares_settings,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        state_settings=state_settings, sampled=sampled,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/home/user/FullFlow/src/fullflow/Solvers/transient/events.py", line 235, in run_step
+    diagnostics, localized, pending_switches = self._run_event_step(
+                                               ~~~~~~~~~~~~~~~~~~~~^
+        t_new, dt, settings, state_settings,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        checkpoint=None if boundary else checkpoint,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/home/user/FullFlow/src/fullflow/Solvers/transient/events.py", line 333, in _run_event_step
+    diagnostics = self.solver.step_solver.run_once(
+        t_new=t_new, dt=dt, least_squares_settings=settings,
+        state_settings=state_settings, commit=False,
+    )
+  File "/home/user/FullFlow/src/fullflow/Solvers/transient/operations.py", line 743, in run_once
+    r0 = self.residual(x0)
+  File "/home/user/FullFlow/src/fullflow/Solvers/transient/operations.py", line 629, in residual
+    raise TransientStepError(
+    ...<5 lines>...
+    ) from error
+fullflow.Exceptions.TransientStepError: Transient solver encountered an error while evaluating the network inside a timestep residual call.
+
+time = 0.0501953125
+dt = 0.0001953125
+Original error:
+DerivativeError: The differentiated network equations did not converge.
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "<string>", line 17, in <module>
+    runpy.run_path(script, run_name='__main__')
+    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<frozen runpy>", line 294, in run_path
+  File "<frozen runpy>", line 98, in _run_module_code
+  File "<frozen runpy>", line 88, in _run_code
+  File "/tmp/claude-0/s/127660792279/scratchpad/consumer/Flight.py", line 47, in <module>
+    fly()
+    ~~~^^
+  File "/tmp/claude-0/s/127660792279/scratchpad/consumer/Flight.py", line 33, in fly
+    return Solver.solve(
+           ~~~~~~~~~~~~^
+        dt=CONFIG.DT,
+        ^^^^^^^^^^^^^
+    ...<5 lines>...
+        history="tracked"
+        ^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/home/user/FullFlow/src/fullflow/Solvers/transient/solver.py", line 215, in solve
+    return self._solve_once(
+           ~~~~~~~~~~~~~~~~^
+        dt=dt,
+        ^^^^^^
+    ...<19 lines>...
+        metadata={"solve_type": "transient"},
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/home/user/FullFlow/src/fullflow/Solvers/transient/solver.py", line 546, in _solve_once
+    raise TransientStepError(
+    ...<8 lines>...
+    ) from error
+fullflow.Exceptions.TransientStepError: Transient timestep failed after automatic retry.
+time = 0.05
+requested dt = 0.05
+last attempted dt = 0.0001953125
+retries = 8
+minimum dt = 1e-10
+Last error:
+Transient solver encountered an error while evaluating the network inside a timestep residual call.
+
+time = 0.0501953125
+dt = 0.0001953125
+Original error:
+DerivativeError: The differentiated network equations did not converge.

@@ -1,0 +1,3 @@
+Read ~/.fullflow-derivative/STATUS.md, SPEC.md, PLAN.md and CLOUD.md. Verify the existing session branch and both original derivative revisions. Resume unfinished work from the current diff, commits and recorded evidence. If this VM is new, reconstruct the concise checkpoint from those sources and the previous session summary, not from assumptions. Do not redo verified work without a reason. Continue through measured acceptance with scoped subagents, adaptive testing, private logs, and safe checkpoint pushes only to the separate FullFlow session branch.
+
+The public API, maximum derivative coverage and speed, backend freedom, and concise timeless repository comments/Markdown remain mandatory; read SPEC.md before resuming.

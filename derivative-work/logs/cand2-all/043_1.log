@@ -1,0 +1,1148 @@
+GFSSP-style Courant number = 6.498781478472786
+Usual wave Courant number  = 0.6155
+
+                          Steady-State Solver Summary                           
+                                                                                
+  Quantity                                                               Value  
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Success                                                                 True  
+  Status                                                                     1  
+  Message                                      `gtol` termination condition is  
+                                                                    satisfied.  
+  Solver method                                                            trf  
+  Jacobian method                                                      3-point  
+  Solve time                                                           0.403 s  
+  Function evaluations                                                      10  
+  Jacobian evaluations                                                       8  
+  Cost                                                            4.790265e-23  
+  Scaled optimality                                                  3.002e-13  
+  Max |raw residual|                                                 9.788e-12  
+  Max |scaled residual|                                              1.714e-12  
+  RMS residual                                                       3.095e-12  
+  Max normalized variable adjustment                                 1.771e-02  
+  Scaled residual tolerance                                          1.000e-02  
+  ftol                                                               1.000e-08  
+  xtol                                                               1.000e-08  
+  gtol                                                               1.000e-08  
+                                                                                
+                               Solution Variables                               
+                                                                                
+                                                                    Normalized  
+                                                   Variable           Variable  
+  Index   Variable                  Value        Adjustment         Adjustment  
+ ────────────────────────────────────────────────────────────────────────────── 
+   x[0]   Pipe Segment       4.310830e-02     -2.250932e-03          2.251e-03  
+          1.mass_flow                                                           
+          Pipe Node                                                             
+          1.mass_flow_in                                                        
+   x[1]   Pipe Segment       4.310830e-02     -2.250932e-03          2.251e-03  
+          2.mass_flow                                                           
+          Pipe Node                                                             
+          1.mass_flow_out                                                       
+          Pipe Node                                                             
+          2.mass_flow_in                                                        
+   x[2]   Pipe Segment       4.310830e-02     -2.250932e-03          2.251e-03  
+          3.mass_flow                                                           
+          Pipe Node                                                             
+          2.mass_flow_out                                                       
+          Pipe Node                                                             
+          3.mass_flow_in                                                        
+   x[3]   Pipe Segment       4.310830e-02     -2.250932e-03          2.251e-03  
+          4.mass_flow                                                           
+          Pipe Node                                                             
+          3.mass_flow_out                                                       
+          Pipe Node                                                             
+          4.mass_flow_in                                                        
+   x[4]   Pipe Segment       4.310830e-02     -2.250932e-03          2.251e-03  
+          5.mass_flow                                                           
+          Pipe Node                                                             
+          4.mass_flow_out                                                       
+          Pipe Node                                                             
+          5.mass_flow_in                                                        
+   x[5]   Node 1             3.378959e+06     -1.096296e+04          3.244e-03  
+          LOX.kwargs.pres…                                                      
+          Pipe Segment                                                          
+          1.downstream_pr…                                                      
+          Pipe Segment                                                          
+          2.upstream_pres…                                                      
+          Pipe Node                                                             
+          1.pressure                                                            
+   x[6]   Node 2             3.310524e+06     -2.194239e+04          6.628e-03  
+          LOX.kwargs.pres…                                                      
+          Pipe Segment                                                          
+          2.downstream_pr…                                                      
+          Pipe Segment                                                          
+          3.upstream_pres…                                                      
+          Pipe Node                                                             
+          2.pressure                                                            
+   x[7]   Node 3             3.242071e+06     -3.293833e+04          1.016e-02  
+          LOX.kwargs.pres…                                                      
+          Pipe Segment                                                          
+          3.downstream_pr…                                                      
+          Pipe Segment                                                          
+          4.upstream_pres…                                                      
+          Pipe Node                                                             
+          3.pressure                                                            
+   x[8]   Node 4             3.173603e+06     -4.395083e+04          1.385e-02  
+          LOX.kwargs.pres…                                                      
+          Pipe Segment                                                          
+          4.downstream_pr…                                                      
+          Pipe Segment                                                          
+          5.upstream_pres…                                                      
+          Pipe Node                                                             
+          4.pressure                                                            
+   x[9]   Node 5             3.105117e+06     -5.497993e+04          1.771e-02  
+          LOX.kwargs.pres…                                                      
+          Pipe Segment                                                          
+          5.downstream_pr…                                                      
+          Outlet                                                                
+          Valve.upstream_…                                                      
+          Pipe Node                                                             
+          5.pressure                                                            
+                                                                                
+                      Residuals                      
+                                                     
+  Index   Residual                            Value  
+ ─────────────────────────────────────────────────── 
+   r[0]   Pipe Segment 1.dynamic[0]   -1.329499e-15  
+   r[1]   Pipe Segment 2.dynamic[0]   -6.192189e-16  
+   r[2]   Pipe Segment 3.dynamic[0]   -1.074527e-15  
+   r[3]   Pipe Segment 4.dynamic[0]   -1.183801e-15  
+   r[4]   Pipe Segment 5.dynamic[0]   -1.092739e-15  
+   r[5]   Pipe Node 1.dynamic[0]       0.000000e+00  
+   r[6]   Pipe Node 2.dynamic[0]       0.000000e+00  
+   r[7]   Pipe Node 3.dynamic[0]       0.000000e+00  
+   r[8]   Pipe Node 4.dynamic[0]       0.000000e+00  
+   r[9]   Pipe Node 5.dynamic[0]       9.788018e-12  
+                                                     
+
+
+                             Water Hammer Solution                              
+                                                                                
+  Component            Type                   Attribute                         
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Valve Area Sequen…   Sequence               target                            
+  Valve Area Sequen…   Sequence               times                             
+  Valve Area Sequen…   Sequence               values                            
+  Valve Area Sequen…   Sequence               function                          
+  Valve Area Sequen…   Sequence               inputs                            
+  Valve Area Sequen…   Sequence               evaluate_in_pre_evaluation        
+  Pipe Segment 1       DarcyWeisbach          mass_flow                         
+  Pipe Segment 1       DarcyWeisbach          upstream_pressure                 
+  Pipe Segment 1       DarcyWeisbach          downstream_pressure               
+  Pipe Segment 1       DarcyWeisbach          length                            
+  Pipe Segment 1       DarcyWeisbach          hydraulic_diameter                
+  Pipe Segment 1       DarcyWeisbach          density                           
+  Pipe Segment 1       DarcyWeisbach          cross_sectional_area              
+  Pipe Segment 1       DarcyWeisbach          friction_factor                   
+  Pipe Segment 1       DarcyWeisbach          gravitational_acceleration        
+  Pipe Segment 1       DarcyWeisbach          height_change                     
+  Pipe Segment 1       DarcyWeisbach          effective_area                    
+  Pipe Segment 1       DarcyWeisbach          momentum_error                    
+  Pipe Segment 1       DarcyWeisbach          mass_flow_dot                     
+  Pipe Segment 2       DarcyWeisbach          mass_flow                         
+  Pipe Segment 2       DarcyWeisbach          upstream_pressure                 
+  Pipe Segment 2       DarcyWeisbach          downstream_pressure               
+  Pipe Segment 2       DarcyWeisbach          length                            
+  Pipe Segment 2       DarcyWeisbach          hydraulic_diameter                
+  Pipe Segment 2       DarcyWeisbach          density                           
+  Pipe Segment 2       DarcyWeisbach          cross_sectional_area              
+  Pipe Segment 2       DarcyWeisbach          friction_factor                   
+  Pipe Segment 2       DarcyWeisbach          gravitational_acceleration        
+  Pipe Segment 2       DarcyWeisbach          height_change                     
+  Pipe Segment 2       DarcyWeisbach          effective_area                    
+  Pipe Segment 2       DarcyWeisbach          momentum_error                    
+  Pipe Segment 2       DarcyWeisbach          mass_flow_dot                     
+  Pipe Segment 3       DarcyWeisbach          mass_flow                         
+  Pipe Segment 3       DarcyWeisbach          upstream_pressure                 
+  Pipe Segment 3       DarcyWeisbach          downstream_pressure               
+  Pipe Segment 3       DarcyWeisbach          length                            
+  Pipe Segment 3       DarcyWeisbach          hydraulic_diameter                
+  Pipe Segment 3       DarcyWeisbach          density                           
+  Pipe Segment 3       DarcyWeisbach          cross_sectional_area              
+  Pipe Segment 3       DarcyWeisbach          friction_factor                   
+  Pipe Segment 3       DarcyWeisbach          gravitational_acceleration        
+  Pipe Segment 3       DarcyWeisbach          height_change                     
+  Pipe Segment 3       DarcyWeisbach          effective_area                    
+  Pipe Segment 3       DarcyWeisbach          momentum_error                    
+  Pipe Segment 3       DarcyWeisbach          mass_flow_dot                     
+  Pipe Segment 4       DarcyWeisbach          mass_flow                         
+  Pipe Segment 4       DarcyWeisbach          upstream_pressure                 
+  Pipe Segment 4       DarcyWeisbach          downstream_pressure               
+  Pipe Segment 4       DarcyWeisbach          length                            
+  Pipe Segment 4       DarcyWeisbach          hydraulic_diameter                
+  Pipe Segment 4       DarcyWeisbach          density                           
+  Pipe Segment 4       DarcyWeisbach          cross_sectional_area              
+  Pipe Segment 4       DarcyWeisbach          friction_factor                   
+  Pipe Segment 4       DarcyWeisbach          gravitational_acceleration        
+  Pipe Segment 4       DarcyWeisbach          height_change                     
+  Pipe Segment 4       DarcyWeisbach          effective_area                    
+  Pipe Segment 4       DarcyWeisbach          momentum_error                    
+  Pipe Segment 4       DarcyWeisbach          mass_flow_dot                     
+  Pipe Segment 5       DarcyWeisbach          mass_flow                         
+  Pipe Segment 5       DarcyWeisbach          upstream_pressure                 
+  Pipe Segment 5       DarcyWeisbach          downstream_pressure               
+  Pipe Segment 5       DarcyWeisbach          length                            
+  Pipe Segment 5       DarcyWeisbach          hydraulic_diameter                
+  Pipe Segment 5       DarcyWeisbach          density                           
+  Pipe Segment 5       DarcyWeisbach          cross_sectional_area              
+  Pipe Segment 5       DarcyWeisbach          friction_factor                   
+  Pipe Segment 5       DarcyWeisbach          gravitational_acceleration        
+  Pipe Segment 5       DarcyWeisbach          height_change                     
+  Pipe Segment 5       DarcyWeisbach          effective_area                    
+  Pipe Segment 5       DarcyWeisbach          momentum_error                    
+  Pipe Segment 5       DarcyWeisbach          mass_flow_dot                     
+  Outlet Valve         DischargeCoefficient   upstream_pressure                 
+  Outlet Valve         DischargeCoefficient   downstream_pressure               
+  Outlet Valve         DischargeCoefficient   density                           
+  Outlet Valve         DischargeCoefficient   discharge_coefficient             
+  Outlet Valve         DischargeCoefficient   cross_sectional_area              
+  Outlet Valve         DischargeCoefficient   length                            
+  Outlet Valve         DischargeCoefficient   mass_flow                         
+  Pipe Node 1          Volume                 mass_dot                          
+  Pipe Node 1          Volume                 total_internal_energy_dot         
+  Pipe Node 1          Volume                 pressure                          
+  Pipe Node 1          Volume                 volume                            
+  Pipe Node 1          Volume                 enthalpy                          
+  Pipe Node 1          Volume                 total_enthalpy_in                 
+  Pipe Node 1          Volume                 total_enthalpy_out                
+  Pipe Node 1          Volume                 heat_rate                         
+  Pipe Node 1          Volume                 work_rate                         
+  Pipe Node 1          Volume                 work_pressure                     
+  Pipe Node 1          Volume                 temperature                       
+  Pipe Node 1          Volume                 density                           
+  Pipe Node 1          Volume                 internal_energy                   
+  Pipe Node 1          Volume                 mass_flow_in                      
+  Pipe Node 1          Volume                 mass_flow_out                     
+  Pipe Node 1          Volume                 energy_variable                   
+  Pipe Node 1          Volume                 mass                              
+  Pipe Node 1          Volume                 total_internal_energy             
+  Pipe Node 1          Volume                 volume_derivative                 
+  Pipe Node 1          Volume                 boundary_work_rate                
+  Pipe Node 2          Volume                 mass_dot                          
+  Pipe Node 2          Volume                 total_internal_energy_dot         
+  Pipe Node 2          Volume                 pressure                          
+  Pipe Node 2          Volume                 volume                            
+  Pipe Node 2          Volume                 enthalpy                          
+  Pipe Node 2          Volume                 total_enthalpy_in                 
+  Pipe Node 2          Volume                 total_enthalpy_out                
+  Pipe Node 2          Volume                 heat_rate                         
+  Pipe Node 2          Volume                 work_rate                         
+  Pipe Node 2          Volume                 work_pressure                     
+  Pipe Node 2          Volume                 temperature                       
+  Pipe Node 2          Volume                 density                           
+  Pipe Node 2          Volume                 internal_energy                   
+  Pipe Node 2          Volume                 mass_flow_in                      
+  Pipe Node 2          Volume                 mass_flow_out                     
+  Pipe Node 2          Volume                 energy_variable                   
+  Pipe Node 2          Volume                 mass                              
+  Pipe Node 2          Volume                 total_internal_energy             
+  Pipe Node 2          Volume                 volume_derivative                 
+  Pipe Node 2          Volume                 boundary_work_rate                
+  Pipe Node 3          Volume                 mass_dot                          
+  Pipe Node 3          Volume                 total_internal_energy_dot         
+  Pipe Node 3          Volume                 pressure                          
+  Pipe Node 3          Volume                 volume                            
+  Pipe Node 3          Volume                 enthalpy                          
+  Pipe Node 3          Volume                 total_enthalpy_in                 
+  Pipe Node 3          Volume                 total_enthalpy_out                
+  Pipe Node 3          Volume                 heat_rate                         
+  Pipe Node 3          Volume                 work_rate                         
+  Pipe Node 3          Volume                 work_pressure                     
+  Pipe Node 3          Volume                 temperature                       
+  Pipe Node 3          Volume                 density                           
+  Pipe Node 3          Volume                 internal_energy                   
+  Pipe Node 3          Volume                 mass_flow_in                      
+  Pipe Node 3          Volume                 mass_flow_out                     
+  Pipe Node 3          Volume                 energy_variable                   
+  Pipe Node 3          Volume                 mass                              
+  Pipe Node 3          Volume                 total_internal_energy             
+  Pipe Node 3          Volume                 volume_derivative                 
+  Pipe Node 3          Volume                 boundary_work_rate                
+  Pipe Node 4          Volume                 mass_dot                          
+  Pipe Node 4          Volume                 total_internal_energy_dot         
+  Pipe Node 4          Volume                 pressure                          
+  Pipe Node 4          Volume                 volume                            
+  Pipe Node 4          Volume                 enthalpy                          
+  Pipe Node 4          Volume                 total_enthalpy_in                 
+  Pipe Node 4          Volume                 total_enthalpy_out                
+  Pipe Node 4          Volume                 heat_rate                         
+  Pipe Node 4          Volume                 work_rate                         
+  Pipe Node 4          Volume                 work_pressure                     
+  Pipe Node 4          Volume                 temperature                       
+  Pipe Node 4          Volume                 density                           
+  Pipe Node 4          Volume                 internal_energy                   
+  Pipe Node 4          Volume                 mass_flow_in                      
+  Pipe Node 4          Volume                 mass_flow_out                     
+  Pipe Node 4          Volume                 energy_variable                   
+  Pipe Node 4          Volume                 mass                              
+  Pipe Node 4          Volume                 total_internal_energy             
+  Pipe Node 4          Volume                 volume_derivative                 
+  Pipe Node 4          Volume                 boundary_work_rate                
+  Pipe Node 5          Volume                 mass_dot                          
+  Pipe Node 5          Volume                 total_internal_energy_dot         
+  Pipe Node 5          Volume                 pressure                          
+  Pipe Node 5          Volume                 volume                            
+  Pipe Node 5          Volume                 enthalpy                          
+  Pipe Node 5          Volume                 total_enthalpy_in                 
+  Pipe Node 5          Volume                 total_enthalpy_out                
+  Pipe Node 5          Volume                 heat_rate                         
+  Pipe Node 5          Volume                 work_rate                         
+  Pipe Node 5          Volume                 work_pressure                     
+  Pipe Node 5          Volume                 temperature                       
+  Pipe Node 5          Volume                 density                           
+  Pipe Node 5          Volume                 internal_energy                   
+  Pipe Node 5          Volume                 mass_flow_in                      
+  Pipe Node 5          Volume                 mass_flow_out                     
+  Pipe Node 5          Volume                 energy_variable                   
+  Pipe Node 5          Volume                 mass                              
+  Pipe Node 5          Volume                 total_internal_energy             
+  Pipe Node 5          Volume                 volume_derivative                 
+  Pipe Node 5          Volume                 boundary_work_rate                
+  Water Hammer         TrackedState           Valve Area [m2]                   
+  Water Hammer         TrackedState           Valve Area [in2]                  
+  Water Hammer         TrackedState           Outlet Valve Mass Flow [kg/s]     
+  Water Hammer         TrackedState           Outlet Valve Mass Flow [lbm/s]    
+  Water Hammer         TrackedState           Pipe Node 1 Pressure [Pa]         
+  Water Hammer         TrackedState           Pipe Node 1 Pressure [psia]       
+  Water Hammer         TrackedState           Pipe Node 2 Pressure [Pa]         
+  Water Hammer         TrackedState           Pipe Node 2 Pressure [psia]       
+  Water Hammer         TrackedState           Pipe Node 3 Pressure [Pa]         
+  Water Hammer         TrackedState           Pipe Node 3 Pressure [psia]       
+  Water Hammer         TrackedState           Pipe Node 4 Pressure [Pa]         
+  Water Hammer         TrackedState           Pipe Node 4 Pressure [psia]       
+  Water Hammer         TrackedState           Pipe Node 5 Pressure [Pa]         
+  Water Hammer         TrackedState           Pipe Node 5 Pressure [psia]       
+  Water Hammer         TrackedState           Pipe Segment 1 Mass Flow [kg/s]   
+  Water Hammer         TrackedState           Pipe Segment 1 Mass Flow [lbm/…   
+  Water Hammer         TrackedState           Pipe Segment 2 Mass Flow [kg/s]   
+  Water Hammer         TrackedState           Pipe Segment 2 Mass Flow [lbm/…   
+  Water Hammer         TrackedState           Pipe Segment 3 Mass Flow [kg/s]   
+  Water Hammer         TrackedState           Pipe Segment 3 Mass Flow [lbm/…   
+  Water Hammer         TrackedState           Pipe Segment 4 Mass Flow [kg/s]   
+  Water Hammer         TrackedState           Pipe Segment 4 Mass Flow [lbm/…   
+  Water Hammer         TrackedState           Pipe Segment 5 Mass Flow [kg/s]   
+  Water Hammer         TrackedState           Pipe Segment 5 Mass Flow [lbm/…   
+                                                                                
+
+Transient step accepted: t=0.02, dt=0.02, max|scaled residual|=8.878e-06, 
+wall=0.0500 s, residuals=25, Jacobians=1, SciPy=0, consistency=0
+Transient step accepted: t=0.04, dt=0.02, max|scaled residual|=1.337e-07, 
+wall=0.0508 s, residuals=14, Jacobians=1, SciPy=0, consistency=0
+Transient step accepted: t=0.06, dt=0.02, max|scaled residual|=9.936e-08, 
+wall=0.0326 s, residuals=13, Jacobians=1, SciPy=0, consistency=0
+Transient step accepted: t=0.08, dt=0.02, max|scaled residual|=6.777e-08, 
+wall=0.0311 s, residuals=13, Jacobians=1, SciPy=0, consistency=0
+Transient step accepted: t=0.1, dt=0.02, max|scaled residual|=1.063e-07, 
+wall=0.0338 s, residuals=13, Jacobians=1, SciPy=0, consistency=0
+Transient step accepted: t=0.12, dt=0.02, max|scaled residual|=1.908e-07, 
+wall=0.0167 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.14, dt=0.02, max|scaled residual|=2.976e-06, 
+wall=0.0095 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.16, dt=0.02, max|scaled residual|=2.135e-07, 
+wall=0.0124 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.18, dt=0.02, max|scaled residual|=6.410e-07, 
+wall=0.0132 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.2, dt=0.02, max|scaled residual|=4.841e-07, 
+wall=0.0136 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.22, dt=0.02, max|scaled residual|=2.038e-07, 
+wall=0.0116 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.24, dt=0.02, max|scaled residual|=8.903e-07, 
+wall=0.0121 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.26, dt=0.02, max|scaled residual|=1.406e-07, 
+wall=0.0111 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.28, dt=0.02, max|scaled residual|=8.432e-08, 
+wall=0.0115 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.3, dt=0.02, max|scaled residual|=5.731e-06, 
+wall=0.0090 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.32, dt=0.02, max|scaled residual|=6.900e-07, 
+wall=0.0110 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.34, dt=0.02, max|scaled residual|=1.557e-06, 
+wall=0.0132 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.36, dt=0.02, max|scaled residual|=1.301e-06, 
+wall=0.0113 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.38, dt=0.02, max|scaled residual|=2.616e-07, 
+wall=0.0121 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.4, dt=0.02, max|scaled residual|=9.838e-06, 
+wall=0.0090 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.42, dt=0.02, max|scaled residual|=1.135e-07, 
+wall=0.0114 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.44, dt=0.02, max|scaled residual|=6.785e-08, 
+wall=0.0337 s, residuals=17, Jacobians=1, SciPy=0, consistency=0
+Transient step accepted: t=0.46, dt=0.02, max|scaled residual|=3.972e-07, 
+wall=0.0094 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.48, dt=0.02, max|scaled residual|=4.908e-07, 
+wall=0.0094 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.5, dt=0.02, max|scaled residual|=1.171e-06, 
+wall=0.0100 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.52, dt=0.02, max|scaled residual|=3.088e-06, 
+wall=0.0091 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.54, dt=0.02, max|scaled residual|=4.363e-06, 
+wall=0.0097 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.56, dt=0.02, max|scaled residual|=2.854e-06, 
+wall=0.0092 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.58, dt=0.02, max|scaled residual|=1.065e-06, 
+wall=0.0092 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.6, dt=0.02, max|scaled residual|=1.688e-07, 
+wall=0.0134 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.62, dt=0.02, max|scaled residual|=6.223e-06, 
+wall=0.0105 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.64, dt=0.02, max|scaled residual|=1.286e-06, 
+wall=0.0091 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.66, dt=0.02, max|scaled residual|=2.062e-07, 
+wall=0.0092 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.68, dt=0.02, max|scaled residual|=1.920e-06, 
+wall=0.0100 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.7, dt=0.02, max|scaled residual|=1.151e-06, 
+wall=0.0090 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.72, dt=0.02, max|scaled residual|=7.760e-07, 
+wall=0.0072 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.74, dt=0.02, max|scaled residual|=1.778e-06, 
+wall=0.0073 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.76, dt=0.02, max|scaled residual|=5.759e-07, 
+wall=0.0072 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.78, dt=0.02, max|scaled residual|=3.747e-06, 
+wall=0.0096 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.8, dt=0.02, max|scaled residual|=9.065e-07, 
+wall=0.0091 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.82, dt=0.02, max|scaled residual|=1.960e-06, 
+wall=0.0070 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.84, dt=0.02, max|scaled residual|=5.544e-06, 
+wall=0.0075 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.86, dt=0.02, max|scaled residual|=6.829e-08, 
+wall=0.0088 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.88, dt=0.02, max|scaled residual|=9.743e-06, 
+wall=0.0082 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.9, dt=0.02, max|scaled residual|=3.859e-06, 
+wall=0.0084 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.92, dt=0.02, max|scaled residual|=2.725e-06, 
+wall=0.0077 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.94, dt=0.02, max|scaled residual|=2.990e-06, 
+wall=0.0074 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.96, dt=0.02, max|scaled residual|=3.901e-06, 
+wall=0.0074 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.98, dt=0.02, max|scaled residual|=4.076e-06, 
+wall=0.0080 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1, dt=0.02, max|scaled residual|=1.220e-06, 
+wall=0.0075 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.02, dt=0.02, max|scaled residual|=7.038e-07, 
+wall=0.0077 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.04, dt=0.02, max|scaled residual|=4.028e-07, 
+wall=0.0070 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.06, dt=0.02, max|scaled residual|=1.732e-07, 
+wall=0.0076 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.08, dt=0.02, max|scaled residual|=6.409e-08, 
+wall=0.0074 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.1, dt=0.02, max|scaled residual|=2.327e-08, 
+wall=0.0072 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.12, dt=0.02, max|scaled residual|=8.780e-08, 
+wall=0.0073 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.14, dt=0.02, max|scaled residual|=1.616e-07, 
+wall=0.0115 s, residuals=6, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.16, dt=0.02, max|scaled residual|=3.954e-07, 
+wall=0.0075 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.18, dt=0.02, max|scaled residual|=1.603e-07, 
+wall=0.0078 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.2, dt=0.02, max|scaled residual|=2.034e-07, 
+wall=0.0074 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.22, dt=0.02, max|scaled residual|=4.332e-07, 
+wall=0.0073 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.24, dt=0.02, max|scaled residual|=1.400e-07, 
+wall=0.0071 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.26, dt=0.02, max|scaled residual|=3.623e-07, 
+wall=0.0071 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.28, dt=0.02, max|scaled residual|=7.819e-07, 
+wall=0.0073 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.3, dt=0.02, max|scaled residual|=1.400e-07, 
+wall=0.0070 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.32, dt=0.02, max|scaled residual|=3.297e-07, 
+wall=0.0072 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.34, dt=0.02, max|scaled residual|=1.133e-07, 
+wall=0.0071 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.36, dt=0.02, max|scaled residual|=5.355e-07, 
+wall=0.0110 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.38, dt=0.02, max|scaled residual|=1.069e-06, 
+wall=0.0151 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.4, dt=0.02, max|scaled residual|=1.392e-06, 
+wall=0.0077 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.42, dt=0.02, max|scaled residual|=9.169e-07, 
+wall=0.0075 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.44, dt=0.02, max|scaled residual|=1.122e-06, 
+wall=0.0078 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.46, dt=0.02, max|scaled residual|=1.175e-06, 
+wall=0.0076 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.48, dt=0.02, max|scaled residual|=2.666e-06, 
+wall=0.0085 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.5, dt=0.02, max|scaled residual|=1.313e-06, 
+wall=0.0073 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.52, dt=0.02, max|scaled residual|=6.516e-07, 
+wall=0.0077 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.54, dt=0.02, max|scaled residual|=1.491e-07, 
+wall=0.0080 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.56, dt=0.02, max|scaled residual|=5.956e-07, 
+wall=0.0075 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.58, dt=0.02, max|scaled residual|=3.795e-08, 
+wall=0.0073 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.6, dt=0.02, max|scaled residual|=8.087e-08, 
+wall=0.0076 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.62, dt=0.02, max|scaled residual|=2.863e-07, 
+wall=0.0073 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.64, dt=0.02, max|scaled residual|=8.663e-08, 
+wall=0.0072 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.66, dt=0.02, max|scaled residual|=1.128e-06, 
+wall=0.0095 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.68, dt=0.02, max|scaled residual|=7.256e-07, 
+wall=0.0097 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.7, dt=0.02, max|scaled residual|=7.227e-08, 
+wall=0.0084 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.72, dt=0.02, max|scaled residual|=5.005e-06, 
+wall=0.0070 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.74, dt=0.02, max|scaled residual|=7.281e-06, 
+wall=0.0056 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.76, dt=0.02, max|scaled residual|=5.612e-06, 
+wall=0.0057 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.78, dt=0.02, max|scaled residual|=3.732e-06, 
+wall=0.0065 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.8, dt=0.02, max|scaled residual|=1.977e-06, 
+wall=0.0055 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.82, dt=0.02, max|scaled residual|=2.990e-06, 
+wall=0.0058 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.84, dt=0.02, max|scaled residual|=6.923e-06, 
+wall=0.0057 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.86, dt=0.02, max|scaled residual|=1.601e-07, 
+wall=0.0071 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.88, dt=0.02, max|scaled residual|=5.909e-06, 
+wall=0.0076 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.9, dt=0.02, max|scaled residual|=1.863e-06, 
+wall=0.0074 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.92, dt=0.02, max|scaled residual|=2.687e-07, 
+wall=0.0074 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.94, dt=0.02, max|scaled residual|=6.260e-07, 
+wall=0.0071 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.96, dt=0.02, max|scaled residual|=2.101e-07, 
+wall=0.0076 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1.98, dt=0.02, max|scaled residual|=7.395e-07, 
+wall=0.0072 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2, dt=0.02, max|scaled residual|=6.233e-08, 
+wall=0.0075 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.02, dt=0.02, max|scaled residual|=2.868e-07, 
+wall=0.0074 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.04, dt=0.02, max|scaled residual|=6.028e-07, 
+wall=0.0073 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.06, dt=0.02, max|scaled residual|=1.684e-07, 
+wall=0.0073 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.08, dt=0.02, max|scaled residual|=1.448e-07, 
+wall=0.0077 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.1, dt=0.02, max|scaled residual|=8.385e-08, 
+wall=0.0078 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.12, dt=0.02, max|scaled residual|=1.026e-08, 
+wall=0.0088 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.14, dt=0.02, max|scaled residual|=2.896e-08, 
+wall=0.0103 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.16, dt=0.02, max|scaled residual|=1.995e-08, 
+wall=0.0099 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.18, dt=0.02, max|scaled residual|=9.578e-07, 
+wall=0.0116 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.2, dt=0.02, max|scaled residual|=2.891e-07, 
+wall=0.0117 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.22, dt=0.02, max|scaled residual|=1.913e-08, 
+wall=0.0101 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.24, dt=0.02, max|scaled residual|=9.804e-06, 
+wall=0.0082 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.26, dt=0.02, max|scaled residual|=4.713e-06, 
+wall=0.0079 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.28, dt=0.02, max|scaled residual|=3.712e-06, 
+wall=0.0077 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.3, dt=0.02, max|scaled residual|=2.723e-06, 
+wall=0.0082 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.32, dt=0.02, max|scaled residual|=1.696e-06, 
+wall=0.0071 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.34, dt=0.02, max|scaled residual|=3.028e-06, 
+wall=0.0078 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.36, dt=0.02, max|scaled residual|=5.353e-06, 
+wall=0.0074 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.38, dt=0.02, max|scaled residual|=7.882e-06, 
+wall=0.0077 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.4, dt=0.02, max|scaled residual|=1.455e-07, 
+wall=0.0106 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.42, dt=0.02, max|scaled residual|=1.001e-07, 
+wall=0.0093 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.44, dt=0.02, max|scaled residual|=9.327e-08, 
+wall=0.0098 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.46, dt=0.02, max|scaled residual|=1.310e-07, 
+wall=0.0093 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.48, dt=0.02, max|scaled residual|=8.877e-08, 
+wall=0.0104 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.5, dt=0.02, max|scaled residual|=4.769e-06, 
+wall=0.0075 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.52, dt=0.02, max|scaled residual|=1.163e-07, 
+wall=0.0092 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.54, dt=0.02, max|scaled residual|=3.566e-08, 
+wall=0.0113 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.56, dt=0.02, max|scaled residual|=7.280e-08, 
+wall=0.0098 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.58, dt=0.02, max|scaled residual|=1.510e-07, 
+wall=0.0091 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.6, dt=0.02, max|scaled residual|=4.580e-08, 
+wall=0.0092 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.62, dt=0.02, max|scaled residual|=5.745e-06, 
+wall=0.0072 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.64, dt=0.02, max|scaled residual|=6.014e-08, 
+wall=0.0839 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.66, dt=0.02, max|scaled residual|=4.963e-06, 
+wall=0.0083 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.68, dt=0.02, max|scaled residual|=9.173e-06, 
+wall=0.0076 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.7, dt=0.02, max|scaled residual|=9.477e-07, 
+wall=0.0129 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.72, dt=0.02, max|scaled residual|=5.529e-07, 
+wall=0.0113 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.74, dt=0.02, max|scaled residual|=8.416e-08, 
+wall=0.0092 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.76, dt=0.02, max|scaled residual|=4.479e-08, 
+wall=0.0092 s, residuals=4, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.78, dt=0.02, max|scaled residual|=2.435e-06, 
+wall=0.0074 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.8, dt=0.02, max|scaled residual|=1.813e-06, 
+wall=0.0070 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.82, dt=0.02, max|scaled residual|=1.110e-06, 
+wall=0.0075 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.84, dt=0.02, max|scaled residual|=1.043e-06, 
+wall=0.0071 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.86, dt=0.02, max|scaled residual|=1.665e-06, 
+wall=0.0072 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.88, dt=0.02, max|scaled residual|=3.078e-06, 
+wall=0.0070 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.9, dt=0.02, max|scaled residual|=4.572e-06, 
+wall=0.0070 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.92, dt=0.02, max|scaled residual|=6.117e-06, 
+wall=0.0072 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.94, dt=0.02, max|scaled residual|=7.688e-06, 
+wall=0.0070 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.96, dt=0.02, max|scaled residual|=9.238e-06, 
+wall=0.0076 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=2.98, dt=0.02, max|scaled residual|=9.338e-06, 
+wall=0.0069 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3, dt=0.02, max|scaled residual|=7.169e-06, 
+wall=0.0068 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.02, dt=0.02, max|scaled residual|=4.630e-06, 
+wall=0.0073 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.04, dt=0.02, max|scaled residual|=2.841e-06, 
+wall=0.0074 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.06, dt=0.02, max|scaled residual|=2.325e-06, 
+wall=0.0070 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.08, dt=0.02, max|scaled residual|=2.122e-06, 
+wall=0.0070 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.1, dt=0.02, max|scaled residual|=2.036e-06, 
+wall=0.0071 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.12, dt=0.02, max|scaled residual|=2.088e-06, 
+wall=0.0067 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.14, dt=0.02, max|scaled residual|=2.313e-06, 
+wall=0.0080 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.16, dt=0.02, max|scaled residual|=2.767e-06, 
+wall=0.0071 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.18, dt=0.02, max|scaled residual|=3.748e-06, 
+wall=0.0067 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.2, dt=0.02, max|scaled residual|=5.622e-06, 
+wall=0.0070 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.22, dt=0.02, max|scaled residual|=1.308e-06, 
+wall=0.0106 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.24, dt=0.02, max|scaled residual|=2.277e-07, 
+wall=0.0104 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.26, dt=0.02, max|scaled residual|=5.064e-06, 
+wall=0.0071 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.28, dt=0.02, max|scaled residual|=1.771e-06, 
+wall=0.0071 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.3, dt=0.02, max|scaled residual|=1.450e-06, 
+wall=0.0071 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.32, dt=0.02, max|scaled residual|=9.541e-07, 
+wall=0.0069 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.34, dt=0.02, max|scaled residual|=3.654e-07, 
+wall=0.0071 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.36, dt=0.02, max|scaled residual|=3.402e-07, 
+wall=0.0070 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.38, dt=0.02, max|scaled residual|=1.145e-06, 
+wall=0.0069 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.4, dt=0.02, max|scaled residual|=2.026e-06, 
+wall=0.0070 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.42, dt=0.02, max|scaled residual|=2.961e-06, 
+wall=0.0073 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.44, dt=0.02, max|scaled residual|=3.927e-06, 
+wall=0.0069 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.46, dt=0.02, max|scaled residual|=4.907e-06, 
+wall=0.0072 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.48, dt=0.02, max|scaled residual|=5.834e-06, 
+wall=0.0074 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.5, dt=0.02, max|scaled residual|=5.610e-06, 
+wall=0.0068 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.52, dt=0.02, max|scaled residual|=4.178e-06, 
+wall=0.0069 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.54, dt=0.02, max|scaled residual|=2.677e-06, 
+wall=0.0075 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.56, dt=0.02, max|scaled residual|=1.755e-06, 
+wall=0.0068 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.58, dt=0.02, max|scaled residual|=1.538e-06, 
+wall=0.0072 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.6, dt=0.02, max|scaled residual|=1.435e-06, 
+wall=0.0070 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.62, dt=0.02, max|scaled residual|=1.411e-06, 
+wall=0.0069 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.64, dt=0.02, max|scaled residual|=1.479e-06, 
+wall=0.0076 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.66, dt=0.02, max|scaled residual|=1.663e-06, 
+wall=0.0073 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.68, dt=0.02, max|scaled residual|=2.003e-06, 
+wall=0.0069 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.7, dt=0.02, max|scaled residual|=2.557e-06, 
+wall=0.0072 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.72, dt=0.02, max|scaled residual|=3.575e-06, 
+wall=0.0072 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.74, dt=0.02, max|scaled residual|=2.952e-07, 
+wall=0.0167 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.76, dt=0.02, max|scaled residual|=1.342e-07, 
+wall=0.0116 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.78, dt=0.02, max|scaled residual|=5.623e-06, 
+wall=0.0072 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.8, dt=0.02, max|scaled residual|=2.319e-06, 
+wall=0.0074 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.82, dt=0.02, max|scaled residual|=1.477e-06, 
+wall=0.0067 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.84, dt=0.02, max|scaled residual|=1.404e-06, 
+wall=0.0081 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.86, dt=0.02, max|scaled residual|=1.497e-06, 
+wall=0.0071 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.88, dt=0.02, max|scaled residual|=1.738e-06, 
+wall=0.0069 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.9, dt=0.02, max|scaled residual|=2.099e-06, 
+wall=0.0069 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.92, dt=0.02, max|scaled residual|=2.545e-06, 
+wall=0.0074 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.94, dt=0.02, max|scaled residual|=3.050e-06, 
+wall=0.0069 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.96, dt=0.02, max|scaled residual|=3.596e-06, 
+wall=0.0081 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=3.98, dt=0.02, max|scaled residual|=4.168e-06, 
+wall=0.0073 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4, dt=0.02, max|scaled residual|=4.690e-06, 
+wall=0.0068 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.02, dt=0.02, max|scaled residual|=4.460e-06, 
+wall=0.0074 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.04, dt=0.02, max|scaled residual|=3.559e-06, 
+wall=0.0069 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.06, dt=0.02, max|scaled residual|=2.675e-06, 
+wall=0.0067 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.08, dt=0.02, max|scaled residual|=1.998e-06, 
+wall=0.0070 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.1, dt=0.02, max|scaled residual|=1.547e-06, 
+wall=0.0072 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.12, dt=0.02, max|scaled residual|=1.331e-06, 
+wall=0.0069 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.14, dt=0.02, max|scaled residual|=1.351e-06, 
+wall=0.0070 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.16, dt=0.02, max|scaled residual|=1.607e-06, 
+wall=0.0070 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.18, dt=0.02, max|scaled residual|=2.106e-06, 
+wall=0.0077 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.2, dt=0.02, max|scaled residual|=2.881e-06, 
+wall=0.0101 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.22, dt=0.02, max|scaled residual|=3.996e-06, 
+wall=0.0080 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.24, dt=0.02, max|scaled residual|=5.450e-06, 
+wall=0.0067 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.26, dt=0.02, max|scaled residual|=1.135e-06, 
+wall=0.0106 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.28, dt=0.02, max|scaled residual|=2.584e-07, 
+wall=0.0104 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.3, dt=0.02, max|scaled residual|=2.736e-06, 
+wall=0.0071 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.32, dt=0.02, max|scaled residual|=9.706e-07, 
+wall=0.0070 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.34, dt=0.02, max|scaled residual|=8.741e-07, 
+wall=0.0072 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.36, dt=0.02, max|scaled residual|=5.174e-07, 
+wall=0.0071 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.38, dt=0.02, max|scaled residual|=2.076e-07, 
+wall=0.0067 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.4, dt=0.02, max|scaled residual|=1.241e-07, 
+wall=0.0069 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.42, dt=0.02, max|scaled residual|=4.836e-07, 
+wall=0.0070 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.44, dt=0.02, max|scaled residual|=8.611e-07, 
+wall=0.0067 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.46, dt=0.02, max|scaled residual|=1.248e-06, 
+wall=0.0069 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.48, dt=0.02, max|scaled residual|=1.637e-06, 
+wall=0.0070 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.5, dt=0.02, max|scaled residual|=2.024e-06, 
+wall=0.0066 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.52, dt=0.02, max|scaled residual|=2.311e-06, 
+wall=0.0069 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.54, dt=0.02, max|scaled residual|=1.971e-06, 
+wall=0.0070 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.56, dt=0.02, max|scaled residual|=1.333e-06, 
+wall=0.0067 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.58, dt=0.02, max|scaled residual|=9.428e-07, 
+wall=0.0069 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.6, dt=0.02, max|scaled residual|=6.784e-07, 
+wall=0.0070 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.62, dt=0.02, max|scaled residual|=5.868e-07, 
+wall=0.0067 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.64, dt=0.02, max|scaled residual|=5.502e-07, 
+wall=0.0069 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.66, dt=0.02, max|scaled residual|=5.408e-07, 
+wall=0.0070 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.68, dt=0.02, max|scaled residual|=5.648e-07, 
+wall=0.0066 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.7, dt=0.02, max|scaled residual|=6.329e-07, 
+wall=0.0069 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.72, dt=0.02, max|scaled residual|=7.668e-07, 
+wall=0.0070 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.74, dt=0.02, max|scaled residual|=1.101e-06, 
+wall=0.0102 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.76, dt=0.02, max|scaled residual|=1.539e-06, 
+wall=0.0070 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.78, dt=0.02, max|scaled residual|=2.878e-07, 
+wall=0.0106 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.8, dt=0.02, max|scaled residual|=9.466e-08, 
+wall=0.0102 s, residuals=5, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.82, dt=0.02, max|scaled residual|=6.761e-06, 
+wall=0.0067 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.84, dt=0.02, max|scaled residual|=8.972e-07, 
+wall=0.0069 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.86, dt=0.02, max|scaled residual|=1.004e-06, 
+wall=0.0091 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.88, dt=0.02, max|scaled residual|=7.075e-07, 
+wall=0.0068 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.9, dt=0.02, max|scaled residual|=7.281e-07, 
+wall=0.0073 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.92, dt=0.02, max|scaled residual|=8.445e-07, 
+wall=0.0071 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.94, dt=0.02, max|scaled residual|=1.007e-06, 
+wall=0.0067 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.96, dt=0.02, max|scaled residual|=1.202e-06, 
+wall=0.0071 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=4.98, dt=0.02, max|scaled residual|=1.420e-06, 
+wall=0.0070 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=5, dt=0.02, max|scaled residual|=1.649e-06, 
+wall=0.0067 s, residuals=3, Jacobians=0, SciPy=0, consistency=0
+
+                            Transient Solver Summary                            
+                                                                                
+  Quantity                                                               Value  
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Success                                                                 True  
+  Last nonlinear status                                                      1  
+  Last nonlinear message                       Newton/Broyden accepted after 1  
+                                                                    iteration.  
+  Solver type                               Fixed-step implicit backward Euler  
+  Nonlinear solver                                              Newton/Broyden  
+  Solver method                                                            trf  
+  Requested Jacobian method                                            3-point  
+  Temporary Jacobian recovery                 2-point near command transitions  
+  Start time                                                                 0  
+  Final time                                                                 5  
+  Requested dt                                                            0.02  
+  Accepted steps                                                           250  
+  Automatic retries                                                          0  
+  Minimum dt used                                                         0.02  
+  Maximum dt used                                                         0.02  
+  Solve time                                                           2.921 s  
+  Accepted-step reported function                                          469  
+  evaluations                                                                   
+  Accepted-step reported Jacobian                                            6  
+  evaluations                                                                   
+  All implicit residual calls (incl.                                       981  
+  probes/retries)                                                               
+  Implicit step solve calls (incl.                                         250  
+  probes/retries)                                                               
+  Newton Jacobian builds (incl. failed                                       6  
+  attempts)                                                                     
+  Verified event-probe Jacobian reuses                                       0  
+  Colored numerical Jacobian builds                                          5  
+  Dense numerical Jacobian builds                                            1  
+  Rejected colored Jacobians                                                 0  
+  Rejected Newton solves                                                     0  
+  SciPy solver calls                                                         0  
+  SciPy refinement solves                                                    0  
+  Localized event probe solves                                               0  
+  Post-switch algebraic residual calls                                       0  
+  Command-transition one-sided                                              20  
+  Jacobian steps                                                                
+  Fast-path Jacobian retentions                                              0  
+  Reused runtime cache                                                       0  
+  Initial consistency residual calls                                         0  
+  Colored consistency Jacobians                                              0  
+  Rejected consistency coloring                                              0  
+  Initialization (incl. initial                                        0.008 s  
+  history)                                                                      
+  Step work (incl. events/retries)                                     2.299 s  
+  Initial consistency (part of                                         0.000 s  
+  initialization)                                                               
+  Reconciliation (part of step work)                                   0.000 s  
+  Accepted-step history collection                                     0.451 s  
+  Total cost                                                      1.890192e-09  
+  Last scaled optimality                                             1.649e-06  
+  Final max |raw residual|                                           1.649e-06  
+  Final max |scaled residual|                                        1.649e-06  
+  Final RMS residual                                                 5.582e-07  
+  Scaled residual tolerance                                          1.000e-05  
+  ftol                                                               1.000e-12  
+  xtol                                                               1.000e-12  
+  gtol                                                                disabled  
+                                                                                
+                           Final Transient Variables                            
+                                                                                
+          Solver        Integrated       Variable                        State  
+  Index   Variable      State               Value   State Value       Previous  
+ ────────────────────────────────────────────────────────────────────────────── 
+   x[0]   Pipe          Pipe          -4.664638e…   -4.664638e…   -4.664638e-…  
+          Segment       Segment                                                 
+          1:mass_flow   1:mass_flow                                             
+   x[1]   Pipe          Pipe          -4.273317e…   -4.273317e…   -4.273317e-…  
+          Segment       Segment                                                 
+          2:mass_flow   2:mass_flow                                             
+   x[2]   Pipe          Pipe          -3.531465e…   -3.531465e…   -3.531465e-…  
+          Segment       Segment                                                 
+          3:mass_flow   3:mass_flow                                             
+   x[3]   Pipe          Pipe          -2.511257e…   -2.511257e…   -2.511257e-…  
+          Segment       Segment                                                 
+          4:mass_flow   4:mass_flow                                             
+   x[4]   Pipe          Pipe          -1.302395e…   -1.302395e…   -1.302395e-…  
+          Segment       Segment                                                 
+          5:mass_flow   5:mass_flow                                             
+   x[5]   Pipe Node     Pipe Node     3.434459e+…   8.030130e-…   8.030130e-01  
+          1:pressure    1:mass                                                  
+   x[6]   Pipe Node     Pipe Node     3.422593e+…   8.029795e-…   8.029795e-01  
+          2:pressure    2:mass                                                  
+   x[7]   Pipe Node     Pipe Node     3.412747e+…   8.029517e-…   8.029517e-01  
+          3:pressure    3:mass                                                  
+   x[8]   Pipe Node     Pipe Node     3.405713e+…   8.029318e-…   8.029318e-01  
+          4:pressure    4:mass                                                  
+   x[9]   Pipe Node     Pipe Node     3.402052e+…   8.029215e-…   8.029215e-01  
+          5:pressure    5:mass                                                  
+                                                                                
+                        Final Residuals                        
+                                                               
+  Index   Residual                                      Value  
+ ───────────────────────────────────────────────────────────── 
+   r[0]   Pipe Segment 1:mass_flow.integration   1.648954e-06  
+   r[1]   Pipe Segment 2:mass_flow.integration   6.033783e-07  
+   r[2]   Pipe Segment 3:mass_flow.integration   7.257875e-08  
+   r[3]   Pipe Segment 4:mass_flow.integration   1.413773e-07  
+   r[4]   Pipe Segment 5:mass_flow.integration   8.774861e-08  
+   r[5]   Pipe Node 1:mass.integration           6.244953e-10  
+   r[6]   Pipe Node 2:mass.integration           1.410553e-09  
+   r[7]   Pipe Node 3:mass.integration           2.715131e-09  
+   r[8]   Pipe Node 4:mass.integration           2.654014e-09  
+   r[9]   Pipe Node 5:mass.integration           3.797754e-09  
+                                                               
+
+
+                             Water Hammer Solution                              
+                                                                                
+  Component            Type                   Attribute                         
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Valve Area Sequen…   Sequence               target                            
+  Valve Area Sequen…   Sequence               times                             
+  Valve Area Sequen…   Sequence               values                            
+  Valve Area Sequen…   Sequence               function                          
+  Valve Area Sequen…   Sequence               inputs                            
+  Valve Area Sequen…   Sequence               evaluate_in_pre_evaluation        
+  Pipe Segment 1       DarcyWeisbach          mass_flow                         
+  Pipe Segment 1       DarcyWeisbach          upstream_pressure                 
+  Pipe Segment 1       DarcyWeisbach          downstream_pressure               
+  Pipe Segment 1       DarcyWeisbach          length                            
+  Pipe Segment 1       DarcyWeisbach          hydraulic_diameter                
+  Pipe Segment 1       DarcyWeisbach          density                           
+  Pipe Segment 1       DarcyWeisbach          cross_sectional_area              
+  Pipe Segment 1       DarcyWeisbach          friction_factor                   
+  Pipe Segment 1       DarcyWeisbach          gravitational_acceleration        
+  Pipe Segment 1       DarcyWeisbach          height_change                     
+  Pipe Segment 1       DarcyWeisbach          effective_area                    
+  Pipe Segment 1       DarcyWeisbach          momentum_error                    
+  Pipe Segment 1       DarcyWeisbach          mass_flow_dot                     
+  Pipe Segment 2       DarcyWeisbach          mass_flow                         
+  Pipe Segment 2       DarcyWeisbach          upstream_pressure                 
+  Pipe Segment 2       DarcyWeisbach          downstream_pressure               
+  Pipe Segment 2       DarcyWeisbach          length                            
+  Pipe Segment 2       DarcyWeisbach          hydraulic_diameter                
+  Pipe Segment 2       DarcyWeisbach          density                           
+  Pipe Segment 2       DarcyWeisbach          cross_sectional_area              
+  Pipe Segment 2       DarcyWeisbach          friction_factor                   
+  Pipe Segment 2       DarcyWeisbach          gravitational_acceleration        
+  Pipe Segment 2       DarcyWeisbach          height_change                     
+  Pipe Segment 2       DarcyWeisbach          effective_area                    
+  Pipe Segment 2       DarcyWeisbach          momentum_error                    
+  Pipe Segment 2       DarcyWeisbach          mass_flow_dot                     
+  Pipe Segment 3       DarcyWeisbach          mass_flow                         
+  Pipe Segment 3       DarcyWeisbach          upstream_pressure                 
+  Pipe Segment 3       DarcyWeisbach          downstream_pressure               
+  Pipe Segment 3       DarcyWeisbach          length                            
+  Pipe Segment 3       DarcyWeisbach          hydraulic_diameter                
+  Pipe Segment 3       DarcyWeisbach          density                           
+  Pipe Segment 3       DarcyWeisbach          cross_sectional_area              
+  Pipe Segment 3       DarcyWeisbach          friction_factor                   
+  Pipe Segment 3       DarcyWeisbach          gravitational_acceleration        
+  Pipe Segment 3       DarcyWeisbach          height_change                     
+  Pipe Segment 3       DarcyWeisbach          effective_area                    
+  Pipe Segment 3       DarcyWeisbach          momentum_error                    
+  Pipe Segment 3       DarcyWeisbach          mass_flow_dot                     
+  Pipe Segment 4       DarcyWeisbach          mass_flow                         
+  Pipe Segment 4       DarcyWeisbach          upstream_pressure                 
+  Pipe Segment 4       DarcyWeisbach          downstream_pressure               
+  Pipe Segment 4       DarcyWeisbach          length                            
+  Pipe Segment 4       DarcyWeisbach          hydraulic_diameter                
+  Pipe Segment 4       DarcyWeisbach          density                           
+  Pipe Segment 4       DarcyWeisbach          cross_sectional_area              
+  Pipe Segment 4       DarcyWeisbach          friction_factor                   
+  Pipe Segment 4       DarcyWeisbach          gravitational_acceleration        
+  Pipe Segment 4       DarcyWeisbach          height_change                     
+  Pipe Segment 4       DarcyWeisbach          effective_area                    
+  Pipe Segment 4       DarcyWeisbach          momentum_error                    
+  Pipe Segment 4       DarcyWeisbach          mass_flow_dot                     
+  Pipe Segment 5       DarcyWeisbach          mass_flow                         
+  Pipe Segment 5       DarcyWeisbach          upstream_pressure                 
+  Pipe Segment 5       DarcyWeisbach          downstream_pressure               
+  Pipe Segment 5       DarcyWeisbach          length                            
+  Pipe Segment 5       DarcyWeisbach          hydraulic_diameter                
+  Pipe Segment 5       DarcyWeisbach          density                           
+  Pipe Segment 5       DarcyWeisbach          cross_sectional_area              
+  Pipe Segment 5       DarcyWeisbach          friction_factor                   
+  Pipe Segment 5       DarcyWeisbach          gravitational_acceleration        
+  Pipe Segment 5       DarcyWeisbach          height_change                     
+  Pipe Segment 5       DarcyWeisbach          effective_area                    
+  Pipe Segment 5       DarcyWeisbach          momentum_error                    
+  Pipe Segment 5       DarcyWeisbach          mass_flow_dot                     
+  Outlet Valve         DischargeCoefficient   upstream_pressure                 
+  Outlet Valve         DischargeCoefficient   downstream_pressure               
+  Outlet Valve         DischargeCoefficient   density                           
+  Outlet Valve         DischargeCoefficient   discharge_coefficient             
+  Outlet Valve         DischargeCoefficient   cross_sectional_area              
+  Outlet Valve         DischargeCoefficient   length                            
+  Outlet Valve         DischargeCoefficient   mass_flow                         
+  Pipe Node 1          Volume                 mass_dot                          
+  Pipe Node 1          Volume                 total_internal_energy_dot         
+  Pipe Node 1          Volume                 pressure                          
+  Pipe Node 1          Volume                 volume                            
+  Pipe Node 1          Volume                 enthalpy                          
+  Pipe Node 1          Volume                 total_enthalpy_in                 
+  Pipe Node 1          Volume                 total_enthalpy_out                
+  Pipe Node 1          Volume                 heat_rate                         
+  Pipe Node 1          Volume                 work_rate                         
+  Pipe Node 1          Volume                 work_pressure                     
+  Pipe Node 1          Volume                 temperature                       
+  Pipe Node 1          Volume                 density                           
+  Pipe Node 1          Volume                 internal_energy                   
+  Pipe Node 1          Volume                 mass_flow_in                      
+  Pipe Node 1          Volume                 mass_flow_out                     
+  Pipe Node 1          Volume                 energy_variable                   
+  Pipe Node 1          Volume                 mass                              
+  Pipe Node 1          Volume                 total_internal_energy             
+  Pipe Node 1          Volume                 volume_derivative                 
+  Pipe Node 1          Volume                 boundary_work_rate                
+  Pipe Node 2          Volume                 mass_dot                          
+  Pipe Node 2          Volume                 total_internal_energy_dot         
+  Pipe Node 2          Volume                 pressure                          
+  Pipe Node 2          Volume                 volume                            
+  Pipe Node 2          Volume                 enthalpy                          
+  Pipe Node 2          Volume                 total_enthalpy_in                 
+  Pipe Node 2          Volume                 total_enthalpy_out                
+  Pipe Node 2          Volume                 heat_rate                         
+  Pipe Node 2          Volume                 work_rate                         
+  Pipe Node 2          Volume                 work_pressure                     
+  Pipe Node 2          Volume                 temperature                       
+  Pipe Node 2          Volume                 density                           
+  Pipe Node 2          Volume                 internal_energy                   
+  Pipe Node 2          Volume                 mass_flow_in                      
+  Pipe Node 2          Volume                 mass_flow_out                     
+  Pipe Node 2          Volume                 energy_variable                   
+  Pipe Node 2          Volume                 mass                              
+  Pipe Node 2          Volume                 total_internal_energy             
+  Pipe Node 2          Volume                 volume_derivative                 
+  Pipe Node 2          Volume                 boundary_work_rate                
+  Pipe Node 3          Volume                 mass_dot                          
+  Pipe Node 3          Volume                 total_internal_energy_dot         
+  Pipe Node 3          Volume                 pressure                          
+  Pipe Node 3          Volume                 volume                            
+  Pipe Node 3          Volume                 enthalpy                          
+  Pipe Node 3          Volume                 total_enthalpy_in                 
+  Pipe Node 3          Volume                 total_enthalpy_out                
+  Pipe Node 3          Volume                 heat_rate                         
+  Pipe Node 3          Volume                 work_rate                         
+  Pipe Node 3          Volume                 work_pressure                     
+  Pipe Node 3          Volume                 temperature                       
+  Pipe Node 3          Volume                 density                           
+  Pipe Node 3          Volume                 internal_energy                   
+  Pipe Node 3          Volume                 mass_flow_in                      
+  Pipe Node 3          Volume                 mass_flow_out                     
+  Pipe Node 3          Volume                 energy_variable                   
+  Pipe Node 3          Volume                 mass                              
+  Pipe Node 3          Volume                 total_internal_energy             
+  Pipe Node 3          Volume                 volume_derivative                 
+  Pipe Node 3          Volume                 boundary_work_rate                
+  Pipe Node 4          Volume                 mass_dot                          
+  Pipe Node 4          Volume                 total_internal_energy_dot         
+  Pipe Node 4          Volume                 pressure                          
+  Pipe Node 4          Volume                 volume                            
+  Pipe Node 4          Volume                 enthalpy                          
+  Pipe Node 4          Volume                 total_enthalpy_in                 
+  Pipe Node 4          Volume                 total_enthalpy_out                
+  Pipe Node 4          Volume                 heat_rate                         
+  Pipe Node 4          Volume                 work_rate                         
+  Pipe Node 4          Volume                 work_pressure                     
+  Pipe Node 4          Volume                 temperature                       
+  Pipe Node 4          Volume                 density                           
+  Pipe Node 4          Volume                 internal_energy                   
+  Pipe Node 4          Volume                 mass_flow_in                      
+  Pipe Node 4          Volume                 mass_flow_out                     
+  Pipe Node 4          Volume                 energy_variable                   
+  Pipe Node 4          Volume                 mass                              
+  Pipe Node 4          Volume                 total_internal_energy             
+  Pipe Node 4          Volume                 volume_derivative                 
+  Pipe Node 4          Volume                 boundary_work_rate                
+  Pipe Node 5          Volume                 mass_dot                          
+  Pipe Node 5          Volume                 total_internal_energy_dot         
+  Pipe Node 5          Volume                 pressure                          
+  Pipe Node 5          Volume                 volume                            
+  Pipe Node 5          Volume                 enthalpy                          
+  Pipe Node 5          Volume                 total_enthalpy_in                 
+  Pipe Node 5          Volume                 total_enthalpy_out                
+  Pipe Node 5          Volume                 heat_rate                         
+  Pipe Node 5          Volume                 work_rate                         
+  Pipe Node 5          Volume                 work_pressure                     
+  Pipe Node 5          Volume                 temperature                       
+  Pipe Node 5          Volume                 density                           
+  Pipe Node 5          Volume                 internal_energy                   
+  Pipe Node 5          Volume                 mass_flow_in                      
+  Pipe Node 5          Volume                 mass_flow_out                     
+  Pipe Node 5          Volume                 energy_variable                   
+  Pipe Node 5          Volume                 mass                              
+  Pipe Node 5          Volume                 total_internal_energy             
+  Pipe Node 5          Volume                 volume_derivative                 
+  Pipe Node 5          Volume                 boundary_work_rate                
+  Water Hammer         TrackedState           Valve Area [m2]                   
+  Water Hammer         TrackedState           Valve Area [in2]                  
+  Water Hammer         TrackedState           Outlet Valve Mass Flow [kg/s]     
+  Water Hammer         TrackedState           Outlet Valve Mass Flow [lbm/s]    
+  Water Hammer         TrackedState           Pipe Node 1 Pressure [Pa]         
+  Water Hammer         TrackedState           Pipe Node 1 Pressure [psia]       
+  Water Hammer         TrackedState           Pipe Node 2 Pressure [Pa]         
+  Water Hammer         TrackedState           Pipe Node 2 Pressure [psia]       
+  Water Hammer         TrackedState           Pipe Node 3 Pressure [Pa]         
+  Water Hammer         TrackedState           Pipe Node 3 Pressure [psia]       
+  Water Hammer         TrackedState           Pipe Node 4 Pressure [Pa]         
+  Water Hammer         TrackedState           Pipe Node 4 Pressure [psia]       
+  Water Hammer         TrackedState           Pipe Node 5 Pressure [Pa]         
+  Water Hammer         TrackedState           Pipe Node 5 Pressure [psia]       
+  Water Hammer         TrackedState           Pipe Segment 1 Mass Flow [kg/s]   
+  Water Hammer         TrackedState           Pipe Segment 1 Mass Flow [lbm/…   
+  Water Hammer         TrackedState           Pipe Segment 2 Mass Flow [kg/s]   
+  Water Hammer         TrackedState           Pipe Segment 2 Mass Flow [lbm/…   
+  Water Hammer         TrackedState           Pipe Segment 3 Mass Flow [kg/s]   
+  Water Hammer         TrackedState           Pipe Segment 3 Mass Flow [lbm/…   
+  Water Hammer         TrackedState           Pipe Segment 4 Mass Flow [kg/s]   
+  Water Hammer         TrackedState           Pipe Segment 4 Mass Flow [lbm/…   
+  Water Hammer         TrackedState           Pipe Segment 5 Mass Flow [kg/s]   
+  Water Hammer         TrackedState           Pipe Segment 5 Mass Flow [lbm/…   
+                                                                                
+

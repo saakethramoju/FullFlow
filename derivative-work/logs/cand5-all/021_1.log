@@ -1,0 +1,337 @@
+call    1 | initial | t=0.006 s | cost=4.055e+03 | max|r|=8.986e+01 | 
+rms=4.503e+01 | max|dx|=0.000e+00 | worst=Ox Inlet Line.dynamic[0] (8.986e+01)
+call    2 | solver | t=0.015 s | cost=4.055e+03 | max|r|=8.986e+01 | 
+rms=4.503e+01 | max|dx|=0.000e+00 | worst=Ox Inlet Line.dynamic[0] (8.986e+01)
+call    3 | solver | t=0.021 s | cost=4.055e+03 | max|r|=8.986e+01 | 
+rms=4.503e+01 | max|dx|=4.470e-08 | worst=Ox Inlet Line.dynamic[0] (8.986e+01)
+call    4 | solver | t=0.028 s | cost=4.055e+03 | max|r|=8.986e+01 | 
+rms=4.503e+01 | max|dx|=3.596e-02 | worst=Ox Inlet Line.dynamic[0] (8.986e+01)
+call    5 | solver | t=0.034 s | cost=4.055e+03 | max|r|=8.986e+01 | 
+rms=4.503e+01 | max|dx|=3.596e-02 | worst=Ox Inlet Line.dynamic[0] (8.986e+01)
+call    6 | solver | t=0.041 s | cost=4.055e+03 | max|r|=8.986e+01 | 
+rms=4.503e+01 | max|dx|=3.596e-02 | worst=Ox Inlet Line.dynamic[0] (8.986e+01)
+call    7 | solver | t=0.046 s | cost=4.055e+03 | max|r|=8.986e+01 | 
+rms=4.503e+01 | max|dx|=3.082e-02 | worst=Ox Inlet Line.dynamic[0] (8.986e+01)
+call    8 | solver | t=0.053 s | cost=2.307e+01 | max|r|=6.790e+00 | 
+rms=3.396e+00 | max|dx|=5.159e+05 | worst=Fuel Injector Manifold.dynamic[0] 
+(-6.790e+00)
+call    9 | solver | t=0.058 s | cost=2.307e+01 | max|r|=6.790e+00 | 
+rms=3.396e+00 | max|dx|=0.000e+00 | worst=Fuel Injector Manifold.dynamic[0] 
+(-6.790e+00)
+call   10 | solver | t=0.064 s | cost=2.307e+01 | max|r|=6.790e+00 | 
+rms=3.396e+00 | max|dx|=4.862e-08 | worst=Fuel Injector Manifold.dynamic[0] 
+(-6.790e+00)
+call   11 | solver | t=0.070 s | cost=2.307e+01 | max|r|=6.790e+00 | 
+rms=3.396e+00 | max|dx|=4.365e-02 | worst=Fuel Injector Manifold.dynamic[0] 
+(-6.790e+00)
+call   12 | solver | t=0.077 s | cost=2.307e+01 | max|r|=6.790e+00 | 
+rms=3.396e+00 | max|dx|=4.365e-02 | worst=Fuel Injector Manifold.dynamic[0] 
+(-6.790e+00)
+call   13 | solver | t=0.083 s | cost=2.307e+01 | max|r|=6.790e+00 | 
+rms=3.396e+00 | max|dx|=4.059e-02 | worst=Fuel Injector Manifold.dynamic[0] 
+(-6.790e+00)
+call   14 | solver | t=0.090 s | cost=5.693e+00 | max|r|=3.034e+00 | 
+rms=1.687e+00 | max|dx|=1.553e+05 | worst=Fuel Injector Manifold.dynamic[0] 
+(-3.034e+00)
+call   15 | solver | t=0.095 s | cost=5.693e+00 | max|r|=3.034e+00 | 
+rms=1.687e+00 | max|dx|=0.000e+00 | worst=Fuel Injector Manifold.dynamic[0] 
+(-3.034e+00)
+call   16 | solver | t=0.100 s | cost=5.693e+00 | max|r|=3.034e+00 | 
+rms=1.687e+00 | max|dx|=4.866e-08 | worst=Fuel Injector Manifold.dynamic[0] 
+(-3.034e+00)
+call   17 | solver | t=0.107 s | cost=5.693e+00 | max|r|=3.034e+00 | 
+rms=1.687e+00 | max|dx|=4.133e-02 | worst=Fuel Injector Manifold.dynamic[0] 
+(-3.034e+00)
+call   18 | solver | t=0.114 s | cost=5.693e+00 | max|r|=3.034e+00 | 
+rms=1.687e+00 | max|dx|=4.133e-02 | worst=Fuel Injector Manifold.dynamic[0] 
+(-3.034e+00)
+call   19 | solver | t=0.120 s | cost=5.693e+00 | max|r|=3.034e+00 | 
+rms=1.687e+00 | max|dx|=4.066e-02 | worst=Fuel Injector Manifold.dynamic[0] 
+(-3.034e+00)
+call   20 | solver | t=0.127 s | cost=6.524e-01 | max|r|=1.142e+00 | 
+rms=5.711e-01 | max|dx|=6.429e+04 | worst=Fuel Injector Manifold.dynamic[0] 
+(1.142e+00)
+call   21 | solver | t=0.132 s | cost=6.524e-01 | max|r|=1.142e+00 | 
+rms=5.711e-01 | max|dx|=0.000e+00 | worst=Fuel Injector Manifold.dynamic[0] 
+(1.142e+00)
+call   22 | solver | t=0.137 s | cost=6.524e-01 | max|r|=1.142e+00 | 
+rms=5.711e-01 | max|dx|=5.207e-08 | worst=Fuel Injector Manifold.dynamic[0] 
+(1.142e+00)
+call   23 | solver | t=0.144 s | cost=6.524e-01 | max|r|=1.142e+00 | 
+rms=5.711e-01 | max|dx|=4.040e-02 | worst=Fuel Injector Manifold.dynamic[0] 
+(1.142e+00)
+call   24 | solver | t=0.150 s | cost=6.524e-01 | max|r|=1.142e+00 | 
+rms=5.711e-01 | max|dx|=4.052e-02 | worst=Fuel Injector Manifold.dynamic[0] 
+(1.142e+00)
+call   25 | solver | t=0.156 s | cost=6.524e-01 | max|r|=1.142e+00 | 
+rms=5.711e-01 | max|dx|=4.052e-02 | worst=Fuel Injector Manifold.dynamic[0] 
+(1.142e+00)
+call   26 | solver | t=0.164 s | cost=1.012e-01 | max|r|=4.499e-01 | 
+rms=2.249e-01 | max|dx|=3.866e+04 | worst=Fuel Injector Manifold.dynamic[0] 
+(-4.499e-01)
+call   27 | solver | t=0.169 s | cost=1.012e-01 | max|r|=4.499e-01 | 
+rms=2.249e-01 | max|dx|=0.000e+00 | worst=Fuel Injector Manifold.dynamic[0] 
+(-4.499e-01)
+call   28 | solver | t=0.174 s | cost=1.012e-01 | max|r|=4.499e-01 | 
+rms=2.249e-01 | max|dx|=5.149e-08 | worst=Fuel Injector Manifold.dynamic[0] 
+(-4.499e-01)
+call   29 | solver | t=0.181 s | cost=1.012e-01 | max|r|=4.499e-01 | 
+rms=2.249e-01 | max|dx|=4.098e-02 | worst=Fuel Injector Manifold.dynamic[0] 
+(-4.499e-01)
+call   30 | solver | t=0.187 s | cost=1.012e-01 | max|r|=4.499e-01 | 
+rms=2.249e-01 | max|dx|=4.098e-02 | worst=Fuel Injector Manifold.dynamic[0] 
+(-4.499e-01)
+call   31 | solver | t=0.194 s | cost=1.012e-01 | max|r|=4.499e-01 | 
+rms=2.249e-01 | max|dx|=4.053e-02 | worst=Fuel Injector Manifold.dynamic[0] 
+(-4.499e-01)
+call   32 | solver | t=0.201 s | cost=2.106e-03 | max|r|=6.489e-02 | 
+rms=3.245e-02 | max|dx|=6.512e+03 | worst=Fuel Injector Manifold.dynamic[0] 
+(-6.489e-02)
+call   33 | solver | t=0.206 s | cost=2.106e-03 | max|r|=6.489e-02 | 
+rms=3.245e-02 | max|dx|=0.000e+00 | worst=Fuel Injector Manifold.dynamic[0] 
+(-6.489e-02)
+call   34 | solver | t=0.211 s | cost=2.106e-03 | max|r|=6.489e-02 | 
+rms=3.245e-02 | max|dx|=5.159e-08 | worst=Fuel Injector Manifold.dynamic[0] 
+(-6.489e-02)
+call   35 | solver | t=0.218 s | cost=2.106e-03 | max|r|=6.490e-02 | 
+rms=3.245e-02 | max|dx|=4.088e-02 | worst=Fuel Injector Manifold.dynamic[0] 
+(-6.490e-02)
+call   36 | solver | t=0.224 s | cost=2.106e-03 | max|r|=6.489e-02 | 
+rms=3.245e-02 | max|dx|=4.088e-02 | worst=Fuel Injector Manifold.dynamic[0] 
+(-6.489e-02)
+call   37 | solver | t=0.231 s | cost=2.106e-03 | max|r|=6.489e-02 | 
+rms=3.245e-02 | max|dx|=4.052e-02 | worst=Fuel Injector Manifold.dynamic[0] 
+(-6.489e-02)
+call   38 | solver | t=0.238 s | cost=8.515e-07 | max|r|=1.305e-03 | 
+rms=6.525e-04 | max|dx|=1.254e+03 | worst=Fuel Injector Manifold.dynamic[0] 
+(-1.305e-03)
+call   39 | solver | t=0.243 s | cost=8.515e-07 | max|r|=1.305e-03 | 
+rms=6.525e-04 | max|dx|=0.000e+00 | worst=Fuel Injector Manifold.dynamic[0] 
+(-1.305e-03)
+call   40 | solver | t=0.248 s | cost=8.515e-07 | max|r|=1.305e-03 | 
+rms=6.525e-04 | max|dx|=5.161e-08 | worst=Fuel Injector Manifold.dynamic[0] 
+(-1.305e-03)
+call   41 | solver | t=0.255 s | cost=8.542e-07 | max|r|=1.307e-03 | 
+rms=6.535e-04 | max|dx|=4.086e-02 | worst=Fuel Injector Manifold.dynamic[0] 
+(-1.307e-03)
+call   42 | solver | t=0.261 s | cost=8.516e-07 | max|r|=1.305e-03 | 
+rms=6.525e-04 | max|dx|=4.086e-02 | worst=Fuel Injector Manifold.dynamic[0] 
+(-1.305e-03)
+call   43 | solver | t=0.268 s | cost=8.514e-07 | max|r|=1.305e-03 | 
+rms=6.525e-04 | max|dx|=4.052e-02 | worst=Fuel Injector Manifold.dynamic[0] 
+(-1.305e-03)
+
+                          Steady-State Solver Summary                           
+                                                                                
+  Quantity                                                               Value  
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Success                                                                 True  
+  Status                                                                     1  
+  Message                                      `gtol` termination condition is  
+                                                                    satisfied.  
+  Solver method                                                            trf  
+  Jacobian method                                                      2-point  
+  Solve time                                                           0.258 s  
+  Function evaluations                                                       7  
+  Jacobian evaluations                                                       7  
+  Cost                                                            8.515077e-07  
+  Scaled optimality                                                  1.651e-09  
+  Max |raw residual|                                                 1.305e-03  
+  Max |scaled residual|                                              4.396e-05  
+  RMS residual                                                       6.525e-04  
+  Max normalized variable adjustment                                 1.338e-01  
+  Scaled residual tolerance                                          1.000e-02  
+  ftol                                                               1.000e-08  
+  xtol                                                               1.000e-08  
+  gtol                                                               1.000e-08  
+                                                                                
+                               Solution Variables                               
+                                                                                
+                                                                    Normalized  
+                                                   Variable           Variable  
+  Index   Variable                  Value        Adjustment         Adjustment  
+ ────────────────────────────────────────────────────────────────────────────── 
+   x[0]   Ox Inlet Line      3.463441e+00     +4.634414e-01          1.338e-01  
+          Friction.mass_f…                                                      
+          Ox Inlet                                                              
+          Line.mass_flow                                                        
+          Ox Injector                                                           
+          Manifold.mass_f…                                                      
+   x[1]   Fuel Injector      2.742058e+06     +3.288924e+05          1.199e-01  
+          Manifold                                                              
+          Fluid.kwargs.pr…                                                      
+          Fuel Inlet                                                            
+          Venturi.downstr…                                                      
+          Fuel Injector                                                         
+          Manifold.pressu…                                                      
+          Fuel Injector                                                         
+          Orifices.upstre…                                                      
+   x[2]   Ox Injector        2.719561e+06     +3.063949e+05          1.127e-01  
+          Manifold                                                              
+          Fluid.kwargs.pr…                                                      
+          Ox Inlet                                                              
+          Line.downstream…                                                      
+          Ox Injector                                                           
+          Manifold.pressu…                                                      
+          Ox Injector                                                           
+          Orifices.upstre…                                                      
+   x[3]   ProductsMap.inp…   2.266512e+06     +1.980839e+05          8.740e-02  
+          Fuel Injector                                                         
+          Orifices.downst…                                                      
+          Ox Injector                                                           
+          Orifices.downst…                                                      
+          Combustion                                                            
+          Chamber.pressure                                                      
+          Nozzle.upstream…                                                      
+                                                                                
+                          Residuals                          
+                                                             
+  Index   Residual                                    Value  
+ ─────────────────────────────────────────────────────────── 
+   r[0]   Ox Inlet Line.dynamic[0]            -8.790191e-07  
+   r[1]   Fuel Injector Manifold.dynamic[0]   -1.304994e-03  
+   r[2]   Ox Injector Manifold.dynamic[0]      1.834158e-07  
+   r[3]   Combustion Chamber.dynamic[0]       -2.085444e-06  
+                                                             
+
+
+                      Cavitating Venturi Network Solution                       
+                                                                                
+  Component               Type              Attribute                           
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  ProductsMap             Map               extrapolate                         
+  ProductsMap             Map               chamber_temperature                 
+  ProductsMap             Map               gamma                               
+  ProductsMap             Map               gas_constant                        
+  ProductsMap             Map               chamber_pressure                    
+  ProductsMap             Map               mixture_ratio                       
+  Fuel Inlet Venturi      CavitatingVent…   upstream_pressure                   
+  Fuel Inlet Venturi      CavitatingVent…   downstream_pressure                 
+  Fuel Inlet Venturi      CavitatingVent…   density                             
+  Fuel Inlet Venturi      CavitatingVent…   throat_area                         
+  Fuel Inlet Venturi      CavitatingVent…   vapor_pressure                      
+  Fuel Inlet Venturi      CavitatingVent…   pressure_recovery_factor            
+  Fuel Inlet Venturi      CavitatingVent…   cavitating_discharge_coefficient    
+  Fuel Inlet Venturi      CavitatingVent…   noncavitating_discharge_coeffici…   
+  Fuel Inlet Venturi      CavitatingVent…   mass_flow                           
+  Fuel Inlet Venturi      CavitatingVent…   is_cavitating                       
+  Fuel Inlet Venturi      CavitatingVent…   throat_pressure                     
+  Ox Inlet Line Fricti…   Churchill         mass_flow                           
+  Ox Inlet Line Fricti…   Churchill         friction_factor                     
+  Ox Inlet Line Fricti…   Churchill         hydraulic_diameter                  
+  Ox Inlet Line Fricti…   Churchill         dynamic_viscosity                   
+  Ox Inlet Line Fricti…   Churchill         cross_sectional_area                
+  Ox Inlet Line Fricti…   Churchill         roughness                           
+  Ox Inlet Line Fricti…   Churchill         poiseuille_number                   
+  Ox Inlet Line Fricti…   Churchill         reynolds_number                     
+  Ox Inlet Line           DarcyWeisbach     mass_flow                           
+  Ox Inlet Line           DarcyWeisbach     upstream_pressure                   
+  Ox Inlet Line           DarcyWeisbach     downstream_pressure                 
+  Ox Inlet Line           DarcyWeisbach     length                              
+  Ox Inlet Line           DarcyWeisbach     hydraulic_diameter                  
+  Ox Inlet Line           DarcyWeisbach     density                             
+  Ox Inlet Line           DarcyWeisbach     cross_sectional_area                
+  Ox Inlet Line           DarcyWeisbach     friction_factor                     
+  Ox Inlet Line           DarcyWeisbach     gravitational_acceleration          
+  Ox Inlet Line           DarcyWeisbach     height_change                       
+  Ox Inlet Line           DarcyWeisbach     effective_area                      
+  Ox Inlet Line           DarcyWeisbach     momentum_error                      
+  Ox Inlet Line           DarcyWeisbach     mass_flow_dot                       
+  Fuel Injector Manifo…   Volume            mass_dot                            
+  Fuel Injector Manifo…   Volume            total_internal_energy_dot           
+  Fuel Injector Manifo…   Volume            pressure                            
+  Fuel Injector Manifo…   Volume            volume                              
+  Fuel Injector Manifo…   Volume            enthalpy                            
+  Fuel Injector Manifo…   Volume            total_enthalpy_in                   
+  Fuel Injector Manifo…   Volume            total_enthalpy_out                  
+  Fuel Injector Manifo…   Volume            heat_rate                           
+  Fuel Injector Manifo…   Volume            work_rate                           
+  Fuel Injector Manifo…   Volume            work_pressure                       
+  Fuel Injector Manifo…   Volume            temperature                         
+  Fuel Injector Manifo…   Volume            density                             
+  Fuel Injector Manifo…   Volume            internal_energy                     
+  Fuel Injector Manifo…   Volume            mass_flow_in                        
+  Fuel Injector Manifo…   Volume            mass_flow_out                       
+  Fuel Injector Manifo…   Volume            energy_variable                     
+  Fuel Injector Manifo…   Volume            mass                                
+  Fuel Injector Manifo…   Volume            total_internal_energy               
+  Fuel Injector Manifo…   Volume            volume_derivative                   
+  Fuel Injector Manifo…   Volume            boundary_work_rate                  
+  Ox Injector Manifold    Volume            mass_dot                            
+  Ox Injector Manifold    Volume            total_internal_energy_dot           
+  Ox Injector Manifold    Volume            pressure                            
+  Ox Injector Manifold    Volume            volume                              
+  Ox Injector Manifold    Volume            enthalpy                            
+  Ox Injector Manifold    Volume            total_enthalpy_in                   
+  Ox Injector Manifold    Volume            total_enthalpy_out                  
+  Ox Injector Manifold    Volume            heat_rate                           
+  Ox Injector Manifold    Volume            work_rate                           
+  Ox Injector Manifold    Volume            work_pressure                       
+  Ox Injector Manifold    Volume            temperature                         
+  Ox Injector Manifold    Volume            density                             
+  Ox Injector Manifold    Volume            internal_energy                     
+  Ox Injector Manifold    Volume            mass_flow_in                        
+  Ox Injector Manifold    Volume            mass_flow_out                       
+  Ox Injector Manifold    Volume            energy_variable                     
+  Ox Injector Manifold    Volume            mass                                
+  Ox Injector Manifold    Volume            total_internal_energy               
+  Ox Injector Manifold    Volume            volume_derivative                   
+  Ox Injector Manifold    Volume            boundary_work_rate                  
+  Fuel Injector Orific…   DischargeCoeff…   upstream_pressure                   
+  Fuel Injector Orific…   DischargeCoeff…   downstream_pressure                 
+  Fuel Injector Orific…   DischargeCoeff…   density                             
+  Fuel Injector Orific…   DischargeCoeff…   discharge_coefficient               
+  Fuel Injector Orific…   DischargeCoeff…   cross_sectional_area                
+  Fuel Injector Orific…   DischargeCoeff…   length                              
+  Fuel Injector Orific…   DischargeCoeff…   mass_flow                           
+  Ox Injector Orifices    DischargeCoeff…   upstream_pressure                   
+  Ox Injector Orifices    DischargeCoeff…   downstream_pressure                 
+  Ox Injector Orifices    DischargeCoeff…   density                             
+  Ox Injector Orifices    DischargeCoeff…   discharge_coefficient               
+  Ox Injector Orifices    DischargeCoeff…   cross_sectional_area                
+  Ox Injector Orifices    DischargeCoeff…   length                              
+  Ox Injector Orifices    DischargeCoeff…   mass_flow                           
+  Combustion Chamber      Volume            mass_dot                            
+  Combustion Chamber      Volume            total_internal_energy_dot           
+  Combustion Chamber      Volume            pressure                            
+  Combustion Chamber      Volume            volume                              
+  Combustion Chamber      Volume            enthalpy                            
+  Combustion Chamber      Volume            total_enthalpy_in                   
+  Combustion Chamber      Volume            total_enthalpy_out                  
+  Combustion Chamber      Volume            heat_rate                           
+  Combustion Chamber      Volume            work_rate                           
+  Combustion Chamber      Volume            work_pressure                       
+  Combustion Chamber      Volume            temperature                         
+  Combustion Chamber      Volume            density                             
+  Combustion Chamber      Volume            internal_energy                     
+  Combustion Chamber      Volume            mass_flow_in                        
+  Combustion Chamber      Volume            mass_flow_out                       
+  Combustion Chamber      Volume            energy_variable                     
+  Combustion Chamber      Volume            mass                                
+  Combustion Chamber      Volume            total_internal_energy               
+  Combustion Chamber      Volume            volume_derivative                   
+  Combustion Chamber      Volume            boundary_work_rate                  
+  Nozzle                  IsentropicNozz…   upstream_total_pressure             
+  Nozzle                  IsentropicNozz…   upstream_total_temperature          
+  Nozzle                  IsentropicNozz…   ambient_pressure                    
+  Nozzle                  IsentropicNozz…   specific_heat_ratio                 
+  Nozzle                  IsentropicNozz…   gas_constant                        
+  Nozzle                  IsentropicNozz…   throat_area                         
+  Nozzle                  IsentropicNozz…   expansion_ratio                     
+  Nozzle                  IsentropicNozz…   upstream_total_enthalpy             
+  Nozzle                  IsentropicNozz…   upstream_static_enthalpy            
+  Nozzle                  IsentropicNozz…   upstream_static_temperature         
+  Nozzle                  IsentropicNozz…   total_enthalpy                      
+  Nozzle                  IsentropicNozz…   mass_flow                           
+  Nozzle                  IsentropicNozz…   exit_mach_number                    
+  Nozzle                  IsentropicNozz…   exit_static_pressure                
+  Nozzle                  IsentropicNozz…   exit_static_temperature             
+  Nozzle                  IsentropicNozz…   exit_velocity                       
+  Nozzle                  IsentropicNozz…   normal_shock                        
+  Nozzle                  IsentropicNozz…   shock_mach_number                   
+  Cavitating Venturi N…   TrackedState      Fuel Injector Manifold Pressure …   
+  Cavitating Venturi N…   TrackedState      Ox Injector Manifold Pressure [p…   
+  Cavitating Venturi N…   TrackedState      Chamber Pressure [psia]             
+  Cavitating Venturi N…   TrackedState      Mixture Ratio                       
+                                                                                
+

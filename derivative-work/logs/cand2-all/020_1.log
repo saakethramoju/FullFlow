@@ -1,0 +1,161 @@
+call    1 | initial | t=0.056 s | cost=1.136e+10 | max|r|=1.507e+05 | 
+rms=1.066e+05 | max|dx|=0.000e+00 | worst=LOX Pump.balance[0] (1.507e+05)
+call    2 | solver | t=0.063 s | cost=1.136e+10 | max|r|=1.507e+05 | 
+rms=1.066e+05 | max|dx|=0.000e+00 | worst=LOX Pump.balance[0] (1.507e+05)
+call    3 | solver | t=0.067 s | cost=1.136e+10 | max|r|=1.507e+05 | 
+rms=1.066e+05 | max|dx|=1.879e+00 | worst=LOX Pump.balance[0] (1.507e+05)
+call    4 | solver | t=0.071 s | cost=1.136e+10 | max|r|=1.507e+05 | 
+rms=1.066e+05 | max|dx|=3.758e+00 | worst=LOX Pump.balance[0] (1.507e+05)
+call    5 | solver | t=0.076 s | cost=1.136e+10 | max|r|=1.507e+05 | 
+rms=1.066e+05 | max|dx|=1.879e+00 | worst=LOX Pump.balance[0] (1.507e+05)
+call    6 | solver | t=0.079 s | cost=1.136e+10 | max|r|=1.507e+05 | 
+rms=1.066e+05 | max|dx|=6.055e-05 | worst=LOX Pump.balance[0] (1.507e+05)
+call    7 | solver | t=0.083 s | cost=1.136e+10 | max|r|=1.507e+05 | 
+rms=1.066e+05 | max|dx|=3.028e-05 | worst=LOX Pump.balance[0] (1.507e+05)
+call    8 | solver | t=0.087 s | cost=2.700e+09 | max|r|=7.349e+04 | 
+rms=5.197e+04 | max|dx|=2.260e+04 | worst=LOX Pump.balance[0] (-7.349e+04)
+call    9 | solver | t=0.091 s | cost=2.700e+09 | max|r|=7.349e+04 | 
+rms=5.197e+04 | max|dx|=0.000e+00 | worst=LOX Pump.balance[0] (-7.349e+04)
+call   10 | solver | t=0.094 s | cost=2.701e+09 | max|r|=7.349e+04 | 
+rms=5.197e+04 | max|dx|=1.742e+00 | worst=LOX Pump.balance[0] (-7.349e+04)
+call   11 | solver | t=0.098 s | cost=2.700e+09 | max|r|=7.349e+04 | 
+rms=5.196e+04 | max|dx|=3.484e+00 | worst=LOX Pump.balance[0] (-7.349e+04)
+call   12 | solver | t=0.103 s | cost=2.700e+09 | max|r|=7.349e+04 | 
+rms=5.196e+04 | max|dx|=1.742e+00 | worst=LOX Pump.balance[0] (-7.349e+04)
+call   13 | solver | t=0.107 s | cost=2.701e+09 | max|r|=7.349e+04 | 
+rms=5.197e+04 | max|dx|=1.300e-04 | worst=LOX Pump.balance[0] (-7.349e+04)
+call   14 | solver | t=0.111 s | cost=7.322e+06 | max|r|=3.827e+03 | 
+rms=2.706e+03 | max|dx|=1.071e+04 | worst=LOX Pump.balance[0] (-3.827e+03)
+call   15 | solver | t=0.114 s | cost=7.322e+06 | max|r|=3.827e+03 | 
+rms=2.706e+03 | max|dx|=0.000e+00 | worst=LOX Pump.balance[0] (-3.827e+03)
+call   16 | solver | t=0.118 s | cost=7.329e+06 | max|r|=3.829e+03 | 
+rms=2.707e+03 | max|dx|=1.807e+00 | worst=LOX Pump.balance[0] (-3.829e+03)
+call   17 | solver | t=0.122 s | cost=7.315e+06 | max|r|=3.825e+03 | 
+rms=2.705e+03 | max|dx|=3.614e+00 | worst=LOX Pump.balance[0] (-3.825e+03)
+call   18 | solver | t=0.126 s | cost=7.313e+06 | max|r|=3.824e+03 | 
+rms=2.704e+03 | max|dx|=1.807e+00 | worst=LOX Pump.balance[0] (-3.824e+03)
+call   19 | solver | t=0.130 s | cost=7.331e+06 | max|r|=3.829e+03 | 
+rms=2.708e+03 | max|dx|=1.142e-04 | worst=LOX Pump.balance[0] (-3.829e+03)
+call   20 | solver | t=0.134 s | cost=1.197e+02 | max|r|=1.547e+01 | 
+rms=1.094e+01 | max|dx|=3.216e+02 | worst=LOX Pump.balance[0] (-1.547e+01)
+call   21 | solver | t=0.137 s | cost=1.197e+02 | max|r|=1.547e+01 | 
+rms=1.094e+01 | max|dx|=0.000e+00 | worst=LOX Pump.balance[0] (-1.547e+01)
+call   22 | solver | t=0.141 s | cost=1.494e+02 | max|r|=1.728e+01 | 
+rms=1.222e+01 | max|dx|=1.809e+00 | worst=LOX Pump.balance[0] (-1.728e+01)
+call   23 | solver | t=0.146 s | cost=9.333e+01 | max|r|=1.366e+01 | 
+rms=9.661e+00 | max|dx|=3.618e+00 | worst=LOX Pump.balance[0] (-1.366e+01)
+call   24 | solver | t=0.150 s | cost=8.596e+01 | max|r|=1.311e+01 | 
+rms=9.271e+00 | max|dx|=1.809e+00 | worst=LOX Pump.balance[0] (-1.311e+01)
+call   25 | solver | t=0.153 s | cost=1.590e+02 | max|r|=1.783e+01 | 
+rms=1.261e+01 | max|dx|=1.132e-04 | worst=LOX Pump.balance[0] (-1.783e+01)
+call   26 | solver | t=0.158 s | cost=2.325e-08 | max|r|=2.156e-04 | 
+rms=1.525e-04 | max|dx|=2.504e+00 | worst=LOX Pump.balance[0] (-2.156e-04)
+call   27 | solver | t=0.161 s | cost=2.325e-08 | max|r|=2.156e-04 | 
+rms=1.525e-04 | max|dx|=0.000e+00 | worst=LOX Pump.balance[0] (-2.156e-04)
+call   28 | solver | t=0.165 s | cost=1.640e+00 | max|r|=1.811e+00 | 
+rms=1.281e+00 | max|dx|=1.809e+00 | worst=LOX Pump.balance[0] (-1.811e+00)
+call   29 | solver | t=0.169 s | cost=1.640e+00 | max|r|=1.811e+00 | 
+rms=1.280e+00 | max|dx|=3.618e+00 | worst=LOX Pump.balance[0] (1.811e+00)
+call   30 | solver | t=0.173 s | cost=2.788e+00 | max|r|=2.361e+00 | 
+rms=1.670e+00 | max|dx|=1.809e+00 | worst=LOX Pump.balance[0] (2.361e+00)
+call   31 | solver | t=0.176 s | cost=2.789e+00 | max|r|=2.362e+00 | 
+rms=1.670e+00 | max|dx|=1.132e-04 | worst=LOX Pump.balance[0] (-2.362e+00)
+
+                          Steady-State Solver Summary                           
+                                                                                
+  Quantity                                                               Value  
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Success                                                                 True  
+  Status                                                                     1  
+  Message                                      `gtol` termination condition is  
+                                                                    satisfied.  
+  Solver method                                                            trf  
+  Jacobian method                                                      3-point  
+  Solve time                                                           0.117 s  
+  Function evaluations                                                       5  
+  Jacobian evaluations                                                       5  
+  Cost                                                            2.324527e-08  
+  Scaled optimality                                                  9.590e-11  
+  Max |raw residual|                                                 2.156e-04  
+  Max |scaled residual|                                              6.942e-10  
+  RMS residual                                                       1.525e-04  
+  Max normalized variable adjustment                                 4.649e-01  
+  Scaled residual tolerance                                          1.000e-02  
+  ftol                                                               1.000e-08  
+  xtol                                                               1.000e-08  
+  gtol                                                               1.000e-08  
+                                                                                
+                               Solution Variables                               
+                                                                                
+                                                                    Normalized  
+                                                   Variable           Variable  
+  Index   Variable                  Value        Adjustment         Adjustment  
+ ────────────────────────────────────────────────────────────────────────────── 
+   x[0]   Node               2.987005e+05     -1.156375e+04          3.871e-02  
+          LOX.kwargs.pres…                                                      
+          Fitting.downstr…                                                      
+          Pump                                                                  
+          Inlet.pressure                                                        
+          LOX                                                                   
+          Pump.upstream_p…                                                      
+   x[1]   Pump               9.343903e+00     +4.343903e+00          4.649e-01  
+          Inlet.mass_flow…                                                      
+          LOX                                                                   
+          Pump.mass_flow                                                        
+                                                                                
+                    Residuals                    
+                                                 
+  Index   Residual                        Value  
+ ─────────────────────────────────────────────── 
+   r[0]   Pump Inlet.dynamic[0]   -3.454058e-09  
+   r[1]   LOX Pump.balance[0]     -2.156167e-04  
+                                                 
+
+
+                       Liquid Oxygen Pump System Solution                       
+                                                                                
+  Component           Type        Attribute                                     
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Fitting             CustomRe…   upstream_pressure                             
+  Fitting             CustomRe…   downstream_pressure                           
+  Fitting             CustomRe…   density                                       
+  Fitting             CustomRe…   cross_sectional_area                          
+  Fitting             CustomRe…   loss_coefficient                              
+  Fitting             CustomRe…   mass_flow                                     
+  Pump Inlet          Volume      mass_dot                                      
+  Pump Inlet          Volume      total_internal_energy_dot                     
+  Pump Inlet          Volume      pressure                                      
+  Pump Inlet          Volume      volume                                        
+  Pump Inlet          Volume      enthalpy                                      
+  Pump Inlet          Volume      total_enthalpy_in                             
+  Pump Inlet          Volume      total_enthalpy_out                            
+  Pump Inlet          Volume      heat_rate                                     
+  Pump Inlet          Volume      work_rate                                     
+  Pump Inlet          Volume      work_pressure                                 
+  Pump Inlet          Volume      temperature                                   
+  Pump Inlet          Volume      density                                       
+  Pump Inlet          Volume      internal_energy                               
+  Pump Inlet          Volume      mass_flow_in                                  
+  Pump Inlet          Volume      mass_flow_out                                 
+  Pump Inlet          Volume      energy_variable                               
+  Pump Inlet          Volume      mass                                          
+  Pump Inlet          Volume      total_internal_energy                         
+  Pump Inlet          Volume      volume_derivative                             
+  Pump Inlet          Volume      boundary_work_rate                            
+  LOX Pump            CustomPu…   pressure_error                                
+  LOX Pump            CustomPu…   mass_flow                                     
+  LOX Pump            CustomPu…   density                                       
+  LOX Pump            CustomPu…   upstream_pressure                             
+  LOX Pump            CustomPu…   discharge_pressure                            
+  LOX Pump            CustomPu…   gravitational_acceleration                    
+  LOX Pump            CustomPu…   P2_predicted                                  
+  Liquid Oxygen Pu…   TrackedS…   Source LOX Density                            
+  Liquid Oxygen Pu…   TrackedS…   Node Fluid Characteristics.Pressure [Pa]      
+  Liquid Oxygen Pu…   TrackedS…   Node Fluid Characteristics.Temperature [K]    
+  Liquid Oxygen Pu…   TrackedS…   Node Fluid Characteristics.Density [kg/m^3]   
+  Liquid Oxygen Pu…   TrackedS…   Node Fluid Characteristics.Dynamic Viscosi…   
+  Liquid Oxygen Pu…   TrackedS…   Node Fluid Characteristics.Saturation Pres…   
+  Liquid Oxygen Pu…   TrackedS…   Head Rise [ft]                                
+  Liquid Oxygen Pu…   TrackedS…   Pressure Rise [psid]                          
+                                                                                
+

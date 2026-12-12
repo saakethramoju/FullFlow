@@ -1,0 +1,92 @@
+fullflow /home/user/FullFlow/src/fullflow/__init__.py
+patched Bounds
+patched EquationScaling
+patched TransientStepSolve
+Transient initialization started.
+/home/user/FullFlow/src/fullflow/Solvers/derivatives/sampling.py:170: RuntimeWarning: invalid value encountered in subtract
+  return (samples[0][1] - samples[1][1]) / (2.0 * step)
+/home/user/FullFlow/src/fullflow/Solvers/derivatives/sampling.py:52: RuntimeWarning: invalid value encountered in subtract
+  values = values - coefficient * actual ** k
+/home/user/FullFlow/src/fullflow/Solvers/derivatives/sampling.py:89: RuntimeWarning: invalid value encountered in multiply
+  unfinished = inaccurate & demanded & ~broken & (best > allowed * np.abs(center))
+Initialization call    1 | t=0 | max|residual|=1.453e+04
+Initialization call    2 | t=0 | max|residual|=1.453e+04
+Initialization call    3 | t=0 | max|residual|=1.453e+04
+Initialization call    4 | t=0 | max|residual|=1.453e+04
+Initialization call    5 | t=0 | max|residual|=1.453e+04
+Initialization call    6 | t=0 | max|residual|=1.453e+04
+Initialization call    7 | t=0 | max|residual|=1.453e+04
+Initialization call    8 | t=0 | max|residual|=1.453e+04
+Initialization call    9 | t=0 | max|residual|=1.453e+04
+Initialization call   10 | t=0 | max|residual|=1.453e+04
+Initialization call   11 | t=0 | max|residual|=1.453e+04
+Initialization call   12 | t=0 | max|residual|=1.453e+04
+Initialization call   13 | t=0 | max|residual|=1.453e+04
+Initialization call   14 | t=0 | max|residual|=1.453e+04
+Initialization call   15 | t=0 | max|residual|=1.453e+04
+Initialization call   16 | t=0 | max|residual|=1.453e+04
+Initialization call   17 | t=0 | max|residual|=1.453e+04
+Initialization call   18 | t=0 | max|residual|=1.453e+04
+Initialization call   19 | t=0 | max|residual|=1.453e+04
+Initialization call   20 | t=0 | max|residual|=1.453e+04
+Initialization call   21 | t=0 | max|residual|=1.453e+04
+Initialization call   22 | t=0 | max|residual|=1.453e+04
+Initialization call   23 | t=0 | max|residual|=1.453e+04
+Initialization call   24 | t=0 | max|residual|=1.453e+04
+Initialization call   25 | t=0 | max|residual|=1.453e+04
+Initialization call   26 | t=0 | max|residual|=1.453e+04
+Initialization call   27 | t=0 | max|residual|=1.453e+04
+Initialization call   28 | t=0 | max|residual|=1.453e+04
+Initialization call   29 | t=0 | max|residual|=1.453e+04
+Initialization call   30 | t=0 | max|residual|=1.453e+04
+Initialization call   31 | t=0 | max|residual|=0.000e+00
+Initialization call   32 | t=0 | max|residual|=0.000e+00
+Initialization call   33 | t=0 | max|residual|=1.510e+01
+Initialization call   34 | t=0 | max|residual|=1.510e+01
+Initialization call   35 | t=0 | max|residual|=6.136e-01
+Initialization call   36 | t=0 | max|residual|=6.136e-01
+Initialization call   37 | t=0 | max|residual|=1.510e+01
+Initialization call   38 | t=0 | max|residual|=1.510e+01
+Initialization call   39 | t=0 | max|residual|=3.020e+01
+Initialization call   40 | t=0 | max|residual|=3.020e+01
+Initialization call   41 | t=0 | max|residual|=2.871e+01
+Initialization call   42 | t=0 | max|residual|=6.136e-01
+Initialization call   43 | t=0 | max|residual|=2.871e+01
+Initialization call   44 | t=0 | max|residual|=0.000e+00
+Transient initialization accepted: t=0, max|scaled residual|=0.000e+00, 
+elapsed=9.774 s
+stopped by alarm
+init 9.8s fly 110.1s pts 129
+counters {
+"ckpt_create": 139,
+"run_main_tol1e-10": 117,
+"settle": 6895,
+"ckpt_restore": 134,
+"('order0', 'center/other:sample')": 785,
+"total": 6891,
+"run_read_tol1e-10": 6891,
+"passes_read": 23466,
+"('order0', 'sample_direction<_matrices')": 4,
+"('directional', 'sample_direction<_matrices')": 272,
+"run_read_tol1e-14": 5317,
+"('curve1', 'curve_coefficient')": 5406,
+"curve_calls": 417,
+"('directional', 'sample_direction<_confirm_order')": 420,
+"passes_main": 284,
+"main_residual": 45,
+"('curve2', 'curve_coefficient')": 4,
+"one_sided_calls": 53,
+"one_sided_order1": 53
+}
+times {
+"ckpt_create": 1.242,
+"settle": 109.668,
+"ckpt_restore": 0.368,
+"read_total": 117.713,
+"('order0', 'center/other:sample')": 11.312,
+"('order0', 'sample_direction<_matrices')": 0.022,
+"('directional', 'sample_direction<_matrices')": 2.345,
+"('curve1', 'curve_coefficient')": 98.677,
+"('directional', 'sample_direction<_confirm_order')": 5.335,
+"('curve2', 'curve_coefficient')": 0.022
+}

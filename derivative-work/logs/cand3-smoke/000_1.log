@@ -1,0 +1,16 @@
+Initial pressure: 101325.0
+Initial temperature: 300.0
+Density: 1.1768292682926829
+Dynamic pressure: 367.7591463414634
+Approximate stagnation pressure: 101692.75914634146
+
+After changing velocity:
+Velocity: 50.0
+Dynamic pressure: 1471.0365853658536
+Approximate stagnation pressure: 102796.03658536586
+
+Speed of sound: 347.18870949384285
+Mach number: 0.14401389974026996
+
+Pressure ratio: 1.0145180023228804
+Pressure ratio after changing pressure: 1.0145180023228804

@@ -1,0 +1,71 @@
+Transient initialization started.
+Initialization call    1 | t=0 | max|residual|=1.453e+04
+Initialization call    2 | t=0 | max|residual|=1.453e+04
+Initialization call    3 | t=0 | max|residual|=1.453e+04
+Initialization call    4 | t=0 | max|residual|=1.453e+04
+Initialization call    5 | t=0 | max|residual|=1.453e+04
+Initialization call    6 | t=0 | max|residual|=1.453e+04
+Initialization call    7 | t=0 | max|residual|=1.453e+04
+Initialization call    8 | t=0 | max|residual|=1.453e+04
+Initialization call    9 | t=0 | max|residual|=1.453e+04
+Initialization call   10 | t=0 | max|residual|=1.453e+04
+Initialization call   11 | t=0 | max|residual|=1.453e+04
+Initialization call   12 | t=0 | max|residual|=1.453e+04
+Initialization call   13 | t=0 | max|residual|=1.453e+04
+Initialization call   14 | t=0 | max|residual|=1.453e+04
+Initialization call   15 | t=0 | max|residual|=1.453e+04
+Initialization call   16 | t=0 | max|residual|=1.453e+04
+Initialization call   17 | t=0 | max|residual|=1.453e+04
+Initialization call   18 | t=0 | max|residual|=1.453e+04
+Initialization call   19 | t=0 | max|residual|=1.453e+04
+Initialization call   20 | t=0 | max|residual|=1.453e+04
+Initialization call   21 | t=0 | max|residual|=1.453e+04
+Initialization call   22 | t=0 | max|residual|=1.453e+04
+Initialization call   23 | t=0 | max|residual|=1.453e+04
+Initialization call   24 | t=0 | max|residual|=1.453e+04
+Initialization call   25 | t=0 | max|residual|=1.453e+04
+Initialization call   26 | t=0 | max|residual|=1.453e+04
+Initialization call   27 | t=0 | max|residual|=1.453e+04
+Initialization call   28 | t=0 | max|residual|=1.453e+04
+Initialization call   29 | t=0 | max|residual|=1.453e+04
+Initialization call   30 | t=0 | max|residual|=1.453e+04
+Initialization call   31 | t=0 | max|residual|=0.000e+00
+Initialization call   32 | t=0 | max|residual|=0.000e+00
+Initialization call   33 | t=0 | max|residual|=1.510e+01
+Initialization call   34 | t=0 | max|residual|=1.510e+01
+Initialization call   35 | t=0 | max|residual|=6.136e-01
+Initialization call   36 | t=0 | max|residual|=6.136e-01
+Initialization call   37 | t=0 | max|residual|=1.510e+01
+Initialization call   38 | t=0 | max|residual|=1.510e+01
+Initialization call   39 | t=0 | max|residual|=3.020e+01
+Initialization call   40 | t=0 | max|residual|=3.020e+01
+Initialization call   41 | t=0 | max|residual|=2.871e+01
+Initialization call   42 | t=0 | max|residual|=6.136e-01
+Initialization call   43 | t=0 | max|residual|=2.871e+01
+Initialization call   44 | t=0 | max|residual|=0.000e+00
+Transient initialization accepted: t=0, max|scaled residual|=0.000e+00, 
+elapsed=0.225 s
+Transient step accepted: t=0.1, dt=0.1, max|scaled residual|=0.000e+00, 
+wall=1.7748 s, residuals=1, Jacobians=0, SciPy=0, consistency=357
+Transient step accepted: t=0.2, dt=0.1, max|scaled residual|=8.339e-13, 
+wall=1.5242 s, residuals=393, Jacobians=2, SciPy=1, consistency=0
+  Newton recovery: Modified Newton evaluation budget exhausted.
+Transient step accepted: t=0.3, dt=0.1, max|scaled residual|=1.784e-09, 
+wall=0.2405 s, residuals=61, Jacobians=1, SciPy=0, consistency=0
+Transient step accepted: t=0.4, dt=0.1, max|scaled residual|=3.088e-10, 
+wall=0.0681 s, residuals=11, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.5, dt=0.1, max|scaled residual|=1.977e-10, 
+wall=0.2106 s, residuals=43, Jacobians=1, SciPy=0, consistency=0
+Transient step accepted: t=0.6, dt=0.1, max|scaled residual|=4.055e-09, 
+wall=0.1510 s, residuals=29, Jacobians=1, SciPy=0, consistency=0
+Transient step accepted: t=0.7, dt=0.1, max|scaled residual|=1.076e-09, 
+wall=0.0617 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.8, dt=0.1, max|scaled residual|=2.563e-09, 
+wall=0.0806 s, residuals=9, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=0.9, dt=0.1, max|scaled residual|=3.157e-09, 
+wall=0.0888 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+Transient step accepted: t=1, dt=0.1, max|scaled residual|=1.839e-09, 
+wall=0.0910 s, residuals=10, Jacobians=0, SciPy=0, consistency=0
+init=0.23s solve=4.58s stats={'network_samples': 0, 'matrix_builds': 0, 'factorizations': 0, 'operating_points': 0, 'iterations': 0}
+{}
+pos [-4.06834614e-17 -1.03865458e-17  1.90292603e+01] vel [-1.38128130e-16 -3.52785356e-17  3.84060494e+01] acc [-3.91424458e-16 -1.00205384e-16  4.37112346e+01]

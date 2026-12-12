@@ -1,0 +1,6 @@
+n=4 manual  setup=0.001s solve=0.032s
+n=4 derived setup=0.001s solve=0.958s acc_err=1.05e-12 stats={'network_samples': 2559, 'matrix_builds': 2, 'factorizations': 4, 'operating_points': 86, 'iterations': 308}
+n=4 ratio=29.62 state_diff=4.53e-13
+n=16 manual  setup=0.001s solve=0.103s
+n=16 derived setup=0.002s solve=3.745s acc_err=7.01e-13 stats={'network_samples': 5926, 'matrix_builds': 2, 'factorizations': 4, 'operating_points': 180, 'iterations': 687}
+n=16 ratio=36.20 state_diff=1.12e-12

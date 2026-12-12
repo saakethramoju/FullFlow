@@ -1,0 +1,208 @@
+
+                          Steady-State Solver Summary                           
+                                                                                
+  Quantity                                                               Value  
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Success                                                                 True  
+  Status                                                                     1  
+  Message                                      `gtol` termination condition is  
+                                                                    satisfied.  
+  Solver method                                                            trf  
+  Jacobian method                                                      3-point  
+  Solve time                                                           0.002 s  
+  Function evaluations                                                       2  
+  Jacobian evaluations                                                       2  
+  Cost                                                            9.152370e-26  
+  Scaled optimality                                                  7.563e-13  
+  Max |raw residual|                                                 3.025e-13  
+  Max |scaled residual|                                              7.563e-13  
+  RMS residual                                                       3.025e-13  
+  Max normalized variable adjustment                                 2.200e-01  
+  Scaled residual tolerance                                          1.000e-02  
+  ftol                                                               1.000e-08  
+  xtol                                                               1.000e-08  
+  gtol                                                               1.000e-08  
+                                                                                
+                               Solution Variables                               
+                                                                                
+                                                                    Normalized  
+                                                   Variable           Variable  
+  Index   Variable                  Value        Adjustment         Adjustment  
+ ────────────────────────────────────────────────────────────────────────────── 
+   x[0]   Splitter           2.800000e-01     -2.200000e-01          2.200e-01  
+          Composition.sol…                                                      
+   x[1]   Splitter           7.200000e-01     +2.200000e-01          2.200e-01  
+          Composition.sol…                                                      
+                                                                                
+                         Residuals                         
+                                                           
+  Index   Residual                                  Value  
+ ───────────────────────────────────────────────────────── 
+   r[0]   Splitter Composition.balance[0]   -3.025219e-13  
+   r[1]   Splitter Composition.balance[1]    3.025358e-13  
+                                                           
+
+
+                     Composition Splitter Example Solution                      
+                                                                                
+                                                                             V  
+                                                                             a  
+                                                                             l  
+                                                                             u  
+  Component                      Type           Attribute                    e  
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Splitter Composition           Composition    inlets                       [  
+                                                                             0  
+                                                                             ]  
+                                                                                
+                                                                             m  
+                                                                             d  
+                                                                             o  
+                                                                             t  
+                                                                             =  
+                                                                             1  
+                                                                             ,  
+                                                                                
+                                                                             x  
+                                                                             =  
+                                                                             {  
+                                                                             w  
+                                                                             a  
+                                                                             t  
+                                                                             e  
+                                                                             r  
+                                                                             =  
+                                                                             0  
+                                                                             .  
+                                                                             7  
+                                                                             ,  
+                                                                                
+                                                                             s  
+                                                                             a  
+                                                                             l  
+                                                                             t  
+                                                                             =  
+                                                                             0  
+                                                                             .  
+                                                                             3  
+                                                                             }  
+  Splitter Composition           Composition    outlets                      [  
+                                                                             0  
+                                                                             ]  
+                                                                                
+                                                                             m  
+                                                                             d  
+                                                                             o  
+                                                                             t  
+                                                                             =  
+                                                                             0  
+                                                                             .  
+                                                                             6  
+                                                                             ,  
+                                                                                
+                                                                             x  
+                                                                             =  
+                                                                             {  
+                                                                             w  
+                                                                             a  
+                                                                             t  
+                                                                             e  
+                                                                             r  
+                                                                             =  
+                                                                             0  
+                                                                             .  
+                                                                             9  
+                                                                             8  
+                                                                             ,  
+                                                                                
+                                                                             s  
+                                                                             a  
+                                                                             l  
+                                                                             t  
+                                                                             =  
+                                                                             0  
+                                                                             .  
+                                                                             0  
+                                                                             2  
+                                                                             }  
+                                                                             [  
+                                                                             1  
+                                                                             ]  
+                                                                                
+                                                                             m  
+                                                                             d  
+                                                                             o  
+                                                                             t  
+                                                                             =  
+                                                                             0  
+                                                                             .  
+                                                                             4  
+                                                                             ,  
+                                                                                
+                                                                             x  
+                                                                             =  
+                                                                             N  
+                                                                             o  
+                                                                             n  
+                                                                             e  
+  Splitter Composition           Composition    solve                        {  
+                                                                             w  
+                                                                             a  
+                                                                             t  
+                                                                             e  
+                                                                             r  
+                                                                             =  
+                                                                             0  
+                                                                             .  
+                                                                             2  
+                                                                             8  
+                                                                             ,  
+                                                                                
+                                                                             s  
+                                                                             a  
+                                                                             l  
+                                                                             t  
+                                                                             =  
+                                                                             0  
+                                                                             .  
+                                                                             7  
+                                                                             2  
+                                                                             }  
+  Splitter Composition           Composition    names                        (  
+                                                                             w  
+                                                                             a  
+                                                                             t  
+                                                                             e  
+                                                                             r  
+                                                                             ,  
+                                                                                
+                                                                             s  
+                                                                             a  
+                                                                             l  
+                                                                             t  
+                                                                             )  
+  Splitter Composition           Composition    mass                         <  
+                                                                             u  
+                                                                             n  
+                                                                             i  
+                                                                             n  
+                                                                             i  
+                                                                             t  
+                                                                             i  
+                                                                             a  
+                                                                             l  
+                                                                             i  
+                                                                             z  
+                                                                             e  
+                                                                             d  
+                                                                             >  
+  Composition Splitter Example   TrackedState   Concentrate Water Fraction   0  
+                                                                             .  
+                                                                             2  
+                                                                             8  
+  Composition Splitter Example   TrackedState   Concentrate Salt Fraction    0  
+                                                                             .  
+                                                                             7  
+                                                                             2  
+                                                                                
+

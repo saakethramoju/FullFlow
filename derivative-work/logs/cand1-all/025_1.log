@@ -1,0 +1,238 @@
+
+                          Steady-State Solver Summary                           
+                                                                                
+  Quantity                                                               Value  
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Success                                                                 True  
+  Status                                                                     1  
+  Message                                      `gtol` termination condition is  
+                                                                    satisfied.  
+  Solver method                                                            trf  
+  Jacobian method                                                      3-point  
+  Solve time                                                           0.002 s  
+  Function evaluations                                                       1  
+  Jacobian evaluations                                                       1  
+  Cost                                                            3.771491e-21  
+  Scaled optimality                                                  5.249e-19  
+  Max |raw residual|                                                 8.685e-11  
+  Max |scaled residual|                                              5.271e-16  
+  RMS residual                                                       6.141e-11  
+  Max normalized variable adjustment                                 0.000e+00  
+  Scaled residual tolerance                                          1.000e-02  
+  ftol                                                               1.000e-08  
+  xtol                                                               1.000e-08  
+  gtol                                                               1.000e-08  
+                                                                                
+                               Solution Variables                               
+                                                                                
+                                                                    Normalized  
+                                                   Variable           Variable  
+  Index   Variable                  Value        Adjustment         Adjustment  
+ ────────────────────────────────────────────────────────────────────────────── 
+   x[0]   Turbine            3.600000e+04     +0.000000e+00          0.000e+00  
+          Map.inputs.roto…                                                      
+          LOX Pump                                                              
+          Map.inputs.roto…                                                      
+          LOX                                                                   
+          Pump.rotor_speed                                                      
+          Oxygen-Rich                                                           
+          Turbine.rotor_s…                                                      
+          Turbopump                                                             
+          Rotor.rotor_spe…                                                      
+   x[1]   LOX                4.700000e+02     +0.000000e+00          0.000e+00  
+          Pump.mass_flow                                                        
+                                                                                
+                      Residuals                      
+                                                     
+  Index   Residual                            Value  
+ ─────────────────────────────────────────────────── 
+   r[0]   LOX Pump.balance[0]          0.000000e+00  
+   r[1]   Turbopump Rotor.dynamic[0]   8.685035e-11  
+                                                     
+
+
+                               Turbopump Solution                               
+                                                                                
+                                                                            Va  
+                                                                            lu  
+  Component             Type                  Attribute                     e   
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
+  Turbine Map           Map                   extrapolate                   Fa  
+                                                                            ls  
+                                                                            e   
+  Turbine Map           Map                   flow_parameter                0.  
+                                                                            00  
+                                                                            43  
+                                                                            33  
+                                                                            78  
+  Turbine Map           Map                   torque                        82  
+                                                                            62  
+                                                                            .7  
+                                                                            3   
+  Turbine Map           Map                   ideal_total_enthalpy_change   94  
+                                                                            01  
+                                                                            9   
+  Turbine Map           Map                   upstream_total_pressure       6e  
+                                                                            +0  
+                                                                            7   
+  Turbine Map           Map                   downstream_pressure           3.  
+                                                                            5e  
+                                                                            +0  
+                                                                            7   
+  Turbine Map           Map                   upstream_total_temperature    70  
+                                                                            5.  
+                                                                            66  
+                                                                            6   
+  Turbine Map           Map                   rotor_speed                   36  
+                                                                            00  
+                                                                            0   
+  LOX Pump Map          Map                   extrapolate                   Fa  
+                                                                            ls  
+                                                                            e   
+  LOX Pump Map          Map                   head_rise                     48  
+                                                                            65  
+                                                                            .9  
+                                                                            6   
+  LOX Pump Map          Map                   torque                        82  
+                                                                            62  
+                                                                            .7  
+                                                                            3   
+  LOX Pump Map          Map                   rotor_speed                   36  
+                                                                            00  
+                                                                            0   
+  LOX Pump Map          Map                   volumetric_flow               0.  
+                                                                            41  
+                                                                            15  
+                                                                            2   
+  LOX Pump              ConstantDensityPump   mass_flow                     47  
+                                                                            0   
+  LOX Pump              ConstantDensityPump   rotor_speed                   36  
+                                                                            00  
+                                                                            0   
+  LOX Pump              ConstantDensityPump   head_rise                     48  
+                                                                            65  
+                                                                            .9  
+                                                                            6   
+  LOX Pump              ConstantDensityPump   density                       11  
+                                                                            42  
+                                                                            .1  
+                                                                            1   
+  LOX Pump              ConstantDensityPump   upstream_pressure             50  
+                                                                            00  
+                                                                            00  
+  LOX Pump              ConstantDensityPump   discharge_pressure            5.  
+                                                                            5e  
+                                                                            +0  
+                                                                            7   
+  LOX Pump              ConstantDensityPump   torque                        82  
+                                                                            62  
+                                                                            .7  
+                                                                            3   
+  LOX Pump              ConstantDensityPump   upstream_total_enthalpy       <u  
+                                                                            ni  
+                                                                            ni  
+                                                                            ti  
+                                                                            al  
+                                                                            iz  
+                                                                            ed  
+                                                                            >   
+  LOX Pump              ConstantDensityPump   discharge_total_enthalpy      <u  
+                                                                            ni  
+                                                                            ni  
+                                                                            ti  
+                                                                            al  
+                                                                            iz  
+                                                                            ed  
+                                                                            >   
+  LOX Pump              ConstantDensityPump   gravitational_acceleration    9.  
+                                                                            80  
+                                                                            66  
+                                                                            5   
+  LOX Pump              ConstantDensityPump   efficiency                    0.  
+                                                                            72  
+  LOX Pump              ConstantDensityPump   shaft_power                   3.  
+                                                                            11  
+                                                                            49  
+                                                                            8e  
+                                                                            +0  
+                                                                            7   
+  LOX Pump              ConstantDensityPump   volumetric_flow               0.  
+                                                                            41  
+                                                                            15  
+                                                                            2   
+  LOX Pump              ConstantDensityPump   po_out                        5.  
+                                                                            5e  
+                                                                            +0  
+                                                                            7   
+  LOX Pump              ConstantDensityPump   discharge_pressure_error      0   
+  Oxygen-Rich Turbine   GasTurbine            rotor_speed                   36  
+                                                                            00  
+                                                                            0   
+  Oxygen-Rich Turbine   GasTurbine            torque                        82  
+                                                                            62  
+                                                                            .7  
+                                                                            3   
+  Oxygen-Rich Turbine   GasTurbine            flow_parameter                0.  
+                                                                            00  
+                                                                            43  
+                                                                            33  
+                                                                            78  
+  Oxygen-Rich Turbine   GasTurbine            upstream_total_pressure       6e  
+                                                                            +0  
+                                                                            7   
+  Oxygen-Rich Turbine   GasTurbine            upstream_total_temperature    70  
+                                                                            5.  
+                                                                            66  
+                                                                            6   
+  Oxygen-Rich Turbine   GasTurbine            downstream_pressure           3.  
+                                                                            5e  
+                                                                            +0  
+                                                                            7   
+  Oxygen-Rich Turbine   GasTurbine            gas_constant                  26  
+                                                                            4.  
+                                                                            05  
+  Oxygen-Rich Turbine   GasTurbine            specific_heat_ratio           1.  
+                                                                            32  
+                                                                            54  
+                                                                            9   
+  Oxygen-Rich Turbine   GasTurbine            upstream_total_enthalpy       -4  
+                                                                            79  
+                                                                            49  
+                                                                            8   
+  Oxygen-Rich Turbine   GasTurbine            ideal_total_enthalpy_change   94  
+                                                                            01  
+                                                                            9   
+  Oxygen-Rich Turbine   GasTurbine            efficiency                    0.  
+                                                                            55  
+  Oxygen-Rich Turbine   GasTurbine            discharge_total_enthalpy      -5  
+                                                                            31  
+                                                                            20  
+                                                                            8   
+  Oxygen-Rich Turbine   GasTurbine            shaft_power                   3.  
+                                                                            11  
+                                                                            49  
+                                                                            8e  
+                                                                            +0  
+                                                                            7   
+  Oxygen-Rich Turbine   GasTurbine            mass_flow                     60  
+                                                                            2.  
+                                                                            38  
+                                                                            8   
+  Turbopump Rotor       Rotor                 rotor_speed                   36  
+                                                                            00  
+                                                                            0   
+  Turbopump Rotor       Rotor                 polar_moment_of_inertia       1   
+  Turbopump Rotor       Rotor                 net_torque                    9.  
+                                                                            09  
+                                                                            49  
+                                                                            5e  
+                                                                            -1  
+                                                                            2   
+  Turbopump Rotor       Rotor                 rotor_speed_dot               8.  
+                                                                            68  
+                                                                            50  
+                                                                            3e  
+                                                                            -1  
+                                                                            1   
+                                                                                
+
