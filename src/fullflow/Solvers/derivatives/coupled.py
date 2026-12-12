@@ -223,9 +223,10 @@ class EquationEvaluation(TrajectoryEvaluation):
 class PartialEvaluation(EquationEvaluation):
     """First-order response to one perturbation of the unknowns at fixed time."""
 
-    def __init__(self, solution, direction):
+    def __init__(self, solution, direction, detect=False):
         super().__init__(solution)
         self.direction = direction
+        self.detect = detect
 
     def time(self):
         return taylor.Constant(self.solution.time)
@@ -272,7 +273,7 @@ class PartialEvaluation(EquationEvaluation):
         if order == 0:
             return self.solution.sample(0, self)
         if order not in self.samples:
-            self.samples[order] = self.solution.sample_direction(self.direction)
+            self.samples[order] = self.solution.sample_direction(self.direction, self.detect)
         return self.samples[order]
 
 
@@ -605,7 +606,7 @@ class CoupledRates:
             if response is None or len(response) < leaf.slice.stop:
                 direction = np.zeros(self.size)
                 direction[index] = 1.0
-                response = self.responses[index] = self.sample_direction(direction)
+                response = self.responses[index] = self.sample_direction(direction, True)
             if np.any(response[leaf.slice]):
                 return True
         return False
@@ -671,8 +672,11 @@ class CoupledRates:
                 radius = min(radius, float(ratio) ** (1.0 / k))
         return max(radius, shortest)
 
-    def sample_direction(self, direction):
-        """Return the response of opaque quantities to a perturbation of the unknowns."""
+    def sample_direction(self, direction, detect=False):
+        """Return the response of opaque quantities to a perturbation of the unknowns.
+
+        With ``detect``, a one-sided difference suffices to tell whether there is a response.
+        """
         structure = self.structure
         if not sum(leaf.size for leaf in structure.leaves.values()):
             return np.empty(0)
@@ -692,7 +696,7 @@ class CoupledRates:
         def center():
             return self.sample(0, self.evaluation if self.is_resolved(0) else self._equations)
 
-        return directional_derivative(read, center, 1e-5 * size)
+        return directional_derivative(read, center, 1e-5 * size, detect)
 
     # Coupled equations --------------------------------------------------------
 
@@ -754,10 +758,10 @@ class CoupledRates:
             return np.empty(0, dtype=int), np.empty(0, dtype=int)
         return np.concatenate(assigned).astype(int), np.concatenate(rated).astype(int)
 
-    def _slopes(self, direction):
+    def _slopes(self, direction, detect=False):
         """Return the response of both row parts to one perturbation of the unknowns."""
         upper, lower, flow = [], [], []
-        for phi, psi in PartialEvaluation(self, direction).rows():
+        for phi, psi in PartialEvaluation(self, direction, detect).rows():
             lower.append(np.ravel(np.asarray(psi[1], dtype=float)))
             upper.append(np.zeros(len(lower[-1])) if phi is None else np.ravel(np.asarray(phi[1], dtype=float)))
             flow.append(phi is not None)
@@ -778,7 +782,7 @@ class CoupledRates:
             later = self.resolved <= order
             if not np.any(later):
                 continue
-            upper, lower = self._slopes(np.where(later, weight, 0.0))[:2]
+            upper, lower = self._slopes(np.where(later, weight, 0.0), True)[:2]
             flow = layout.flow[rows]
             for slopes, matrix, selected in (
                 (lower, layout.lower, orders == order + flow),
@@ -802,7 +806,7 @@ class CoupledRates:
         layout = self.structure.matrices
         direction = np.zeros(self.size)
         direction[pairs[:, 1]] = self.scale[pairs[:, 1]] * (1.0 + pairs[:, 1] * 0.6180339887498949 % 1.0)
-        upper = self._slopes(direction)[0]
+        upper = self._slopes(direction, True)[0]
         rows = pairs[:, 0]
         size = np.max(np.abs(layout.upper[rows]) * self.scale, axis=1, initial=0.0)
         size = np.maximum(size, np.max(np.abs(layout.lower[rows]) * self.scale, axis=1, initial=0.0))

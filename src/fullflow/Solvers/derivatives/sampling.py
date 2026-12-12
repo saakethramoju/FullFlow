@@ -169,7 +169,7 @@ def forward_coefficient(read, order, radius):
     raise DerivativeError(f'The network could not be evaluated near the operating point: {failure}') from failure
 
 
-def directional_derivative(read, center, size):
+def directional_derivative(read, center, size, one_sided=False):
     """Return a central directional derivative, or a one-sided one at a domain edge."""
     from .coupled import RatesChanged
 
@@ -184,6 +184,8 @@ def directional_derivative(read, center, size):
                 raise
             except Exception as error:
                 failure = error
+            if one_sided and samples:
+                break
         if len(samples) == 2:
             return (samples[0][1] - samples[1][1]) / (2.0 * step)
         if samples:
