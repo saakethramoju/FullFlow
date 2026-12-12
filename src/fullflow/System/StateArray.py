@@ -5,7 +5,7 @@ import operator
 import numpy as np
 
 from .State import State, is_state_like
-from fullflow.System.expressions import BinaryExpression, ValueReference
+from fullflow.System.expressions import BinaryExpression, ElementExpression, ValueReference, numeric_array
 from fullflow.Exceptions import UnassignedStateError
 
 __all__ = ["StateArray"]
@@ -40,6 +40,7 @@ class StateArray:
         self._flat_members = tuple(self._members.flat)
         self._whole_array_source = None
         self._whole_array_expressions = ()
+        self._derivative = None
         try:
             self.value
         except UnassignedStateError:
@@ -74,11 +75,7 @@ class StateArray:
             except UnassignedStateError:
                 pass
             else:
-                if array.shape != self.shape:
-                    raise ValueError(f"StateArray shape must be {self.shape}; got {array.shape}.")
-                if array.dtype.kind not in "biuf":
-                    raise TypeError("StateArray requires numeric values.")
-                return array.copy()
+                return numeric_array(array, self.shape).copy()
         values = []
         for state in self._flat_members:
             if type(state) is State and state._expr is None and state._array_shape is None:
@@ -93,6 +90,23 @@ class StateArray:
                 raise TypeError("StateArray members must contain numeric scalar values.")
             values.append(value)
         return np.asarray(values).reshape(self.shape)
+
+    @property
+    def derivative(self):
+        """Live, read-only time derivatives with the same member layout."""
+        if self._derivative is None:
+            from fullflow.Solvers.derivatives import DerivativeExpression
+            result = StateArray.__new__(StateArray)
+            result._members = np.empty(self.shape, dtype=object)
+            for index in np.ndindex(self.shape):
+                result._members[index] = self._members[index].derivative
+            result._members.flags.writeable = False
+            result._flat_members = tuple(result._members.flat)
+            result._whole_array_source = State._derived(DerivativeExpression.of(self))
+            result._whole_array_expressions = tuple(member._expr for member in result._flat_members)
+            result._derivative = None
+            self._derivative = result
+        return self._derivative
 
     @property
     def previous(self):
@@ -149,22 +163,17 @@ class StateArray:
         elif not is_state_like(source):
             source = State(np.asarray(source))
 
-        def values():
-            array = np.asarray(source.value)
-            if array.shape != self.shape:
-                raise ValueError(f"StateArray shape must be {self.shape}; got {array.shape}.")
-            if array.dtype.kind not in "biuf":
-                raise TypeError("StateArray requires numeric values.")
-            return array
+        if any(getattr(member._expr, "_fullflow_derivative", False) for member in members):
+            raise AttributeError("State derivatives are read-only.")
 
         try:
-            values()
+            numeric_array(source.value, self.shape)
         except UnassignedStateError:
             pass
 
         previous = [member._expr for member in members]
         for index, member in zip(np.ndindex(self.shape), members):
-            member.derive_from(lambda index=index: values()[index].item())
+            member.derive_from(ElementExpression(source, self.shape, index))
 
         try:
             self.value

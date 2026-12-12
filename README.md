@@ -422,6 +422,40 @@ Component authors normally do not call `store_previous()` themselves. The
 transient solver advances history only after a timestep has passed the residual
 acceptance check.
 
+#### Time derivatives
+
+Every numeric State, `StateArray`, and derived expression has a live, read-only
+time derivative. Derivatives can be chained to any order:
+
+```python
+velocity = position.derivative
+acceleration = position.derivative.derivative
+power = (force * position.derivative).derivative
+
+temperature_rate = cells.derivative        # StateArray with the same shape
+network.track("Pressurization rate", tank_pressure.derivative)
+```
+
+A derivative is an ordinary derived State. It can be assigned with `<<=`, used in
+`evaluate_states()`, `dynamics`, `balances`, or a `Balance`, tracked, and exported.
+No extra component code is required.
+
+Values are continuous-time rates at the current operating point, obtained from
+the network equations rather than from differences between timesteps:
+
+- `network.time.derivative` is one, and constant inputs have zero rates,
+- a State listed in `dynamics` uses its declared rate,
+- States set by balances use the differentiated equations,
+- values computed by ordinary Python code are differentiated numerically along
+  the local solution, without changing the Network or its history,
+- a derivative that appears in the equations is solved together with them,
+- after a steady solve, rates are zero unless the equations depend on time.
+
+Reading a derivative before the Network has been solved or evaluated raises
+`DerivativeError`, as do text, Boolean, and singular cases. See
+[State derivatives](src/fullflow/System/SYSTEM.md#time-derivatives) for branch
+behavior, accuracy, and limits.
+
 ### Network
 
 `Network` stores components, balances, tracked variables, sensor

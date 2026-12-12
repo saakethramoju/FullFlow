@@ -3,6 +3,8 @@
 import math
 import operator
 
+import numpy as np
+
 
 _SCALAR_OPERATIONS = (operator.add, operator.sub, operator.mul, operator.truediv)
 
@@ -117,3 +119,144 @@ def binary_expression(operation, left, right, state_type):
     index = len(indexes)
     instructions.append((index, operation, a, b))
     return ScalarExpression(operation, left, right, work, tuple(reads), tuple(instructions), index + 1)
+
+
+class UnaryExpression:
+    """Apply a scalar math function to a live operand."""
+
+    __slots__ = ('operation', 'source')
+
+    def __init__(self, operation, source):
+        self.operation = operation
+        self.source = source
+
+    def __deepcopy__(self, memo):
+        return self
+
+    def __call__(self):
+        return self.operation(self.source.numeric_value)
+
+
+class LinearExpression:
+    """Apply a linear array operation to a live operand."""
+
+    __slots__ = ('operation', 'source')
+
+    def __init__(self, operation, source):
+        self.operation = operation
+        self.source = source
+
+    def __deepcopy__(self, memo):
+        return self
+
+    def __call__(self):
+        return self.operation(self.source._math_value())
+
+
+class SelectionExpression:
+    """Select part of a live value without exposing its storage."""
+
+    __slots__ = ('source', 'index')
+
+    def __init__(self, source, index):
+        self.source = source
+        self.index = index
+
+    def __deepcopy__(self, memo):
+        return self
+
+    def __call__(self):
+        return self.select(self.source.value)
+
+    def select(self, value):
+        value = value[self.index]
+        return value.copy() if isinstance(value, np.ndarray) else value
+
+
+class ElementExpression:
+    """Read one element of a validated live array."""
+
+    __slots__ = ('source', 'shape', 'index')
+
+    def __init__(self, source, shape, index):
+        self.source = source
+        self.shape = shape
+        self.index = index
+
+    def __deepcopy__(self, memo):
+        return self
+
+    def __call__(self):
+        return numeric_array(self.source.value, self.shape)[self.index].item()
+
+
+class NormExpression:
+    __slots__ = ('source', 'axis', 'keepdims')
+
+    def __init__(self, source, axis, keepdims):
+        self.source = source
+        self.axis = axis
+        self.keepdims = keepdims
+
+    def __deepcopy__(self, memo):
+        return self
+
+    def __call__(self):
+        return np.linalg.norm(self.source._math_value(), axis=self.axis, keepdims=self.keepdims)
+
+
+class AbsoluteExpression:
+    __slots__ = ('source',)
+
+    def __init__(self, source):
+        self.source = source
+
+    def __deepcopy__(self, memo):
+        return self
+
+    def __call__(self):
+        return abs(self.source._math_value())
+
+
+class ExtremumExpression:
+    """Select the larger or smaller of two scalar operands."""
+
+    __slots__ = ('operation', 'left', 'right')
+
+    def __init__(self, operation, left, right):
+        self.operation = operation
+        self.left = left
+        self.right = right
+
+    def __deepcopy__(self, memo):
+        return self
+
+    def __call__(self):
+        return self.operation(self.left.numeric_value, self.right.numeric_value)
+
+
+def numeric_array(value, shape):
+    """Validate the shape and dtype of a grouped value."""
+    array = np.asarray(value)
+    if array.shape != shape:
+        raise ValueError(f"StateArray shape must be {shape}; got {array.shape}.")
+    if array.dtype.kind not in "biuf":
+        raise TypeError("StateArray requires numeric values.")
+    return array
+
+
+def fractional_part(value):
+    return math.modf(value)[0]
+
+
+def integral_part(value):
+    return math.modf(value)[1]
+
+
+class HistoryReference:
+    """Accepted value supplied by a solver while it evaluates a local trajectory."""
+
+    __slots__ = ('read',)
+
+    def __init__(self, read):
+        self.read = read

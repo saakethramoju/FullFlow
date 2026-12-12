@@ -8,6 +8,7 @@ import numpy as np
 
 from fullflow.System.State import State, is_state_like
 from fullflow.System.Component import Component
+from fullflow.System.Components.Lookup import Lookup
 from fullflow.Solvers.state_copy import NetworkStateSnapshot, field_names as _field_names
 
 
@@ -224,6 +225,7 @@ class OperatingCheckpoint:
         """Restore the captured network and solver state."""
         if self.network.version != self.version:
             raise ValueError('Cannot restore a checkpoint after the network structure changes.')
+        advanced = self._advanced_lookups()
         self.states.restore()
         if self.cache is not None and self.proxies:
             self.cache.restore_mutable_states(self.proxies)
@@ -234,6 +236,39 @@ class OperatingCheckpoint:
                     object.__setattr__(obj, name, _copy(value))
                 else:
                     setattr(obj, name, _copy(value))
+        if advanced:
+            self._reevaluate(advanced)
+
+    def _advanced_lookups(self):
+        """Find Lookups whose uncopied model object was updated after the capture."""
+        result = []
+        for obj, attributes in self.attributes:
+            if isinstance(obj, Lookup):
+                captured = self.states.values.get(obj.output)
+                model = None if captured is None else captured[0]
+                if (model is not None and model is obj.output._value
+                        and obj._evaluation_count != attributes.get("_evaluation_count")):
+                    result.append(obj)
+        return result
+
+    def _reevaluate(self, lookups):
+        """Return shared model objects to the restored input values."""
+        for lookup in lookups:
+            lookup.clear_cache()
+        for _ in lookups:
+            # Lookups can use the outputs of other Lookups.
+            counts = [lookup._evaluation_count for lookup in lookups]
+            for lookup in lookups:
+                try:
+                    lookup.evaluate_states()
+                except Exception:
+                    lookup.mark_dirty()
+            if counts == [lookup._evaluation_count for lookup in lookups]:
+                break
+        models = [lookup.output._value for lookup in lookups]
+        self.states.restore()
+        for lookup, model in zip(lookups, models):
+            lookup.output._value = model
 
 
 def discrete_signature(cache):

@@ -113,6 +113,12 @@ class Network:
     def version(self) -> int:
         return self._version
 
+    @property
+    def _rate_system(self):
+        from fullflow.Solvers.derivatives import rate_system
+
+        return rate_system(self)
+
     def mark_structure_changed(self) -> None:
         self._version += 1
 
@@ -578,13 +584,14 @@ class Network:
         """Return only user-tracked records for transient history export."""
         records: list[dict[str, Any]] = []
 
-        for tracked in self.tracked_state_list:
-            self._append_tracked_records(
-                records,
-                tracked["name"],
-                self._tracked_value(tracked),
-                flatten=tracked["flatten"],
-            )
+        with self._rate_system.fixed_point():
+            for tracked in self.tracked_state_list:
+                self._append_tracked_records(
+                    records,
+                    tracked["name"],
+                    self._tracked_value(tracked),
+                    flatten=tracked["flatten"],
+                )
 
         return records
 
@@ -598,14 +605,15 @@ class Network:
         self._validate_export_names()
         records: list[dict[str, Any]] = []
 
-        for component in self.component_list:
-            ignored = {"name", "network"} | component.ignored_export_attributes
-            self._export_owner(component, records, ignored)
+        with self._rate_system.fixed_point():
+            for component in self.component_list:
+                ignored = {"name", "network"} | component.ignored_export_attributes
+                self._export_owner(component, records, ignored)
 
-        for balance in self.balance_list:
-            self._export_owner(balance, records, {"name", "network"})
+            for balance in self.balance_list:
+                self._export_owner(balance, records, {"name", "network"})
 
-        records.extend(self.tracked_records())
+            records.extend(self.tracked_records())
 
         if filename is not None:
             write_solution(

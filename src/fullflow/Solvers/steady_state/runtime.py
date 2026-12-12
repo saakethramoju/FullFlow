@@ -55,6 +55,10 @@ class RuntimeCache(RuntimeMetadata):
 
     def refresh(self) -> None:
         """Rebuild all cached lists, labels, and validation checks."""
+        with self.rates.discovery(self):
+            self._refresh()
+
+    def _refresh(self) -> None:
         self.network.validate_component_references()
         self.component_list = tuple(self.network.component_list)
         self.active_component_list = tuple(
@@ -110,6 +114,10 @@ class RuntimeCache(RuntimeMetadata):
 
     def _rebuild_iteration_metadata(self) -> None:
         """Rebuild algebraic and iteration lists after sensor activation changes."""
+        with self.rates.discovery(self):
+            self._rebuild_items()
+
+    def _rebuild_items(self) -> None:
         self.component_balance_items = tuple(self._component_balance_iteration_items())
         self.balance_items = tuple(self._balance_iteration_items())
         self.component_items = self.component_dynamic_items + self.component_balance_items

@@ -357,6 +357,8 @@ class SteadyState:
         self._runtime_cache = None
         from fullflow.Solvers.linearization.checkpoints import OperatingCheckpoint
         self._linearization_source = OperatingCheckpoint(self.network, self._cache())
+        # Rates after a sweep include the quantities that remained dynamic.
+        self._runtime_cache.rates.bind(transient_solver._runtime_cache)
         return result
 
     def static_evaluate(

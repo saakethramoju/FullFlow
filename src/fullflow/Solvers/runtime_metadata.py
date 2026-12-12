@@ -11,6 +11,7 @@ from fullflow.Exceptions import SensorDataStop
 from fullflow.System.State import is_state_like
 from fullflow.System.StateArray import StateArray
 from .equations import component_balances
+from .derivatives import rate_system
 
 
 class RuntimeMetadata:
@@ -19,6 +20,11 @@ class RuntimeMetadata:
     def is_current(self) -> bool:
         """Return ``True`` if the cache matches the current network version."""
         return self.version == self.network.version
+
+    @property
+    def rates(self):
+        """Rate system shared by every solver of this network."""
+        return rate_system(self.network)
 
     def ensure_current(self) -> RuntimeMetadata:
         """Refresh in-place if the network structure changed, then return self."""
@@ -198,6 +204,11 @@ class RuntimeMetadata:
                     collect(member)
                 return
             if is_state_like(value):
+                if getattr(getattr(value, "_expr", None), "_fullflow_derivative", False):
+                    # Rates follow the settled States and hold no nested references.
+                    if include_time:
+                        add_state(value)
+                    return
                 add_state(value)
                 try:
                     collect(value.value)

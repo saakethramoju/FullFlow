@@ -1,5 +1,13 @@
 # Changelog
 
+## 5.0.0
+
+- Added live `State.derivative` and `StateArray.derivative` for integrated, solved, and derived quantities of any order, with array, Lookup, Map, tracking, and HDF5 support.
+- Rates follow the continuous network equations and can be used in governing equations, including simultaneous rate feedback, without derivative code in Components.
+- Added `DerivativeError` for rates that the current equations do not determine.
+- Fixed `Network.restore()` leaving Lookup values from a later operating point when a property object was updated in place.
+- Added a regression test suite to the package checks.
+
 ## 4.0.8
 
 - Improved transient event prediction, nonlinear recovery, fixed-time

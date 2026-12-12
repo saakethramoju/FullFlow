@@ -57,6 +57,7 @@ class OperatingPointEvaluator:
         self.transient = hasattr(solver, "step_solver")
         self._check_source()
         self.cache = solver._cache()
+        self.cache.rates.bind(self.cache)
         self.version = self.network.version
         self.components = tuple(self.cache.active_component_list if not self.transient else self.cache.component_list)
         self.dynamic = tuple(

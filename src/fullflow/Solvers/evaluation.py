@@ -25,8 +25,8 @@ class DerivedStateEvaluator:
         cache=None,
         *,
         transient: bool,
-    ) -> None:
-        """Evaluate components until non-unknown states settle."""
+    ) -> float:
+        """Evaluate components until non-unknown states settle and return the last change."""
         cache = cache or self._cache_getter()
         # Components can write derived outputs, but the current nonlinear unknowns
         # must remain fixed throughout each residual evaluation.
@@ -75,7 +75,7 @@ class DerivedStateEvaluator:
 
                 max_change = collect_change(old_values, new_values)
                 if not pending and max_change < tolerance:
-                    return
+                    return max_change
 
                 old_values, new_values = new_values, old_values
 
@@ -87,6 +87,9 @@ class DerivedStateEvaluator:
                     all_callables = tuple(pending) + tuple(c for c in callables if c not in pending_set)
                 else:
                     all_callables = callables
+
+        if max_passes > 0 and cache.rates.couple():
+            return DerivedStateEvaluator.run(self, max_passes, tolerance, cache, transient=transient)
 
         if last_deferred_errors and not transient:
             lines = ["Component evaluation could not resolve unassigned States:"]
@@ -115,3 +118,4 @@ class DerivedStateEvaluator:
                 f"Transient derived states did not settle after {max_passes} passes "
                 f"(change={max_change:.3e}, tolerance={tolerance:.3e})."
             )
+        return max_change

@@ -83,11 +83,16 @@ class TransientRuntimeCache(RuntimeMetadata):
         self._active_sensor_balance_owner_ids: set[int] = set()
         self._direct_sensor_balance_owner_ids: set[int] = set()
         self._sensor_balance_configured = False
+        self.transient_dt = 0.0
         self.version = -1
         self.refresh()
 
     def refresh(self) -> None:
         """Rebuild transient items, algebraic items, callables, and bounds."""
+        with self.rates.discovery(self):
+            self._refresh()
+
+    def _refresh(self) -> None:
         self.network.validate_component_references()
         self.component_list = tuple(self.network.component_list)
         self.balance_list, self.ignored_balance_list = filter_user_balances(
@@ -171,6 +176,11 @@ class TransientRuntimeCache(RuntimeMetadata):
         """Validate the equation layout before reusing cached solver metadata."""
         if not self.is_current():
             return False
+        self.transient_dt = 0.0
+        with self.rates.discovery(self):
+            return self._has_same_equations()
+
+    def _has_same_equations(self) -> bool:
         if any(self._is_sensor_anchor_owner(item) for item in self.component_list):
             return False
         if (len(self.component_list) != len(self.network.component_list)
@@ -245,6 +255,10 @@ class TransientRuntimeCache(RuntimeMetadata):
 
     def _rebuild_iteration_metadata(self) -> None:
         """Rebuild algebraic and iteration lists after sensor activation changes."""
+        with self.rates.discovery(self):
+            self._rebuild_items()
+
+    def _rebuild_items(self) -> None:
         self.algebraic_component_items = tuple(
             self._collect_algebraic_component_items()
         )
@@ -845,6 +859,7 @@ class TransientRuntimeCache(RuntimeMetadata):
 
     def commit_sequence_commands(self) -> None:
         """Commit command samples after a timestep is accepted."""
+        self.rates.advance()
         for component, commit_commands in self._commit_command_hooks:
             commit_commands(component)
 
@@ -855,6 +870,7 @@ class TransientRuntimeCache(RuntimeMetadata):
 
     def set_transient_context(self, *, dt: float) -> None:
         """Pass timestep context to every component before evaluation."""
+        self.transient_dt = max(self.transient_dt, dt)
         for set_context in self._transient_context_hooks:
             set_context(dt=dt)
 
@@ -878,14 +894,16 @@ class TransientRuntimeCache(RuntimeMetadata):
 
     def store_previous_values(self) -> None:
         """Store accepted values after initialization or an accepted timestep."""
-        for state in self._history_state_refs:
-            state.store_previous()
+        with self.rates.fixed_point():
+            for state in self._history_state_refs:
+                state.store_previous()
 
     def replace_previous_values(self) -> None:
         """Replace the accepted value at the same time without shifting history."""
-        for state in self._history_state_refs:
-            if isinstance(state, State) and state.is_assigned:
-                state._previous = copy_state_value(state.value)
+        with self.rates.fixed_point():
+            for state in self._history_state_refs:
+                if isinstance(state, State) and state.is_assigned:
+                    state._previous = copy_state_value(state.value)
 
     def clear_previous_values(self) -> None:
         """Clear stored accepted-step history."""

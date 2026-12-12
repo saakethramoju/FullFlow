@@ -9,8 +9,12 @@ from collections.abc import Iterable, Mapping
 
 import numpy as np
 
-from fullflow.Exceptions import UnassignedStateError
-from fullflow.System.expressions import binary_expression, ValueReference
+from fullflow.Exceptions import DerivativeError, UnassignedStateError
+from fullflow.System.expressions import (
+    AbsoluteExpression, ExtremumExpression, HistoryReference, LinearExpression, NormExpression,
+    SelectionExpression, UnaryExpression, ValueReference, binary_expression,
+    fractional_part, integral_part,
+)
 
 
 __all__ = [
@@ -134,6 +138,7 @@ class State(StateValueOperations):
         "_code",
         "_labels",
         "_iteration_observer",
+        "_derivative",
     )
 
     def __init__(
@@ -154,6 +159,7 @@ class State(StateValueOperations):
         self._code = hex(id(self))
         self._labels: list[str] = []
         self._iteration_observer = None
+        self._derivative = None
 
         if value is not None:
             self.value = value
@@ -404,6 +410,8 @@ class State(StateValueOperations):
         """Make this State derive its value from another State-like object or callable."""
         if source is self:
             raise ValueError("A State cannot derive from itself.")
+        if getattr(self._expr, "_fullflow_derivative", False):
+            raise AttributeError("State derivatives are read-only.")
 
         if is_state_like(source):
             self._expr = ValueReference(source)
@@ -420,6 +428,14 @@ class State(StateValueOperations):
         return self.derive_from(source)
 
     @property
+    def derivative(self) -> "State":
+        """Live, read-only time derivative at the current network operating point."""
+        if self._derivative is None:
+            from fullflow.Solvers.derivatives import DerivativeExpression
+            self._derivative = State._derived(DerivativeExpression.of(self))
+        return self._derivative
+
+    @property
     def previous(self) -> Any:
         """Value from the most recently accepted transient step."""
         if self._previous is None:
@@ -428,6 +444,8 @@ class State(StateValueOperations):
                 "Transient history has not been initialized."
             )
 
+        if type(self._previous) is HistoryReference:
+            return self._previous.read()
         return self._previous
 
     @property
@@ -638,7 +656,7 @@ class State(StateValueOperations):
     @property
     def T(self) -> "State":
         """Return a live transpose."""
-        return State._derived(lambda: np.asarray(self._math_value()).T)
+        return State._derived(LinearExpression(lambda value: np.asarray(value).T, self))
 
     def dot(self, other: Any) -> "State":
         """Return a live dot product."""
@@ -650,25 +668,23 @@ class State(StateValueOperations):
 
     def norm(self, axis=None, keepdims=False) -> "State":
         """Return a live Euclidean or Frobenius norm."""
-        return State._derived(
-            lambda: np.linalg.norm(self._math_value(), axis=axis, keepdims=keepdims)
-        )
+        return State._derived(NormExpression(self, axis, keepdims))
 
     def sum(self, axis=None) -> "State":
         """Return a live sum over the selected axes."""
-        return State._derived(lambda: np.sum(self._math_value(), axis=axis))
+        return State._derived(LinearExpression(lambda value: np.sum(value, axis=axis), self))
 
     def mean(self, axis=None) -> "State":
         """Return a live mean over the selected axes."""
-        return State._derived(lambda: np.mean(self._math_value(), axis=axis))
+        return State._derived(LinearExpression(lambda value: np.mean(value, axis=axis), self))
 
     def at(self, index) -> "State":
         """Return a live selection without exposing mutable source storage."""
-        def selected():
-            value = self.value[index]
-            return value.copy() if isinstance(value, np.ndarray) else value
-        result = State._derived(selected)
-        result.value
+        result = State._derived(SelectionExpression(self, index))
+        try:
+            result.value
+        except DerivativeError:
+            pass
         return result
 
     def __pow__(self, other: Any) -> "State":
@@ -678,10 +694,10 @@ class State(StateValueOperations):
         return self._rbinary(other, operator.pow)
 
     def __neg__(self) -> "State":
-        return State._derived(lambda: -self._math_value())
+        return State._derived(LinearExpression(operator.neg, self))
 
     def __abs__(self) -> "State":
-        return State._derived(lambda: abs(self._math_value()))
+        return State._derived(AbsoluteExpression(self))
 
     def _compare(self, other: Any, op: Callable[[float, float], bool]) -> bool:
         return op(self.numeric_value, resolve_numeric(other))
@@ -699,7 +715,7 @@ class State(StateValueOperations):
         return self._compare(other, lambda a, b: a >= b)
 
     def _unary(self, func: Callable[[float], float]) -> "State":
-        return State._derived(lambda: func(self.numeric_value))
+        return State._derived(UnaryExpression(func, self))
 
     def sqrt(self) -> "State": return self._unary(math.sqrt)
 
@@ -753,13 +769,13 @@ class State(StateValueOperations):
     def maximum(a: Any, b: Any) -> "State":
         a = State._coerce(a)
         b = State._coerce(b)
-        return State._derived(lambda: max(a.numeric_value, b.numeric_value))
+        return State._derived(ExtremumExpression(max, a, b))
 
     @staticmethod
     def minimum(a: Any, b: Any) -> "State":
         a = State._coerce(a)
         b = State._coerce(b)
-        return State._derived(lambda: min(a.numeric_value, b.numeric_value))
+        return State._derived(ExtremumExpression(min, a, b))
 
     def clip(self, lower: Any = None, upper: Any = None) -> "State":
         result = self
@@ -770,10 +786,7 @@ class State(StateValueOperations):
         return result
 
     def modf(self) -> tuple["State", "State"]:
-        return (
-            State._derived(lambda: math.modf(self.numeric_value)[0]),
-            State._derived(lambda: math.modf(self.numeric_value)[1]),
-        )
+        return self._unary(fractional_part), self._unary(integral_part)
 
     def fmod(self, other: Any) -> "State":
         return self._binary(other, math.fmod)

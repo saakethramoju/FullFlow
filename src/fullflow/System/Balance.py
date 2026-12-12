@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
+from .expressions import ValueReference
 from .State import State, is_assignable_state_like, label_state_refs
 
 if TYPE_CHECKING:
@@ -34,7 +35,7 @@ class Balance:
 
         if isinstance(function, State):
             label_state_refs(function, f"{self.name}:residual")
-            self._residual = lambda: function.value
+            self._residual = ValueReference(function)
         elif callable(function):
             self._residual = function
         else:

@@ -56,11 +56,12 @@ class LookupAttribute(_StateValueOperations):
 
     _fullflow_state_like = True
     _fullflow_assignable_state_like = True
-    __slots__ = ("lookup", "name")
+    __slots__ = ("lookup", "name", "_live_state")
 
     def __init__(self, lookup: "Lookup", name: str):
         self.lookup = lookup
         self.name = name
+        self._live_state = None
 
     @property
     def is_input(self) -> bool:
@@ -195,6 +196,22 @@ class LookupAttribute(_StateValueOperations):
 
     def as_state(self) -> State:
         return self.lookup.attribute_state(self.name)
+
+    @property
+    def source(self):
+        """State or attribute connected to this input, or ``None`` for other values."""
+        current = self.lookup.kwargs.get(self.name) if self.is_input else None
+        return current if isinstance(current, (State, LookupAttribute)) else None
+
+    @property
+    def derivative(self) -> State:
+        """Live time derivative of this lookup attribute."""
+        source = self.source
+        if source is not None:
+            return source.derivative
+        if self._live_state is None:
+            self._live_state = State._derived(lambda: self.value)
+        return self._live_state.derivative
 
     def set(self, value: Any) -> "LookupAttribute":
         self.value = value

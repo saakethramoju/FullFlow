@@ -143,6 +143,90 @@ are not inferred. See the [README](../../../README.md) for a complete example,
 [EXPORTS.md](../Exports/EXPORTS.md) for storage details, and the two scripts in
 [`examples/arrays`](../../../examples/arrays) for complete Components.
 
+## Time derivatives
+
+`State.derivative` and `StateArray.derivative` return live, read-only States for
+the rate of change with respect to `network.time`. They work on assigned States,
+groups, members, and derived expressions, and can be chained:
+
+```python
+rate = pressure.derivative
+second = (mass * velocity).derivative.derivative
+velocity_group = position_group.derivative
+```
+
+A derived group keeps its shape. Derivatives can be tracked, saved, used in later
+expressions, passed to Components, or placed in `dynamics` and `balances`.
+
+### Meaning
+
+Rates are continuous-time derivatives at the current consistent operating point.
+They are not backward differences and do not depend on the timestep. For network
+equations
+
+```math
+\dot x=f(x,z,t),\qquad 0=g(x,z,t),
+```
+
+algebraic rates satisfy
+
+```math
+g_z\,\dot z=-(g_x f+g_t),
+```
+
+and higher orders use the Taylor coefficients of the same equations. Each order
+reuses one set of partial derivatives. If a derivative appears in an equation, it
+is solved simultaneously with the remaining rates.
+
+The values used are the current ones. A read after changing an input or integrated
+State uses the changed value, but algebraic States are not solved again until the
+next solve or initialization.
+
+| Quantity | Rate |
+| --- | --- |
+| `network.time` | 1 |
+| State that no component, command, or solver changes | 0 |
+| State or stored quantity in `dynamics` | Declared rate |
+| State solved by `balances` or `Balance` | Differentiated equations |
+| State math and array operations | Exact differentiation rules |
+| `.value` assignments, callables, Lookup and Map outputs | Numerical differentiation along the local solution |
+| Step, sampled, held, and event-driven commands | 0 between command changes |
+| Any State after a steady solve | 0 unless the equations depend on time |
+
+### Component code
+
+Component methods need no derivative code. Outputs computed from ordinary numbers
+are sampled near the operating point; every State and component attribute is
+restored afterward. Component methods should therefore be repeatable for the same
+input values, as the nonlinear solver already requires.
+
+A backward difference such as `(self.volume.value - self.volume.previous) / self.dt`
+is evaluated with a local history that matches the current rates. An output that
+advances from its own previous value, such as a rate-limited actuator position,
+provides a first derivative only.
+
+### Branches and accuracy
+
+- At a kink or an equal `maximum`/`minimum`, the branch entered as time increases
+  is used. Sampled outputs use the same convention. At a jump, the side connected
+  to the current value is used; the jump itself has no finite rate.
+- Expressions of time, integrated States, and States with declared rates are
+  differentiated exactly. Sampled outputs normally retain about 8 to 10 digits
+  for first derivatives and lose digits with each order. Noise or loose iteration
+  inside an external model limits high orders first.
+- Rates describe the equations, so they inherit the solver tolerance and timestep
+  error of the operating point. A stiff State close to equilibrium has a rate that
+  is a small difference of large terms; use a tighter solver tolerance if that
+  rate matters.
+
+### Errors
+
+`DerivativeError` is raised when the Network has no solved or evaluated operating
+point, the quantity is not numeric, the rate equations are singular, or the
+function has no finite derivative there, such as `sqrt(x)` at zero. Zero is never
+substituted for an unavailable rate. A tracked rate that raises is recorded as
+`<unavailable>`, like any other tracked value that cannot be evaluated.
+
 ## Balance
 
 `Balance` is the user-facing way to add one custom algebraic equation to a network.

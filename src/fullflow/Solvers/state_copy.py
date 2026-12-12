@@ -48,7 +48,7 @@ def field_names(obj):
     names = list(vars(obj)) if hasattr(obj, "__dict__") else []
     names.extend(name for name in _class_field_names(type(obj))
                  if name not in names and hasattr(obj, name))
-    return tuple(name for name in names if name != "_fullflow_equation_layouts")
+    return tuple(name for name in names if name not in ("_fullflow_equation_layouts", "_rates"))
 
 
 def copy_state_value(value: Any) -> Any:
