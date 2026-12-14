@@ -2,99 +2,14 @@
 
 ## 5.0.0
 
-**Rates of change with `.derivative`.** Every numeric `State`, `StateArray`,
-Lookup or Map output and derived expression now has a `.derivative`: its rate of
-change over time. You can track it, export it, chain it (`x.derivative.derivative`)
-and use it inside your equations, for example a damper force or an inertia term:
-
-```python
-acceleration = velocity.derivative
-head <<= density * g * height + density * length * flow.derivative / area
-```
-
-- In a transient run the rate is consistent with how FullFlow steps through
-  time, so equations that read rates are solved together with everything else.
-  A State you integrate in `dynamics` reports exactly the rate you declared.
-- At the start of a run and right after an event (a Sequence switch, a Sensor
-  trigger or a time breakpoint), FullFlow estimates rates from a few small
-  look-ahead steps. A sudden jump therefore never shows up as a huge spike.
-- In a plain steady-state solve every rate is 0 (`network.time.derivative` is 1).
-  In a steady-state time sweep, quantities report how fast they change from one
-  sweep point to the next.
-- Asking for a rate that cannot be computed raises `DerivativeError` instead of
-  returning a made-up value. Models that never use `.derivative` are not slowed
-  down by it.
-
-**Built-in components use `.derivative`.**
-
-- `Volume` takes the rate of a changing volume from `volume.derivative`, so
-  its boundary work is also right at the start of a run and after events.
-  Models with a changing volume can therefore differ slightly from 4.0.8. The
-  `volume_derivative` argument is gone.
-- `Actuator.velocity` is gone. Use `position.derivative`, which also reports
-  the speed when there is no rate limit.
-
-**Faster solves, same results.** The solver was rebuilt. Apart from the
-removed arguments and the `Volume` change described here, your models and
-results files work as before, and results agree with 4.0.8 to solver accuracy.
-
-- Most examples finish about 1.8 times faster than with 4.0.8 overall. Long
-  transient runs gain the most (often 2 to 3 times; the combustion nozzle
-  example drops from about 95 to 45 seconds). Very short runs take about the
-  same time as before.
-- On long runs FullFlow compiles parts of your model into fast native code by
-  itself. There is nothing to configure. Results are the same with or without
-  it, and if the compiler cannot be loaded on your machine everything still runs,
-  only more slowly. CasADi, which provides this, is now a regular dependency.
-- Every accepted time step is double-checked against your component code, so
-  speed never comes at the cost of a silently wrong answer.
-
-**Fewer solver settings.** FullFlow now picks its numerical methods by itself,
-so the tuning settings are gone: `solver_method`, `jacobian_method`, `ftol`,
-`xtol`, `gtol`, `state_max_passes`, `state_tolerance`, `max_step_retries` and
-`minimum_dt`. Passing one raises `TypeError`, like any unknown keyword; delete
-it from your call. What took their place:
-
-- Newton's method with automatically built Jacobians, and a bounded
-  least-squares backup when Newton cannot converge.
-- `rtol` alone decides when a solution is accepted, as before.
-- Components that depend on each other are evaluated together until they agree.
-- A failed time step is halved up to eight times, as before.
-
-The settings that remain are `dt`, `t_final`, `rtol`, `filename`, `history`,
-`group`, `verbose`, `statistics`, `ignore_balances`, and for `SteadyState`
-also `static` and `exceptions`.
-
-**Clearer printed statistics.** The `verbose` and `statistics` printouts use
-plain names, such as "compute time" instead of "wall" and "model evaluations"
-instead of "residuals". The keys of `transient.work_statistics` and of the
-saved results are unchanged and are now documented.
-
-**New examples.**
-
-- `examples/transient/31cruise_control.py`: a cruise controller that gets the
-  closing speed from `gap.derivative`.
-- `examples/transient/32stock_market.py`: traders who react to
-  `price.derivative` and `price.derivative.derivative`, giving price
-  overshoot, ringing and boom-bust cycles.
-- `examples/transient/33predator_prey.py`: the classic hare and lynx cycle,
-  then lynx whose births read the hare trend through `hares.derivative`,
-  which damps the cycle.
-
-**Known limitations**
-
-- `linearize()` raises `LinearizationError` for a network whose equations read
-  the `.derivative` of something that can change, other than a State integrated
-  in `dynamics`: for example a `Volume` whose volume depends on its pressure,
-  follows a time schedule or is chosen as an input. Constants have rate 0, and
-  rates that are only tracked are fine.
-- Third and higher derivatives amplify numerical noise. With small time steps
-  they can be rough.
-- In a steady-state time sweep, the rate at the first point compares against
-  the starting guesses, not a solved point.
-- Objects returned by a `Lookup` function should only be changed by that
-  `Lookup`. Changing them from other code can make rolled-back steps restore
-  the changed object.
+- Added `.derivative` to States, `StateArray` groups, Lookup and Map outputs, and expressions. It gives the rate of change over time and can be tracked, exported, or used in your equations.
+- Rebuilt the solver. Most models run faster, especially long transients, with the same results. CasADi is now a required dependency and is installed automatically.
+- Removed the solver tuning settings, which FullFlow now chooses itself: `solver_method`, `jacobian_method`, `ftol`, `xtol`, `gtol`, `state_max_passes`, `state_tolerance`, `max_step_retries`, and `minimum_dt`. Delete them from your solve calls; `rtol` still sets the accuracy.
+- Improved how `Volume` handles a changing volume, so those models may give slightly different results. Removed its `volume_derivative` argument.
+- Removed `Actuator.velocity`; use `position.derivative` instead.
+- `linearize()` does not support models whose equations use the `.derivative` of some changing quantities, such as a `Volume` with a changing volume. It raises a clear error.
+- Made the printed solver statistics easier to read.
+- Added cruise control, stock market, and predator-prey examples.
 
 ## 4.0.8
 
