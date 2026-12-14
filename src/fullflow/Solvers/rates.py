@@ -260,6 +260,12 @@ class RateContext:
                 if tracer._stack:
                     return _numeric(tracer.rate_reads(self.cache._derivative_value, item))
                 return _numeric(self.cache._derivative_value(item))
+            except AttributeError as error:
+                # The declaring component has not been evaluated yet, as after a restore.
+                if self.allow_unknown:
+                    self.used_unknown = True
+                    return _zero_like(_current(source))
+                raise DerivativeError(f"The declared rate of a State could not be read: {error}") from error
             finally:
                 self.evaluating.discard(key)
         if self.trial:

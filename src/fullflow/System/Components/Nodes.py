@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from numbers import Real
 from typing import TYPE_CHECKING
 
 from fullflow.System import Component
@@ -115,7 +116,7 @@ class Volume(Component):
 
         self._has_mass_storage = volume is not None and density is not None
         # A volume given as a number is fixed and does no boundary work.
-        self._fixed_volume = isinstance(volume, (int, float))
+        self._fixed_volume = isinstance(volume, Real)
 
         if self._energy_variable == "temperature":
             self._has_energy_variable = temperature is not None
