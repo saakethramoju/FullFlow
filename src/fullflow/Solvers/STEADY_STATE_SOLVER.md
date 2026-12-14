@@ -109,7 +109,7 @@ The named components retain backward-Euler integration equations; all other dyna
 
 ## Time derivatives
 
-In a steady-state solve without a time sweep every `.derivative` is exactly 0, except `network.time.derivative`, which is 1, and equations that read rates see 0. In a time sweep, the declared rates of dynamics held steady are 0, components named in `exceptions` behave as in a transient run, and every other quantity reports how fast it changes from one sweep point to the next. The first sweep point is recorded at the starting values; if those are not already a solved operating point, the rates at the first two points show that change rather than the sweep. Run `SteadyState(network).solve()` before the sweep to get meaningful rates from the start.
+In a static evaluation or a steady-state solve without a time sweep every `.derivative` is exactly 0, except `network.time.derivative`, which is 1, and equations that read rates see 0. In a time sweep, the declared rates of dynamics held steady are 0, components named in `exceptions` behave as in a transient run, and every other quantity reports how fast it changes from one sweep point to the next. The first sweep point is recorded at the starting values; if those are not already a solved operating point, the rates at the first two points show that change rather than the sweep. Run `SteadyState(network).solve()` before the sweep to get meaningful rates from the start.
 
 ## Results and linearization
 

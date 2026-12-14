@@ -249,15 +249,18 @@ class SteadyState:
         metadata: dict[str, Any] | None = None,
     ):
         """Run one static evaluation."""
-        rates = self.network.__dict__.get("_rate_context")
-        if rates is not None:
-            rates.invalidate()
-        solution, diagnostics = self.static_runner.run_once(
-            filename=filename,
-            state_settings=state_settings,
-            group_path=group_path,
-            metadata=metadata,
-        )
+        from fullflow.Solvers import rates
+
+        rates.steady(self.network)
+        try:
+            solution, diagnostics = self.static_runner.run_once(
+                filename=filename,
+                state_settings=state_settings,
+                group_path=group_path,
+                metadata=metadata,
+            )
+        finally:
+            rates.finish(self.network)
         self._last_success_kind = "static"
         self._last_static_elapsed_time = diagnostics.elapsed_time
         self._last_solve_diagnostics = None

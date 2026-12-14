@@ -438,9 +438,6 @@ Important network methods:
 
 - `network.track(name, value, ...)` registers variables for export.
 - `network.save(filename)` writes a current network snapshot to HDF5 and returns an organized dictionary.
-- `network.solve(...)` is a convenience wrapper around
-  `SteadyState(network).solve(...)`.
-- `network.static_evaluate(...)` evaluates components without nonlinear solving.
 - `network.snapshot()` captures reusable initial conditions; `network.restore(snapshot)`
   returns the same Network to that operating point.
 
@@ -513,8 +510,8 @@ What the rate means:
   time breakpoint. FullFlow then estimates the rate from a few small look-ahead
   steps that it throws away afterwards. A sudden jump in a value never shows up
   as a huge spike in its rate.
-- **Steady state.** In a plain `SteadyState.solve()` every rate is 0, and
-  `network.time.derivative` is 1. In a steady-state time sweep (`dt=` and
+- **Steady state.** In a plain `SteadyState.solve()` or `static_evaluate()` every
+  rate is 0, and `network.time.derivative` is 1. In a steady-state time sweep (`dt=` and
   `t_final=`), quantities report how fast they change between sweep points.
 - **Errors.** A rate that cannot be computed (for example a non-numeric value,
   or a model that was never solved) raises `DerivativeError` instead of
