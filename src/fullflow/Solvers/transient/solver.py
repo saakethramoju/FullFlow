@@ -48,6 +48,7 @@ class Transient:
         self._run_metadata = None
         self._output_path = "transient"
         self._consistent_initialization = False
+        self._rate_dt = 1e-2  # nominal step for initial rates before any solve
         self._consistency_structure = None
 
     def linearize(
@@ -198,16 +199,7 @@ class Transient:
         history: str = "full",
         verbose: bool = False,
         statistics: bool = False,
-        solver_method: str = "trf",
-        jacobian_method: str = "3-point",
-        ftol: float = 1e-12,
-        xtol: float = 1e-12,
-        gtol: float | None = None,
         rtol: float = 1e-8,
-        state_max_passes: int = 5,
-        state_tolerance: float = 1e-10,
-        max_step_retries: int = 8,
-        minimum_dt: float | None = None,
         ignore_balances=None,
         group: str | None = None,
     ):
@@ -220,16 +212,7 @@ class Transient:
             history=history,
             verbose=verbose,
             statistics=statistics,
-            solver_method=solver_method,
-            jacobian_method=jacobian_method,
-            ftol=ftol,
-            xtol=xtol,
-            gtol=gtol,
             rtol=rtol,
-            state_max_passes=state_max_passes,
-            state_tolerance=state_tolerance,
-            max_step_retries=max_step_retries,
-            minimum_dt=minimum_dt,
             ignore_balances=ignore_balances,
             force_steady=None,
             force_steady_exceptions=None,
@@ -238,26 +221,31 @@ class Transient:
 
     def initialize(
         self, *, verbose: bool = False, statistics: bool = False,
-        solver_method="trf", jacobian_method="3-point",
-        rtol=1e-8, state_max_passes=5, state_tolerance=1e-10,
-        ignore_balances=None,
+        rtol=1e-8, ignore_balances=None,
     ) -> None:
         """Resolve initial algebraic equations without integrating in time."""
-        settings = LeastSquaresSettings(
-            solver_method=solver_method, jacobian_method=jacobian_method,
-            rtol=rtol,
-        )
-        state_settings = StateEvaluationSettings(
-            max_passes=state_max_passes, tolerance=state_tolerance,
-        )
+        settings = LeastSquaresSettings(rtol=rtol)
+        state_settings = StateEvaluationSettings(max_passes=5, tolerance=1e-10)
         settings.validate()
         state_settings.validate()
         started = time.perf_counter()
         if statistics:
             self.console.print("Transient initialization started.")
-        switches, reused = self._initialize_consistent(
-            settings, state_settings, ignore_balances, statistics=statistics,
-        )
+        from fullflow.Solvers import rates
+
+        # Initial rates use the last solve's step, or a default when there is none.
+        context = rates.prepare(self.network, self._runtime_cache, self._rate_dt)
+        try:
+            switches, reused = self._initialize_consistent(
+                settings, state_settings, ignore_balances, statistics=statistics,
+            )
+            self._consistent_initialization = True
+            context.configure(self._cache())
+            context.adopt()
+            if context.nodes:
+                self._initialize_rates(context, self._cache(), switches, settings, state_settings)
+        finally:
+            rates.finish(self.network)
         elapsed = time.perf_counter() - started
         self._consistent_initialization = True
         self._last_result = None
@@ -266,7 +254,7 @@ class Transient:
         if statistics:
             self.console.print(
                 f"Transient initialization accepted: t={float(self.network.time.value):.9g}, "
-                f"max|scaled residual|={switches.consistency.max_scaled_residual:.3e}, "
+                f"largest scaled error={switches.consistency.max_scaled_residual:.3e}, "
                 f"elapsed={elapsed:.3f} s"
             )
         if verbose:
@@ -331,6 +319,30 @@ class Transient:
             self.step_solver.invalidate_equation_scales()
             raise
 
+    def _initialize_rates(self, context, cache, switches, settings, state_settings):
+        """Rates at the initial point from probe steps."""
+        from fullflow.Solvers import rates
+
+        context.configure(cache)
+        context.adopt()
+        context.restart()
+        t = float(self.network.time.value)
+        consistent = self._consistent_initialization and self._force_steady is None
+
+        def resolve():
+            cache.set_transient_context(dt=0.0)
+            if consistent:
+                references = switches.consistency.references(cache)
+                switches.consistency.solve(cache, t, settings, state_settings, references)
+                cache.clear_previous_values()
+                cache.store_previous_values()
+            else:
+                self.evaluator.run(max_passes=state_settings.max_passes,
+                                   tolerance=state_settings.tolerance, cache=cache)
+                cache.replace_previous_values()
+
+        rates.initialize(context, self, settings, state_settings, resolve)
+
     def save(self, filename: str, group: str | None = None) -> None:
         """Save the latest completed solve without advancing the Network."""
         if self._last_result is None or self._linearization_source is None:
@@ -343,7 +355,15 @@ class Transient:
             group_path=path, metadata=self._run_metadata, result=self._last_result,
         )
 
-    def _solve_once(
+    def _solve_once(self, *args, **kwargs):
+        from fullflow.Solvers import rates
+
+        try:
+            return self._advance(*args, **kwargs)
+        finally:
+            rates.finish(self.network)
+
+    def _advance(
         self,
         dt: float,
         t_final: float,
@@ -418,7 +438,11 @@ class Transient:
         )
         state_settings.validate()
 
+        from fullflow.Solvers import rates
+
         initialization_started = time.perf_counter()
+        self._rate_dt = float(dt)
+        rate_context = rates.prepare(self.network, prior_cache, dt)
         self.history = TransientHistory(history)
         self.step_diagnostics = []
         summary_stats = DiagnosticSummary()
@@ -439,6 +463,10 @@ class Transient:
             self.network.reset_sensor_events()
             self.network.reset_sequence_aborts()
             self.network.initialize_sensor_conditions(float(self.network.time.value))
+        rate_context.configure(cache)
+        rate_context.adopt()
+        if rate_context.nodes:
+            self._initialize_rates(rate_context, cache, switches, least_squares_settings, state_settings)
         run_metadata = dict(metadata or {})
         run_metadata.update(cache.dynamic_mode_summary())
         run_metadata["history"] = history
@@ -490,7 +518,7 @@ class Transient:
             if unfinished_endpoint is not None:
                 step_final = min(step_final, unfinished_endpoint)
             # A sampled controller adds only known time boundaries, never a
-            # nonlinear root search. The unsampled path remains unchanged.
+            # nonlinear root search.
             if sampled:
                 for component in sampled:
                     next_time = component.next_sample_time()

@@ -1,0 +1,302 @@
+"""Modified Newton iteration with colored finite-difference Jacobians.
+
+The iteration matrix is built in scaled coordinates: columns by
+``max(|x|, 1)`` and algebraic rows by the largest scaled Jacobian entry
+(integration rows are already normalized). Row scales are refitted at every
+Jacobian build. A step is accepted only when the maximum scaled residual at
+the evaluated point is at or below ``rtol``.
+"""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+from scipy import sparse
+from scipy.linalg import lu_factor, lu_solve
+from scipy.sparse.linalg import splu
+
+from .structure import color_columns
+
+_EPS = np.finfo(float).eps
+# Forward-difference step; larger than sqrt(eps) to tolerate inner-iteration noise in components.
+_STEP = _EPS ** (1.0 / 3.0)
+# Systems with more unknowns than this use sparse matrices and sparse LU.
+DENSE_LIMIT = 200
+# Rank-one updates kept on a sparse factorization before updates stop.
+_MAX_UPDATES = 50
+
+
+class NewtonFailure(Exception):
+    pass
+
+
+def fit_row_scales(matrix: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    """Row scales for algebraic rows (mask True); same rule as the general solver's equation scaling."""
+    if sparse.issparse(matrix):
+        row_size = np.asarray(abs(matrix).max(axis=1).todense(), dtype=float).ravel()
+    else:
+        row_size = np.max(np.abs(matrix), axis=1, initial=0.0)
+    scales = np.ones(len(mask), dtype=float)
+    valid = mask & np.isfinite(row_size) & (row_size >= 1.0e-10)
+    typical = float(np.median(row_size[valid])) if np.any(valid) else 1.0
+    largest = min(1.0e12, max(1.0e-10, typical * 1000.0))
+    scales[valid] = np.clip(row_size[valid], 1.0e-10, largest)
+    return scales
+
+
+class JacobianModel:
+    """Factorized iteration matrix plus the data it was built from.
+
+    Dense matrices are refactorized after each secant update. Sparse matrices
+    keep their factorization and apply the updates through the
+    Sherman-Morrison formula.
+    """
+
+    __slots__ = ("lu", "matrix", "column_scale", "row_scale", "dt", "key", "age", "updates", "raw", "mask")
+
+    def __init__(self, matrix, column_scale, row_scale, dt, key):
+        self.column_scale = column_scale
+        self.row_scale = row_scale
+        self.dt = dt
+        self.key = key
+        self.age = 0
+        self.raw = None
+        self.mask = None
+        if sparse.issparse(matrix):
+            matrix = sparse.csc_matrix(matrix)
+            if not np.all(np.isfinite(matrix.data)):
+                raise NewtonFailure("non-finite iteration matrix")
+            try:
+                self.lu = splu(matrix)
+            except RuntimeError as error:
+                raise NewtonFailure(f"singular iteration matrix: {error}") from None
+            self.updates = []
+        else:
+            self.lu = lu_factor(matrix, check_finite=True)
+            self.updates = None
+        self.matrix = matrix
+
+    @classmethod
+    def from_jacobian(cls, jacobian, x, mask, dt, key, row_scale=None):
+        """Scale columns by ``max(|x|, 1)`` and rows by ``row_scale`` (fitted when None)."""
+        column_scale = np.maximum(np.abs(x), 1.0)
+        if sparse.issparse(jacobian):
+            scaled = sparse.csr_matrix(jacobian) @ sparse.diags(column_scale)
+        else:
+            scaled = jacobian * column_scale[None, :]
+        if row_scale is None:
+            row_scale = fit_row_scales(scaled, mask)
+        if sparse.issparse(scaled):
+            matrix = sparse.diags(1.0 / row_scale) @ scaled
+        else:
+            matrix = scaled / row_scale[:, None]
+        return cls(matrix, column_scale, row_scale, dt, key)
+
+    def _solve(self, rhs: np.ndarray) -> np.ndarray:
+        if self.updates is None:
+            return lu_solve(self.lu, rhs, check_finite=False)
+        y = self.lu.solve(np.asarray(rhs, dtype=float))
+        for w, v, _, d in self.updates:
+            y = y - w * (float(v @ y) / d)
+        return y
+
+    def step(self, scaled_residual: np.ndarray) -> np.ndarray:
+        return -self._solve(scaled_residual) * self.column_scale
+
+    def broyden(self, dx: np.ndarray, d_scaled_residual: np.ndarray) -> bool:
+        """Rank-one secant update in scaled coordinates; False if the update is unusable."""
+        s = dx / self.column_scale
+        ss = float(s @ s)
+        if not ss > 0.0:
+            return False
+        if self.updates is not None:
+            if len(self.updates) >= _MAX_UPDATES:
+                return False
+            product = self.matrix @ s
+            for _, v, u, _ in self.updates:
+                product = product + u * float(v @ s)
+            u = (d_scaled_residual - product) / ss
+            if not np.all(np.isfinite(u)):
+                return False
+            w = self._solve(u)
+            d = 1.0 + float(s @ w)
+            if not (np.all(np.isfinite(w)) and abs(d) > 1.0e-12):
+                return False
+            self.updates.append((w, s, u, d))
+            self.age += 1
+            return True
+        matrix = self.matrix + np.outer(d_scaled_residual - self.matrix @ s, s / ss)
+        if not np.all(np.isfinite(matrix)):
+            return False
+        try:
+            lu = lu_factor(matrix, check_finite=False)
+        except Exception:
+            return False
+        if not np.all(np.isfinite(lu[0])) or np.min(np.abs(np.diag(lu[0]))) == 0.0:
+            return False
+        self.matrix = matrix
+        self.lu = lu
+        self.age += 1
+        return True
+
+
+class ColoredJacobian:
+    """Forward differences, one residual call per color group."""
+
+    def __init__(self, pattern: np.ndarray | None, n: int, m: int):
+        if pattern is None:
+            pattern = np.ones((m, n), dtype=bool)
+        self.pattern = pattern
+        self.colors = color_columns(pattern)
+        self.rows = [np.flatnonzero(pattern[:, j]) for j in range(n)]
+        self.group_rows = [np.unique(np.concatenate([self.rows[j] for j in group]))
+                           if len(group) else np.zeros(0, int) for group in self.colors]
+        self.sparse = n > DENSE_LIMIT
+
+    def build(self, fun, x: np.ndarray, r0: np.ndarray, lower: np.ndarray, upper: np.ndarray,
+              probe=None):
+        """``probe(trial, k)``, when given, evaluates the probe of color ``k`` in place of ``fun``."""
+        n = len(x)
+        if self.sparse:
+            entries, row_index, column_index = [], [], []
+        else:
+            jac = np.zeros((len(r0), n))
+        for k, group in enumerate(self.colors):
+            h = _STEP * np.maximum(np.abs(x[group]), 1.0)
+            forward = x[group] + h
+            flip = forward > upper[group]
+            h = np.where(flip, -h, h)
+            trial = x.copy()
+            trial[group] = x[group] + h
+            # Recompute the actual step for exact representation in floating point.
+            h = trial[group] - x[group]
+            r = fun(trial) if probe is None else probe(trial, k)
+            if r is None or not np.all(np.isfinite(r)):
+                raise NewtonFailure("non-finite residual in Jacobian probe")
+            diff = r - r0
+            for position, j in enumerate(group):
+                rows = self.rows[j]
+                if self.sparse:
+                    entries.append(diff[rows] / h[position])
+                    row_index.append(rows)
+                    column_index.append(np.full(len(rows), j))
+                else:
+                    jac[rows, j] = diff[rows] / h[position]
+        if self.sparse:
+            if not entries:
+                return sparse.csc_matrix((len(r0), n))
+            return sparse.csc_matrix(
+                (np.concatenate(entries), (np.concatenate(row_index), np.concatenate(column_index))),
+                shape=(len(r0), n))
+        return jac
+
+
+def newton_solve(fun, x_start, *, model_getter, rtol, lower, upper, max_iterations=12,
+                 r_start=None, rebuild_cost=1):
+    """Iterate from ``x_start``; ``model_getter(x, r, force)`` returns (JacobianModel, built).
+
+    Between builds the matrix receives Broyden updates from accepted iterates.
+    It is rebuilt at the current iterate when the observed contraction predicts
+    more remaining iterations than a rebuild costs (``rebuild_cost`` residual
+    calls plus three iterations), or when a step from a matrix built elsewhere
+    does not reduce the residual. With a matrix built at the current iterate a
+    failed step is backtracked. Returns (x, r, iterations, builds); the network
+    holds the evaluation of ``x`` on return. Raises NewtonFailure otherwise.
+    """
+    x = np.array(x_start, dtype=float)
+    r = fun(x) if r_start is None else r_start
+    if r is None or not np.all(np.isfinite(r)):
+        raise NewtonFailure("residual evaluation failed at the initial point")
+    model, here = model_getter(x, r, False)
+    builds = int(here)
+    scaled = r / model.row_scale
+    norm = float(np.max(np.abs(scaled))) if len(scaled) else 0.0
+    if norm <= rtol:
+        if here:
+            r = fun(x)
+        return x, r, 0, builds
+    threshold = 3.0 + float(rebuild_cost)
+    iterations = 0
+    while iterations < max_iterations:
+        iterations += 1
+        dx = model.step(scaled)
+        if not np.all(np.isfinite(dx)):
+            if here:
+                raise NewtonFailure("non-finite Newton step")
+            model, here = model_getter(x, r, True)
+            builds += 1
+            scaled = r / model.row_scale
+            norm = float(np.max(np.abs(scaled)))
+            continue
+        alpha = 1.0
+        moved = False
+        while alpha >= 1.0 / 64.0:
+            trial = np.clip(x + alpha * dx, lower, upper)
+            r_trial = fun(trial)
+            if r_trial is not None and np.all(np.isfinite(r_trial)):
+                trial_scaled = r_trial / model.row_scale
+                trial_norm = float(np.max(np.abs(trial_scaled))) if len(trial_scaled) else 0.0
+                if trial_norm <= rtol:
+                    return trial, r_trial, iterations, builds
+                if trial_norm < norm:
+                    moved = True
+                    break
+            if not here:
+                break
+            alpha *= 0.5
+        if not moved:
+            if here:
+                raise NewtonFailure("line search failed with a current Jacobian")
+            model, here = model_getter(x, r, True)
+            builds += 1
+            scaled = r / model.row_scale
+            norm = float(np.max(np.abs(scaled)))
+            continue
+        contraction = trial_norm / norm if norm > 0.0 else 0.0
+        model.broyden(trial - x, trial_scaled - scaled)
+        x, r, scaled, norm = trial, r_trial, trial_scaled, trial_norm
+        here = False
+        if contraction > 0.0:
+            needed = math.log(rtol / norm) / math.log(contraction) if contraction < 1.0 else math.inf
+        else:
+            needed = 0.0
+        if needed > threshold or needed > max_iterations - iterations:
+            model, here = model_getter(x, r, True)
+            builds += 1
+            scaled = r / model.row_scale
+            norm = float(np.max(np.abs(scaled)))
+    raise NewtonFailure("Newton did not converge")
+
+
+def polish(fun, x, r, *, model_getter, lower, upper, max_builds=6, step_tolerance=1.0e-12):
+    """Full Newton steps with fresh matrices while the scaled residual keeps falling.
+
+    Used after acceptance where results must be converged well below the
+    acceptance tolerance (steady states). The network holds the evaluation of
+    the returned point. Returns (x, r, builds).
+    """
+    builds = 0
+    while builds < max_builds:
+        model, _ = model_getter(x, r, True)
+        builds += 1
+        scaled = r / model.row_scale
+        norm = float(np.max(np.abs(scaled))) if len(scaled) else 0.0
+        if norm == 0.0:
+            break
+        dx = model.step(scaled)
+        if not np.all(np.isfinite(dx)):
+            break
+        trial = np.clip(x + dx, lower, upper)
+        r_trial = fun(trial)
+        if r_trial is None or not np.all(np.isfinite(r_trial)):
+            fun(x)
+            break
+        trial_norm = float(np.max(np.abs(r_trial / model.row_scale)))
+        if not trial_norm < norm:
+            fun(x)
+            break
+        x, r = trial, r_trial
+        if np.max(np.abs(dx) / np.maximum(np.abs(x), 1.0)) <= step_tolerance:
+            break
+    return x, r, builds

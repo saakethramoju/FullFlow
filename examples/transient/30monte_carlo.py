@@ -17,8 +17,10 @@ Physical layout
                                            acceleration
 
 The bottle and tank exchange gas, the tank feeds the engine, and the vehicle
-acceleration changes tank outlet head. Each worker restores its own Network
-between flights. This is a lumped, vertical-flight model with ideal gases,
+acceleration changes tank outlet head. Each worker builds one Transient solver
+and restores its own Network between flights; restore() keeps the network
+structure, so the solver's compiled evaluation is reused by every later flight
+in that process. This is a lumped, vertical-flight model with ideal gases,
 a simplified injector/nozzle, and no ground-contact or attitude dynamics.
 Each flight is saved to its own group in one HDF5 file. Workers solve in parallel
 and share a lock only while writing results.

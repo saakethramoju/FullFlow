@@ -7,7 +7,7 @@ import math
 from typing import TYPE_CHECKING, Callable, Any
 
 import numpy as np
-from fullplot import Trace
+from fullflow.System.Components._trace import TraceType as _TraceType
 
 from fullflow.Exceptions import SolverSetupError
 from fullflow.System import Component, State
@@ -107,7 +107,11 @@ class SequenceAbort:
 
 
 class Sequence(Component):
-    """Transient schedules and user-defined feedback or switching control."""
+    """Transient schedules and user-defined feedback or switching control.
+
+    Use it for valve timing, throttle profiles, controllers, and abort logic: commands
+    can follow time, conditions on any state, or your own control law. It acts during
+    transient solves and steady time sweeps; a plain steady solve ignores it."""
 
     TRANSIENT_ONLY = True
 
@@ -260,7 +264,7 @@ class Sequence(Component):
 
     @staticmethod
     def _validate_trace_object(sequence_name: str, trace: Any) -> None:
-        if not isinstance(trace, Trace):
+        if not isinstance(trace, _TraceType):
             raise SolverSetupError(
                 f"Sequence {sequence_name!r} command trace must be a fullplot.Trace object. "
                 f"Got {type(trace).__name__}."

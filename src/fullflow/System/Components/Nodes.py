@@ -11,7 +11,12 @@ if TYPE_CHECKING:
 
 
 class Solid(Component):
-    """Lumped thermal-capacitance solid node."""
+    """Lumped thermal-capacitance solid node.
+
+    Use it for a part whose temperature is nearly uniform, such as a thin wall or a
+    small block: give ``mass`` and ``specific_heat`` to let it store heat in transient
+    runs. When the Biot number is large the part has strong internal gradients; split
+    it into several nodes."""
 
     def __init__(
         self,
@@ -77,7 +82,12 @@ class Solid(Component):
 
 
 class Volume(Component):
-    """Lumped fluid control volume with mass and energy conservation."""
+    """Lumped fluid control volume with mass and energy conservation.
+
+    Use it for tanks, manifolds, and chambers where the fluid is well mixed and has a
+    single pressure and temperature. In transient runs it stores mass and energy; in
+    steady solves it balances them. It does not model stratification, sloshing, or
+    wave travel; use several volumes for long lines."""
 
     def __init__(
         self,

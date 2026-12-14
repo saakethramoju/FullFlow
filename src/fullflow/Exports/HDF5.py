@@ -94,7 +94,13 @@ def _initialize_file(h5: h5py.File) -> None:
     h5.attrs["updated_utc"] = _now()
 
 
+_PLAIN_SCALARS = frozenset((str, int, float, bool, type(None)))
+
+
 def _plain(value: Any) -> Any:
+    if type(value) in _PLAIN_SCALARS:
+        return value
+
     if isinstance(value, np.generic):
         return value.item()
 
@@ -291,13 +297,26 @@ def _numeric_value(value: Any) -> float | None:
     return number
 
 
+class _SolutionRow(dict):
+    """A record already normalized by :func:`solution_records`."""
+
+    __slots__ = ()
+
+
 def solution_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Return solution records with a numeric helper column for plotting."""
     normalized: list[dict[str, Any]] = []
+    plain_scalars = _PLAIN_SCALARS
 
     for record in records:
-        row = {str(key): value if isinstance(value, np.ndarray) else _plain(value)
-               for key, value in record.items()}
+        if type(record) is _SolutionRow:
+            normalized.append(_SolutionRow(record))
+            continue
+        row = _SolutionRow()
+        for key, value in record.items():
+            if type(value) not in plain_scalars and not isinstance(value, np.ndarray):
+                value = _plain(value)
+            row[key if type(key) is str else str(key)] = value
         if "value" in row and "numeric_value" not in row:
             row["numeric_value"] = _numeric_value(row["value"])
         normalized.append(row)

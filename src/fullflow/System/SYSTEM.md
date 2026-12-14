@@ -56,7 +56,16 @@ States also store solver information such as bounds:
 pressure = State(300000.0, bounds=(0.0, None), keep_feasible=True)
 ```
 
-Bounds are collected by the solvers and passed to the nonlinear least-squares routine.
+Bounds are collected by the solvers and respected throughout the nonlinear solve.
+
+Every numeric State, `StateArray` and derived expression has a live, read-only `.derivative`, which can be chained and used anywhere a State can, including inside governing equations:
+
+```python
+acceleration = velocity.derivative
+head_rate = (density * g * height).derivative
+```
+
+In a transient run it is the change over the current time step divided by the step size, worked out together with the rest of the step; in a steady-state solve it is 0 (and `network.time.derivative` is 1). See [TRANSIENT_SOLVER.md](../Solvers/TRANSIENT_SOLVER.md#time-derivatives) and [STEADY_STATE_SOLVER.md](../Solvers/STEADY_STATE_SOLVER.md#time-derivatives).
 
 ## Numerical arrays and `StateArray`
 

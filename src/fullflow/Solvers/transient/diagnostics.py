@@ -90,17 +90,15 @@ class TransientPrinter:
         for label, value in (
             ("Success", True),
             ("Time", f"{float(self.network.time.value):.9g} s"),
-            ("Solver method", settings.solver_method),
-            ("Jacobian method", settings.jacobian_method),
-            ("Initialization time", f"{elapsed:.3f} s"),
-            ("Runtime cache reused", reused),
-            ("Residual evaluations", consistency.reconciliation_residual_calls),
+            ("Compute time", f"{elapsed:.3f} s"),
+            ("Reused model setup", reused),
+            ("Model evaluations", consistency.reconciliation_residual_calls),
             ("Nonlinear solves", consistency.reconciliation_scipy_solves),
             ("Scaling Jacobian builds", consistency.reconciliation_scale_jacobian_builds),
-            ("Reported nonlinear Jacobian evaluations", consistency.reconciliation_reported_jacobian_builds),
-            ("Final max |residual|", f"{consistency.max_residual:.3e}"),
-            ("Final max |scaled residual|", f"{consistency.max_scaled_residual:.3e}"),
-            ("Scaled residual tolerance", f"{settings.rtol:.3e}"),
+            ("Solver Jacobian builds", consistency.reconciliation_reported_jacobian_builds),
+            ("Final largest equation error", f"{consistency.max_residual:.3e}"),
+            ("Final largest scaled equation error", f"{consistency.max_scaled_residual:.3e}"),
+            ("Scaled error tolerance (rtol)", f"{settings.rtol:.3e}"),
         ):
             table.add_row(_plain(label), _plain(value))
         self.console.print()
@@ -112,18 +110,17 @@ class TransientPrinter:
         retry_text = f", retries={diagnostics.retries}" if diagnostics.retries else ""
         work = diagnostics.work or {}
         work_text = (
-            f", wall={work['wall_seconds']:.4f} s"
-            f", residuals={work['residual_calls']}"
-            f", Jacobians={work['newton_jacobian_builds']}"
-            f", SciPy={work['scipy_solves']}"
-            f", consistency={work['consistency_residual_calls']}"
+            f", compute time={work['wall_seconds']:.4f} s"
+            f", model evaluations={work['residual_calls']}"
+            f", Jacobian builds={work['newton_jacobian_builds']}"
+            f", fallback solves={work['scipy_solves']}"
             if work else ""
         )
         self.console.print(
-            f"Transient step accepted: "
+            f"Step: "
             f"t={diagnostics.time:.9g}, "
             f"dt={diagnostics.dt:.9g}, "
-            f"max|scaled residual|={diagnostics.max_scaled_residual:.3e}"
+            f"largest scaled error={diagnostics.max_scaled_residual:.3e}"
             f"{retry_text}{work_text}"
         )
 
@@ -197,15 +194,13 @@ class TransientPrinter:
             table.add_row(_plain("Last nonlinear message"), _plain(last_message))
         requested_dt_text = f"{float(requested_dt):.9g}"
 
-        table.add_row(_plain("Solver type"), _plain("Fixed-step implicit backward Euler"))
+        table.add_row(_plain("Time stepping"), _plain("Backward Euler, fixed nominal step"))
         table.add_row(
             _plain("Nonlinear solver"),
-            _plain("Newton/Broyden" if method == "trf" else "SciPy least_squares"),
+            _plain("Newton with Broyden updates"),
         )
-        table.add_row(_plain("Solver method"), _plain(method))
-        table.add_row(_plain("Requested Jacobian method"), _plain(jac))
         if work_statistics and work_statistics.get("one_sided_jacobian_steps", 0):
-            table.add_row(_plain("Temporary Jacobian recovery"), _plain("2-point near command transitions"))
+            table.add_row(_plain("One-sided Jacobians"), _plain("near command changes"))
         table.add_row(_plain("Start time"), _plain(f"{start_time:.9g}"))
         table.add_row(_plain("Final time"), _plain(f"{final_time:.9g}"))
         table.add_row(_plain("Requested dt"), _plain(requested_dt_text))
@@ -214,50 +209,47 @@ class TransientPrinter:
         if diagnostics_list:
             table.add_row(_plain("Minimum dt used"), _plain(f"{min_dt:.9g}"))
             table.add_row(_plain("Maximum dt used"), _plain(f"{max_dt:.9g}"))
-        table.add_row(_plain("Solve time"), _plain(f"{solve_time:.3f} s"))
-        table.add_row(_plain("Accepted-step reported function evaluations"), _plain(total_nfev))
-        table.add_row(_plain("Accepted-step reported Jacobian evaluations"), _plain(total_njev))
+        table.add_row(_plain("Compute time"), _plain(f"{solve_time:.3f} s"))
+        table.add_row(_plain("Model evaluations in accepted steps"), _plain(total_nfev))
+        table.add_row(_plain("Jacobian builds in accepted steps"), _plain(total_njev))
         if work_statistics:
             for label, key in (
-                ("All implicit residual calls (incl. probes/retries)", "residual_calls"),
-                ("Implicit step solve calls (incl. probes/retries)", "implicit_step_calls"),
-                ("Newton Jacobian builds (incl. failed attempts)", "newton_jacobian_builds"),
-                ("Verified event-probe Jacobian reuses", "event_jacobian_seed_uses"),
-                ("Colored numerical Jacobian builds", "colored_jacobian_builds"),
-                ("Dense numerical Jacobian builds", "dense_jacobian_builds"),
-                ("Rejected colored Jacobians", "colored_jacobian_rejections"),
-                ("Rejected Newton solves", "newton_rejections"),
-                ("SciPy solver calls", "scipy_solves"),
-                ("SciPy refinement solves", "scipy_refinement_solves"),
-                ("Localized event probe solves", "event_probes"),
-                ("Post-switch algebraic residual calls", "reconciliation_residual_calls"),
-                ("Command-transition one-sided Jacobian steps", "one_sided_jacobian_steps"),
-                ("Fast-path Jacobian retentions", "fast_path_jacobian_retentions"),
-                ("Reused runtime cache", "runtime_cache_reused"),
-                ("Initial consistency residual calls", "initial_consistency_residual_calls"),
-                ("Colored consistency Jacobians", "consistency_colored_jacobian_builds"),
-                ("Rejected consistency coloring", "consistency_colored_jacobian_rejections"),
+                ("Model evaluations, all", "residual_calls"),
+                ("Step solves, all", "implicit_step_calls"),
+                ("Jacobian builds, all", "newton_jacobian_builds"),
+                ("Jacobians reused during event searches", "event_jacobian_seed_uses"),
+                ("Sparse Jacobian builds", "colored_jacobian_builds"),
+                ("Full Jacobian builds", "dense_jacobian_builds"),
+                ("Sparse Jacobians rejected", "colored_jacobian_rejections"),
+                ("Newton solves handed to the fallback", "newton_rejections"),
+                ("Fallback solves", "scipy_solves"),
+                ("Fallback refinement solves", "scipy_refinement_solves"),
+                ("Event search solves", "event_probes"),
+                ("Post-event model evaluations", "reconciliation_residual_calls"),
+                ("Steps with one-sided Jacobians", "one_sided_jacobian_steps"),
+                ("Jacobians kept between steps", "fast_path_jacobian_retentions"),
+                ("Reused model setup", "runtime_cache_reused"),
+                ("Initialization model evaluations", "initial_consistency_residual_calls"),
+                ("Initialization sparse Jacobians", "consistency_colored_jacobian_builds"),
+                ("Initialization sparse Jacobians rejected", "consistency_colored_jacobian_rejections"),
             ):
                 table.add_row(_plain(label), _plain(work_statistics.get(key, 0)))
             for label, key in (
-                ("Initialization (incl. initial history)", "initialization_seconds"),
-                ("Step work (incl. events/retries)", "step_seconds"),
-                ("Initial consistency (part of initialization)", "initial_consistency_seconds"),
-                ("Reconciliation (part of step work)", "reconciliation_seconds"),
-                ("Accepted-step history collection", "history_seconds"),
+                ("Initialization time", "initialization_seconds"),
+                ("Stepping time", "step_seconds"),
+                ("Consistency time", "initial_consistency_seconds"),
+                ("Post-event time", "reconciliation_seconds"),
+                ("Saving history", "history_seconds"),
             ):
                 if key in work_statistics:
                     table.add_row(_plain(label), _plain(f"{work_statistics[key]:.3f} s"))
-        table.add_row(_plain("Total cost"), _plain(f"{total_cost:.6e}"))
+        table.add_row(_plain("Fallback least-squares cost"), _plain(f"{total_cost:.6e}"))
         if last_optimality is not None:
-            table.add_row(_plain("Last scaled optimality"), _plain(f"{float(last_optimality):.3e}"))
-        table.add_row(_plain("Final max |raw residual|"), _plain(f"{max_residual:.3e}"))
-        table.add_row(_plain("Final max |scaled residual|"), _plain(f"{scaled_max:.3e}"))
-        table.add_row(_plain("Final RMS residual"), _plain(f"{rms_residual:.3e}"))
-        table.add_row(_plain("Scaled residual tolerance"), _plain(f"{rtol:.3e}"))
-        table.add_row(_plain("ftol"), _plain(f"{ftol:.3e}"))
-        table.add_row(_plain("xtol"), _plain(f"{xtol:.3e}"))
-        table.add_row(_plain("gtol"), _plain("disabled" if gtol is None else f"{gtol:.3e}"))
+            table.add_row(_plain("Fallback optimality"), _plain(f"{float(last_optimality):.3e}"))
+        table.add_row(_plain("Final largest equation error"), _plain(f"{max_residual:.3e}"))
+        table.add_row(_plain("Final largest scaled equation error"), _plain(f"{scaled_max:.3e}"))
+        table.add_row(_plain("Final RMS equation error"), _plain(f"{rms_residual:.3e}"))
+        table.add_row(_plain("Scaled error tolerance (rtol)"), _plain(f"{rtol:.3e}"))
 
         self.console.print()
         self.console.print(table)
@@ -349,7 +341,7 @@ class TransientPrinter:
             self._print_sensor_event_banner(event)
 
     def print_redline_abort(self, event: Any, filename: str | None = None) -> None:
-        """Backward-compatible alias for printing a redline Sensor event."""
+        """Print a redline Sensor event."""
         self._print_sensor_event_banner(event, abort=False, filename=filename)
 
     def print_sequence_abort(self, record: dict[str, Any]) -> None:

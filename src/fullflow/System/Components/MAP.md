@@ -61,14 +61,16 @@ temperature = products.temperature
 ```
 
 The HDF5 map group contains `axes/<input_name>` datasets and
-`outputs/<output_name>` datasets. `Map.from_hdf5` also supports the legacy
-group layout. Use `outputs=[...]` to select datasets, or
+`outputs/<output_name>` datasets. `Map.from_hdf5` also reads
+one- and two-axis groups that store `x` and `y` axis datasets next to the outputs. Use `outputs=[...]` to select datasets, or
 `outputs={"local_name": "dataset_name"}` to rename outputs.
 
 ## Performance and accuracy
 
 `Map` evaluates all outputs together, caches the most recently interpolated
 point, and uses a direct interpolation path for one- and two-dimensional maps.
+On long runs FullFlow also turns Map tables into fast native code by itself.
+Map outputs have a `.derivative` like any State.
 This is useful inside repeated network evaluations, but it does not change the
 model's physical or numerical accuracy: the grid density and interpolation
 error remain the user's responsibility. Avoid mixing inconsistent units or

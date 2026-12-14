@@ -8,6 +8,7 @@ import time
 import numpy as np
 from scipy.optimize import least_squares
 
+from fullflow.Engine.runtime import engine_enabled, resume, suspend
 from fullflow.Exceptions import FullFlowError, TransientStepError
 from fullflow.Solvers.equation_scaling import EquationScaling
 from fullflow.Solvers.jacobian import JacobianStructure
@@ -27,6 +28,9 @@ class ConsistencySolver:
         self.progress = None
         self.max_residual = 0.0
         self.max_scaled_residual = 0.0
+        self.engine_solves = 0
+        self.engine_fallbacks = 0
+        self._engine_pattern = None
 
     @staticmethod
     def references(cache):
@@ -38,7 +42,97 @@ class ConsistencySolver:
         try:
             self._solve_at_time(cache, t, settings, state_settings, references)
         finally:
+            resume(cache)
             self.reconciliation_seconds += time.perf_counter() - started
+
+    def _engine_solve(self, cache, residual, current, remaining, mask, indices, variables,
+                      settings, state_settings):
+        """Newton on the consistency rows with colored Jacobians; None leaves the solve to SciPy.
+
+        A failed solve is retraced at the points it reached and retried when the
+        schedule missed a dependency; a converged point must pass ``verify_evaluation``.
+        """
+        from fullflow.Engine.newton import (
+            ColoredJacobian, JacobianModel, NewtonFailure, newton_solve,
+        )
+        from fullflow.Engine.runtime import (
+            ScheduleChanged, evaluation_program, retrace, verify_evaluation,
+        )
+        from fullflow.Engine.structure import jacobian_structure
+
+        n, m = len(current), len(remaining)
+        lower = np.asarray([float(s.lower_bound) for s in variables])
+        upper = np.asarray([float(s.upper_bound) for s in variables])
+        position = {id(state): j for j, state in enumerate(cache.iteration_variables)}
+        attempts = 3
+        for attempt in range(attempts):
+            points = []
+
+            def traced(values):
+                result = residual(values)
+                full = cache.iteration_value_array()
+                if len(points) < 2:
+                    points.append(full)
+                else:
+                    points[1] = full
+                return result
+
+            try:
+                program = evaluation_program(cache, state_settings.max_passes, state_settings.tolerance)
+                key = (id(cache), cache.version, program, tuple(id(s) for s in variables),
+                       tuple(indices), m)
+                saved = self._engine_pattern
+                if saved is None or saved[0] != key:
+                    item_count = len(cache.transient_items)
+                    full_rows = item_count + m - len(indices)
+                    snapshot = cache.snapshot_mutable_states()
+                    try:
+                        pattern = jacobian_structure(cache, program, full_rows)
+                    finally:
+                        cache.restore_mutable_states(snapshot)
+                    if pattern is not None:
+                        rows = list(indices) + list(range(item_count, full_rows))
+                        columns = [position[id(state)] for state in variables]
+                        pattern = pattern[np.ix_(rows, columns)]
+                    saved = self._engine_pattern = (key, ColoredJacobian(pattern, n, m))
+                colored = saved[1]
+                last = [None]
+
+                def model_getter(x, r, force):
+                    matrix = colored.build(traced, x, r, lower, upper)
+                    # Row scales are fitted once so the merit function stays fixed.
+                    row_scale = None if last[0] is None else last[0].row_scale
+                    model = JacobianModel.from_jacobian(matrix, x, mask, 0.0, None, row_scale)
+                    last[0] = model
+                    return model, True
+
+                start = traced(current) if attempt else remaining
+                x, r, _, _ = newton_solve(
+                    traced, current, model_getter=model_getter, rtol=settings.rtol,
+                    lower=lower, upper=upper, r_start=start, max_iterations=20,
+                    rebuild_cost=len(colored.colors),
+                )
+                r = traced(x)
+                verify_evaluation(cache)
+            except ScheduleChanged:
+                continue
+            except NewtonFailure as failure:
+                if attempt + 1 < attempts and retrace(cache, points):
+                    continue
+                self.last_engine_failure = str(failure)
+                self.engine_fallbacks += 1
+                return None
+            except (FullFlowError, ValueError, FloatingPointError, OverflowError,
+                    np.linalg.LinAlgError) as failure:
+                self.last_engine_failure = str(failure)
+                self.engine_fallbacks += 1
+                return None
+            break
+        else:
+            self.engine_fallbacks += 1
+            return None
+        self.engine_solves += 1
+        return x, r, EquationScaling(np.ones(m, dtype=bool), last[0].row_scale)
 
     def _solve_at_time(self, cache, t, settings, state_settings, references):
         """Resolve a mode change while preserving integrated quantities."""
@@ -83,7 +177,18 @@ class ConsistencySolver:
         if not np.all(np.isfinite(remaining)):
             raise TransientStepError(f'Nonfinite consistency residual during consistency solve t={t:.9g}.')
         scales = EquationScaling(mask)
-        if variables and np.max(np.abs(remaining), initial=0.0) > settings.rtol:
+        solved = None
+        if (variables and engine_enabled()
+                and np.max(np.abs(remaining), initial=0.0) > settings.rtol):
+            solved = self._engine_solve(cache, residual, current, remaining, mask,
+                                        indices, variables, settings, state_settings)
+            if solved is None:
+                suspend(cache)
+                remaining = residual(current)
+            else:
+                current, remaining, scales = solved
+        if (variables and solved is None
+                and np.max(np.abs(remaining), initial=0.0) > settings.rtol):
             lower = np.asarray([float(s.lower_bound) for s in variables])
             upper = np.asarray([float(s.upper_bound) for s in variables])
             self.reconciliation_scale_jacobian_builds += 1

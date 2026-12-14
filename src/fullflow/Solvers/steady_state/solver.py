@@ -21,6 +21,13 @@ if TYPE_CHECKING:
     from fullflow.System import Network
 
 
+# Nonlinear solver settings chosen by FullFlow for steady solves and time sweeps.
+_SOLVER_SETTINGS = {
+    "solver_method": "trf", "jacobian_method": "3-point", "ftol": 1e-8, "xtol": 1e-8, "gtol": 1e-8,
+    "state_max_passes": 5, "state_tolerance": 1e-10, "max_step_retries": 8, "minimum_dt": None,
+}
+
+
 class SteadyState:
     """Steady-state, static-evaluation, and quasi-steady solver front end."""
 
@@ -230,11 +237,7 @@ class SteadyState:
 
         return residual
 
-    def evaluate_network_states(
-        self,
-        max_passes: int = 20,
-        tolerance: float = 1e-10,
-    ) -> None:
+    def evaluate_network_states(self, max_passes: int = 20, tolerance: float = 1e-10) -> None:
         """Settle component-derived states without changing iteration variables."""
         self.evaluator.run(max_passes=max_passes, tolerance=tolerance)
 
@@ -246,6 +249,9 @@ class SteadyState:
         metadata: dict[str, Any] | None = None,
     ):
         """Run one static evaluation."""
+        rates = self.network.__dict__.get("_rate_context")
+        if rates is not None:
+            rates.invalidate()
         solution, diagnostics = self.static_runner.run_once(
             filename=filename,
             state_settings=state_settings,
@@ -268,17 +274,23 @@ class SteadyState:
         metadata: dict[str, Any] | None = None,
     ):
         """Run one nonlinear solve."""
+        from fullflow.Solvers import rates
+
+        rates.steady(self.network)
         self._active_state_settings = state_settings or StateEvaluationSettings(max_passes=5)
         self.statistics.enabled = statistics
-        solution, diagnostics = self.nonlinear_runner.run_once(
-            filename=filename,
-            least_squares_settings=least_squares_settings,
-            state_settings=self._active_state_settings,
-            statistics=self.statistics,
-            statistics_filename=statistics_filename,
-            group_path=group_path,
-            metadata=metadata,
-        )
+        try:
+            solution, diagnostics = self.nonlinear_runner.run_once(
+                filename=filename,
+                least_squares_settings=least_squares_settings,
+                state_settings=self._active_state_settings,
+                statistics=self.statistics,
+                statistics_filename=statistics_filename,
+                group_path=group_path,
+                metadata=metadata,
+            )
+        finally:
+            rates.finish(self.network)
 
         if isinstance(diagnostics, StaticDiagnostics):
             self._last_success_kind = "static"
@@ -364,18 +376,13 @@ class SteadyState:
         filename: str | None = None,
         verbose: bool = False,
         statistics: bool = False,
-        state_max_passes: int = 20,
-        state_tolerance: float = 1e-10,
         group: str | None = None,
     ):
         """Evaluate the network without nonlinear solving."""
         self._linearization_source = None
         self._ignore_balances = None
         self._runtime_cache = None
-        state_settings = StateEvaluationSettings(
-            max_passes=state_max_passes,
-            tolerance=state_tolerance,
-        )
+        state_settings = StateEvaluationSettings(max_passes=20, tolerance=1e-10)
         result = self._static_evaluate_once(
             filename=filename,
             group_path=run_group_path("steady_state", group=group),
@@ -395,20 +402,12 @@ class SteadyState:
         dt: float | None = None,
         t_final: float | None = None,
         exceptions=None,
-        max_step_retries: int = 8,
-        minimum_dt: float | None = None,
-        solver_method: str = "trf",
-        jacobian_method: str = "3-point",
-        ftol: float = 1e-8,
-        xtol: float = 1e-8,
-        gtol: float | None = 1e-8,
         rtol: float = 1e-2,
-        state_max_passes: int = 5,
-        state_tolerance: float = 1e-10,
         ignore_balances=None,
         group: str | None = None,
     ):
         """Solve the network steady state."""
+        solver = _SOLVER_SETTINGS
         self._linearization_source = None
         self._solution_records = SolutionRecords()
         self._linearization_tolerance = None
@@ -428,16 +427,8 @@ class SteadyState:
                 history=history,
                 verbose=verbose,
                 statistics=statistics,
-                solver_method=solver_method,
-                jacobian_method=jacobian_method,
-                ftol=ftol,
-                xtol=xtol,
-                gtol=gtol,
                 rtol=rtol,
-                state_max_passes=state_max_passes,
-                state_tolerance=state_tolerance,
-                max_step_retries=max_step_retries,
-                minimum_dt=minimum_dt,
+                **solver,
                 ignore_balances=ignore_balances,
                 exceptions=exceptions,
                 metadata={"solve_type": "transient", "run_mode": "forced_steady_time_sweep"},
@@ -455,21 +446,19 @@ class SteadyState:
                 group=group,
                 verbose=verbose,
                 statistics=statistics,
-                state_max_passes=state_max_passes,
-                state_tolerance=state_tolerance,
             )
 
         least_squares_settings = LeastSquaresSettings(
-            solver_method=solver_method,
-            jacobian_method=jacobian_method,
-            ftol=ftol,
-            xtol=xtol,
-            gtol=gtol,
+            solver_method=solver["solver_method"],
+            jacobian_method=solver["jacobian_method"],
+            ftol=solver["ftol"],
+            xtol=solver["xtol"],
+            gtol=solver["gtol"],
             rtol=rtol,
         )
         state_settings = StateEvaluationSettings(
-            max_passes=state_max_passes,
-            tolerance=state_tolerance,
+            max_passes=solver["state_max_passes"],
+            tolerance=solver["state_tolerance"],
         )
         result = self._solve_once(
             filename=filename,

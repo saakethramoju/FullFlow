@@ -9,8 +9,8 @@ from collections.abc import Iterable, Mapping
 
 import numpy as np
 
-from fullflow.Exceptions import UnassignedStateError
-from fullflow.System.expressions import binary_expression, ValueReference
+from fullflow.Exceptions import DerivativeError, UnassignedStateError
+from fullflow.Engine.expressions import binary_expression, ValueReference
 
 
 __all__ = [
@@ -21,6 +21,9 @@ __all__ = [
     "is_assignable_state_like",
     "label_state_refs",
 ]
+
+# Returned by a native kernel that does not answer a read.
+NATIVE_MISS = object()
 
 
 @runtime_checkable
@@ -134,6 +137,8 @@ class State(StateValueOperations):
         "_code",
         "_labels",
         "_iteration_observer",
+        "_derivative",
+        "_native",
     )
 
     def __init__(
@@ -154,6 +159,8 @@ class State(StateValueOperations):
         self._code = hex(id(self))
         self._labels: list[str] = []
         self._iteration_observer = None
+        self._derivative = None
+        self._native = None
 
         if value is not None:
             self.value = value
@@ -349,6 +356,11 @@ class State(StateValueOperations):
     @property
     def value(self) -> Any:
         if self._expr is not None:
+            native = self._native
+            if native is not None:
+                value = native.read(self)
+                if value is not NATIVE_MISS:
+                    return value
             try:
                 value = self._expr()
                 if type(value) is float and self._array_shape is None and type(self) is State:
@@ -404,6 +416,8 @@ class State(StateValueOperations):
         """Make this State derive its value from another State-like object or callable."""
         if source is self:
             raise ValueError("A State cannot derive from itself.")
+        if getattr(self._expr, "_fullflow_derivative", False):
+            raise AttributeError("State derivatives are read-only.")
 
         if is_state_like(source):
             self._expr = ValueReference(source)
@@ -418,6 +432,14 @@ class State(StateValueOperations):
     def __ilshift__(self, source: Any) -> "State":
         """In-place shorthand for ``derive_from``."""
         return self.derive_from(source)
+
+    @property
+    def derivative(self) -> "State":
+        """Live, read-only time derivative: the integrator's derivative operator."""
+        if self._derivative is None:
+            from fullflow.Solvers.rates import derivative_state
+            self._derivative = derivative_state(self)
+        return self._derivative
 
     @property
     def previous(self) -> Any:
@@ -668,7 +690,10 @@ class State(StateValueOperations):
             value = self.value[index]
             return value.copy() if isinstance(value, np.ndarray) else value
         result = State._derived(selected)
-        result.value
+        try:
+            result.value
+        except DerivativeError:
+            pass
         return result
 
     def __pow__(self, other: Any) -> "State":

@@ -1,7 +1,7 @@
 """Restore only solver-owned States written by a component evaluation.
 
 Only exact FullFlow States use write tracking. Custom State-like proxies and
-State subclasses retain the original full restoration semantics.
+State subclasses use the full restoration semantics.
 """
 
 import math

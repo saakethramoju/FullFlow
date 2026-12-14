@@ -1,5 +1,6 @@
 """Shared value-copy helpers for restorable solver state."""
 
+import weakref
 from copy import deepcopy
 from dataclasses import fields, is_dataclass
 from functools import lru_cache
@@ -45,16 +46,156 @@ def _class_field_names(cls):
 
 def field_names(obj):
     """Return instance fields, including inherited slots and dataclass fields."""
+    declared = _class_field_names(type(obj))
+    if not declared:
+        names = getattr(obj, "__dict__", None)
+        if names is None:
+            return ()
+        return tuple(name for name in names if name != "_fullflow_equation_layouts")
     names = list(vars(obj)) if hasattr(obj, "__dict__") else []
     names.extend(name for name in _class_field_names(type(obj))
                  if name not in names and hasattr(obj, name))
     return tuple(name for name in names if name != "_fullflow_equation_layouts")
 
 
+_SCALAR_TYPES = frozenset((float, int, bool, str, bytes, type(None), complex))
+_UNSET = object()
+
+
+class OutputPin:
+    """Snapshot of a ``Lookup`` output object, copied only before it changes in place.
+
+    Every pin a Lookup owns is copied before the Lookup computes a new output, and
+    a pin of an object is copied before the object is updated in place through the
+    Lookup, so an unmaterialized pin still holds the captured contents.
+    """
+
+    __slots__ = ("target", "copy", "__weakref__")
+
+    def __init__(self, target: Any) -> None:
+        self.target = target
+        self.copy = _UNSET
+
+    def materialize(self) -> None:
+        if self.copy is _UNSET:
+            try:
+                self.copy = deepcopy(self.target)
+            except Exception:
+                self.copy = self.target
+
+    def captured(self) -> Any:
+        return self.target if self.copy is _UNSET else self.copy
+
+
+# Unmaterialized pins by id(target). A pin holds its target, so the id is not reused
+# while a pin in the set is alive.
+_PINS: dict[int, "weakref.WeakSet[OutputPin]"] = {}
+# Unmaterialized pins by id(owning Lookup).
+_OWNED: dict[int, "weakref.WeakSet[OutputPin]"] = {}
+
+
+def _members(table: dict, key: int) -> "weakref.WeakSet[OutputPin]":
+    members = table.get(key)
+    if members is None:
+        if len(table) >= 4096:
+            for stale in [stale for stale, entries in table.items() if not entries]:
+                del table[stale]
+        members = table[key] = weakref.WeakSet()
+    return members
+
+
+def _pin(value: Any, owner: Any = None) -> OutputPin:
+    pin = _find_pin(value)
+    if owner is not None:
+        _members(_OWNED, id(owner)).add(pin)
+    return pin
+
+
+def _find_pin(value: Any) -> OutputPin:
+    pins = _members(_PINS, id(value))
+    for pin in pins:
+        if pin.target is value:
+            return pin
+    pin = OutputPin(value)
+    pins.add(pin)
+    return pin
+
+
+def adopt_copy(value: Any, copied: Any) -> None:
+    """Give unmaterialized pins of ``value`` an equal copy that is never changed in place."""
+    pins = _PINS.pop(id(value), None)
+    if pins:
+        for pin in tuple(pins):
+            if pin.target is value and pin.copy is _UNSET:
+                pin.copy = copied
+
+
+def release_owned(owner: Any) -> None:
+    """Copy every pin ``owner`` holds before it computes a new output."""
+    pins = _OWNED.pop(id(owner), None)
+    if pins:
+        for pin in tuple(pins):
+            if pin.copy is _UNSET:
+                release_pins(pin.target)
+                pin.materialize()
+
+
+def release_pins(value: Any) -> None:
+    """Copy every pin of ``value`` before ``value`` is changed in place."""
+    pins = _PINS.pop(id(value), None)
+    if pins:
+        for pin in tuple(pins):
+            if pin.target is value:
+                pin.materialize()
+
+
+def _deep_copied(value: Any) -> bool:
+    """True when :func:`copy_state_value` copies ``value`` with ``deepcopy``."""
+    if type(value) in _SCALAR_TYPES:
+        return False
+    if type(value) is np.ndarray and not value.dtype.hasobject:
+        return False
+    return not (isinstance(value, (Component, dict, list, tuple, set, frozenset)) or is_state_like(value))
+
+
+def output_owners(cache) -> dict[int, Any]:
+    """Map ``id(lookup.output)`` to its Lookup for a runtime cache's network."""
+    owners = cache.__dict__.get("_output_owners")
+    if owners is None or owners[0] != cache.version:
+        from fullflow.System.Components.Lookup import Lookup
+
+        owners = (cache.version, {id(component.output): component
+                                  for component in cache.component_list if isinstance(component, Lookup)})
+        cache._output_owners = owners
+    return owners[1]
+
+
+def _pin_or_copy(value: Any, owner: Any = None) -> Any:
+    return _pin(value, owner) if _deep_copied(value) else copy_state_value(value)
+
+
+def snapshot_state(state: State, owners: dict[int, Any] | None):
+    """Snapshot a State's value triplet, pinning the objects of a Lookup output.
+
+    The Lookup changes only its current output object in place; earlier values
+    held as transient history are replaced, never changed.
+    """
+    owner = owners.get(id(state)) if owners else None
+    if owner is not None:
+        return snapshot_triplet(state._value, state._previous, state._second_previous,
+                                lambda value: _pin_or_copy(value, owner))
+    return snapshot_triplet(state._value, state._previous, state._second_previous, copy_state_value)
+
+
 def copy_state_value(value: Any) -> Any:
     """Return a restorable copy of a network value."""
     if type(value) in (float, int, bool, str, bytes, type(None), complex):
         return value
+    if type(value) is OutputPin:
+        try:
+            return deepcopy(value.captured())
+        except Exception:
+            return value.captured()
     if type(value) is np.ndarray and not value.dtype.hasobject:
         return value.copy(order="K")
     if isinstance(value, Component) or is_state_like(value):
@@ -90,18 +231,20 @@ def copy_state_value(value: Any) -> Any:
 class NetworkStateSnapshot:
     """Capture and restore State values before independent transient runs."""
 
-    def __init__(self, states: list[State]) -> None:
+    def __init__(self, states: list[State], owners: dict[int, Any] | None = None) -> None:
         self.states = states
-        self.values = {
-            state: snapshot_triplet(
-                state._value, state._previous, state._second_previous,
-                copy_state_value,
-            )
-            for state in states
-        }
+        values = {}
+        scalars = _SCALAR_TYPES
+        for state in states:
+            value, previous, second_previous = state._value, state._previous, state._second_previous
+            if type(value) in scalars and type(previous) in scalars and type(second_previous) in scalars:
+                values[state] = (value, previous, second_previous)
+            else:
+                values[state] = snapshot_state(state, owners)
+        self.values = values
 
     @classmethod
-    def capture(cls, network) -> "NetworkStateSnapshot":
+    def capture(cls, network, owners: dict[int, Any] | None = None) -> "NetworkStateSnapshot":
         """Capture a restorable snapshot of the network state."""
         states: list[State] = []
         seen_objects: set[int] = set()
@@ -147,7 +290,7 @@ class NetworkStateSnapshot:
                 visit(item)
 
         visit(network)
-        return cls(states)
+        return cls(states, owners)
 
     def restore(self) -> None:
         """Restore the captured network and solver state."""

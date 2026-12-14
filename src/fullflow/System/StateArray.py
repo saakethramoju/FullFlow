@@ -1,14 +1,18 @@
 """Live, fixed-shape groups of scalar State references."""
 
 import operator
+import weakref
 
 import numpy as np
 
 from .State import State, is_state_like
-from fullflow.System.expressions import BinaryExpression, ValueReference
+from fullflow.Engine.expressions import BinaryExpression, ValueReference
 from fullflow.Exceptions import UnassignedStateError
 
 __all__ = ["StateArray"]
+
+# StateArrays whose members derive from one whole-array source.
+WHOLE_ARRAY_DERIVED = weakref.WeakSet()
 
 
 class StateArray:
@@ -40,6 +44,7 @@ class StateArray:
         self._flat_members = tuple(self._members.flat)
         self._whole_array_source = None
         self._whole_array_expressions = ()
+        self._derivative = None
         try:
             self.value
         except UnassignedStateError:
@@ -95,6 +100,16 @@ class StateArray:
         return np.asarray(values).reshape(self.shape)
 
     @property
+    def derivative(self):
+        """Live, read-only time derivatives of the members, in the same layout."""
+        if self.__dict__.get("_derivative") is None:
+            members = np.empty(self.shape, dtype=object)
+            for index in np.ndindex(self.shape):
+                members[index] = self._members[index].derivative
+            self._derivative = StateArray(members)
+        return self._derivative
+
+    @property
     def previous(self):
         """Values from the most recently accepted transient step."""
         return np.asarray([state.previous for state in self._members.flat]).reshape(self.shape)
@@ -139,6 +154,8 @@ class StateArray:
         members = list(self._members.flat)
         if len(set(map(id, members))) != len(members):
             raise ValueError("Cannot derive a StateArray with repeated members.")
+        if any(getattr(member._expr, "_fullflow_derivative", False) for member in members):
+            raise AttributeError("State derivatives are read-only.")
 
         if isinstance(source, StateArray):
             if source.shape != self.shape:
@@ -179,6 +196,7 @@ class StateArray:
 
         self._whole_array_source = source
         self._whole_array_expressions = tuple(member._expr for member in members)
+        WHOLE_ARRAY_DERIVED.add(self)
         return self
 
     def __ilshift__(self, source):

@@ -63,6 +63,26 @@ feedback functions must be deterministic and side-effect-free because the solver
 may call them multiple times at a proposed timestep. Hard discontinuities should
 use accepted-step feedback or the event-driven switching mode instead.
 
+Inputs can be rates. A cruise controller that only measures the distance to the
+car ahead can get the closing speed from `gap.derivative`:
+
+```python
+gap = lead_position - follower_position
+
+Sequence(
+    "Cruise Control", network,
+    target=acceleration,
+    function=lambda t, gap, closing_speed, speed:
+        k_gap * (gap - 5.0 - 1.8 * speed) + k_speed * closing_speed,
+    inputs=[gap, gap.derivative, speed],
+    continuous=True,
+)
+```
+
+With `continuous=True` the rate belongs to the step being solved, so the
+controller and the plant stay coupled. See
+`examples/transient/31cruise_control.py`.
+
 ## Bang-bang and localized switching
 
 A controller using hysteresis needs the last accepted command. Here the
@@ -107,11 +127,12 @@ states without integrating over a nearly zero-duration step. For a switch
 bracketed extremely close to the accepted boundary, it first verifies the
 right-hand command change with the physical States held fixed. A genuine
 pressure-threshold crossing still uses implicit event localization; it is not
-moved to the boundary merely because its time is close. A time-driven event at an accepted boundary keeps its committed right-hand
-command even when the stored timestep time is rounded slightly below the
+moved to the boundary merely because its time is close. A time-driven event at an accepted
+boundary keeps its committed right-hand command even when the stored timestep time is rounded slightly below the
 exact discontinuity. This also supports strict (`>`) and inclusive (`>=`)
 time tests without repeatedly switching between the left and right limits.
-Failed reconciliation restores the accepted mode and States. Every localized trial is checked against
+Failed reconciliation restores the accepted mode and States.
+Every localized trial is checked against
 the normal residual tolerance; event probes cost additional nonlinear work.
 
 An event search cannot guarantee detection of multiple switches whose endpoints
@@ -211,7 +232,7 @@ traces into State targets. `Sequence.abort(condition=..., delay=...)` remains
 available for clean conditional stopping. These workflows are independent of
 the sampled controller interface.
 
-## Examples and compatibility
+## Examples
 
 - `examples/transient/27pid_throttle.py` — sampled chamber-pressure PID with a
   throttle map, fuel/oxidizer actuators, and a transient engine network.
@@ -220,8 +241,6 @@ the sampled controller interface.
 - `examples/transient/29thrust_vectoring_lqr.py` — sampled rocket thrust-vector LQR.
 - `examples/transient/6bang_bang_control.py` — detailed fluid-system pressure regulation.
 
-The dedicated `PID` Component was removed. Applications using its continuously
-integrated error State or public PID diagnostics must migrate explicitly;
-sampled digital PID is not generally mathematically identical to continuous
-PID. For continuous controller internal dynamics, use ordinary custom
-Components with `dynamics` as before. Other physical Component APIs are unchanged.
+Sampled digital PID is not generally mathematically identical to continuous
+PID. For continuous controller internal dynamics, write a custom Component with
+`dynamics`.

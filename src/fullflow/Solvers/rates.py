@@ -1,0 +1,578 @@
+"""Time derivatives as the derivative operator of the active integrator.
+
+``quantity.derivative`` is a derived State whose expression is a
+``DerivativeNode``. During a backward Euler step it evaluates
+
+    D[q] = (q - q_n) / h
+
+at the current trial point, with ``q_n`` the value of ``q`` at the last
+accepted step. Integrated States return their declared rate, ``network.time``
+returns 1, and every derivative is 0 in a steady-state solve. Zero-duration
+evaluations (initialization, reconciliation) and accepted points use stored
+rates: at an accepted step the operator value at that step, after
+initialization or a reconciliation the rates of uncommitted probe steps.
+"""
+
+from __future__ import annotations
+
+import math
+from contextlib import contextmanager
+import weakref
+
+import numpy as np
+
+from fullflow.Exceptions import DerivativeError, UnassignedStateError
+
+_trace = None
+
+
+def _trace_module():
+    global _trace
+    if _trace is None:
+        from fullflow.Engine import trace
+        _trace = trace
+    return _trace
+
+
+_nodes: "weakref.WeakSet[DerivativeNode]" = weakref.WeakSet()
+_contexts: list = []
+_active = [None]
+
+# Probe step as a fraction of the nominal step size.
+PROBE_FRACTION = 0.1
+_PROBE_ITERATIONS = 30
+_MIXING_DEPTH = 6
+_RATE_TOLERANCE = 1e-10
+_RATE_NOISE = 1e-5
+
+
+class RatesUnavailable(DerivativeError, UnassignedStateError):
+    """No solved operating point supplies the requested derivative."""
+
+
+class DerivativeNode:
+    """Expression of ``source.derivative``."""
+
+    __slots__ = ("source", "context", "__weakref__")
+    _fullflow_derivative = True
+
+    def __init__(self, source):
+        self.source = source
+        self.context = None
+        _nodes.add(self)
+
+    def __call__(self):
+        context = self.context
+        if context is None:
+            context = _locate(self)
+        return context.rate(self)
+
+    def __reduce__(self):
+        return DerivativeNode, (self.source,)
+
+
+def derivative_state(source):
+    from fullflow.System.State import State
+    return State._derived(DerivativeNode(source))
+
+
+def _numeric(value):
+    if type(value) is float:
+        return value
+    if isinstance(value, np.ndarray):
+        if value.dtype.kind not in "biuf":
+            raise DerivativeError("A derivative requires a numeric quantity.")
+        return value.astype(float)
+    if isinstance(value, (bool, np.bool_)) or value is None or isinstance(value, (str, bytes)):
+        raise DerivativeError(f"A derivative requires a numeric quantity, got {type(value).__name__}.")
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        array = np.asarray(value)
+        if array.dtype.kind not in "biuf":
+            raise DerivativeError("A derivative requires a numeric quantity.") from None
+        return array.astype(float)
+
+
+def _current(source):
+    return _numeric(source.value)
+
+
+def _zero_like(value):
+    return np.zeros_like(value) if isinstance(value, np.ndarray) else 0.0
+
+
+def _source_of(state):
+    """Node whose value a derived State holds, or None."""
+    expression = getattr(state, "_expr", None)
+    return expression if type(expression) is DerivativeNode else None
+
+
+def _same(a, b) -> bool:
+    try:
+        return bool(np.array_equal(np.asarray(a, dtype=float), np.asarray(b, dtype=float), equal_nan=True))
+    except (TypeError, ValueError):
+        return False
+
+
+def _locate(node):
+    """Bind ``node`` to the context of the network it reads."""
+    inner = _source_of(node.source)
+    if inner is not None:
+        context = inner.context or _locate(inner)
+        context.bind(node)
+        return context
+    context = _active[0]
+    if context is not None and context.solving:
+        context.bind(node)
+        return context
+    for candidate in reversed(_contexts):
+        context = candidate()
+        if context is not None and context.reads_network(node):
+            context.bind(node)
+            return context
+    raise RatesUnavailable("A State derivative requires a solved network operating point.")
+
+
+def context_for(network, create=False):
+    context = network.__dict__.get("_rate_context")
+    if context is None and create:
+        context = network._rate_context = RateContext(network)
+        _contexts.append(weakref.ref(context))
+    return context
+
+
+class RateContext:
+    """Derivative histories and stored rates of one network."""
+
+    def __init__(self, network):
+        self.network = network
+        self.time = network.time
+        self.mode = "transient"
+        self.solving = False
+        self.nodes = []
+        self.bound = set()
+        self.history = {}
+        self.known = {}
+        self.h = None
+        self.trial = False
+        self.cache = None
+        self.direct = {}
+        self.state_ids = frozenset()
+        self.allow_unknown = False
+        self.used_unknown = False
+        self.nominal_dt = None
+        self.linear = None
+        # Steps for which a chained node of order m still reports its probe rate.
+        self.hold = {}
+        self.evaluating = set()
+
+    # Binding --------------------------------------------------------------
+    def bind(self, node):
+        if id(node) not in self.bound:
+            self.bound.add(id(node))
+            self.nodes.append(node)
+            node.context = self
+
+    def reads_network(self, node) -> bool:
+        from fullflow.Engine.trace import instrumented, read_set
+
+        if not self.state_ids:
+            from fullflow.Solvers.state_copy import NetworkStateSnapshot
+            ids = {id(state) for state in NetworkStateSnapshot.capture(self.network).states}
+            ids.add(id(self.time))
+            self.state_ids = frozenset(ids)
+        base = node.source
+        inner = _source_of(base)
+        while inner is not None:
+            base = inner.source
+            inner = _source_of(base)
+        if base is self.time:
+            return True
+        try:
+            with instrumented():
+                reads = read_set(lambda: base.value)
+        except Exception:
+            return False
+        return any(id(state) in self.state_ids for state in reads)
+
+    def adopt(self):
+        """Bind every existing derivative of a quantity that reads this network."""
+        for node in list(_nodes):
+            if node.context is None and self.reads_network(node):
+                self.bind(node)
+
+    # Configuration --------------------------------------------------------
+    def configure(self, cache):
+        """Direct rates and network membership for a transient runtime cache."""
+        items = getattr(cache, "transient_items", None)
+        if items is None:
+            # The cache is still being built.
+            return
+        self.cache = cache
+        direct = {}
+        for item in items:
+            direct[id(item.state)] = item
+        self.direct = direct
+        ids = {id(state) for state in getattr(cache, "all_state_refs", ())}
+        ids.add(id(self.time))
+        self.state_ids = frozenset(ids)
+
+    def set_step(self, dt, cache):
+        self.mode = "transient"
+        if cache is not self.cache:
+            self.configure(cache)
+        if dt > 0.0:
+            self.h = float(dt)
+            self.trial = True
+        else:
+            self.trial = False
+
+    # Evaluation -----------------------------------------------------------
+    def rate(self, node):
+        if node.context is not self:
+            self.bind(node)
+        source = node.source
+        if source is self.time:
+            return 1.0
+        inner = _source_of(source)
+        if inner is not None and inner.source is self.time:
+            return 0.0
+        if self.linear is not None:
+            rate = self.linear.get(id(source))
+            if rate is None:
+                raise DerivativeError(
+                    "linearize() does not support governing equations that read the .derivative "
+                    "of a quantity other than an integrated State or time (an implicit DAE).")
+            return _numeric(_current(rate))
+        if self.mode == "steady":
+            return _zero_like(_current(source))
+        item = self.direct.get(id(source))
+        if item is not None:
+            if item.force_steady:
+                return _zero_like(_current(source))
+            key = id(node)
+            if key in self.evaluating:
+                raise DerivativeError("A declared rate reads the derivative of its own State.")
+            self.evaluating.add(key)
+            try:
+                tracer = _trace_module()
+                if tracer._stack:
+                    return _numeric(tracer.rate_reads(self.cache._derivative_value, item))
+                return _numeric(self.cache._derivative_value(item))
+            finally:
+                self.evaluating.discard(key)
+        if self.trial:
+            if id(node) in self.hold:
+                # After a start, order m holds its probe rate for m - 1 steps so
+                # chained differences never mix probe rates with backward ones.
+                return self.known[id(node)]
+            history = self.history.get(id(node))
+            if history is None:
+                raise DerivativeError(
+                    "A State derivative has no accepted history in this run; create "
+                    "the .derivative before solving.")
+            return (_current(source) - history) / self.h
+        rate = self.known.get(id(node))
+        if rate is not None and not self.solving:
+            point = self.history.get(id(node))
+            if point is None or not _same(_current(source), point):
+                raise DerivativeError(
+                    "The network changed after its last solve; solve again to read this rate.")
+        if rate is None:
+            if self.allow_unknown:
+                self.used_unknown = True
+                return _zero_like(_current(source))
+            raise DerivativeError("No rate is available for this State derivative at this point.")
+        return rate
+
+    def difference_terms(self, node):
+        """``(history, h)`` when ``rate(node)`` is ``(value(source) - history) / h`` here, else None."""
+        if node.context is not self:
+            self.bind(node)
+        source = node.source
+        if source is self.time:
+            return None
+        inner = _source_of(source)
+        if inner is not None and inner.source is self.time:
+            return None
+        if (self.linear is not None or self.mode == "steady" or id(source) in self.direct
+                or not self.trial or id(node) in self.hold):
+            return None
+        history = self.history.get(id(node))
+        if history is None:
+            return None
+        return history, self.h
+
+    def _values(self):
+        return {id(node): _current(node.source) for node in self.nodes}
+
+    def accept(self):
+        """An accepted step: store operator values as rates and restart histories."""
+        if not self.nodes:
+            return
+        if self.trial:
+            rates = {id(node): node() for node in self.nodes}
+            self.history = self._values()
+            self.known = rates
+            self.trial = False
+            self.hold = {key: steps - 1 for key, steps in self.hold.items() if steps > 1}
+        else:
+            self.history = self._values()
+
+    def restart(self):
+        """The current point replaces the accepted one (right limit of an event)."""
+        if not self.nodes:
+            return
+        self.history = self._values()
+        self.known = {}
+        self.trial = False
+        self.hold = {}
+
+    def invalidate(self):
+        """The network was changed outside a solve: no stored rate or history applies."""
+        self.history = {}
+        self.known = {}
+        self.trial = False
+        self.hold = {}
+
+    # Probe ----------------------------------------------------------------
+    def _chain(self, node):
+        """(base quantity, order) for the rate of ``node`` at a probe origin."""
+        order = 1
+        source = node.source
+        while True:
+            if source is self.time or id(source) in self.direct:
+                return None
+            inner = _source_of(source)
+            if inner is None:
+                return source, order
+            inner_source = inner.source
+            if inner_source is self.time or id(inner_source) in self.direct:
+                # The inner derivative is a declared rate: differentiate its values.
+                return source, order
+            order += 1
+            source = inner_source
+
+    def probe(self, solver, settings, state_settings):
+        """Rates at the current point from uncommitted implicit probe steps."""
+        from fullflow.Solvers.linearization.checkpoints import OperatingCheckpoint
+
+        self.hold = {}
+        chains = {}
+        for node in self.nodes:
+            chain = self._chain(node)
+            if chain is not None:
+                chains[id(node)] = chain
+        if not chains:
+            self.known = {}
+            return
+        if not self.nominal_dt or not math.isfinite(self.nominal_dt) or self.nominal_dt <= 0.0:
+            raise DerivativeError("Initial rates need a positive nominal time step.")
+        network = solver.network
+        cache = solver._cache()
+        t0 = float(network.time.value)
+        checkpoint = OperatingCheckpoint(network, cache, capture_signature=False)
+        saved = (dict(self.history), dict(self.known), self.h, self.trial)
+        known = {}
+        try:
+            for order in sorted({order for _, order in chains.values()}):
+                group = {key: base for key, (base, m) in chains.items() if m == order}
+                known.update(self._probe_order(solver, settings, state_settings, group, order,
+                                               t0, checkpoint, saved))
+        except Exception as error:
+            solver.step_solver.discard_trial()
+            checkpoint.restore()
+            cache.clear_sequence_command_pending()
+            self.history, self.known, self.h, self.trial = saved
+            raise DerivativeError(f"Rate probe failed at t={t0:.9g}: {error}") from error
+        self.history, _, self.h, _ = saved
+        self.trial = False
+        self.known = known
+        self.hold = {key: order - 1 for key, (_, order) in chains.items() if order > 1}
+
+
+    def _probe_order(self, solver, settings, state_settings, group, order, t0, checkpoint, saved):
+        """Order-``order`` rates of the bases in ``group`` from uncommitted steps.
+
+        Samples at k*h for k = 0..max(2, order) are fitted by a polynomial. Each
+        sample is a Richardson combination of 1..order backward Euler substeps,
+        accurate to O(h**(order+1)). First-order rates use h = PROBE_FRACTION * dt;
+        higher orders use h = dt, so solver noise amplified by h**-order is no
+        larger than in the backward differences that follow.
+        """
+        cache = solver._cache()
+        step_solver = solver.step_solver
+        points = max(2, order)
+        substeps = range(1, order + 1)
+        combine = np.linalg.inv(np.array(
+            [[n ** -j for j in range(order)] for n in substeps], dtype=float))[0]
+        h0 = self.nominal_dt * (PROBE_FRACTION if order == 1 else 1.0)
+        bases = {id(base): base for base in group.values()}
+        samples = {key: [_numeric(_current(base))] for key, base in bases.items()}
+        for k in range(1, points + 1):
+            sample = {key: 0.0 for key in bases}
+            for count, weight in zip(substeps, combine):
+                sub = k * h0 / count
+                for i in range(1, count + 1):
+                    if i > 1:
+                        cache.store_previous_values()
+                    step_solver.run_once(
+                        t_new=t0 + i * sub, dt=sub, least_squares_settings=settings,
+                        state_settings=state_settings, commit=False,
+                    )
+                    step_solver.discard_trial()
+                for key, base in bases.items():
+                    sample[key] = sample[key] + weight * _numeric(_current(base))
+                checkpoint.restore()
+                cache.clear_sequence_command_pending()
+                self.history, self.known, self.h, self.trial = (
+                    dict(saved[0]), dict(saved[1]), saved[2], saved[3])
+            for key in bases:
+                samples[key].append(sample[key])
+        offsets = np.arange(points + 1, dtype=float) * h0
+        weights = np.linalg.inv(np.vander(offsets, increasing=True))[order] * math.factorial(order)
+        rates = {}
+        for key, base in group.items():
+            values = samples[id(base)]
+            rate = weights[0] * values[0]
+            for weight, value in zip(weights[1:], values[1:]):
+                rate = rate + weight * value
+            rates[key] = rate
+        return rates
+
+@contextmanager
+def linearizing(network, rates):
+    """Perturbation evaluations: declared rates by State id; other rates raise."""
+    context = context_for(network)
+    if context is None:
+        yield
+        return
+    saved, context.linear = context.linear, rates
+    try:
+        yield
+    finally:
+        context.linear = saved
+
+
+def prepare(network, cache, nominal_dt):
+    """Begin a transient run; derivatives may also be created by its first evaluations."""
+    context = context_for(network, create=True)
+    if cache is not None:
+        context.configure(cache)
+    context.mode = "transient"
+    context.nominal_dt = nominal_dt
+    _active[0] = context
+    context.solving = True
+    context.history = {}
+    context.known = {}
+    context.trial = False
+    context.allow_unknown = True
+    context.used_unknown = False
+    return context
+
+
+def finish(network):
+    context = context_for(network)
+    if context is not None:
+        context.solving = False
+        context.allow_unknown = False
+
+
+def initialize(context, solver, settings, state_settings, resolve, always=False):
+    """Probe rates at an initial or post-event point.
+
+    When evaluations there read rates (or ``always``), ``resolve`` re-solves the
+    point with the probe rates (ending with a history restart) and the probe is
+    repeated until the rates are a fixed point.
+    """
+    if context is None:
+        return
+    context.allow_unknown = False
+    if not context.nodes:
+        return
+    context.probe(solver, settings, state_settings)
+    if not (always or context.used_unknown):
+        return
+    cache = solver._cache()
+    keys = sorted(context.known)
+    shapes = [np.shape(context.known[key]) for key in keys]
+
+    def flatten(rates):
+        return np.concatenate([np.ravel(np.asarray(rates[key], dtype=float)) for key in keys]
+                              or [np.zeros(0)])
+
+    def unflatten(vector):
+        rates, start = {}, 0
+        for key, shape in zip(keys, shapes):
+            size = int(np.prod(shape)) if shape else 1
+            part = vector[start:start + size]
+            rates[key] = float(part[0]) if not shape else part.reshape(shape).copy()
+            start += size
+        return rates
+
+    # Fixed point r = probe(resolve(r)) with Anderson mixing: the plain iteration
+    # contracts only by about c / (c + h) when a governing equation weights a
+    # rate by c against probe steps of size h.
+    r = flatten(context.known)
+    hold = dict(context.hold)
+    image = r
+    residuals, images = [], []
+    previous_norm = math.inf
+    for _ in range(_PROBE_ITERATIONS):
+        context.known, context.hold = unflatten(r), dict(hold)
+        point = cache.iteration_value_array()
+        resolve()
+        # The probe is deterministic: an unchanged point gives the last probe's rates.
+        if np.array_equal(point, cache.iteration_value_array()):
+            context.known, context.hold = unflatten(image), hold
+            return
+        context.probe(solver, settings, state_settings)
+        hold = dict(context.hold)
+        if sorted(context.known) != keys or any(
+                np.shape(context.known[key]) != shape for key, shape in zip(keys, shapes)):
+            # A branch read different derivatives at this point: restart the mixing.
+            keys = sorted(context.known)
+            shapes = [np.shape(context.known[key]) for key in keys]
+            r = image = flatten(context.known)
+            residuals, images = [], []
+            previous_norm = math.inf
+            continue
+        g = image = flatten(context.known)
+        if not np.all(np.isfinite(g)):
+            raise DerivativeError("The initial-rate probe produced a non-finite derivative.")
+        f = g - r
+        scale = np.maximum(np.maximum(np.abs(g), np.abs(r)), 1.0)
+        norm = float(np.max(np.abs(f) / scale, initial=0.0))
+        if norm <= _RATE_TOLERANCE:
+            return
+        if norm <= _RATE_NOISE and norm > 0.5 * previous_norm:
+            # Stalled at the probe's noise level: solve the point once more with the
+            # probed rates so the accepted point and its rates agree.
+            context.known, context.hold = unflatten(g), dict(hold)
+            resolve()
+            context.known, context.hold = unflatten(g), hold
+            return
+        previous_norm = norm
+        residuals.append(f)
+        images.append(g)
+        if len(residuals) > 1:
+            df = np.column_stack([residuals[j + 1] - residuals[j] for j in range(len(residuals) - 1)])
+            dg = np.column_stack([images[j + 1] - images[j] for j in range(len(images) - 1)])
+            gamma = np.linalg.lstsq(df, f, rcond=None)[0]
+            r = g - dg @ gamma
+            if not np.all(np.isfinite(r)):
+                r = g
+        else:
+            r = g
+        del residuals[:-_MIXING_DEPTH], images[:-_MIXING_DEPTH]
+    raise DerivativeError("Rates did not converge between consistency and probe.")
+
+
+def steady(network):
+    """Every derivative of ``network`` is 0 (time 1) until the next transient run."""
+    context = context_for(network, create=True)
+    context.mode = "steady"
+    context.trial = False
+    context.solving = True
+    _active[0] = context

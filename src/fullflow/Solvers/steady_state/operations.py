@@ -13,6 +13,7 @@ from scipy import sparse
 
 from .settings import LeastSquaresSettings, StateEvaluationSettings
 from .statistics import SolverStatistics, statistics_path
+from fullflow.Engine.runtime import engine_enabled, resume, suspend
 from fullflow.Exports.HDF5 import HDF5Target, run_group_path, safe_group_name, write_tables
 from fullflow.Exceptions import SolverConvergenceError, SolverSetupError
 from fullflow.Solvers.equation_scaling import EquationScaling
@@ -180,7 +181,16 @@ class NonlinearSolve:
                 and not (ls_settings.solver_method == "lm" and
                          any(state.has_bounds for state in cache.iteration_variables))
             )
-            if initial_zero:
+            engine_sol = None
+            if not initial_zero and engine_enabled() and len(x0) and len(r0) == len(x0):
+                engine_sol = self._engine_solve(cache, x0, r0, ls_settings, state_settings)
+                if engine_sol is None:
+                    suspend(cache)
+                    cache.assign_iteration_values(x0)
+            if engine_sol is not None:
+                sol, scaling = engine_sol
+                elapsed_time = time.perf_counter() - start_time
+            elif initial_zero:
                 sol = OptimizeResult(
                     x=x0.copy(), fun=r0.copy(), success=True, status=1,
                     message="Initial residual is zero.", nfev=1, njev=0,
@@ -290,6 +300,89 @@ class NonlinearSolve:
         except Exception:
             cache.restore_mutable_states(accepted_snapshot)
             raise
+        finally:
+            resume(cache)
+
+    def _engine_solve(self, cache, x0, r0, settings, state_settings):
+        """Newton on the engine with colored Jacobians, polished to convergence; None hands over to SciPy.
+
+        A failed solve is retraced at the points it reached and retried when the
+        schedule missed a dependency; a converged point must pass ``verify_evaluation``.
+        """
+        from fullflow.Engine.newton import (
+            ColoredJacobian, JacobianModel, NewtonFailure, newton_solve, polish,
+        )
+        from fullflow.Engine.runtime import (
+            ScheduleChanged, evaluation_program, retrace, verify_evaluation,
+        )
+        from fullflow.Engine.structure import jacobian_structure
+
+        lower = np.asarray(cache.lower_bounds, dtype=float)
+        upper = np.asarray(cache.upper_bounds, dtype=float)
+        fun = self.residual_function
+        calls = [0]
+        builds = [0]
+        attempts = 3
+        for attempt in range(attempts):
+            points = []
+
+            def counted(x):
+                calls[0] += 1
+                if len(points) < 2:
+                    points.append(np.array(x, dtype=float))
+                else:
+                    points[1] = np.array(x, dtype=float)
+                return fun(x)
+
+            try:
+                cache.assign_iteration_values(x0)
+                program = evaluation_program(cache, state_settings.max_passes, state_settings.tolerance)
+                snapshot = cache.snapshot_mutable_states()
+                try:
+                    pattern = jacobian_structure(cache, program, len(r0))
+                finally:
+                    cache.restore_mutable_states(snapshot)
+                colored = ColoredJacobian(pattern, len(x0), len(r0))
+                mask = np.ones(len(r0), dtype=bool)
+                scales = []
+
+                def model_getter(x, r, force):
+                    matrix = colored.build(counted, x, r, lower, upper)
+                    builds[0] += 1
+                    model = JacobianModel.from_jacobian(matrix, x, mask, 0.0, None,
+                                                        scales[0] if scales else None)
+                    if not scales:
+                        scales.append(model.row_scale)
+                    return model, True
+
+                start = counted(x0) if attempt else r0
+                x, r, _, _ = newton_solve(
+                    counted, x0, model_getter=model_getter, rtol=settings.rtol, lower=lower,
+                    upper=upper, r_start=start, max_iterations=50, rebuild_cost=len(colored.colors),
+                )
+                x, r, _ = polish(counted, x, r, model_getter=model_getter, lower=lower, upper=upper)
+                r = counted(x)
+                verify_evaluation(cache)
+            except ScheduleChanged:
+                continue
+            except NewtonFailure:
+                if attempt + 1 < attempts and retrace(cache, points):
+                    continue
+                return None
+            except (ValueError, FloatingPointError, OverflowError,
+                    np.linalg.LinAlgError, SolverSetupError):
+                return None
+            break
+        else:
+            return None
+        scaling = EquationScaling(mask, scales[0])
+        sol = OptimizeResult(
+            x=np.array(x, dtype=float), fun=scaling.residual(r), success=True, status=1,
+            message="Newton converged.", nfev=calls[0] + 1, njev=builds[0],
+            cost=0.5 * float(np.dot(r, r)), optimality=0.0,
+            active_mask=np.zeros(len(x), dtype=int),
+        )
+        return sol, scaling
 
     def _least_squares_kwargs(
         self,

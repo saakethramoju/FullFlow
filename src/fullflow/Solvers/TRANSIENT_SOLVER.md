@@ -27,15 +27,14 @@ initial = network.snapshot()
 result = transient.solve(dt=0.01, t_final=1.0)
 ```
 
-The initializer accepts `verbose`, `statistics`, `solver_method`,
-`jacobian_method`, `rtol`, `state_max_passes`, `state_tolerance`, and
+The initializer accepts `verbose`, `statistics`, `rtol` and
 `ignore_balances`. `verbose=True` prints the initialization summary and Network
 solution; `statistics=True` prints residual evaluation progress. Both options
 default to `False`. It initializes State history at zero timestep and rolls
 back failed solves. Subsequent calls to `solve()` on the same instance recheck
-initial consistency, including after
-snapshot restoration. Without an explicit `initialize()` call, the existing
-initial evaluation behavior is retained.
+initial consistency, including after snapshot restoration. Without an explicit
+`initialize()` call, `solve()` evaluates the assigned initial values without
+solving the consistency equations.
 
 ## Accuracy
 
@@ -81,7 +80,7 @@ The initial state is the state currently assigned in the network. The solver eva
 4. Verifies the final scaled residuals, then commits the accepted state.
 5. Checks `Sensor` events and operating-mode changes, records the state, and advances.
 
-If a step fails, the solver restores the previous accepted state and halves the attempted timestep. By default it permits `max_step_retries=8` and uses a minimum retry timestep of `dt * 1e-9` unless `minimum_dt` is supplied. Exhausting the retry limit raises `TransientStepError` with diagnostic residuals. This is a **timestep integration safeguard**, not an alternative set of physical equations.
+If a step fails, the solver restores the previous accepted state and halves the attempted timestep. It permits up to eight halvings and never goes below `dt * 1e-9`. Exhausting the retry limit raises `TransientStepError` with diagnostic residuals. This is a **timestep integration safeguard**, not an alternative set of physical equations.
 
 Tabular breakpoints prevent stepping over known discontinuities. Sampled `Sequence` controllers use exact integer-indexed sample times and hold commands between accepted updates without event searches. An event-enabled Sequence can locate discontinuous switching using additional implicit trial solves. A switch already due at the accepted time is applied without advancing physical time. When localization approaches that boundary, FullFlow first checks whether the right-hand command change is also present at the frozen accepted plant state; only such confirmed jumps can be applied at the boundary. Simultaneous switches are applied together, followed by an algebraic reconciliation that preserves differential states. A committed time-discontinuity retains its right-side command at the same physical boundary, even when floating-point rounding puts the recorded accepted time just below that boundary. Genuine State-dependent crossings continue through implicit localization. Failed reconciliations roll back the tentative commands and States. Sensor and mode events invalidate cached Jacobians and equation scales as needed. A Sequence may also request an abort, which ends the run and records the stop reason.
 
@@ -101,7 +100,17 @@ For examples, switching details, and controller-memory semantics, see [SEQUENCE.
 
 ## Nonlinear solution
 
-For eligible unbounded systems, the primary timestep solver is safeguarded **Newton/Broyden** (`transient/newton.py`). It uses numerical Jacobians, line-search backtracking, Broyden updates, and reuse of valid information from preceding accepted steps. Eligibility depends on the current system and bounds, not on whether its components are built-in or custom Python classes.
+### How FullFlow evaluates the model
+
+The first solve of a network watches which States and component attributes each component reads and writes, and works out an order in which every component runs once. Components that depend on each other in a loop are grouped and run together until their outputs agree. The order is turned into plain Python, so your own components and the built-in ones are treated the same way and need no extra information.
+
+FullFlow checks this order rather than trusting it. At every accepted point it evaluates the model a second time; if any value changes, a dependency was missed (for example, an `if` branch that reads a different input), so FullFlow works out the order again and solves the step again. `Network.restore()` and repeated runs keep the order while the network is unchanged.
+
+Each timestep is solved by Newton's method with Broyden updates. The Jacobian is built by finite differences: unknowns that do not share equations are perturbed together, and each perturbation re-evaluates only the parts of the model it affects. The matrix is reused across steps, adjusted when `dt` changes, and rebuilt when convergence slows. A step that this cannot close is handed to the general solver below, which evaluates components until they settle and uses the same acceptance test. There is no setting for this choice.
+
+### General solver
+
+The general timestep solver is safeguarded **Newton/Broyden** (`transient/newton.py`). It uses numerical Jacobians, line-search backtracking, Broyden updates, and reuse of valid information from preceding accepted steps. Eligibility depends on the current system and bounds, not on whether its components are built-in or custom Python classes.
 
 ### Automatic numerical sparsity
 
@@ -113,20 +122,9 @@ For square systems with at least 48 unknowns, a factored Newton matrix can be re
 
 The solver uses `scipy.optimize.least_squares` for bounded systems, other systems ineligible for the primary solver, and when the primary solver cannot close a step. Its equation-scaling Jacobian is reused at the initial point instead of recomputed, and compatible unbounded sparse systems use independently checked colored differences in subsequent SciPy iterations. The solver may backtrack from nonfinite Newton trial states without accepting an invalid residual. A successful transient run therefore does **not** imply that SciPy was used at every timestep.
 
-The default nonlinear settings are:
+FullFlow chooses these methods, their internal stopping rules and the number of settling passes (at most five) by itself. The one tolerance you set is `rtol` (default `1e-8`), the maximum scaled residual accepted at each timestep.
 
-| Parameter | Default | Meaning |
-| --- | --- | --- |
-| `solver_method` | `"trf"` | Method for the SciPy path |
-| `jacobian_method` | `"3-point"` | Default numerical Jacobian method |
-| `ftol` | `1e-12` | SciPy cost-change tolerance |
-| `xtol` | `1e-12` | SciPy step-size tolerance |
-| `gtol` | `None` | SciPy gradient stopping disabled by default |
-| `rtol` | `1e-8` | Maximum scaled-residual acceptance threshold per timestep |
-| `state_max_passes` | `5` | Maximum passes to settle derived component values |
-| `state_tolerance` | `1e-10` | Convergence threshold for those evaluation passes |
-
-When a sufficiently large time-commanded operating-mode change is detected, the solver temporarily uses one-sided (`"2-point"`) finite differences instead of the requested symmetric (`"3-point"`) differences. This can avoid derivatives spanning different flow regimes. The recovery window is bounded to sixteen accepted steps after the most recent qualifying change; the requested method is restored afterward. Additional command changes restart the window. The verbose summary distinguishes the requested method from steps evaluated with the temporary method. Residual acceptance tolerances are unchanged.
+When a sufficiently large time-commanded operating-mode change is detected, the solver temporarily uses one-sided finite differences instead of symmetric ones. This can avoid derivatives spanning different flow regimes. The recovery window is bounded to sixteen accepted steps after the most recent qualifying change; symmetric differences return afterward. Additional command changes restart the window. The verbose summary reports when this happened. Residual acceptance tolerances are unchanged.
 
 Successful nonlinear termination alone is insufficient: the computed state is accepted only when its verified scaled residuals meet `rtol`. A failed trial can trigger numerical refinement and, if needed, step rejection. FullFlow reports actual solver statistics and raw residuals; it does not treat an unsuccessful iterate as a converged state.
 
@@ -138,23 +136,47 @@ The solver checks the transferred Jacobian against the actual residual change be
 
 ### Work diagnostics
 
-Accepted-step solver counts do not include every rejected, speculative, or event-localization evaluation. `transient.work_statistics` reports whole-solve counts for implicit residual calls, Newton attempts and Jacobian builds, SciPy calls, event probes, and post-switch algebraic reconciliation. The counts also distinguish dense and colored Jacobian builds and rejected colorings. The accepted-step diagnostic table retains its own counters separately.
-
-With `statistics=True`, each accepted step reports the following fields:
+With `statistics=True`, each accepted step prints one progress line:
 
 | Field | Meaning |
 | --- | --- |
-| `t`, `dt` | Accepted simulation time and actual integration step, in seconds. |
-| `max\|scaled residual\|` | Largest absolute scaled equation residual; acceptance requires `rtol`. |
-| `wall` | Elapsed step-solving time, including retries, event probes, and consistency work, excluding history collection and progress printing. |
-| `residuals` | Implicit residual evaluations, including numerical differentiation and unsuccessful attempts. |
-| `Jacobians` | Newton Jacobian builds, including failed attempts; zero may indicate reuse or immediate convergence. |
-| `SciPy` | Implicit SciPy nonlinear solve calls; consistency solves are counted separately. |
-| `consistency` | Residual evaluations for fixed-time algebraic reconciliation during the step. |
+| `t`, `dt` | Accepted simulation time and actual step, in seconds. |
+| `largest scaled error` | Largest absolute scaled equation residual; acceptance requires `rtol`. |
+| `compute time` | Time spent solving the step, including retries, event searches and post-event work; saving history and printing are not included. |
+| `model evaluations` | Residual evaluations, including Jacobian columns and unsuccessful attempts. |
+| `Jacobian builds` | Newton Jacobian builds; zero usually means a matrix was reused. |
+| `fallback solves` | Steps finished by the backup least-squares solver. |
 
-A Newton recovery message identifies why the fast nonlinear path stopped. If the fallback satisfies the residual test, the timestep is accepted without reducing `dt`.
+`verbose=True` prints a summary for the whole run, and the same counts are
+available as `transient.work_statistics` and in the result under
+`result["solver"]["work"]`. HDF5 stores them as `solver_work_*` entries in the
+run metadata table. The keys are stable:
 
-The verbose summary distinguishes these scopes. HDF5 stores the whole-solve counters as `solver_work_*` entries in the run metadata table. SciPy Jacobian counts use the counts reported by completed SciPy solves; the full residual-call count includes numerical differentiation and failed attempts. The `one_sided_jacobian_steps` statistic counts implicit solves performed with the temporary one-sided recovery policy, including retries and event probes.
+| Key | Meaning |
+| --- | --- |
+| `residual_calls` | All model evaluations, including Jacobian columns, retries and event searches. |
+| `implicit_step_calls` | Step solves, including retries and event searches. |
+| `newton_attempts` | Newton solves started. |
+| `newton_jacobian_builds` | Newton Jacobian builds, including failed attempts. |
+| `dense_jacobian_builds`, `colored_jacobian_builds` | Jacobians built column by column, or with independent columns grouped. |
+| `colored_jacobian_rejections` | Grouped Jacobians that failed their check and were rebuilt. |
+| `fast_path_jacobian_retentions` | Steps that kept the previous step's Jacobian. |
+| `newton_rejections` | Newton solves handed to the backup solver. |
+| `scipy_solves`, `scipy_refinement_solves` | Backup least-squares solves, and the extra ones that tightened a result. |
+| `scipy_reported_jacobian_builds`, `scale_jacobian_builds` | Jacobians built by the backup solver, and for equation scaling. |
+| `one_sided_jacobian_steps` | Step solves that used one-sided differences after a command change. |
+| `event_probes`, `localized_switches` | Trial solves while searching for a switch time, and switches located. |
+| `event_jacobian_seed_uses`, `event_jacobian_seed_rejections` | Jacobians shared, or not, between those trial solves. |
+| `reconciliation_residual_calls`, `reconciliation_scipy_solves`, `reconciliation_reported_jacobian_builds`, `reconciliation_scale_jacobian_builds` | Work for the algebraic update after switches. |
+| `initial_consistency_residual_calls`, `consistency_colored_jacobian_builds`, `consistency_colored_jacobian_rejections` | Work for the consistent initialization. |
+| `runtime_cache_reused` | 1 when the model setup from an earlier solve was reused. |
+| `initialization_seconds`, `initial_consistency_seconds` | Time to initialize (including the first saved point), and the consistency part of it. |
+| `step_seconds`, `reconciliation_seconds`, `history_seconds` | Time stepping (including events and retries), the post-event part of it, and time saving history. |
+
+Accepted-step counts in the summary leave out rejected, speculative and
+event-search work; the whole-run counts above include it. A message about the
+backup solver says why Newton stopped. If the backup solve meets the residual
+test, the step is accepted without reducing `dt`.
 
 ## Residual scaling
 
@@ -189,13 +211,45 @@ is valid as written. FullFlow does not require manual normalization. However, nu
 
 ## State evaluation and invalid trial points
 
-At each trial unknown vector, FullFlow writes iteration values into `State` objects, applies current commands, and evaluates components until derived values settle. The same rules apply to custom and built-in components.
+At each trial unknown vector, FullFlow writes iteration values into `State` objects, applies current commands, and evaluates the components in schedule order (or, in the general solver, until derived values settle). The same rules apply to custom and built-in components.
 
 A property calculation may fail at a temporary trial state. After a valid residual has been established, FullFlow can supply a penalized residual to discourage invalid trial points. It cannot recover from an invalid initial model by inventing physical properties.
 
+## Time derivatives
+
+Every numeric `State`, `StateArray`, Lookup or Map output and derived expression has a live, read-only `.derivative`, its rate of change over time:
+
+```python
+acceleration = velocity.derivative
+jerk = velocity.derivative.derivative
+head = density * g * height + 0.5 * density * velocity**2
+head_rate = head.derivative
+```
+
+The rate matches the way the solver steps through time. With the default backward Euler method it is
+
+```text
+q.derivative = (q_new - q_old) / dt
+```
+
+where `q_new` is the value the solver is working out for the end of the step and `q_old` the value at the end of the previous step. A second derivative applies the same formula to the first, and so on. Because the rate is worked out together with the rest of the step, your equations can read rates directly: an inertia or damping term needs no special handling, and rates become more accurate as `dt` gets smaller.
+
+- A State you integrate in `dynamics` reports exactly the rate you declared. `network.time.derivative` is 1, and inputs that nothing changes have rate 0.
+- At the start of a run, and right after a time breakpoint, a Sequence switch or a Sensor event, there is no previous value to compare with. FullFlow then estimates the rate from a few small look-ahead steps (the first one a tenth of `dt`) that it discards afterwards, and starts comparing again from the value just after the event. A jump in a value therefore never appears as a `jump / dt` spike in its rate.
+- If nothing in a network uses `.derivative`, nothing extra is stored or computed.
+- Rates that cannot be computed raise `DerivativeError`: non-numeric values, a model that has not been solved, or a look-ahead step that fails.
+
+## Automatic native code
+
+On long runs FullFlow compiles parts of your model, including your own component code, derived expressions, `Map` tables and the equations, into fast native code using CasADi. It decides by itself, the same way every time for the same model: compiling starts only after enough work has been done to pay for it, so short runs and small models stay in plain Python. There is no setting for it.
+
+Code that cannot be compiled simply keeps running in Python. That includes strings, `Lookup` functions, unsupported library calls and components with a great many `if` branches. Compiled code is used only while the branches it took still apply; otherwise that call runs in Python. Every accepted step is checked against your Python code, and any compiled part that disagrees is switched off and the step is solved again. Results with and without compiled code agree to within the solver tolerance. If CasADi cannot be loaded, every run uses Python only.
+
+The gain is largest for models whose components do a lot of arithmetic. Work that is not model evaluation, such as checking and saving each step, takes the same time either way, so whole runs speed up less than the compiled parts themselves.
+
 ## History, output, and linearization
 
-By default (`history="full"`), the solver retains the initial state and every accepted timestep. With `history="tracked"`, it retains only registered track time histories, final Component values, sparse events, aggregate diagnostics, and a final checkpoint. With `history="summary"`, it instead retains sampled extrema for registered tracks, final Component values, sparse events, aggregate diagnostics, and a final operating checkpoint without the trajectory history. Numerical retries and event rollback are unchanged. When `filename=...` is specified, HDF5 results are written under:
+By default (`history="full"`), the solver retains the initial state and every accepted timestep. With `history="tracked"`, it retains only registered track time histories, final Component values, sparse events, aggregate diagnostics, and a final checkpoint. With `history="summary"`, it instead retains sampled extrema for registered tracks, final Component values, sparse events, aggregate diagnostics, and a final operating checkpoint without the trajectory history. Numerical retries and event rollback are the same in every mode. When `filename=...` is specified, HDF5 results are written under:
 
 ```text
 /<network_name>/transient
@@ -237,7 +291,8 @@ for pressure in starting_pressures:
 
 A snapshot restores State values and integration history, Component runtime
 fields, controller memory, and Sensor events without replacing registered
-objects. It is valid only for the same Network with unchanged structure. When reusing a `Transient` instance, FullFlow checks
+objects. It is valid only for the same Network with unchanged structure. When
+reusing a `Transient` instance, FullFlow checks
 equation ownership and reachable State references before reusing prepared
 runtime metadata. It rebuilds that metadata when validation fails. Numerical
 Jacobians and nonlinear iteration/prediction history are not carried over to
@@ -245,8 +300,9 @@ independent runs; valid learned Jacobian sparsity can be retained with its
 validation checks that also apply to fixed-time consistency equations.
 
 For campaigns, `history="summary"` returns final values and tracked extrema
-without full time series. Use `history="tracked"` for registered track histories and `history="full"`
-for Component histories or multi-time linearization. Separate worker processes must each own
+without full time series. Use `history="tracked"` for registered track histories
+and `history="full"` for Component histories or multi-time linearization.
+Separate worker processes must each own
 their Network, solver, and snapshot. When sharing an HDF5 output file, serialize
 `transient.save(...)` calls with a shared process lock.
 See
@@ -267,7 +323,9 @@ Use `exceptions=[...]` to retain genuine transient integration for selected comp
 - `transient/solver.py`: time loop, retries, sensor events, and history
 - `transient/runtime.py`, `evaluation.py`: equation discovery, residual assembly, and component evaluation
 - `transient/operations.py`: timestep solve, numerical scaling, prediction, and acceptance
-- `transient/newton.py`: safeguarded Newton/Broyden algorithm
+- `transient/newton.py`: safeguarded Newton/Broyden algorithm (general solver)
+- `../Engine/`: evaluation order, Newton solver, Jacobians and native code
+- `rates.py`: `.derivative` operator, probes and event restarts
 - `transient/results.py`: transient results and history
 - `state_copy.py`: restorable State snapshots
 - `transient/settings.py`, `diagnostics.py`: step controls and reporting

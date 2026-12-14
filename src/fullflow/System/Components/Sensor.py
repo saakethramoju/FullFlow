@@ -5,7 +5,7 @@ import math
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
-from fullplot import Trace
+from fullflow.System.Components._trace import TraceType as _TraceType
 
 from fullflow.Exceptions import SensorDataStop, SolverSetupError
 from fullflow.System import Component, State
@@ -81,7 +81,12 @@ class SensorCondition:
 
 
 class Sensor(Component):
-    """Virtual instrumentation channel for reading, anchoring, and event detection."""
+    """Virtual instrumentation channel for reading, anchoring, and event detection.
+
+    Use it to read a model value as an instrument channel, to drive a model variable
+    from measured test data (anchoring), or to flag and act on readings that cross
+    redline-style limit traces. It only observes the network unless it anchors a
+    variable."""
 
     def __init__(
         self,
@@ -129,7 +134,7 @@ class Sensor(Component):
 
     @staticmethod
     def _validate_trace_object(sensor_name: str, trace: Any, *, purpose: str) -> None:
-        if not isinstance(trace, Trace):
+        if not isinstance(trace, _TraceType):
             raise SolverSetupError(
                 f"Sensor {sensor_name!r} {purpose} must be a fullplot.Trace object. "
                 f"Got {type(trace).__name__}."
@@ -154,7 +159,7 @@ class Sensor(Component):
         if conditions is None:
             return []
 
-        if isinstance(conditions, Trace):
+        if isinstance(conditions, _TraceType):
             traces = [conditions]
         else:
             try:
@@ -203,7 +208,7 @@ class Sensor(Component):
         if trigger_all is None:
             return []
 
-        if isinstance(trigger_all, Trace):
+        if isinstance(trigger_all, _TraceType):
             traces = [trigger_all]
         else:
             try:
@@ -329,7 +334,7 @@ class Sensor(Component):
 
     @staticmethod
     def _trace_arrays_for(trace: Trace, sensor_name: str, purpose: str) -> tuple[np.ndarray, np.ndarray]:
-        if not isinstance(trace, Trace):
+        if not isinstance(trace, _TraceType):
             raise SolverSetupError(
                 f"Sensor {sensor_name!r} {purpose} must be a fullplot.Trace object. "
                 f"Got {type(trace).__name__}."

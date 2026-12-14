@@ -23,6 +23,52 @@ _UPDATE_ACCEPTS_SOLVE_CACHE: dict[type, bool] = {}
 _MISSING = object()
 _UNAVAILABLE = object()
 
+_ATOMS = frozenset((float, int, bool, str, bytes, type(None), np.float64))
+
+
+def _atomic(value: Any) -> bool:
+    """True for scalars and plain containers of scalars: no States, Components or objects."""
+    kind = type(value)
+    if kind in _ATOMS:
+        return True
+    if kind is list or kind is tuple:
+        return all(_atomic(item) for item in value)
+    if kind is dict:
+        return all(type(key) in _ATOMS and _atomic(item) for key, item in value.items())
+    return False
+
+
+def _inert_input(value: Any) -> bool:
+    """True when an unresolved input can reference no Lookup."""
+    kind = type(value)
+    if kind in _ATOMS:
+        return True
+    if kind is State:
+        return value._expr is not None or type(value._value) in _ATOMS
+    if kind is list or kind is tuple:
+        return all(_inert_input(item) for item in value)
+    if kind is dict:
+        return all(type(key) in _ATOMS and _inert_input(item) for key, item in value.items())
+    return False
+
+
+def _release_pins(obj: Any) -> None:
+    """Let snapshots that reference ``obj`` copy it before it changes in place."""
+    from fullflow.Solvers.state_copy import release_pins
+
+    release_pins(obj)
+
+
+def _release_owned(lookup: Any, args: list[Any], kwargs: dict[str, Any]) -> None:
+    """Let snapshots of ``lookup``'s outputs, and of the objects it receives, copy them
+    before its callable runs."""
+    from fullflow.Solvers.state_copy import release_owned, release_pins
+
+    release_owned(lookup)
+    for value in (*args, *kwargs.values()):
+        if type(value) not in _ATOMS:
+            release_pins(value)
+
 
 def _resolve_lookup_value(x: Any) -> Any:
     if isinstance(x, State):
@@ -56,11 +102,12 @@ class LookupAttribute(_StateValueOperations):
 
     _fullflow_state_like = True
     _fullflow_assignable_state_like = True
-    __slots__ = ("lookup", "name")
+    __slots__ = ("lookup", "name", "_live_state")
 
     def __init__(self, lookup: "Lookup", name: str):
         self.lookup = lookup
         self.name = name
+        self._live_state = None
 
     @property
     def is_input(self) -> bool:
@@ -196,6 +243,16 @@ class LookupAttribute(_StateValueOperations):
     def as_state(self) -> State:
         return self.lookup.attribute_state(self.name)
 
+    @property
+    def derivative(self) -> State:
+        """Live, read-only time derivative of this attribute."""
+        current = self.lookup.kwargs.get(self.name) if self.is_input else None
+        if isinstance(current, (State, LookupAttribute)):
+            return current.derivative
+        if self._live_state is None:
+            self._live_state = State._derived(lambda: self.value)
+        return self._live_state.derivative
+
     def set(self, value: Any) -> "LookupAttribute":
         self.value = value
         return self
@@ -297,6 +354,8 @@ class LookupAttribute(_StateValueOperations):
 
     def __setitem__(self, key: Any, value: Any) -> None:
         current = self.value
+        if not self.is_input:
+            _release_pins(self.lookup.output.value)
         current[key] = value
         self.value = current
 
@@ -319,7 +378,11 @@ class LookupAttribute(_StateValueOperations):
 
 
 class Lookup(Component, Generic[T]):
-    """Wrap a Python callable, class, property package, or external model as a FullFlow component."""
+    """Wrap a Python callable, class, property package, or external model as a FullFlow component.
+
+    Use it to bring in fluid property libraries, existing Python models, or any code
+    that is not a FullFlow component, with its inputs and outputs wired to states.
+    Objects it returns should only be changed through the Lookup itself."""
 
 
     _INTERNAL_ATTRS = {
@@ -1053,6 +1116,15 @@ class Lookup(Component, Generic[T]):
             self.evaluate_states()
 
     def _input_key(self, args: list[Any], kwargs: dict[str, Any]) -> Any:
+        if _inert_input(self.args) and _inert_input(self.kwargs):
+            return (
+                (),
+                tuple(self._fingerprint_value(arg) for arg in args),
+                tuple(
+                    (key, self._fingerprint_value(value))
+                    for key, value in sorted(kwargs.items())
+                ),
+            )
         dependencies = []
         seen = set()
 
@@ -1138,6 +1210,12 @@ class Lookup(Component, Generic[T]):
         return ("plain", type(value).__name__)
 
     def _fingerprint_value(self, value: Any) -> Any:
+        kind = type(value)
+        if kind is float:
+            if value - value == 0.0 and self.cache_tol <= 0.0:
+                return value
+        elif kind is str:
+            return value
         if value is None:
             return None
 
@@ -1201,6 +1279,11 @@ class Lookup(Component, Generic[T]):
         return True
 
     def _structure_fingerprint(self, value: Any, positional: bool) -> Any:
+        kind = type(value)
+        if kind is str:
+            return value
+        if kind is float:
+            return self._fingerprint_value(value) if positional else "<numeric>"
         if value is None:
             return None
 
@@ -1332,7 +1415,8 @@ class Lookup(Component, Generic[T]):
 
                 raise
 
-            component_input = next(Component._component_references((args, kwargs)), None) is not None
+            component_input = not (_atomic(args) and _atomic(kwargs)) and (
+                next(Component._component_references((args, kwargs)), None) is not None)
             input_key = self._input_key(args, kwargs)
             structure_key = self._structure_key(args, kwargs)
 
@@ -1362,6 +1446,7 @@ class Lookup(Component, Generic[T]):
                     self.dirty = False
                     return
 
+            _release_owned(self, args, kwargs)
             can_reuse = (
                 self.reuse_existing
                 and self.output.is_assigned
@@ -1434,6 +1519,7 @@ class Lookup(Component, Generic[T]):
         if accepts_solve and "solve" not in update_kwargs:
             update_kwargs["solve"] = False
 
+        _release_pins(obj)
         update_result = update(**update_kwargs)
 
         if update_result is not None:
@@ -1604,7 +1690,7 @@ class Lookup(Component, Generic[T]):
             f"value={value_repr})"
         )
 
-# Compatibility aliases for the former public names.
+# Alternative public names.
 CallableLookup = Lookup
 CallableLookupAttribute = LookupAttribute
 

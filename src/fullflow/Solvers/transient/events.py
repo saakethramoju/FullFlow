@@ -167,7 +167,26 @@ class SequenceSwitches:
             self.solver._cache(), event_time, settings, state_settings,
             references,
         )
+        self._probe_rates(event_time, settings, state_settings, references)
         self._record_switches(previous, event_time, evaluation_time)
+
+    def _probe_rates(self, t, settings, state_settings, references):
+        """Right-hand rates after a reconciliation restarted the derivative histories.
+
+        The reconciled point read left-hand rates, so it is re-solved with the
+        probed rates until both agree.
+        """
+        from fullflow.Solvers import rates
+
+        context = rates.context_for(self.solver.network)
+        if context is None or not context.nodes or not context.solving or context.allow_unknown:
+            return
+        cache = self.solver._cache()
+        rates.initialize(
+            context, self.solver, settings, state_settings,
+            lambda: self.consistency.solve(cache, t, settings, state_settings, references),
+            always=True,
+        )
 
     def _record_switches(self, previous, event_time, evaluation_time):
         for sequence, old_value, value in previous:
@@ -279,6 +298,7 @@ class SequenceSwitches:
                     break
 
                 self.consistency.solve(cache, t, settings, state_settings, references)
+                self._probe_rates(t, settings, state_settings, references)
                 self._record_switches(previous, t, t)
                 localized = True
                 at_boundary = False

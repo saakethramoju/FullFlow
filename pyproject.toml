@@ -1,6 +1,6 @@
 [project]
 name = "fullflow"
-version = "4.0.8"
+version = "5.0.0"
 description = "Python-native fluid, thermal, propulsion, control, and transient network simulation."
 readme = "README.md"
 license = "GPL-3.0-only"
@@ -51,6 +51,7 @@ dependencies = [
     "rich>=13.7",
     "h5py>=3.10",
     "fullplot>=2.0.0",
+    "casadi>=3.6",
 ]
 
 [project.optional-dependencies]
@@ -60,10 +61,6 @@ thermo = [
 examples = [
     "thermoprop>=2.0.0",
     "matplotlib>=3.8",
-]
-dev = [
-    "build>=1.2",
-    "twine>=5.0",
 ]
 
 [project.urls]
@@ -84,7 +81,6 @@ build-backend = "uv_build"
 source-include = [
     "CHANGELOG.md",
     "THIRD_PARTY_LICENSES.md",
-    "docs/**",
     "examples/**",
 ]
 source-exclude = [".DS_Store"]

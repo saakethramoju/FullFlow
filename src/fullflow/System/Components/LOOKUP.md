@@ -27,7 +27,9 @@ density = gas.density
 ```
 
 `gas.density` is a state-like `LookupAttribute`. It can be used directly in
-component connections, expressions, balances, and tracked outputs. The wrapped
+component connections, expressions, balances, and tracked outputs. Like any
+State it has a rate of change, `gas.density.derivative`, which you can track or
+use in equations. The wrapped
 callable receives the currently resolved values of its input States, not the
 State objects themselves, unless the callable deliberately expects another
 kind of object.
@@ -69,8 +71,11 @@ with *different* trial inputs during numerical Jacobian construction.
 
 Callable outputs should be deterministic at identical inputs. Do not mutate
 external state in a way that makes a nonlinear residual depend on evaluation
-order. `Lookup.help()`, `.wrapped_signature`, `.wrapped_doc`, and `.obj` are
-available when inspecting the wrapped API or current object.
+order. Objects a Lookup returns, such as a property object passed on to another
+Lookup, should only be changed by the Lookup that owns them; FullFlow keeps
+copies of them for rolled-back steps and cannot see changes made elsewhere.
+
+`Lookup.help()`, `.wrapped_signature`, `.wrapped_doc`, and `.obj` are available when inspecting the wrapped API or current object.
 
 See `examples/general/6lookup_function.py` and
 `examples/general/7lookup_class_chaining.py`.

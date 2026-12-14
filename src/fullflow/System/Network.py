@@ -108,6 +108,9 @@ class Network:
         if not isinstance(snapshot, _NetworkSnapshot):
             raise TypeError("Network.restore() expects a snapshot from Network.snapshot().")
         snapshot.restore(self)
+        rates = self.__dict__.get("_rate_context")
+        if rates is not None:
+            rates.invalidate()
 
     @property
     def version(self) -> int:

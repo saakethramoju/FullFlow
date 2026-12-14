@@ -8,7 +8,9 @@ import numpy as np
 
 from fullflow.System.State import State, is_state_like
 from fullflow.System.Component import Component
-from fullflow.Solvers.state_copy import NetworkStateSnapshot, field_names as _field_names
+from fullflow.Solvers.state_copy import (
+    NetworkStateSnapshot, _SCALAR_TYPES, field_names as _field_names, output_owners, release_pins,
+)
 
 
 _DIAGNOSTIC_ATTRIBUTES = {
@@ -23,8 +25,24 @@ _DIAGNOSTIC_ATTRIBUTES = {
 }
 
 
+_ATOMIC = frozenset((str, int, float, bool, type(None), bytes))
+
+
+def _frozen(value) -> bool:
+    """True for scalars and tuples of them, which a checkpoint can share."""
+    kind = type(value)
+    return kind in _ATOMIC or (kind is tuple and all(_frozen(item) for item in value))
+
+
 def _copy(value, array_cache=None):
     """Return a checkpoint-safe copy, reusing unchanged array snapshots."""
+    kind = type(value)
+    if kind in _ATOMIC:
+        return value
+    if kind is tuple and _frozen(value):
+        return value
+    if kind is list and all(type(item) in _ATOMIC for item in value):
+        return list(value)
     if isinstance(value, (str, int, float, bool, type(None), bytes)):
         return value
     if isinstance(value, Component) or is_state_like(value):
@@ -36,7 +54,9 @@ def _copy(value, array_cache=None):
             prior = current.get(key, previous.get(key))
             if prior is not None and prior[0] is value:
                 try:
-                    equal = np.array_equal(prior[1], value, equal_nan=True)
+                    equal = np.array_equal(prior[1], value)
+                    if not equal and value.dtype.kind in "fc":
+                        equal = np.array_equal(prior[1], value, equal_nan=True)
                 except (TypeError, ValueError):
                     try:
                         equal = np.array_equal(prior[1], value)
@@ -99,13 +119,14 @@ class OperatingCheckpoint:
         if cache is not None and cache.version == network.version:
             if getattr(cache, "_checkpoint_state_version", None) == network.version:
                 state_refs = getattr(cache, "_checkpoint_state_refs", None)
+        owners = output_owners(cache) if cache is not None and cache.version == network.version else None
         if state_refs is None:
-            self.states = NetworkStateSnapshot.capture(network)
+            self.states = NetworkStateSnapshot.capture(network, owners)
             if cache is not None and cache.version == network.version:
                 cache._checkpoint_state_refs = tuple(self.states.states)
                 cache._checkpoint_state_version = network.version
         else:
-            self.states = NetworkStateSnapshot(list(state_refs))
+            self.states = NetworkStateSnapshot(list(state_refs), owners)
         self.proxies = []
         if cache is not None:
             known = {id(state) for state in self.states.states}
@@ -147,22 +168,30 @@ class OperatingCheckpoint:
             seen.add(id(obj))
             if isinstance(obj, (list, tuple, set, frozenset)):
                 for item in tuple(obj):
-                    visit(item, depth + 1)
+                    if type(item) not in _SCALAR_TYPES:
+                        visit(item, depth + 1)
                 return
             if isinstance(obj, dict):
                 for item in tuple(obj.values()):
-                    visit(item, depth + 1)
+                    if type(item) not in _SCALAR_TYPES:
+                        visit(item, depth + 1)
                 return
             if depth and getattr(type(obj), '__module__', '').startswith(('numpy', 'scipy', 'fullplot', 'builtins')):
                 return
             names = _field_names(obj)
             if not names:
                 return
+            static = getattr(type(obj), "_checkpoint_static", None)
+            if static:
+                names = [name for name in names if name not in static]
             attrs = {}
             for name in names:
                 try:
                     value = getattr(obj, name)
                 except Exception:
+                    continue
+                if type(value) in _SCALAR_TYPES:
+                    attrs[name] = value
                     continue
                 if value is self.network or (is_state_like(value) and not isinstance(value, Component)):
                     continue
@@ -227,6 +256,8 @@ class OperatingCheckpoint:
         self.states.restore()
         if self.cache is not None and self.proxies:
             self.cache.restore_mutable_states(self.proxies)
+        for obj, _ in self.attributes:
+            release_pins(obj)
         for obj, attrs in reversed(self.attributes):
             frozen = bool(getattr(getattr(type(obj), "__dataclass_params__", None), "frozen", False))
             for name, value in attrs.items():

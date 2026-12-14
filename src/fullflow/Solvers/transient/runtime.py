@@ -13,7 +13,9 @@ import numpy as np
 from fullflow.System.Component import Component
 from fullflow.Solvers.workspace import CompactStatePlan
 from fullflow.System.StateArray import StateArray
-from fullflow.Solvers.state_copy import snapshot_triplet, array_state_change, copy_state_value
+from fullflow.Solvers.state_copy import (
+    snapshot_triplet, array_state_change, copy_state_value, output_owners, snapshot_state, adopt_copy,
+)
 from fullflow.System.State import (
     State,
     is_assignable_state_like,
@@ -744,6 +746,7 @@ class TransientRuntimeCache(RuntimeMetadata):
                 f"but expected {self.iteration_count}."
             )
 
+        self.__dict__.pop("_native_pending", None)
         for value, state in zip(values, self.iteration_variables):
             state.value = value
 
@@ -751,22 +754,18 @@ class TransientRuntimeCache(RuntimeMetadata):
 
     def snapshot_mutable_states(self, exclude_state_ids=None) -> tuple[tuple[Any, ...], ...]:
         """Capture mutable State values, optionally skipping previously copied States."""
+        if "_native_pending" in self.__dict__:
+            from fullflow.Engine.runtime import settle_states
+
+            settle_states(self)
         snapshot: list[tuple[Any, ...]] = []
+        owners = output_owners(self)
 
         for state in self.all_state_refs:
             if exclude_state_ids is not None and id(state) in exclude_state_ids:
                 continue
             if isinstance(state, State):
-                snapshot.append(
-                    (
-                        "state",
-                        state,
-                        *snapshot_triplet(
-                            state._value, state._previous, state._second_previous,
-                            copy_state_value,
-                        ),
-                    )
-                )
+                snapshot.append(("state", state, *snapshot_state(state, owners)))
                 continue
 
             if not is_assignable_state_like(state):
@@ -857,6 +856,9 @@ class TransientRuntimeCache(RuntimeMetadata):
         """Pass timestep context to every component before evaluation."""
         for set_context in self._transient_context_hooks:
             set_context(dt=dt)
+        rates = self.network.__dict__.get("_rate_context")
+        if rates is not None:
+            rates.set_step(dt, self)
 
     def _states_with_history(self) -> tuple[Any, ...]:
         """States whose accepted previous values should be available next step."""
@@ -880,12 +882,23 @@ class TransientRuntimeCache(RuntimeMetadata):
         """Store accepted values after initialization or an accepted timestep."""
         for state in self._history_state_refs:
             state.store_previous()
+        rates = self.network.__dict__.get("_rate_context")
+        if rates is not None:
+            rates.accept()
 
     def replace_previous_values(self) -> None:
         """Replace the accepted value at the same time without shifting history."""
+        owners = output_owners(self)
         for state in self._history_state_refs:
             if isinstance(state, State) and state.is_assigned:
-                state._previous = copy_state_value(state.value)
+                value = state.value
+                state._previous = copy_state_value(value)
+                if id(state) in owners and state._previous is not value:
+                    # Transient history is replaced, never changed in place.
+                    adopt_copy(value, state._previous)
+        rates = self.network.__dict__.get("_rate_context")
+        if rates is not None:
+            rates.restart()
 
     def clear_previous_values(self) -> None:
         """Clear stored accepted-step history."""

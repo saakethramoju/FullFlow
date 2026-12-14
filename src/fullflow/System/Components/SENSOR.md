@@ -16,7 +16,9 @@ pressure_sensor = Sensor("PC", network, reading=chamber_pressure)
 ```
 
 The reading can be an expression, such as `chamber_pressure / psi`, so the
-trace and condition thresholds use the intended engineering units.
+trace and condition thresholds use the intended engineering units. It can also
+be a rate, such as `chamber_pressure.derivative`, to flag a pressure that rises
+too fast.
 
 ## Anchoring to test data
 

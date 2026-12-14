@@ -11,7 +11,12 @@ if TYPE_CHECKING:
 
 
 class Actuator(Component):
-    """Command-to-position actuator with optional limits and slew rate."""
+    """Command-to-position actuator with optional limits and slew rate.
+
+    Use it for valve stems, throttles, and other positioners whose output follows a
+    command with travel limits and a finite speed. Without a rate limit the position
+    follows the command at once. It has no inertia or backlash; model those with your
+    own component when they matter."""
 
     def __init__(
         self,

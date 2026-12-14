@@ -12,7 +12,12 @@ if TYPE_CHECKING:
 
 
 class Composition(Component):
-    """Conserve stream-carried scalar quantities in steady and transient networks."""
+    """Conserve stream-carried scalar quantities in steady and transient networks.
+
+    Use it to track mixture fractions, species, or tracers carried by mass flows
+    through a junction or a well-mixed volume (pass ``mass`` for storage). The
+    quantities are passive: they do not change the flow or the fluid properties unless
+    your own components read them back."""
 
     def __init__(
         self,

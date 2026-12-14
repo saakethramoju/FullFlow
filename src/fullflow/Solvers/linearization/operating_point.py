@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 import numpy as np
@@ -83,7 +84,8 @@ class OperatingPointEvaluator:
         self.snapshot = EvaluationSnapshot(self.network, self.cache)
         self.mode_signature = self.snapshot.modes
         try:
-            self.solver.evaluator.run(max_passes=12, tolerance=1e-10)
+            with self._linear_rates():
+                self.solver.evaluator.run(max_passes=12, tolerance=1e-10)
             if self.snapshot.mode_signature() != self.mode_signature:
                 raise OperatingPointError("An operating mode changed during baseline evaluation.")
             self.x0 = np.array([_number(state) for state in self.states], dtype=float)
@@ -91,6 +93,18 @@ class OperatingPointEvaluator:
             self.time = float(self.network.time.value)
         finally:
             self.snapshot.restore()
+
+    @contextmanager
+    def _linear_rates(self):
+        """Declared rates follow perturbations; other derivatives in equations are unsupported."""
+        from fullflow.Exceptions import DerivativeError
+        from fullflow.Solvers.rates import linearizing
+
+        try:
+            with linearizing(self.network, {id(eq.state): eq.derivative for eq in self.dynamic}):
+                yield
+        except DerivativeError as error:
+            raise OperatingPointError(str(error)) from error
 
     def _check_source(self):
         """Validate that a solved operating point is available."""
@@ -166,19 +180,18 @@ class OperatingPointEvaluator:
                 state.value = float(value)
             for state, value in zip(self.variables, variables):
                 state.value = float(value)
-            self.solver.evaluator.run(max_passes=12, tolerance=1e-10)
-            for state, value in inputs.items():
-                if not np.isclose(_number(state), float(value), rtol=1e-12, atol=0):
-                    raise OperatingPointError("An evaluated component overwrote a prescribed input.")
-            dynamics, balances = self._equations()
-            if self.snapshot.mode_signature() != self.mode_signature:
-                raise OperatingPointError("An operating mode changed during a perturbation.")
-            return (
-                np.asarray([_number(eq.state) for eq in dynamics]),
-                np.asarray([_number(eq.derivative) for eq in dynamics]),
-                np.asarray([_number(eq.residual) for eq in balances]),
-                np.asarray([_number(item) for item in outputs]),
-            )
+            with self._linear_rates():
+                self.solver.evaluator.run(max_passes=12, tolerance=1e-10)
+                for state, value in inputs.items():
+                    if not np.isclose(_number(state), float(value), rtol=1e-12, atol=0):
+                        raise OperatingPointError("An evaluated component overwrote a prescribed input.")
+                dynamics, balances = self._equations()
+                if self.snapshot.mode_signature() != self.mode_signature:
+                    raise OperatingPointError("An operating mode changed during a perturbation.")
+                x = np.asarray([_number(eq.state) for eq in dynamics])
+                f = np.asarray([_number(eq.derivative) for eq in dynamics])
+                g = np.asarray([_number(eq.residual) for eq in balances])
+            return x, f, g, np.asarray([_number(item) for item in outputs])
         except OperatingPointError:
             raise
         except Exception as error:
@@ -191,15 +204,16 @@ class OperatingPointEvaluator:
         self._trial_snapshot.restore()
         for state, value in zip(self.variables, w):
             state.value = float(value)
-        self.solver.evaluator.run(max_passes=12, tolerance=1e-10)
-        for state, expected in self._trial_inputs.items():
-            if _number(state) != expected:
-                raise OperatingPointError("An evaluated component overwrote a prescribed input.")
-        dynamics, balances = self._equations()
-        if self.snapshot.mode_signature() != self.mode_signature:
-            raise OperatingPointError("An operating mode changed during a perturbation.")
-        stored = [(_number(eq.state) - target) / max(abs(target), 1.0) for eq, target in zip(dynamics, x)]
-        residuals = [_number(eq.residual) for eq in balances]
+        with self._linear_rates():
+            self.solver.evaluator.run(max_passes=12, tolerance=1e-10)
+            for state, expected in self._trial_inputs.items():
+                if _number(state) != expected:
+                    raise OperatingPointError("An evaluated component overwrote a prescribed input.")
+            dynamics, balances = self._equations()
+            if self.snapshot.mode_signature() != self.mode_signature:
+                raise OperatingPointError("An operating mode changed during a perturbation.")
+            stored = [(_number(eq.state) - target) / max(abs(target), 1.0) for eq, target in zip(dynamics, x)]
+            residuals = [_number(eq.residual) for eq in balances]
         return np.asarray(stored + residuals, dtype=float)
 
     def evaluate(

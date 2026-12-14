@@ -45,6 +45,9 @@ Core FullFlow depends on:
 - `rich` for optional terminal diagnostics.
 - `h5py` for HDF5 result export.
 - `fullplot` for trace objects, command traces, sensor traces, and map-generation workflows.
+- `casadi` to compile parts of a model into fast native code on long runs.
+  FullFlow decides this by itself. If CasADi cannot be loaded, everything still
+  runs and gives the same results, only more slowly.
 
 ThermoProp is optional.  FullFlow's core package does not require a specific
 fluid-property backend, because `Lookup` can wrap any callable or class.  Many
@@ -394,10 +397,9 @@ Important behavior:
 - assigning a numeric value outside the bounds raises immediately,
 - bounds affect a solve only when the state is collected as an iteration
   variable through `dynamics`, `balances`, or `Balance`,
-- bounded solves normally use `solver_method="trf"` or `"dogbox"`,
-- `solver_method="lm"` does not support bounded states,
-- `keep_feasible=True` is passed to SciPy's bound object as a feasibility hint
-  for algorithms that can honor it.
+- solver steps stay inside the bounds,
+- `keep_feasible=True` also keeps the trial points of the backup least-squares
+  solver inside the bounds.
 
 Bounds are physical constraints, not substitutes for good initial guesses. A
 state should normally begin inside its valid physical domain and reasonably
@@ -480,6 +482,51 @@ AreaBalance = Balance(
 The solver varies `area` until the residual is zero. The variable must be an
 assignable, non-derived state-like object. Do not use a `Balance` variable that
 is already owned by a component `dynamics` or `balances` equation.
+
+### Time derivatives
+
+Every numeric State, `StateArray`, Lookup or Map output and derived expression
+has a live, read-only `.derivative`: its rate of change over time. You can
+chain it, track it, export it and use it in your equations, in `dynamics`,
+`balances`, `Balance` functions and component code:
+
+```python
+acceleration = velocity.derivative
+jerk = velocity.derivative.derivative
+network.track("acceleration", acceleration)
+
+# An equation that reads a rate: the inertia of the liquid in a line
+head = State()
+head <<= density * g * height + density * length * flow.derivative / area
+```
+
+What the rate means:
+
+- **Transient runs.** The rate matches the way FullFlow steps through time.
+  With the default method it is the change over the last step divided by the
+  step size, `(q_new - q_old) / dt`, worked out together with the rest of the
+  step. So an equation that reads a rate is solved in one piece with everything
+  else, and the rates get more accurate as `dt` gets smaller. A State you
+  integrate in `dynamics` reports exactly the rate you declared.
+- **Start of a run and right after events.** There is no previous step to
+  compare with at `t0`, or just after a Sequence switch, a Sensor trigger or a
+  time breakpoint. FullFlow then estimates the rate from a few small look-ahead
+  steps that it throws away afterwards. A sudden jump in a value never shows up
+  as a huge spike in its rate.
+- **Steady state.** In a plain `SteadyState.solve()` every rate is 0, and
+  `network.time.derivative` is 1. In a steady-state time sweep (`dt=` and
+  `t_final=`), quantities report how fast they change between sweep points.
+- **Errors.** A rate that cannot be computed (for example a non-numeric value,
+  or a model that was never solved) raises `DerivativeError` instead of
+  returning a made-up number.
+
+Three examples show it at work: `examples/transient/31cruise_control.py`,
+`examples/transient/32stock_market.py` and
+`examples/transient/33predator_prey.py`.
+
+Models that never use `.derivative` run exactly as fast as without it. See
+[TRANSIENT_SOLVER.md](src/fullflow/Solvers/TRANSIENT_SOLVER.md#time-derivatives)
+for details.
 
 ## Writing custom components
 
@@ -804,7 +851,7 @@ class GasStorage(Component):
 
 This tuple means:
 
-- SciPy varies `pressure`,
+- the solver varies `pressure`,
 - the component/property model computes the corresponding stored `mass`,
 - FullFlow conserves mass using `d(mass)/dt = mass_dot`.
 
@@ -877,8 +924,8 @@ dt = self.dt
 ```
 
 It is zero during initialization and zero-duration event reconciliation, and
-may retain its last value after a transient solve completes. Components that override `set_transient_context()` must still call
-`super().set_transient_context(dt=dt)` to preserve the property.
+may retain its last value after a transient solve completes. Components that override
+`set_transient_context()` must still call `super().set_transient_context(dt=dt)` to preserve the property.
 
 This is useful for rate limits and discrete-time behavior. Remember that a trial
 step can fail and be retried, so permanent state changes should not be committed
@@ -980,8 +1027,8 @@ r(x) = [r1(x), r2(x), ..., rm(x)]
 ```
 
 A perfect solution has `r(x) = 0`. FullFlow verifies the scaled residuals
-before accepting a solution. Steady-state solves also require successful SciPy
-termination; transient steps can accept an already-converged trial without
+before accepting a solution. A steady-state solve that uses SciPy must also
+terminate successfully; transient steps can accept an already-converged trial without
 further nonlinear iterations.
 
 The number of residuals must be at least the number of unknowns:
@@ -996,11 +1043,16 @@ m >= n
 
 ### Nonlinear solvers and automatic equation scaling
 
-`SteadyState` uses `scipy.optimize.least_squares`, normally with the trust-region
-reflective (`"trf"`) method. With the default `"trf"` setting, eligible
-unbounded transient systems instead use safeguarded Newton/Broyden with Jacobian reuse and
-backtracking. The SciPy path remains available for bounded or ineligible
-transient systems and for recovery when the primary solve cannot converge.
+Both solvers first work out an order in which every component runs once per
+residual evaluation, from the States each component reads and writes. They then
+solve with Newton's method and Broyden updates, building the Jacobian by finite
+differences and reusing it across iterations and timesteps. Every accepted point
+is checked by evaluating the model again; a missed dependency makes FullFlow
+work out the order again and repeat the solve. When this cannot converge, a
+general solver takes over: `SteadyState` uses `scipy.optimize.least_squares`
+with the trust-region reflective method, and transient steps use safeguarded
+Newton/Broyden with backtracking, then SciPy. The general solvers evaluate
+components until they settle (see below).
 
 The SciPy solver minimizes a least-squares objective:
 
@@ -1054,13 +1106,13 @@ The solvers use this local sensitivity information to choose steps and estimate
 equation scales. FullFlow does not require analytic Jacobians or special metadata
 from custom components. Numerical derivatives are estimated by finite differences.
 
-With `jacobian_method="2-point"`, a Jacobian column is approximately:
+A one-sided difference estimates a Jacobian column as:
 
 ```text
 J[:, j] ~= [r(x + h ej) - r(x)] / h
 ```
 
-With `jacobian_method="3-point"`, it is approximately:
+and a central difference as:
 
 ```text
 J[:, j] ~= [r(x + h ej) - r(x - h ej)] / (2h)
@@ -1069,13 +1121,12 @@ J[:, j] ~= [r(x + h ej) - r(x - h ej)] / (2h)
 where `ej` selects one unknown and `h` is a suitable perturbation, adjusted
 as needed near bounds.
 
-`"3-point"` uses symmetric differences and normally requires more evaluations.
-FullFlow can use one-sided (`"2-point"`) differences after time-commanded mode
-changes to better handle nonsmooth transitions.
-
-For SciPy solves, FullFlow uses `x_scale="jac"` to scale the unknowns. This
-variable scaling is separate from automatic equation (residual) scaling. The
-transient Newton/Broyden solver also uses scaled iteration variables.
+FullFlow picks the difference formula by itself. Unknowns that do not affect
+each other's equations are perturbed together, so a large sparse network needs
+only a few residual evaluations per Jacobian. After time-commanded mode
+changes FullFlow uses one-sided differences, which handle the sudden change
+better. The solvers also scale the unknowns; this is separate from the
+automatic equation scaling above.
 
 ### Derived-state settling inside each residual call
 
@@ -1087,17 +1138,19 @@ pressure -> property lookup -> density -> flow branch -> node balance
 ```
 
 Before solving, FullFlow runs component `pre_evaluation()` hooks and discovers
-the active equations. For every trial `x`, it then:
+the active equations. On the compiled path each component runs once per trial
+`x`, in dependency order, and only mutually dependent components are iterated.
+In the general solvers, for every trial `x`, it then:
 
 1. writes `x` into the iteration states,
 2. calls component `evaluate_states()` methods,
-3. repeats component evaluation until non-iteration states stop changing or
-   `state_max_passes` is reached,
+3. repeats component evaluation until non-iteration states stop changing
+   (at most five passes),
 4. restores iteration states if a component attempted to overwrite them,
 5. collects the residual vector.
 
-`state_tolerance` controls the fixed-point settling test. This inner settling
-process is different from the outer nonlinear solver iteration.
+This inner settling process is different from the outer nonlinear solver
+iteration.
 
 ### Static evaluation
 
@@ -1165,14 +1218,7 @@ A normal solve is:
 
 ```python
 solution = SteadyState(network).solve(
-    solver_method="trf",
-    jacobian_method="3-point",
-    ftol=1e-8,
-    xtol=1e-8,
-    gtol=1e-8,
     rtol=1e-2,
-    state_max_passes=5,
-    state_tolerance=1e-10,
     verbose=True,
 )
 ```
@@ -1187,8 +1233,9 @@ The steady solver sequence is:
 2. run pre-evaluation and discover equations,
 3. collect unknowns, initial values, and bounds,
 4. evaluate the initial residual,
-5. determine automatic equation scales and solve with SciPy least squares,
-6. require SciPy success and `max(abs(scaled_residual)) <= rtol`,
+5. determine automatic equation scales and solve with Newton, or with SciPy
+   least squares when Newton cannot converge,
+6. require `max(abs(scaled_residual)) <= rtol`,
 7. write the accepted solution values back to the network,
 8. settle derived states again,
 9. export and return the final network state.
@@ -1294,29 +1341,18 @@ A normal transient call is:
 history = Transient(network).solve(
     dt=0.001,
     t_final=0.5,
-    solver_method="trf",
-    jacobian_method="3-point",
-    ftol=1e-12,
-    xtol=1e-12,
-    gtol=None,
     rtol=1e-8,
-    state_max_passes=5,
-    state_tolerance=1e-10,
-    max_step_retries=8,
     verbose=True,
 )
 ```
 
-The transient solver uses `gtol=None` by default for SciPy solves, disabling
-gradient-only termination before FullFlow's explicit scaled-residual acceptance
-test has been met. With the default `"trf"` method, safeguarded Newton/Broyden
-is the primary solver for eligible unbounded timesteps. Other methods select
-the SciPy path.
+Each step is solved with Newton's method and Broyden updates. When that cannot
+converge, the step falls back to SciPy least squares, which is slower but more
+forgiving far from the solution. Either way the step is accepted only after the
+scaled-residual test passes.
 
 If a timestep fails, FullFlow restores the last accepted state and retries with
-half the timestep. Retrying continues up to `max_step_retries` and no smaller
-than `minimum_dt`. If `minimum_dt` is omitted, the retry floor is
-`dt * 1e-9`.
+half the timestep, up to eight times and never below `dt * 1e-9`.
 
 The nominal timestep may also be shortened to land exactly on:
 
@@ -1383,36 +1419,36 @@ transient integration, see
 **[STEADY_STATE_SOLVER.md](src/fullflow/Solvers/STEADY_STATE_SOLVER.md)**
 and **[TRANSIENT_SOLVER.md](src/fullflow/Solvers/TRANSIENT_SOLVER.md)**.
 
-### Solver methods
+### Solver settings
 
-`solver_method` selects the SciPy nonlinear least-squares method. It is used for
-steady-state solves and for transient timesteps routed to SciPy. With the
-default `"trf"` setting, eligible unbounded transient timesteps use FullFlow's
-primary Newton/Broyden path.
+FullFlow chooses its numerical methods by itself. The settings you pass describe
+the problem and the output you want, not how to solve it.
 
-| Method | Characteristics |
-| --- | --- |
-| `"trf"` | Trust Region Reflective. Default; supports bounds. |
-| `"dogbox"` | Rectangular trust-region method; supports bounds but may be less effective for rank-deficient problems. |
-| `"lm"` | Levenberg-Marquardt. Unbounded only and generally requires at least as many residuals as variables. |
+| Setting | Used by | What it does | Default |
+| --- | --- | --- | ---: |
+| `dt`, `t_final` | `Transient`, steady sweeps | Nominal timestep and end time. | required |
+| `rtol` | both | Acceptance test on `max(abs(scaled_residual))`. | steady `1e-2`, transient `1e-8` |
+| `ignore_balances` | both | Names of user `Balance` objects to leave out, or `"all"`. | none |
+| `static` | `SteadyState` | Evaluate the components once without solving. | `False` |
+| `exceptions` | steady sweeps | Components that keep their transient equations. | none |
+| `history`, `filename`, `group` | both | What is kept and where results are saved. | `"full"`, none, none |
+| `verbose`, `statistics` | both | Printed summaries and per-step progress. | `False` |
 
-### Tolerances and controls
+The scaled threshold `rtol` is not a universal physical error tolerance. A
+smaller value makes every accepted solution tighter at some extra cost.
 
-| Option | What it controls | Steady default | Transient default |
-| --- | --- | ---: | ---: |
-| `ftol` | SciPy termination based on relative cost-function improvement. | `1e-8` | `1e-12` |
-| `xtol` | SciPy termination based on the size of the unknown-vector step. | `1e-8` | `1e-12` |
-| `gtol` | SciPy termination based on gradient/optimality. | `1e-8` | `None` |
-| `rtol` | FullFlow acceptance test on `max(abs(scaled_residual))`. | `1e-2` | `1e-8` |
-| `state_max_passes` | Maximum component passes used to settle derived states inside each residual call. | `5` | `5` |
-| `state_tolerance` | Fixed-point tolerance for derived-state settling. | `1e-10` | `1e-10` |
-| `max_step_retries` | Half-step retries after a failed timestep. | time sweeps only: `8` | `8` |
-| `minimum_dt` | Smallest retry timestep. | time sweeps only | `dt * 1e-9` when omitted |
+Everything else about the numerical method is chosen by FullFlow:
 
-`ftol`, `xtol`, and `gtol` control SciPy termination when that solver is used.
-They do not replace FullFlow's final `rtol` check. A solve may terminate
-numerically but still be rejected if its scaled residuals exceed the acceptance
-threshold. The scaled threshold is not a universal physical error tolerance.
+- **Method and Jacobian.** Newton with Broyden updates on finite-difference
+  Jacobians, with SciPy's trust-region least squares as the backup. FullFlow
+  picks the difference formula (see [Jacobian](#jacobian)).
+- **Convergence.** The `rtol` acceptance test decides when a solve is
+  converged. The backup solver uses fixed internal stopping rules.
+- **Coupled components.** Components that depend on each other are evaluated
+  together until their values agree. The general solver settles derived states
+  in at most five passes.
+- **Failed timesteps.** A failed timestep is halved up to eight times, down to
+  `dt * 1e-9`.
 
 ### Bounds in both solvers
 
@@ -1424,9 +1460,9 @@ state.upper_bound
 state.keep_feasible
 ```
 
-and enforces them through the compatible SciPy path. In transient solves,
-bounded systems use SciPy rather than the unbounded Newton/Broyden path. The
-same `State` bounds are respected in steady state and quasi-steady time sweeps.
+Newton steps are kept inside these bounds, and the backup least-squares solver
+honors them as well. The same `State` bounds are respected in steady state,
+quasi-steady time sweeps and transient runs.
 
 ### Invalid trial points
 
@@ -1452,14 +1488,13 @@ When a solve fails:
 5. check that every unknown has an independent, physically consistent equation,
 6. investigate nonsmooth component behavior and operating-mode transitions,
 7. reduce transient `dt` when the dynamics require finer time resolution,
-8. increase `state_max_passes` only when connected explicit outputs genuinely
-   need more settling passes,
-9. change numerical settings only after checking equations and initial conditions.
+8. tighten or loosen `rtol` only after checking equations and initial
+   conditions.
 
 ## Working with solve results
 
 `SteadyState.solve()`, `SteadyState.static_evaluate()`, and `Transient.solve()`
-return ordinary Python dictionaries. `return_type` is no longer needed.
+return ordinary Python dictionaries.
 Providing `filename` additionally writes HDF5; omitting it does not change
 the returned dictionary.
 
@@ -1542,9 +1577,9 @@ Components are added after an equilibrium solve.
 
 Subsequent solves on the same `Transient` instance recheck initial consistency
 after parameter changes or snapshot restoration. When the initial residuals
-already satisfy the tolerance, nonlinear optimization is skipped. Ordinary
-`solve()` calls without `initialize()` retain their initial evaluation
-behavior.
+already satisfy the tolerance, nonlinear optimization is skipped. Without
+`initialize()`, `solve()` evaluates the assigned initial values without solving
+the consistency equations.
 
 For examples, see
 [`examples/transient/6bang_bang_control.py`](examples/transient/6bang_bang_control.py),
@@ -1626,8 +1661,8 @@ when used, including in fixed-time consistency solves.
 
 For a large campaign, prefer `history="summary"` and `filename=None` unless
 time series are needed. Use `history="tracked"` for registered tracks or
-`history="full"` for complete Component histories and historical linearization. Use a separate Network and solver **per
-process**, not one Network shared between workers. Each worker can restore its
+`history="full"` for complete Component histories and historical linearization.
+Use a separate Network and solver **per process**, not one Network shared between workers. Each worker can restore its
 own initial snapshot for multiple cases, and return only compact results.
 Avoid concurrent writes to the same HDF5 filename. Seed randomized cases
 independently of worker scheduling.
@@ -1983,7 +2018,8 @@ final Component and Balance values, and a final operating checkpoint.
 With `history="summary"`, FullFlow retains only tracked initial/final values,
 accepted-step extrema and their sampled times, final Component values, solver
 statistics, events, and one final operating checkpoint. Earlier timesteps cannot
-be linearized in either lightweight mode. The numerical solver and event handling are unchanged.
+be linearized in either lightweight mode. The numerical solver and event
+handling are the same in every history mode.
 
 For example, `times=[0.1, 0.3]` can work after a `dt=0.1` solve, but
 `times=[0.15]` fails if `0.15` was not an accepted timestep.
@@ -2054,7 +2090,7 @@ print(result.D.shape)
 **no selected output quantities**. Dynamic-state derivatives and the related
 matrices are still calculated where the network provides dynamic equations.
 
-The current API is:
+The method signatures are:
 
 ```python
 steady.linearize(inputs=None, outputs=None, filename=None, *, times=None, verbose=False)
@@ -2827,10 +2863,9 @@ Important solver details:
 
 - Algebraic residuals are scaled automatically for numerical solving; diagnostics
   and HDF5 retain their raw physical values.
-- Steady state uses SciPy least squares; with the default `"trf"` setting,
-  eligible unbounded transient steps use Newton/Broyden, with SciPy retained
-  for bounded systems and recovery.
-- State bounds are enforced by compatible SciPy solves.
+- Both solvers use Newton's method with Broyden updates, with SciPy least
+  squares as the backup when Newton cannot converge.
+- State bounds are respected by Newton steps and by the backup solver.
 - Derived states settle through repeated component-evaluation passes.
 - Invalid property-package trial points can receive a penalty after an earlier
   valid residual evaluation.
@@ -2855,6 +2890,10 @@ The repository includes examples for:
 - Sensor events, commands, and test-data anchoring
 - Sampled PID rocket-engine throttle control and thrust-vector LQR
 - Engine startup-style examples
+- Rates inside equations with `.derivative`: cruise control
+  (`examples/transient/31cruise_control.py`), a stock market with
+  trend-following traders (`examples/transient/32stock_market.py`) and
+  predators that read the prey trend (`examples/transient/33predator_prey.py`)
 
 Examples that import ThermoProp require `fullflow[thermo]` or `fullflow[examples]`.
 
@@ -2875,6 +2914,8 @@ Detailed reference guides:
 - [Transient solver](src/fullflow/Solvers/TRANSIENT_SOLVER.md)
 - [Linearization](src/fullflow/Solvers/LINEARIZATION.md)
 - [HDF5 exports](src/fullflow/Exports/EXPORTS.md)
+
+Project links:
 
 - [Full documentation](https://saakethramoju.github.io/softwares/fullflow/)
 - [Source code](https://github.com/saakethramoju/FullFlow)

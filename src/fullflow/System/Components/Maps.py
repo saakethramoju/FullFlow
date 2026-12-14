@@ -2,17 +2,23 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from bisect import bisect_right
+import math
 from pathlib import Path
 from typing import TYPE_CHECKING
 import json
 
 import h5py
 import numpy as np
-from scipy.interpolate import RegularGridInterpolator
 
 from fullflow.Exports.HDF5 import dataset_names, hdf5_filename, safe_group_name
 from fullflow.Exceptions import MapLoadError, MapRangeError
 from fullflow.System import Component, State
+
+
+def _grid_interpolator():
+    from scipy.interpolate import RegularGridInterpolator
+
+    return RegularGridInterpolator
 
 if TYPE_CHECKING:
     from fullflow.System import Network
@@ -80,7 +86,20 @@ def _interpolation_axis_values(component_name: str, input_name: str, values, spa
 
 
 class Map(Component):
-    """Generic N-dimensional interpolation component for tabulated engineering data."""
+    """Generic N-dimensional interpolation component for tabulated engineering data.
+
+    Use it for performance maps, test data, and other tables, such as pump curves or
+    valve characteristics, with one or more inputs. Results between table points are
+    interpolated; outside the table the solve stops with an error unless
+    ``extrapolate=True``."""
+
+    # Table configuration fixed at construction; operating-point checkpoints skip it.
+    _checkpoint_static = frozenset({
+        "output_maps", "interpolators", "input_names", "axis_values", "axis_spacing",
+        "axis_sort_indices", "axis_interpolation_values", "_point_metadata",
+        "_fast_interpolation_values", "_fast_interpolation_axes",
+        "_combined_output_names", "_combined_interpolator",
+    })
 
     _reserved_output_names = {
         "name",
@@ -222,7 +241,7 @@ class Map(Component):
 
             values = values[sort_index_tuple]
             self.output_maps[output_name] = values
-            self.interpolators[output_name] = RegularGridInterpolator(
+            self.interpolators[output_name] = _grid_interpolator()(
                 [
                     self.axis_interpolation_values[input_name]
                     for input_name in self.input_names
@@ -235,7 +254,7 @@ class Map(Component):
 
 
         self._combined_output_names = tuple(self.output_maps)
-        self._combined_interpolator = RegularGridInterpolator(
+        self._combined_interpolator = _grid_interpolator()(
             [self.axis_interpolation_values[name] for name in self.input_names],
             np.stack([self.output_maps[name] for name in self._combined_output_names], axis=-1),
             bounds_error=False,
@@ -545,7 +564,7 @@ class Map(Component):
 
         for input_name, lower, upper, logarithmic in self._point_metadata:
             value = float(inputs[input_name].value)
-            if not np.isfinite(value):
+            if not math.isfinite(value):
                 raise MapRangeError(f"{self.name}: input '{input_name}' must be finite.")
             if not extrapolate and (value < lower or value > upper):
                 raise MapRangeError(
@@ -558,9 +577,9 @@ class Map(Component):
                         f"{self.name}: log-spaced input '{input_name}' must be positive."
                     )
                 value = np.log(value)
-            point.append(value)
+            point.append(float(value))
 
-        return np.asarray(point, dtype=float)
+        return tuple(point)
 
     @staticmethod
     def _cell(axis, value):
@@ -571,7 +590,7 @@ class Map(Component):
     def _interpolate(self, point):
         axes = self._fast_interpolation_axes
         if axes is None:
-            return np.asarray(self._combined_interpolator(point), dtype=float).reshape(-1)
+            return np.asarray(self._combined_interpolator(np.asarray(point, dtype=float)), dtype=float).reshape(-1)
 
         values = self._fast_interpolation_values
         i, u = self._cell(axes[0], point[0])
@@ -584,8 +603,7 @@ class Map(Component):
         return low * (1.0 - u) + high * u
 
     def evaluate_states(self):
-        point = self._point()
-        point_key = tuple(point)
+        point_key = point = self._point()
         # Evaluate all outputs together; unchanged inputs reuse the interpolated values.
         if point_key != self._last_interpolation_point:
             self._last_interpolation_values = self._interpolate(point)

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-from scipy.special import wrightomega
 from typing import TYPE_CHECKING
 
 from fullflow.System import Component
@@ -68,6 +67,8 @@ class Colebrook(Component):
         c = 0.5 * math.log(10.0)
 
         y = math.log(c / a) + c * b / a
+        from scipy.special import wrightomega
+
         x = wrightomega(y) / c - b / a
 
         return 1.0 / x**2

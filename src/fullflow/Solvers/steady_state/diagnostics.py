@@ -213,7 +213,7 @@ class SteadyStatePrinter:
         table.add_column("Value", justify="right")
         table.add_row(_plain("Mode"), _plain("Static evaluation"))
         table.add_row(_plain("Nonlinear solve"), _plain("Not performed"))
-        table.add_row(_plain("Evaluation time"), _plain(f"{elapsed_time:.3f} s"))
+        table.add_row(_plain("Compute time"), _plain(f"{elapsed_time:.3f} s"))
         table.add_row(_plain("Components"), _plain(len(cache.component_list)))
         table.add_row(_plain("Iteration variables"), _plain(len(cache.iteration_variables)))
         table.add_row(_plain("Residuals"), _plain(residual_count))
@@ -258,24 +258,19 @@ class SteadyStatePrinter:
         summary.add_row(_plain("Message"), _plain(sol.message))
         if overconstrained:
             summary.add_row(_plain("Warning"), _plain("System is overconstrained"), style="yellow")
-        summary.add_row(_plain("Solver method"), _plain(method))
-        summary.add_row(_plain("Jacobian method"), _plain(jac))
-        summary.add_row(_plain("Solve time"), _plain(f"{elapsed_time:.3f} s"))
-        summary.add_row(_plain("Function evaluations"), _plain(sol.nfev))
+        summary.add_row(_plain("Compute time"), _plain(f"{elapsed_time:.3f} s"))
+        summary.add_row(_plain("Model evaluations"), _plain(sol.nfev))
         if getattr(sol, "njev", None) is not None:
-            summary.add_row(_plain("Jacobian evaluations"), _plain(sol.njev))
+            summary.add_row(_plain("Jacobian builds"), _plain(sol.njev))
         if hasattr(sol, "cost"):
-            summary.add_row(_plain("Cost"), _plain(f"{sol.cost:.6e}"))
+            summary.add_row(_plain("Least-squares cost"), _plain(f"{sol.cost:.6e}"))
         if hasattr(sol, "optimality"):
-            summary.add_row(_plain("Scaled optimality"), _plain(f"{sol.optimality:.3e}"))
-        summary.add_row(_plain("Max |raw residual|"), _plain(f"{max_residual:.3e}"))
-        summary.add_row(_plain("Max |scaled residual|"), _plain(f"{scaled_max:.3e}"))
-        summary.add_row(_plain("RMS residual"), _plain(f"{rms_residual:.3e}"))
+            summary.add_row(_plain("Optimality"), _plain(f"{sol.optimality:.3e}"))
+        summary.add_row(_plain("Largest equation error"), _plain(f"{max_residual:.3e}"))
+        summary.add_row(_plain("Largest scaled equation error"), _plain(f"{scaled_max:.3e}"))
+        summary.add_row(_plain("RMS equation error"), _plain(f"{rms_residual:.3e}"))
         summary.add_row(_plain("Max normalized variable adjustment"), _plain(f"{max_normalized_dx:.3e}"))
-        summary.add_row(_plain("Scaled residual tolerance"), _plain(f"{rtol:.3e}"))
-        summary.add_row(_plain("ftol"), _plain(f"{ftol:.3e}"))
-        summary.add_row(_plain("xtol"), _plain(f"{xtol:.3e}"))
-        summary.add_row(_plain("gtol"), _plain(f"{gtol:.3e}"))
+        summary.add_row(_plain("Scaled error tolerance (rtol)"), _plain(f"{rtol:.3e}"))
 
         variables = Table(
             title="Solution Variables",

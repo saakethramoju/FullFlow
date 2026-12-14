@@ -45,30 +45,17 @@ Some components produce their equation attributes during evaluation rather than 
 At each nonlinear iteration:
 
 1. Write the candidate unknown vector into its `State` objects.
-2. Evaluate components until derived values settle or `state_max_passes` is reached.
+2. Evaluate the components once in their dependency order (see [TRANSIENT_SOLVER.md](TRANSIENT_SOLVER.md#how-fullflow-evaluates-the-model)); when the solve falls back to SciPy, evaluate them until derived values settle (at most five passes).
 3. Collect dynamic derivative residuals, component balance residuals, and user `Balance` residuals in a consistent order.
 4. Evaluate the scaled residual vector for the nonlinear solver.
-
-`state_max_passes` (default `5`) and `state_tolerance` (default `1e-10`) govern this inner state-evaluation process, **not** the nonlinear iteration count.
 
 If there are no unknowns and no residuals, FullFlow evaluates the network directly without invoking a nonlinear solver.
 
 ## Nonlinear solver
 
-Steady state uses `scipy.optimize.least_squares`, normally with the trust-region reflective method. The defaults are:
+Square systems are first solved by Newton with Broyden updates, using finite-difference Jacobians that perturb independent unknowns together, and must pass the same scaled-residual test. Non-square systems, starting points outside the State bounds, and solves this path does not converge use `scipy.optimize.least_squares` with the trust-region reflective method, which honors the bounds declared on `State` objects. FullFlow chooses these methods and their internal stopping rules by itself; there are no settings for them.
 
-| Parameter | Default | Meaning |
-| --- | --- | --- |
-| `solver_method` | `"trf"` | Nonlinear least-squares method |
-| `jacobian_method` | `"3-point"` | Numerical Jacobian approximation |
-| `ftol` | `1e-8` | SciPy cost-change tolerance |
-| `xtol` | `1e-8` | SciPy step-size tolerance |
-| `gtol` | `1e-8` | SciPy optimality tolerance |
-| `rtol` | `1e-2` | FullFlow maximum scaled-residual acceptance threshold |
-
-SciPy also uses `x_scale="jac"` to scale the unknowns. This is distinct from **equation scaling**, described below. Bounds declared on `State` objects are passed to compatible SciPy methods; `"lm"` cannot be used with bounded unknowns.
-
-The solver accepts a solution only if SciPy reports success **and** the maximum absolute scaled residual does not exceed `rtol`. A successful SciPy termination by itself is not sufficient. Invalid intermediate property evaluations can be represented by a penalty based on an earlier valid trial; invalid initial states cannot be recovered that way.
+The one tolerance you set is `rtol` (default `1e-2`): a solution is accepted only if the maximum absolute scaled residual does not exceed it. A successful SciPy termination by itself is not sufficient. Invalid intermediate property evaluations can be represented by a penalty based on an earlier valid trial; invalid initial states cannot be recovered that way.
 
 ## Automatic equation scaling
 
@@ -119,6 +106,10 @@ SteadyState(network).solve(
 ```
 
 The named components retain backward-Euler integration equations; all other dynamic components use zero-derivative equations. Time-sweep output is stored in the transient HDF5 run layout, with metadata indicating forced-steady operation.
+
+## Time derivatives
+
+In a steady-state solve without a time sweep every `.derivative` is exactly 0, except `network.time.derivative`, which is 1, and equations that read rates see 0. In a time sweep, the declared rates of dynamics held steady are 0, components named in `exceptions` behave as in a transient run, and every other quantity reports how fast it changes from one sweep point to the next. The first sweep point is recorded at the starting values; if those are not already a solved operating point, the rates at the first two points show that change rather than the sweep. Run `SteadyState(network).solve()` before the sweep to get meaningful rates from the start.
 
 ## Results and linearization
 

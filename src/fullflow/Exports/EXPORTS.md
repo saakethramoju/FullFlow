@@ -56,7 +56,6 @@ write_transient_solution()
 
 write_tables()
     Write simple diagnostic tables.
-
 ```
 
 Most users do not call these functions directly. They are called when a solver is run with `filename=...`:
@@ -119,6 +118,12 @@ then use `transient.save(filename)` under a shared process lock to serialize onl
 the file writes. The saved result retains the group passed to `solve()`; pass
 `group=...` to `save()` to select a different destination. See
 [`30monte_carlo.py`](../../../examples/transient/30monte_carlo.py).
+
+Time derivatives are tracked and exported like any other State:
+
+```python
+network.track("acceleration", velocity.derivative)
+```
 
 Linearization results are stored under
 `/<network_name>/linearization/<solver_type>/`. Multiple operating points use
@@ -245,5 +250,5 @@ array results contain references to native datasets instead of duplicating
 large arrays as JSON in the table.
 
 FullPlot can plot these time-first numeric arrays directly with `map()`,
-`plot()` and `surface()`. It can also read compatible numeric JSON array
-histories from earlier FullFlow exports.
+`plot()` and `surface()`. It can also read numeric array histories stored
+as JSON.

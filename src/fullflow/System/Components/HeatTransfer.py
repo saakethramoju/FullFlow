@@ -11,7 +11,11 @@ if TYPE_CHECKING:
 
 
 class Conduction(Component):
-    """One-dimensional conduction heat transfer between two temperature nodes."""
+    """One-dimensional conduction heat transfer between two temperature nodes.
+
+    Use it for steady heat flow through a wall, bolt, or insulation layer between two
+    lumped temperatures. It stores no heat; pair it with ``Solid`` nodes when the
+    material's heat capacity matters."""
 
     def __init__(
         self,
@@ -36,7 +40,12 @@ class Conduction(Component):
 
 
 class Radiation(Component):
-    """Diffuse-gray radiation exchange between two surfaces."""
+    """Diffuse-gray radiation exchange between two surfaces.
+
+    Use it for radiation between two surfaces with known areas, emissivities, and view
+    factor. It assumes gray, diffuse surfaces and a non-participating medium between
+    them."""
+
     SIGMA = 5.670374419e-8  # W/m^2-K^4
 
     def __init__(
@@ -75,7 +84,11 @@ class Radiation(Component):
 
 
 class AmbientRadiation(Component):
-    """Radiation exchange between a surface and a large ambient enclosure."""
+    """Radiation exchange between a surface and a large ambient enclosure.
+
+    Use it when a surface radiates to surroundings much larger than itself, such as
+    space or a test cell. For exchange between two finite surfaces use ``Radiation``."""
+
     SIGMA = 5.670374419e-8  # W/m^2-K^4
 
     def __init__(
@@ -106,7 +119,11 @@ class AmbientRadiation(Component):
 
 
 class Convection(Component):
-    """Convective heat transfer between a wall/surface state and a fluid state."""
+    """Convective heat transfer between a wall/surface state and a fluid state.
+
+    Use it with a heat-transfer coefficient, constant or from a correlation component,
+    to move heat between a surface and a fluid. It does not compute the coefficient
+    itself."""
 
     def __init__(
         self,
@@ -130,7 +147,10 @@ class Convection(Component):
 
 
 class TemperatureRecoveryFactor(Component):
-    """Boundary-layer recovery factor from Prandtl number."""
+    """Boundary-layer recovery factor from Prandtl number.
+
+    Use it for high-speed gas flow where friction heating raises the wall temperature
+    toward stagnation. It uses the standard laminar or turbulent Prandtl-number fits."""
 
     def __init__(
         self,
@@ -156,7 +176,11 @@ class TemperatureRecoveryFactor(Component):
 
 
 class AdiabaticWallTemperature(Component):
-    """Adiabatic wall temperature for compressible boundary-layer heat transfer."""
+    """Adiabatic wall temperature for compressible boundary-layer heat transfer.
+
+    Use it as the driving gas temperature for wall heat transfer in high-speed flow,
+    such as nozzles and chambers. At low Mach number it reduces to the static
+    temperature, and ``Convection`` with the fluid temperature is enough."""
 
     def __init__(
         self,
@@ -178,7 +202,11 @@ class AdiabaticWallTemperature(Component):
 
 
 class EckertReferenceTemperature(Component):
-    """Eckert reference temperature used for evaluating gas-side transport properties."""
+    """Eckert reference temperature used for evaluating gas-side transport properties.
+
+    Use it to pick the temperature at which gas viscosity and conductivity are taken
+    when the wall and the gas differ strongly in temperature. It is an empirical
+    film-temperature estimate."""
 
     def __init__(
         self,

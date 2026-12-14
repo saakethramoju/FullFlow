@@ -6,14 +6,21 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any
 import time
+import warnings
 
 import numpy as np
-from scipy.optimize import Bounds, least_squares
+from scipy import sparse
+from scipy.optimize import Bounds, OptimizeResult, least_squares
 
 from fullflow.Solvers.steady_state.settings import LeastSquaresSettings, StateEvaluationSettings
 from fullflow.Exceptions import SensorDataStop, SolverSetupError, TransientStepError
 from .newton import JacobianStructure, ModifiedNewtonFailure, solve_modified_newton
 from fullflow.Solvers.equation_scaling import EquationScaling
+from fullflow.Engine.runtime import (
+    ScheduleChanged, arm_native_residual, compare_native, defer_states, disarm_native_residual, drop_deferred,
+    engine_enabled, has_native, native_armed, native_residual, restore_states, resume, retrace, settle_states, suspend,
+    transient_rows, verify_evaluation,
+)
 from fullflow.Solvers.nonlinear import HAS_LEAST_SQUARES_CALLBACK, NumericalJacobian, residual_converged
 
 
@@ -74,6 +81,7 @@ class TransientStepSolve:
         self._reset_prediction_history()
         self._jacobian_structure = JacobianStructure()
         self._jacobian_structure_version = None
+        self._engine_colored = None
         self._pending_trial = None
         self.last_newton_failure = None
         self.work_statistics = {}
@@ -89,6 +97,7 @@ class TransientStepSolve:
             "colored_jacobian_builds", "colored_jacobian_rejections",
             "fast_path_jacobian_retentions",
         ), 0)
+        self.engine_statistics = {"fallbacks": 0, "rescales": 0}
 
     def _count_newton_jacobian(self):
         self.work_statistics["newton_jacobian_builds"] += 1
@@ -110,6 +119,8 @@ class TransientStepSolve:
 
     def _reset_prediction_history(self) -> None:
         """Forget prior accepted steps at the beginning of a new solve."""
+        self._engine_jacobian = None
+        self._older_step = None
         self._clear_newton_jacobian()
         self._scipy_refinement = None
         self._one_sided_recovery_steps = 0
@@ -137,6 +148,7 @@ class TransientStepSolve:
         self._clear_newton_jacobian()
         self._accepted_equation_scales = None
         self._previous_step_x = None
+        self._older_step = None
 
     def _residual_norm(self, residual: np.ndarray) -> float:
         scaling = self._active_equation_scaling
@@ -164,6 +176,7 @@ class TransientStepSolve:
 
     def _finish_trial(self, cache, previous_x, t_new, dt, residual_count, *, commit=True, **jacobian_options):
         """Stage a solved candidate; only accepted trials advance State history."""
+        verify_evaluation(cache)
         if commit:
             cache.store_previous_values()
             cache.commit_sequence_commands()
@@ -211,9 +224,15 @@ class TransientStepSolve:
         )
 
     def discard_trial(self):
-        """Invalidate trial and predictor history after restoring the accepted point."""
+        """Invalidate trial and predictor history after restoring the accepted point.
+
+        The engine iteration matrix is kept: it only drives modified Newton,
+        whose accepted points are verified by the residual.
+        """
         self._pending_trial = None
+        model = self._engine_jacobian
         self._reset_prediction_history()
+        self._engine_jacobian = model
 
     def _record_accepted_step(
         self, cache, previous_x: np.ndarray, t_new: float, dt: float, residual_count: int,
@@ -236,6 +255,15 @@ class TransientStepSolve:
             self.work_statistics["fast_path_jacobian_retentions"] += 1
         else:
             self._clear_newton_jacobian()
+        consistent = (
+            self._previous_step_x is not None and self._accepted_step_x is not None
+            and self._accepted_step_dt is not None
+            and self._accepted_step_x.shape == np.shape(previous_x)
+            and np.array_equal(self._accepted_step_x, previous_x)
+        )
+        self._older_step = (
+            (self._previous_step_x, self._accepted_step_dt) if consistent else None
+        )
         self._previous_step_x = np.array(previous_x, dtype=float, copy=True)
         self._accepted_step_x = cache.iteration_value_array().copy()
         self._accepted_step_time = float(t_new)
@@ -268,6 +296,7 @@ class TransientStepSolve:
 
     def _control_values(self, cache) -> tuple:
         """Return the current transient control values."""
+        settle_states(cache)
         components = tuple(getattr(cache, "component_list", ()))
         component_ids = tuple(id(component) for component in components)
         cache_key = (id(cache), component_ids)
@@ -417,6 +446,7 @@ class TransientStepSolve:
     ) -> np.ndarray:
         """Undo speculative evaluations before retrying from the accepted state."""
         cache.clear_sequence_command_pending()
+        drop_deferred(cache)
         cache.restore_mutable_states(snapshot)
         self.network.time.value = t_new
         if hasattr(cache, "configure_sensor_balances"):
@@ -581,16 +611,37 @@ class TransientStepSolve:
             sol.message = "FullFlow accepted a converged residual at a SciPy iteration callback."
 
 
+    def _evaluate_at(self, x) -> None:
+        """Full evaluation at a trial point whose residual was formed natively."""
+        cache = self._active_cache or self._cache_getter()
+        cache.assign_iteration_values(x)
+        self.network.time.value = self._active_time
+        cache.set_transient_context(dt=self._active_dt)
+        cache.apply_sequence_commands(self._active_time)
+        self.evaluator.run(
+            max_passes=self._active_state_settings.max_passes,
+            tolerance=self._active_state_settings.tolerance,
+            cache=cache,
+        )
+
     def residual(self, x: np.ndarray) -> np.ndarray:
         """Compute current trial residual: dynamics, algebraic, then balances."""
         self.work_statistics["residual_calls"] += 1
         cache = self._active_cache or self._cache_getter()
 
-
         trial_snapshot = np.array(x, dtype=float)
         self._last_debug_x = trial_snapshot
         self._last_debug_residual = None
         self._last_debug_error = None
+
+        context = (getattr(cache, "version", None), self._active_time, self._active_dt)
+        fused = native_residual(cache, trial_snapshot, context)
+        if fused is not None:
+            defer_states(cache, self._evaluate_at, trial_snapshot)
+            self._last_debug_residual = fused
+            self._last_valid_x = trial_snapshot
+            self._last_valid_residual = fused.copy()
+            return fused
 
         # Restore the trial coordinates and command context before evaluating
         # component equations; a residual call is not an accepted timestep.
@@ -605,7 +656,8 @@ class TransientStepSolve:
                 tolerance=self._active_state_settings.tolerance,
                 cache=cache,
             )
-            residual = cache.collect_residuals(self._active_dt)
+            residual = transient_rows(cache, self._active_dt)
+            arm_native_residual(cache, context)
             self._last_debug_residual = residual
             self._last_valid_x = trial_snapshot
 
@@ -716,6 +768,19 @@ class TransientStepSolve:
         event_jacobian_seed=None,
     ) -> StepDiagnostics:
         """Solve an implicit timestep; optionally defer acceptance for event checks."""
+        if engine_enabled():
+            for _ in range(3):
+                try:
+                    diagnostics = self._engine_run_once(
+                        t_new=t_new, dt=dt, least_squares_settings=least_squares_settings,
+                        state_settings=state_settings, commit=commit, trial_guess=trial_guess,
+                    )
+                except ScheduleChanged:
+                    self._engine_colored = None
+                    continue
+                if diagnostics is not None:
+                    return diagnostics
+                break
         self.work_statistics["implicit_step_calls"] += 1
         least_squares_settings.validate()
         state_settings.validate()
@@ -725,6 +790,10 @@ class TransientStepSolve:
 
         self._pending_trial = None
         cache = self._cache_getter()
+        # A step handed over by the engine is solved with component settling.
+        settling = engine_enabled()
+        if settling:
+            suspend(cache)
         accepted_snapshot = cache.snapshot_mutable_states()
         accepted_time = float(self.network.time.value)
         try:
@@ -1021,11 +1090,297 @@ class TransientStepSolve:
             self._pending_trial = None
             self._clear_newton_jacobian()
             cache.clear_sequence_command_pending()
+            drop_deferred(cache)
             cache.restore_mutable_states(accepted_snapshot)
             self.network.time.value = accepted_time
             raise
         finally:
+            if settling:
+                resume(cache)
             if commit or self._pending_trial is None:
+                cache.clear_sequence_command_pending()
+            self._active_cache = None
+            self._active_equation_scaling = None
+
+    def _engine_model(self, cache, x, r, force, dt):
+        """Stored iteration matrix when still valid for this step, else a new colored build."""
+        from fullflow.Engine.newton import ColoredJacobian, JacobianModel
+        from fullflow.Engine.runtime import evaluation_program
+        from fullflow.Engine.structure import jacobian_structure
+
+        key = (id(cache), getattr(cache, "version", None),
+               tuple(id(state) for state in cache.iteration_variables), len(r))
+        model = self._engine_jacobian
+        if not force and model is not None and model.key == key:
+            if abs(dt - model.dt) <= 0.3 * model.dt:
+                return model, False
+            rescaled = self._engine_rescaled(cache, model, x, r, dt, key)
+            if rescaled is not None:
+                return rescaled, False
+        program = evaluation_program(cache, self._active_state_settings.max_passes,
+                                     self._active_state_settings.tolerance)
+        colored = self._engine_colored
+        if colored is None or colored[0] != (key, program):
+            snapshot = cache.snapshot_mutable_states()
+            pattern = jacobian_structure(cache, program, len(r))
+            restore_states(cache, snapshot)
+            colored = self._engine_colored = ((key, program), ColoredJacobian(pattern, len(x), len(r)))
+        lower, upper = cache.lower_bound_array(), cache.upper_bound_array()
+        jacobian = colored[1].build(self.residual, x, r, lower, upper,
+                                    probe=self._engine_probe(cache, program, colored))
+        self.work_statistics["newton_jacobian_builds"] += 1
+        mask = np.ones(len(r), dtype=bool)
+        for i, item in enumerate(cache.transient_items):
+            mask[i] = bool(item.force_steady)
+        # Row scales stay fixed within a step so the acceptance test does not move.
+        step = (self._active_time, key)
+        row_scale = None
+        if model is not None and getattr(self, "_engine_scale_step", None) == step:
+            row_scale = model.row_scale
+        with np.errstate(all="ignore"), warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            model = JacobianModel.from_jacobian(jacobian, x, mask, dt, key, row_scale)
+        model.raw = jacobian
+        model.mask = mask
+        self._engine_scale_step = step
+        self._engine_jacobian = model
+        return model, True
+
+    def _engine_rescaled(self, cache, model, x, r, dt, key):
+        """The stored Jacobian moved to a new step size without residual evaluations.
+
+        A dynamic row is ((x - x_n) / dt - f) / scale, so for an integrated State
+        that is its own unknown, the diagonal entry shifts by
+        (1/dt' - 1/dt) / scale. Terms of f that depend on dt (derivative
+        feedback) are left as they are: the matrix only drives modified Newton,
+        which rebuilds it when convergence is slow.
+        """
+        from fullflow.Engine.newton import JacobianModel, NewtonFailure
+
+        raw = getattr(model, "raw", None)
+        if raw is None or not model.dt > 0.0 or not dt > 0.0:
+            return None
+        settle_states(cache)
+        position = {id(state): j for j, state in enumerate(cache.iteration_variables)}
+        rows, columns, shifts = [], [], []
+        change = 1.0 / dt - 1.0 / model.dt
+        for i, item in enumerate(cache.transient_items):
+            if item.force_steady or item.variable is not item.state:
+                continue
+            j = position.get(id(item.state))
+            if j is None:
+                continue
+            try:
+                scale = max(abs(float(item.state.value)), abs(float(item.state.previous)), 1.0)
+            except (TypeError, ValueError):
+                return None
+            rows.append(i)
+            columns.append(j)
+            shifts.append(change / scale)
+        if sparse.issparse(raw):
+            jacobian = raw + sparse.csr_matrix((shifts, (rows, columns)), shape=raw.shape)
+        else:
+            jacobian = raw.copy()
+            jacobian[rows, columns] += shifts
+        step = (self._active_time, key)
+        row_scale = model.row_scale if getattr(self, "_engine_scale_step", None) == step else None
+        try:
+            with np.errstate(all="ignore"), warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                rescaled = JacobianModel.from_jacobian(jacobian, x, model.mask, dt, key, row_scale)
+        except NewtonFailure:
+            return None
+        rescaled.raw = jacobian
+        rescaled.mask = model.mask
+        self.engine_statistics["rescales"] += 1
+        self._engine_scale_step = step
+        self._engine_jacobian = rescaled
+        return rescaled
+
+    def _native_probe_check(self, cache, program, trial):
+        """Python evaluation and rows at a probe point; native parts that disagree are disabled."""
+        cache.assign_iteration_values(trial)
+        self.network.time.value = self._active_time
+        cache.set_transient_context(dt=self._active_dt)
+        cache.apply_sequence_commands(self._active_time)
+        program.evaluate_python(trial.tolist())
+        rows = np.asarray(cache.collect_residuals(self._active_dt), dtype=float)
+        context = (getattr(cache, "version", None), self._active_time, self._active_dt)
+        compare_native(cache, program, trial, context, rows)
+        return rows
+
+    def _engine_probe(self, cache, program, colored):
+        """Jacobian probe that reruns only the blocks and rows a color group affects."""
+        from fullflow.Engine.rows import RowSegments
+
+        if len(colored) < 3 or colored[4] != program.generation:
+            functions = program.probe_functions(colored[1].colors)
+            colored = self._engine_colored = colored[:2] + (functions, [None], program.generation)
+        functions, layout = colored[2], colored[3]
+        group_rows = colored[1].group_rows
+        base = [None]
+        check = [has_native(program)]
+
+        def probe(trial, k):
+            if k == 0:
+                base[0] = r = self.residual(trial)
+                return r
+            if check[0]:
+                # Once per Jacobian: the native parts against the Python path at a probe point.
+                check[0] = False
+                try:
+                    rows = self._native_probe_check(cache, program, trial)
+                except Exception:
+                    rows = None
+                if rows is not None:
+                    self.work_statistics["residual_calls"] += 1
+                    return rows
+            if "_native_pending" in cache.__dict__ or native_armed(
+                    cache, (getattr(cache, "version", None), self._active_time, self._active_dt)):
+                # A fused residual is armed, or the States are not at the base point.
+                return self.residual(trial)
+            self.work_statistics["residual_calls"] += 1
+            disarm_native_residual(cache)
+            try:
+                # Time, step size and commands were set by the full evaluation of probe 0.
+                functions[k](trial.tolist())
+                rows_kernel = program.__dict__.get("rows_kernel")
+                if rows_kernel:
+                    rows = rows_kernel(self._active_dt)
+                    if rows is not None:
+                        return rows
+                if layout[0] is None:
+                    layout[0] = RowSegments(cache, len(base[0]), self._active_dt)
+                segments = layout[0].segments_for(group_rows[k])
+                return layout[0].refresh(base[0], segments, self._active_dt)
+            except Exception:
+                # Error handling and penalties follow the full residual.
+                self.work_statistics["residual_calls"] -= 1
+                layout[0] = None
+                return self.residual(trial)
+        return probe
+
+    def _quadratic_guess(self, cache, x0, dt, linear):
+        """Three-level extrapolation; the linear guess when history is short or the result is unsafe."""
+        older = self._older_step
+        if older is None or older[0] is None or older[0].shape != x0.shape:
+            return linear
+        oldest, h2 = older
+        h1 = self._accepted_step_dt
+        if not (h1 > 0.0 and h2 > 0.0):
+            return linear
+        d1 = (x0 - self._previous_step_x) / h1
+        d0 = (self._previous_step_x - oldest) / h2
+        guess = x0 + dt * d1 + dt * (dt + h1) * (d1 - d0) / (h1 + h2)
+        if not np.all(np.isfinite(guess)):
+            return linear
+        change = np.abs(guess - x0) / np.maximum(np.abs(x0), 1.0)
+        if (float(np.max(change)) > 2.0 or np.any(guess < cache.lower_bound_array())
+                or np.any(guess > cache.upper_bound_array())):
+            return linear
+        return guess
+
+    def _engine_run_once(self, *, t_new, dt, least_squares_settings, state_settings, commit, trial_guess):
+        """Modified Newton on the compiled residual; None hands the step to the general solver."""
+        from fullflow.Engine.newton import NewtonFailure, newton_solve
+
+        least_squares_settings.validate()
+        state_settings.validate()
+        self._active_time = float(t_new)
+        self._active_dt = float(dt)
+        self._active_state_settings = state_settings
+        self._pending_trial = None
+        cache = self._cache_getter()
+        if not cache.iteration_variables:
+            return None
+        accepted_snapshot = cache.snapshot_mutable_states()
+        accepted_time = float(self.network.time.value)
+        started = time.perf_counter()
+        handed_over = False
+        try:
+            self.network.time.value = t_new
+            if hasattr(cache, "configure_sensor_balances"):
+                cache.configure_sensor_balances(t_new, stop_on_missing=True)
+            cache.set_transient_context(dt=dt)
+            cache.apply_sequence_commands(t_new)
+            self._active_cache = cache
+            self._last_valid_x = None
+            self._last_valid_residual = None
+            x0 = cache.iteration_value_array()
+            residual_count = len(cache.transient_items)
+            guess = None
+            if trial_guess is not None:
+                candidate = np.asarray(trial_guess, dtype=float)
+                if (candidate.shape == x0.shape and np.all(np.isfinite(candidate))
+                        and np.all(candidate >= cache.lower_bound_array())
+                        and np.all(candidate <= cache.upper_bound_array())):
+                    guess = candidate
+            # Quasi-steady sweeps (every row forced steady) start from the accepted
+            # point, which is kept when it already meets the tolerance.
+            sweep = all(item.force_steady for item in cache.transient_items)
+            if guess is None and self._accepted_residual_count is not None and not sweep:
+                guess = self._predict_initial_guess(cache, x0, accepted_time, dt,
+                                                    self._accepted_residual_count)
+                if guess is not None:
+                    guess = self._quadratic_guess(cache, x0, dt, guess)
+            start = x0 if guess is None else guess
+            lower, upper = cache.lower_bound_array(), cache.upper_bound_array()
+            self.work_statistics["implicit_step_calls"] += 1
+            points = []
+            calls = [0]
+
+            def fun(xv):
+                calls[0] += 1
+                if len(points) < 2:
+                    points.append(np.array(xv, dtype=float))
+                else:
+                    points[1] = np.array(xv, dtype=float)
+                return self.residual(xv)
+
+            try:
+                x, r, iterations, builds = newton_solve(
+                    fun, start, rtol=least_squares_settings.rtol, lower=lower, upper=upper,
+                    model_getter=lambda xv, rv, force: self._engine_model(cache, xv, rv, force, dt),
+                    rebuild_cost=len(self._engine_colored[1].colors) if self._engine_colored else len(x0),
+                )
+                if self._last_debug_error is not None:
+                    raise NewtonFailure("accepted point came from an invalid evaluation")
+            except NewtonFailure as failure:
+                self.last_newton_failure = str(failure)
+                self.engine_statistics["fallbacks"] += 1
+                self._engine_jacobian = None
+                changed = retrace(cache, points)
+                cache.clear_sequence_command_pending()
+                restore_states(cache, accepted_snapshot)
+                self.network.time.value = accepted_time
+                handed_over = True
+                if changed:
+                    raise ScheduleChanged("component dependencies changed during Newton")
+                return None
+            self.work_statistics["newton_attempts"] += 1
+            self._active_equation_scaling = EquationScaling(
+                np.ones(len(r), dtype=bool), self._engine_jacobian.row_scale)
+            self._finish_trial(cache, x0, t_new, dt, len(r), commit=commit)
+            scaled = self._active_equation_scaling.residual(r)
+            sol = OptimizeResult(
+                x=np.array(x, dtype=float), fun=scaled, success=True, status=1,
+                message="Newton converged.", nfev=calls[0], njev=builds, nit=iterations,
+                cost=0.5 * float(np.dot(scaled, scaled)), optimality=0.0,
+                active_mask=np.zeros(len(x), dtype=int),
+            )
+            return self._make_diagnostics(
+                time=t_new, dt=dt, x0=start, sol=sol, residual=r,
+                elapsed_time=time.perf_counter() - started,
+            )
+        except Exception:
+            self._pending_trial = None
+            self._engine_jacobian = None
+            cache.clear_sequence_command_pending()
+            restore_states(cache, accepted_snapshot)
+            self.network.time.value = accepted_time
+            raise
+        finally:
+            if handed_over or commit or self._pending_trial is None:
                 cache.clear_sequence_command_pending()
             self._active_cache = None
             self._active_equation_scaling = None

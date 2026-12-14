@@ -40,6 +40,14 @@ class UnassignedStateError(FullFlowStateError):
         from a numerical failure in the solver."""
 
 
+class DerivativeError(FullFlowStateError):
+    """Raised when a State has no well-defined time derivative.
+
+        Typical causes are a read before any solve, a discrete quantity, a
+        singular rate system, or a model that cannot be evaluated near the
+        current operating point."""
+
+
 class FullFlowMapError(FullFlowError):
     """Base class for map-loading, map-validation, and map-interpolation errors.
 
@@ -102,6 +110,7 @@ __all__ = [
     "FullFlowConfigurationError",
     "FullFlowStateError",
     "UnassignedStateError",
+    "DerivativeError",
     "FullFlowMapError",
     "MapLoadError",
     "MapRangeError",

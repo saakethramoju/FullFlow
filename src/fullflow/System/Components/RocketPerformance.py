@@ -12,8 +12,10 @@ if TYPE_CHECKING:
 
 
 class SpecificImpulse(Component):
+    """Specific impulse from thrust and propellant mass flow.
 
-    """Specific impulse from thrust and propellant mass flow."""
+    Use it as an output for engine and thruster models. It only reports a figure of
+    merit and adds no physics to the network."""
 
     def __init__(
         self,
@@ -31,8 +33,11 @@ class SpecificImpulse(Component):
 
 
 class IdealCharacteristicVelocity(Component):
+    """Ideal-gas characteristic velocity diagnostic.
 
-    """Ideal-gas characteristic velocity diagnostic."""
+    Use it to report the ideal characteristic velocity of a chamber from its gas
+    properties. It assumes a calorically perfect gas and adds no physics to the
+    network."""
 
     def __init__(
         self,

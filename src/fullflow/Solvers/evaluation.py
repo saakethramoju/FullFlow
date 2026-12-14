@@ -7,6 +7,7 @@ from typing import Any
 from contextlib import nullcontext
 
 from fullflow.Solvers.iteration_restore import IterationRestorer
+from fullflow.Engine.runtime import engine_enabled, run_evaluation
 
 from fullflow.Exceptions import FullFlowConfigurationError
 from .equations import _is_unassigned_state_error, _callable_name
@@ -28,6 +29,8 @@ class DerivedStateEvaluator:
     ) -> None:
         """Evaluate components until non-unknown states settle."""
         cache = cache or self._cache_getter()
+        if engine_enabled() and run_evaluation(cache, max_passes, tolerance):
+            return
         # Components can write derived outputs, but the current nonlinear unknowns
         # must remain fixed throughout each residual evaluation.
         iteration_snapshot = cache.snapshot_iteration_variables()

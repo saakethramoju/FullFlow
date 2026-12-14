@@ -362,7 +362,6 @@ CavNetwork.track("Mixture Ratio", mixture_ratio)
 # -----------------------------------------------------------------------------
 SteadyState(CavNetwork).solve(
     verbose=True,
-    jacobian_method="2-point",
     statistics=True,
     filename=filename,
 )

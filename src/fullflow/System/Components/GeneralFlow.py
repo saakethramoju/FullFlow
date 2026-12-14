@@ -480,7 +480,10 @@ class ParallelCdA(Component):
 
 
 class RectanglePoiseuille(Component):
-    """Poiseuille-number helper for laminar rectangular ducts."""
+    """Poiseuille-number helper for laminar rectangular ducts.
+
+    Use it to supply the laminar friction constant of a rectangular channel to a
+    friction or flow model. It applies to fully developed laminar flow only."""
 
     def __init__(
         self,
@@ -509,7 +512,10 @@ class RectanglePoiseuille(Component):
 
 
 class EllipsePoiseuille(Component):
-    """Poiseuille-number helper for laminar elliptical ducts."""
+    """Poiseuille-number helper for laminar elliptical ducts.
+
+    Use it to supply the laminar friction constant of an elliptical channel to a
+    friction or flow model. It applies to fully developed laminar flow only."""
 
     def __init__(
         self,
@@ -538,7 +544,10 @@ class EllipsePoiseuille(Component):
 
 
 class CircularAnnulusPoiseuille(Component):
-    """Poiseuille-number helper for laminar circular annuli."""
+    """Poiseuille-number helper for laminar circular annuli.
+
+    Use it to supply the laminar friction constant of a concentric annular gap to a
+    friction or flow model. It applies to fully developed laminar flow only."""
 
     def __init__(
         self,
@@ -573,7 +582,11 @@ class CircularAnnulusPoiseuille(Component):
 
 
 class HydraulicDiameter(Component):
-    """Hydraulic diameter computed from area and wetted perimeter."""
+    """Hydraulic diameter computed from area and wetted perimeter.
+
+    Use it to feed non-circular passages into friction and heat-transfer correlations
+    written for round pipes. It is a geometric estimate and is less accurate for very
+    flat or sharp-cornered passages."""
 
     def __init__(
         self,
