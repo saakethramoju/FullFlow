@@ -83,6 +83,8 @@ class OperatingPointEvaluator:
         self._trial_inputs = {}
         self.snapshot = EvaluationSnapshot(self.network, self.cache)
         self.mode_signature = self.snapshot.modes
+        self._dependencies = self._trace_dependencies()
+        self._moved_by = {}
         try:
             with self._linear_rates():
                 self.solver.evaluator.run(max_passes=12, tolerance=1e-10)
@@ -94,14 +96,63 @@ class OperatingPointEvaluator:
         finally:
             self.snapshot.restore()
 
+    def _declared_rates(self):
+        return {id(eq.state): eq.derivative for eq in self.dynamic}
+
+    def _trace_dependencies(self):
+        """States each component reads and writes, or None when tracing fails."""
+        from fullflow.Engine.program import trace_components
+        from fullflow.Solvers.rates import linearizing
+
+        try:
+            with linearizing(self.network, self._declared_rates(), moved=frozenset()):
+                return trace_components(self.components)
+        except Exception:
+            return None
+        finally:
+            self.snapshot.restore()
+
+    def _moved(self, inputs):
+        """Everything whose rate is not known to be 0 at the operating point.
+
+        That is whatever the solve variables, dynamic states and ``inputs`` can
+        change and, in a transient, whatever follows time or a Sequence command.
+        """
+        trace = self._dependencies
+        if trace is None:
+            return None
+        key = frozenset(map(id, inputs))
+        moved = self._moved_by.get(key)
+        if moved is None:
+            moved = set(self.variables) | set(self.states) | set(inputs)
+            if self.transient:
+                moved.add(self.network.time)
+                for sequence in self.network.sequence_components():
+                    moved.add(sequence.target)
+                    moved.update(entry.target for entry in sequence.command_entries)
+            changed = True
+            while changed:
+                changed = False
+                for component in self.components:
+                    writes = trace.writes.get(id(component), ())
+                    if (writes and not moved.issuperset(writes)
+                            and not moved.isdisjoint(trace.reads.get(id(component), ()))):
+                        moved.update(writes)
+                        changed = True
+            moved = self._moved_by[key] = frozenset(moved)
+        return moved
+
     @contextmanager
-    def _linear_rates(self):
-        """Declared rates follow perturbations; other derivatives in equations are unsupported."""
+    def _linear_rates(self, inputs=()):
+        """Declared rates follow perturbations and constant quantities have rate 0.
+
+        A rate of anything that can change is unsupported.
+        """
         from fullflow.Exceptions import DerivativeError
         from fullflow.Solvers.rates import linearizing
 
         try:
-            with linearizing(self.network, {id(eq.state): eq.derivative for eq in self.dynamic}):
+            with linearizing(self.network, self._declared_rates(), moved=self._moved(inputs)):
                 yield
         except DerivativeError as error:
             raise OperatingPointError(str(error)) from error
@@ -180,7 +231,7 @@ class OperatingPointEvaluator:
                 state.value = float(value)
             for state, value in zip(self.variables, variables):
                 state.value = float(value)
-            with self._linear_rates():
+            with self._linear_rates(inputs):
                 self.solver.evaluator.run(max_passes=12, tolerance=1e-10)
                 for state, value in inputs.items():
                     if not np.isclose(_number(state), float(value), rtol=1e-12, atol=0):
@@ -204,7 +255,7 @@ class OperatingPointEvaluator:
         self._trial_snapshot.restore()
         for state, value in zip(self.variables, w):
             state.value = float(value)
-        with self._linear_rates():
+        with self._linear_rates(self._trial_inputs):
             self.solver.evaluator.run(max_passes=12, tolerance=1e-10)
             for state, expected in self._trial_inputs.items():
                 if _number(state) != expected:

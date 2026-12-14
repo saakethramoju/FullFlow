@@ -84,9 +84,10 @@ saved results are unchanged and are now documented.
 **Known limitations**
 
 - `linearize()` raises `LinearizationError` for a network whose equations read
-  the `.derivative` of anything other than a State integrated in `dynamics` or
-  of time. Rates that are only tracked are fine. This includes a `Volume` whose
-  volume is a State; a volume given as a number is fixed and is fine.
+  the `.derivative` of something that can change, other than a State integrated
+  in `dynamics`: for example a `Volume` whose volume depends on its pressure,
+  follows a time schedule or is chosen as an input. Constants have rate 0, and
+  rates that are only tracked are fine.
 - Third and higher derivatives amplify numerical noise. With small time steps
   they can be rough.
 - In a steady-state time sweep, the rate at the first point compares against

@@ -163,6 +163,9 @@ class RateContext:
         self.used_unknown = False
         self.nominal_dt = None
         self.linear = None
+        # In a linearization: the States that can change (None: unknown).
+        self.moved = None
+        self.fixed = {}
         # Steps for which a chained node of order m still reports its probe rate.
         self.hold = {}
         self.evaluating = set()
@@ -241,9 +244,13 @@ class RateContext:
         if self.linear is not None:
             rate = self.linear.get(id(source))
             if rate is None:
+                if self._held_fixed(source):
+                    return _zero_like(_current(source))
                 raise DerivativeError(
                     "linearize() does not support governing equations that read the .derivative "
-                    "of a quantity other than an integrated State or time (an implicit DAE).")
+                    "of a quantity that can change, other than an integrated State: one that "
+                    "depends on the linearized states, solver variables or inputs (an implicit "
+                    "DAE), or on a time schedule or Sequence command.")
             return _numeric(_current(rate))
         if self.mode == "steady":
             return _zero_like(_current(source))
@@ -291,6 +298,25 @@ class RateContext:
                 return _zero_like(_current(source))
             raise DerivativeError("No rate is available for this State derivative at this point.")
         return rate
+
+    def _held_fixed(self, source):
+        """True when nothing that can change affects ``source``; its rate is 0."""
+        moved = self.moved
+        if moved is None:
+            return False
+        if not moved:
+            return True
+        fixed = self.fixed.get(id(source))
+        if fixed is None:
+            from fullflow.Engine.trace import instrumented, read_set
+
+            try:
+                with instrumented():
+                    reads = read_set(lambda: source.value)
+            except Exception:
+                return False
+            fixed = self.fixed[id(source)] = moved.isdisjoint(reads)
+        return fixed
 
     def difference_terms(self, node):
         """``(history, h)`` when ``rate(node)`` is ``(value(source) - history) / h`` here, else None."""
@@ -448,17 +474,22 @@ class RateContext:
         return rates
 
 @contextmanager
-def linearizing(network, rates):
-    """Perturbation evaluations: declared rates by State id; other rates raise."""
+def linearizing(network, rates, moved=None):
+    """Perturbation evaluations: declared rates by State id.
+
+    Other rates are 0 for quantities that depend on no State in ``moved`` and raise
+    otherwise; with ``moved`` None every other rate raises.
+    """
     context = context_for(network)
     if context is None:
         yield
         return
-    saved, context.linear = context.linear, rates
+    saved = context.linear, context.moved, context.fixed
+    context.linear, context.moved, context.fixed = rates, moved, {}
     try:
         yield
     finally:
-        context.linear = saved
+        context.linear, context.moved, context.fixed = saved
 
 
 def prepare(network, cache, nominal_dt):
