@@ -356,7 +356,7 @@ if __name__ == "__main__":
 
     # The chamber is computed with HP equilibrium combustion.
     #
-    # This example no longer includes a separate finite-area chamber node.
+    # This example does not include a separate finite-area chamber node.
     # The HP chamber state is used directly as the chamber gas state entering
     # the converging nozzle section.
     Chamber = Equilibrium(

@@ -100,9 +100,13 @@ SourceFluid = Lookup(
 #
 # The node uses the same fluid as the source.
 #
-# pressure=101325 and temperature=300 are initial guesses. During the steady and
+# pressure=3e5 and temperature=300 are initial guesses. During the steady and
 # transient solves, pressure is changed by the Volume mass equation and enthalpy
 # is changed by the Volume energy equation.
+#
+# With the valve closed nothing flows through the node, so any node temperature
+# is a steady state. The guess is therefore the source state, which is what the
+# node fills with.
 #
 # priority=("enthalpy", "temperature") means:
 #   1. start from the easy pressure-temperature guess
@@ -115,7 +119,7 @@ NodeFluid = Lookup(
     PipeNetwork,
     Fluid,
     SourceFluid.fluid,
-    pressure=101325,
+    pressure=3e5,
     temperature=300,
     priority=("enthalpy", "temperature"),
 )

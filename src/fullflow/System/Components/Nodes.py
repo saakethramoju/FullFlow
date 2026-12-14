@@ -109,12 +109,13 @@ class Volume(Component):
         energy_variable: str = "enthalpy",
         mass: State | None = None,
         total_internal_energy: State | None = None,
-        volume_derivative: State | None = None,
         boundary_work_rate: State | None = None,
     ):
         self._energy_variable = self._normalize_energy_variable(name, energy_variable)
 
         self._has_mass_storage = volume is not None and density is not None
+        # A volume given as a number is fixed and does no boundary work.
+        self._fixed_volume = isinstance(volume, (int, float))
 
         if self._energy_variable == "temperature":
             self._has_energy_variable = temperature is not None
@@ -180,7 +181,6 @@ class Volume(Component):
             if self._has_energy_storage:
                 self.total_internal_energy.value = self.mass.value * self.internal_energy.value
 
-            self.volume_derivative.value = self._volume_derivative()
             self.boundary_work_rate.value = self._boundary_work_rate()
 
         self.mass_dot = self._optional_value(self.mass_flow_in) - self._optional_value(self.mass_flow_out)
@@ -218,23 +218,11 @@ class Volume(Component):
 
         return self.pressure.value
 
-    def _volume_derivative(self) -> float:
-        dt = self.dt
-
-        if dt <= 0.0:
-            return 0.0
-
-        try:
-            previous_volume = self.volume.previous
-        except ValueError as error:
-            if "no previous" not in str(error):
-                raise
-            return 0.0
-        return (self.volume.value - previous_volume) / dt
-
     def _boundary_work_rate(self) -> float:
         # Expansion does work on the surroundings and reduces stored energy.
-        return -self._work_pressure() * self._volume_derivative()
+        if self._fixed_volume:
+            return 0.0
+        return -self._work_pressure() * self.volume.derivative.value
 
     def _energy_derivative(self) -> float:
         mass_flow_in = self._optional_value(self.mass_flow_in)

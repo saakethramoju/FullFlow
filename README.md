@@ -2345,7 +2345,7 @@ For HDF5 layout and export options beyond linearization, see
 
 | Component | Purpose | Main solver behavior |
 | --- | --- | --- |
-| `Volume` | Lumped fluid control volume with mass and energy conservation. | Steady mass/energy balances or transient integration of mass and energy. |
+| `Volume` | Lumped fluid control volume with mass and energy conservation. | Steady mass/energy balances or transient integration of mass and energy. A volume given as a State can change; its boundary work `-P * volume.derivative` enters the energy balance. |
 | `Solid` | Lumped thermal solid node. | Steady heat balance or transient temperature integration. |
 | `Composition` | Conservation of arbitrary stream-carried scalar labels. | Steady scalar balance or transient stored-amount integration. |
 
@@ -2794,6 +2794,8 @@ ValveActuator = Actuator(
     minimum=0.0, maximum=1.0, rate_limit=2.0,
 )
 ```
+
+The actuator's speed is `valve_position.derivative`.
 
 For sampled digital PID, a function receives the accepted plant measurement and
 its own controller memory once per sample:

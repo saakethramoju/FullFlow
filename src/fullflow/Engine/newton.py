@@ -10,10 +10,11 @@ the evaluated point is at or below ``rtol``.
 from __future__ import annotations
 
 import math
+import warnings
 
 import numpy as np
 from scipy import sparse
-from scipy.linalg import lu_factor, lu_solve
+from scipy.linalg import LinAlgWarning, lu_factor, lu_solve
 from scipy.sparse.linalg import splu
 
 from .structure import color_columns
@@ -29,6 +30,13 @@ _MAX_UPDATES = 50
 
 class NewtonFailure(Exception):
     pass
+
+
+def _dense_lu(matrix, check_finite):
+    """Dense LU factors; a singular matrix gives a zero pivot instead of a SciPy warning."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", LinAlgWarning)
+        return lu_factor(matrix, check_finite=check_finite)
 
 
 def fit_row_scales(matrix: np.ndarray, mask: np.ndarray) -> np.ndarray:
@@ -73,7 +81,7 @@ class JacobianModel:
                 raise NewtonFailure(f"singular iteration matrix: {error}") from None
             self.updates = []
         else:
-            self.lu = lu_factor(matrix, check_finite=True)
+            self.lu = _dense_lu(matrix, check_finite=True)
             self.updates = None
         self.matrix = matrix
 
@@ -130,7 +138,7 @@ class JacobianModel:
         if not np.all(np.isfinite(matrix)):
             return False
         try:
-            lu = lu_factor(matrix, check_finite=False)
+            lu = _dense_lu(matrix, check_finite=False)
         except Exception:
             return False
         if not np.all(np.isfinite(lu[0])) or np.min(np.abs(np.diag(lu[0]))) == 0.0:

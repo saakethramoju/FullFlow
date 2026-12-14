@@ -25,7 +25,17 @@ head <<= density * g * height + density * length * flow.derivative / area
   returning a made-up value. Models that never use `.derivative` are not slowed
   down by it.
 
-**Faster solves, same results.** The solver was rebuilt. Your models and
+**Built-in components use `.derivative`.**
+
+- `Volume` takes the rate of a changing volume from `volume.derivative`, so
+  its boundary work is also right at the start of a run and after events.
+  Models with a changing volume can therefore differ slightly from 4.0.8. The
+  `volume_derivative` argument is gone.
+- `Actuator.velocity` is gone. Use `position.derivative`, which also reports
+  the speed when there is no rate limit.
+
+**Faster solves, same results.** The solver was rebuilt. Apart from the
+removed arguments and the `Volume` change described here, your models and
 results files work as before, and results agree with 4.0.8 to solver accuracy.
 
 - Most examples finish about 1.8 times faster than with 4.0.8 overall. Long
@@ -75,7 +85,8 @@ saved results are unchanged and are now documented.
 
 - `linearize()` raises `LinearizationError` for a network whose equations read
   the `.derivative` of anything other than a State integrated in `dynamics` or
-  of time. Rates that are only tracked are fine.
+  of time. Rates that are only tracked are fine. This includes a `Volume` whose
+  volume is a State; a volume given as a number is fixed and is fine.
 - Third and higher derivatives amplify numerical noise. With small time steps
   they can be rough.
 - In a steady-state time sweep, the rate at the first point compares against

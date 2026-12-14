@@ -29,7 +29,6 @@ class Actuator(Component):
         rate_limit: State | float | None = None,
     ) -> None:
         self.setup()
-        self.velocity = State(0.0)
         self.position_error = State(0.0)
         self.raw_command = State(0.0)
         self.limited_command = State(0.0)
@@ -85,7 +84,6 @@ class Actuator(Component):
             position = min(position, maximum)
 
         self.position.value = position
-        self.velocity.value = (position - previous) / dt if dt > 0.0 else 0.0
         self.position_error.value = command - position
         self.raw_command.value = raw
         self.limited_command.value = command

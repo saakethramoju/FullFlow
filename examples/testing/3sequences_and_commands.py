@@ -97,7 +97,7 @@ Plant = PressurePlant(
 # Sensor condition
 # ---------------------------------------------------------------------------
 
-# This is a redline, but redlines no longer automatically stop the solver.
+# This is a redline. Redlines do not stop the solver automatically.
 # They are high-severity Sensor events. The Sequence below decides what to do
 # when the event happens.
 high_pc_abort = fplt.Trace(
