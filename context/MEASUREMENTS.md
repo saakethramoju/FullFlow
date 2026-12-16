@@ -28,6 +28,18 @@ The last column is the time inside functions called by `Lookup`, including the t
 
 - Most time is FullFlow's own, so most models can gain a lot.
 - `19combustion_nozzle` cannot go more than about 5% faster unless FullFlow makes fewer outside calls. It made 562 evaluations. Calling an outside function again only when its own inputs change, and differentiating it by its own inputs instead of through the whole model, is the way to gain here.
+- That outside code is ThermoProp's equilibrium solver, written in Python. It rebuilds the same species lists at every call. Remembering them cut this example from 34.7 s to 24.1 s with identical results, so much of the limit is in that package and can be fixed there. That is separate work.
+
+## Whole scripts
+
+| Script | Start to finish | Solving |
+| --- | --- | --- |
+| `2balance_basic` | 0.5 s | 0.003 s |
+| `33predator_prey` | 6 s | 3.9 s |
+| `vehicle.py` | 4.6 s | 3.7 s |
+| `19combustion_nozzle` | 46 s | 37.6 s |
+
+Once solving is fast, the rest decides how a script feels. Importing FullFlow takes about 0.3 s, mostly SciPy, and importing FullPlot another 0.5 s. Plotting, printing and saving make up most of what is left. A solve can become 1000 times faster while its script becomes only 5 times faster, so report both.
 
 ## What the experiment did
 

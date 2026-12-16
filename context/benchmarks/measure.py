@@ -4,6 +4,7 @@ Time every example and save its results, so two FullFlow versions can be compare
     python measure.py reference.npz                      # all examples and vehicle.py
     python measure.py new.npz ../../examples/transient/33predator_prey.py
     python measure.py --compare reference.npz new.npz
+    python measure.py --scripts                           # whole scripts, as a user runs them
 
 The FullFlow that the running Python imports is the one measured. For a
 reference, use a separate environment with the released version installed.
@@ -16,8 +17,10 @@ is not timed, and neither is saving a transient.
 import json
 import os
 import runpy
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -152,9 +155,27 @@ def compare(before, after):
                   + (f"  largest difference {worst[0]:.1e} {worst[1]}" if i == 0 else ""))
 
 
+def whole_scripts(scripts):
+    """Time each script in a scratch folder, from starting Python to the end."""
+    scripts = [Path(script).resolve() for script in scripts] or sorted(EXAMPLES.glob("*/*.py")) + [HERE / "vehicle.py"]
+    environment = dict(os.environ, MPLBACKEND="Agg", BROWSER="true")
+    with tempfile.TemporaryDirectory() as folder:
+        copy = Path(folder) / "examples"
+        shutil.copytree(EXAMPLES, copy)
+        shutil.copy(HERE / "vehicle.py", copy)
+        for script in scripts:
+            target = copy / (script.relative_to(EXAMPLES) if script.is_relative_to(EXAMPLES) else script.name)
+            began = time.perf_counter()
+            done = subprocess.run([sys.executable, str(target)], cwd=target.parent, capture_output=True, text=True, env=environment)
+            elapsed = time.perf_counter() - began
+            print(f"{script.parent.name}/{script.stem:40s} {elapsed:8.2f} s" + ("" if done.returncode == 0 else "  FAILED"), flush=True)
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "--one":
         run_one(sys.argv[2], sys.argv[3])
+    elif sys.argv[1] == "--scripts":
+        whole_scripts(sys.argv[2:])
     elif sys.argv[1] == "--compare":
         compare(*sys.argv[2:4])
     else:

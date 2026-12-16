@@ -1,6 +1,6 @@
 # Working on FullFlow 5.0.2
 
-FullFlow builds networks of components that share states, then solves them steady or in time and linearizes them. This branch, `performance`, rebuilds the backend so it runs 100 to 1000 times faster with the same answers. The way people write models stays the same.
+FullFlow builds networks of components that share states, then solves them steady or in time and linearizes them. This branch, `performance`, rebuilds the backend to run as fast as physically possible with the same answers. 100x to 1000x is the least to aim for, not the point to stop at. The way people write models stays the same.
 
 Read these before changing code:
 
@@ -23,6 +23,7 @@ Read these before changing code:
 - Do not write about tools, assistants, commits, or releases in code, comments, docstrings, or user documentation. The changelog is the one place that names a version.
 - Keep the current comment style: a short docstring, and a comment only where the reason is not obvious.
 - User documentation is for engineers, not numerical analysts. Use short sentences, common words and an example.
+- FullFlow is public. If a private model is in the environment, use it for testing only. Never put its name, code, data or results in this repository. Call it "a private vehicle model" and give only speedups and relative differences.
 - Report what you measured, including what did not work. Never state a speed or accuracy figure you did not run.
 
 ## Commands
@@ -32,6 +33,7 @@ Read these before changing code:
 ~/reference/bin/python context/benchmarks/measure.py reference.npz  # 5.0.1 results
 ~/work/bin/python context/benchmarks/measure.py new.npz             # this checkout
 ~/work/bin/python context/benchmarks/measure.py --compare reference.npz new.npz
+~/work/bin/python context/benchmarks/measure.py --scripts             # whole scripts, start to finish
 ```
 
 `~/work` runs this checkout and `~/reference` runs FullFlow 5.0.1. If they are missing, `CHECKS.md` shows how to make them.

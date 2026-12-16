@@ -2,7 +2,8 @@
 
 ## What the owner asked for
 
-- Raise speed as far as it will go: 100x, 1000x, or more, while keeping accuracy.
+- Make every FullFlow script as fast as physically possible, while keeping accuracy: 10x, 100x, 1000x, 100,000x or more.
+- Really try to get there. Only after trying, justify whatever falls short.
 - Stay simple, general and modular. The backend may be rewritten completely. The user side stays simple and elegant.
 - Keep FullFlow's job the same: solve steady and transient systems of differential and algebraic equations, and linearize them.
 - Fix today's problems and likely future ones now, so that a slow model does not force another release.
@@ -15,12 +16,10 @@
 | --- | --- |
 | Existing models and calls | Work unchanged, with the same answers |
 | `dt` in `Transient.solve` | Same meaning and same backward Euler steps as today |
-| Faster route to an accurate answer | One optional argument, `accuracy`, described below. **Needs a yes in the prompt.** |
-| `llvmlite` | A normal dependency where it has a wheel. Elsewhere FullFlow runs in Python. **Needs a yes in the prompt.** |
+| Faster route to an accurate answer | One optional argument, `accuracy`, described below. **Approved.** |
+| `llvmlite` | A normal dependency where it has a wheel. Elsewhere FullFlow runs in Python. **Approved.** |
 | Choosing, tuning or switching off compilation | No public setting. FullFlow decides. |
 | Version | 5.0.2 |
-
-If the prompt does not settle an item marked "needs a yes", ask before building it. Everything else can go ahead.
 
 ### The `accuracy` argument
 
@@ -32,9 +31,9 @@ Backward Euler needs very small steps to be accurate, because halving `dt` only 
 
 Without it, nothing changes. `MEASUREMENTS.md` shows why it matters: in the predator-prey example the final answer is 68% off at the example's own `dt`.
 
-## Targets
+## Minimum targets
 
-Compare with 5.0.1 using `context/benchmarks/measure.py`. "Repeat" means a second solve in the same process. "Outside code" means packages FullFlow calls through `Lookup`.
+These are the least to reach, not the point to stop. Compare with 5.0.1 using `context/benchmarks/measure.py`. "Repeat" means a second solve in the same process. "Outside code" means packages FullFlow calls through `Lookup`.
 
 | What | Target |
 | --- | --- |
@@ -47,11 +46,33 @@ Compare with 5.0.1 using `context/benchmarks/measure.py`. "Repeat" means a secon
 | Linearization | Derivatives exact to rounding, except through outside code |
 | With `accuracy` | The actual error falls as the setting is tightened, on every model with a known answer |
 
-The targets come from an experiment, so they are realistic, but they are not all proven. If one is missed, record in `context/RESULTS.md` what was tried, where the remaining time goes, and why it cannot go lower.
+The targets come from an experiment, so they are realistic, but they are not all proven.
+
+## How far to go
+
+"As fast as possible" needs something to measure against. Use a hand-written program.
+
+1. Write plain C versions of five models: `33predator_prey`, `18relief_valve`, `21gas_turbine`, one with a `Map`, and `vehicle.py`. Use the same equations, method, steps and tolerance. Keep them in `context/limits`.
+2. Compare FullFlow's repeat solve with each one. Keep improving until it takes no more than twice as long.
+3. Then work through the list under "After the minimum targets" in `DESIGN.md`. Stop when three ideas in a row each gain less than 10% across the benchmarks.
+
+With `accuracy`, also compare time for the same actual error. That is where gains above 1000x are most likely, because far fewer steps are needed.
+
+Scripts matter, not only solves. Importing, setting up, saving and printing count too.
+
+## Justification
+
+`context/RESULTS.md` must have a row for every example, `vehicle.py` and any private model:
+
+| Model | 5.0.1 | Now, first | Now, repeat | Largest difference | What limits it now |
+| --- | --- | --- | --- | --- | --- |
+
+Give the limit as a measured share of the time: model arithmetic, outside code, compiling, saving, importing, or other Python. For any model under 100x, also say what was tried, what each attempt gained, and why it cannot go lower. Where outside code is the limit, show the time without it. For a private model, give ratios instead of times and do not name its parts.
 
 ## Done means
 
-- All targets met or explained in `context/RESULTS.md`
+- All minimum targets met, or explained as above
+- The steps under "How far to go" carried out and recorded
 - Every example runs unchanged
 - A test suite exists and runs in the check workflow on Python 3.11 and 3.14
 - The same tests pass with compilation unavailable

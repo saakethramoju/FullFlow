@@ -57,4 +57,19 @@ Keep every example working after each step, and commit at each one.
 9. **`accuracy`,** if approved.
 10. **Remove the old paths.** Update the documentation, version and changelog.
 
-Steps 1 to 5 settle whether the targets are within reach. After step 5, write the figures in `context/RESULTS.md` and tell the owner before going on.
+After step 5, write the figures in `context/RESULTS.md`. They show whether the targets are within reach. Carry on without waiting unless something needs the owner's decision.
+
+## After the minimum targets
+
+Measure each idea on its own and keep the ones that help.
+
+- **Calculate less.** Outputs that are only tracked or exported are needed at accepted points, not in every Newton iteration.
+- **Reuse more.** Within a step, skip anything whose inputs have not changed.
+- **Evaluate less often.** Better first guesses, exact derivatives, and a matrix kept while it still works.
+- **Use vector instructions,** including for sine, arctangent, powers and table lookups over arrays.
+- **Fit the linear solve to the model.** Work out the sparse elimination once and compile it.
+- **Let the compiler see across components,** so small ones cost nothing to call.
+- **Run many cases together.** Compiled code can release Python's lock, so independent runs can share one compilation across threads. Any new way to ask for this is a user-visible change, so propose it first.
+- **Call outside code less.** Call it only when its own inputs change, and differentiate it by its own inputs.
+- **Read outside code too.** A package written in plain Python can be compiled like a user's function when every construct is covered.
+- **Trim the rest of the script:** imports, network setup, HDF5 writing and printing.

@@ -23,7 +23,13 @@ The experiment in `context/prototype` also needs a C compiler. FullFlow itself m
 
 Name scripts after the output file to run only those. The comparison prints the speed ratio of each solve and the largest difference in any saved number. Summary entries such as `time_max` can jump when a track has two nearly equal peaks, so look at the track itself before calling that a failure.
 
+`measure.py --scripts` times whole scripts from start to finish, including imports, saving and printing.
+
 Three examples cannot repeat a solve in 5.0.1, and a fourth repeats it differently (see `RISKS.md`). They show `REPEAT FAILED` or no repeat ratio.
+
+## A private model
+
+If one is in the environment, work on a scratch copy and leave its repository unchanged. Test it as it is, without rewriting it to suit FullFlow. Compare every track with 5.0.1 for the plain run and for the variations the prompt lists. Keep its name, code, data and results out of this repository. If it shows a slow pattern that `vehicle.py` lacks, add a made-up version there.
 
 ## What to test
 
