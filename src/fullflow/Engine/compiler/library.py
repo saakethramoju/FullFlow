@@ -209,6 +209,7 @@ class Library:
         h[np.vdot] = lambda r, a, k: self.dot(r, self.ravel(r, a[0]), self.ravel(r, a[1]))
         h[np.outer] = self.np_outer
         h[np.cross] = self.np_cross
+        h[np.array_equal] = self.np_array_equal
         h[np.linalg.norm] = self.np_norm
         h[np.linalg.solve] = self.np_solve
         h[np.linalg.inv] = self.np_inv
@@ -282,6 +283,38 @@ class Library:
         h[bisect.bisect_right] = self._bisect("right")
         h[bisect.bisect] = h[bisect.bisect_right]
         h[bisect.bisect_left] = self._bisect("left")
+        from fullflow.Solvers.rates import RateContext
+        h[RateContext.rate] = self.state_rate
+        from . import drivers
+        h[drivers.number] = lambda r, a, k: self.context.attribute_slot(r, a[0], a[1])
+        h[drivers.optional] = lambda r, a, k: self.context.optional_slot(r, a[0], a[1])
+
+    def state_rate(self, reader, args, kwargs):
+        """``quantity.derivative`` in a transient step, with its history and step as runtime values."""
+        from .rates import rate_view
+        from fullflow.Solvers import rates as module
+
+        context, node = args
+        view = rate_view(context)
+        key = id(node)
+        case = getattr(view, f"case_{key}")
+        self.context._guard(view, f"case_{key}", case)
+        if case[0] == "value":
+            return case[1]
+        source = node.source
+        if case[0] == "zero":
+            return reader.call(module._zero_like, [reader.call(module._current, [source])])
+        if case[0] == "direct":
+            item = context.direct[id(source)]
+            return reader.call(module._numeric, [reader.call(context.cache._derivative_value, [item])])
+        if case[0] == "held":
+            return self.context.attribute_slot(reader, view, f"known_{key}")
+        if case[0] == "difference":
+            current = reader.call(module._current, [source])
+            history = self.context.attribute_slot(reader, view, f"history_{key}")
+            step = self.context.attribute_slot(reader, view, "h")
+            return reader.binary(ast.Div, reader.binary(ast.Sub, current, history), step)
+        raise Unsupported(f"a derivative read in {case[0]}")
 
     def _known_only(self, name, function, args):
         if contains_runtime(args):
@@ -645,6 +678,8 @@ class Library:
     def known_binary(self, reader, function, left, right):
         if plain(left) and plain(right):
             return function(left, right)
+        if isinstance(left, (list, tuple)) or isinstance(right, (list, tuple)):
+            return self.binary(reader, _OPERATOR_AST[function], left, right)
         return self.dispatch_binary(reader, _OPERATOR_AST[function], left, right)
 
     def dispatch_binary(self, reader, op, left, right):
@@ -1022,6 +1057,12 @@ class Library:
                 if isinstance(owner, (list, LocalList)) and isinstance(index, slice):
                     return LocalList(owner[index])
                 return owner[index]
+            if isinstance(owner, np.ndarray) and owner.dtype.hasobject:
+                if not contains_runtime(index) and plain(index):
+                    return owner[index]
+                if isinstance(index, Scalar) and owner.ndim == 1:
+                    return self.select_item(reader, list(owner), index)
+                raise Unsupported("runtime index into an array of objects")
             if not plain(owner) and not isinstance(owner, (list, tuple, dict)):
                 function = python_method(owner, "__getitem__")
                 if function is not None:
@@ -2021,13 +2062,44 @@ class Library:
                 code.store(result, i * c.size + j, code.mul(code.load(a, i), code.load(c, j)))
         return result
 
+    def np_array_equal(self, reader, args, kwargs):
+        first = args[0]
+        second = args[1] if len(args) > 1 else kwargs.get("a2")
+        equal_nan = kwargs.get("equal_nan", args[2] if len(args) > 2 else False)
+        if not contains_runtime([first, second]):
+            return np.array_equal(first, second, equal_nan=equal_nan)
+        if first is None or second is None:
+            return False
+        a, c = self.as_array(reader, first), self.as_array(reader, second)
+        if a.shape != c.shape:
+            return False
+        if equal_nan:
+            raise Unsupported("array_equal with equal_nan at runtime")
+        same = self.compare_values(reader, operator.eq, a, c)
+        if isinstance(same, Scalar):
+            return Scalar("b", same.value)
+        return Scalar("b", self.reduce(reader, "all", same).value)
+
     def np_cross(self, reader, args, kwargs):
         if kwargs:
             raise Unsupported("cross with options")
         a, c = self.as_array(reader, args[0]), self.as_array(reader, args[1])
         code = reader.code
         if a.ndim != 1 or c.ndim != 1:
-            raise Unsupported("cross of stacked vectors")
+            if a.shape[-1] != 3 or c.shape[-1] != 3:
+                raise Unsupported("cross of stacked vectors of length 2")
+            # Stacked 3-vectors: broadcast the leading axes as NumPy does.
+            lead = np.broadcast_shapes(a.shape[:-1], c.shape[:-1])
+            result = code.new_array("f" if "f" in (a.dtype, c.dtype) else "i", lead + (3,))
+            ia = np.broadcast_to(np.arange(a.size).reshape(a.shape), lead + (3,)).reshape(-1, 3)
+            ic = np.broadcast_to(np.arange(c.size).reshape(c.shape), lead + (3,)).reshape(-1, 3)
+            for row in range(ia.shape[0]):
+                x = [code.load(a, int(i)) for i in ia[row]]
+                y = [code.load(c, int(i)) for i in ic[row]]
+                for i in range(3):
+                    j, k = (i + 1) % 3, (i + 2) % 3
+                    code.store(result, row * 3 + i, code.sub(code.mul(x[j], y[k]), code.mul(x[k], y[j])))
+            return result
         if a.size == 3 and c.size == 3:
             x = [code.load(a, i) for i in range(3)]
             y = [code.load(c, i) for i in range(3)]
@@ -2046,9 +2118,15 @@ class Library:
         array = self.as_array(reader, args[0])
         order = args[1] if len(args) > 1 else kwargs.get("ord")
         axis = args[2] if len(args) > 2 else kwargs.get("axis")
-        if axis is not None or kwargs.get("keepdims"):
-            raise Unsupported("norm along an axis")
         code = reader.code
+        if isinstance(axis, int) and not kwargs.get("keepdims") and order in (None, 2) and array.ndim > 1:
+            # NumPy: sqrt(add.reduce(x * x, axis)).
+            squares = self.elementwise(reader, lambda c, x, y: c.mul(self._np(x), self._np(y)), [array, array])
+            sums = self.reduce(reader, "sum", squares, axis=axis)
+            return self.elementwise(reader, lambda c, x: c.unary("sqrt", self._np(c.as_float(x)), numpy=True),
+                                    [sums])
+        if axis is not None and not (array.ndim == 1 and axis in (0, -1)) or kwargs.get("keepdims"):
+            raise Unsupported("norm along an axis")
         if order is None or (order == 2 and array.ndim == 1) or (order == "fro"):
             items = [code.load(array, i) for i in range(array.size)] if array.size <= 512 else None
             if items is None:

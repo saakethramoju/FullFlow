@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import itertools
 import time
 
 import numpy as np
@@ -17,6 +18,8 @@ from . import drivers
 # Directions differentiated together in one call.
 LANES = 8
 
+_STEP_TYPE = ctypes.CFUNCTYPE(ctypes.c_int32, ctypes.c_int64, ctypes.c_void_p)
+
 _BUFFERS = ("values", "values_t", "previous", "second", "x", "x_t", "out", "out_t", "scalars")
 
 
@@ -28,12 +31,31 @@ def _steps(program):
     """(call, reassign) for each block of an ``EvaluationProgram``."""
     if program.unknown_writers:
         raise CompileFailure("a component writes a solver unknown")
+    from fullflow.System.Components.Lookup import Lookup
+    from fullflow.System.Components.Maps import Map
+    from fullflow.System.Components.Sequence import Sequence
+
     steps = []
     for number, block in enumerate(program.blocks):
         if block.cyclic:
-            steps.append((program._namespace[f"b{number}"], False))
+            call = program._namespace[f"b{number}"]
+            steps.append((call, call, ()))
+            continue
+        component = block.components[0]
+        python = component.evaluate_states
+        # Lookup and Map keep caches of their last result; compiled code recomputes instead.
+        if isinstance(component, Lookup) and type(component).evaluate_states is Lookup.evaluate_states:
+            steps.append((python, drivers.lookup, (component,)))
+        elif isinstance(component, Map) and type(component).evaluate_states is Map.evaluate_states:
+            dimensions = len(component.input_names)
+            corners = tuple(itertools.product((0, 1), repeat=dimensions))
+            steps.append((python, drivers.map_outputs, (component, corners)))
+        elif isinstance(component, Sequence) and all(
+                getattr(type(component), name) is getattr(Sequence, name)
+                for name in ("evaluate_states", "apply_commands", "_apply_command")):
+            steps.append((python, drivers.sequence, (component,)))
         else:
-            steps.append((block.components[0].evaluate_states, False))
+            steps.append((python, python, ()))
     return tuple(steps)
 
 
@@ -49,19 +71,36 @@ class Function:
 class CompiledTransient:
     """Residual rows of an implicit step and their derivatives, as machine code."""
 
-    def __init__(self, cache, program, rows):
+    # Network snapshots need not look inside.
+    _holds_no_states = True
+
+    def __init__(self, cache, program):
         self.cache = cache
         self.program = program
         self.unknowns = tuple(program.unknowns)
-        self.rows = rows
+        self.rows = None
         self.steps = _steps(program)
         self.layout = Layout()
+        self.python_steps = {}      # step index -> reason it runs in Python
+        self.python_io = {}         # step index -> (read slot keys, written slots)
+        self.step_writes = {}       # step index -> slot keys it writes
+        # Python steps whose inputs stay fixed while Newton iterates: run once per load.
+        self.load_steps = ()
+        self._tangent_mode = False
+        self._local = {}
+        self._callback = _STEP_TYPE(self._run_python_step)
         self.lanes = max(1, min(LANES, len(self.unknowns)))
+        # A Jacobian costs about one evaluation per chunk of directions, each a few times a plain one.
+        self.jacobian_cost = 2 * -(-len(self.unknowns) // self.lanes)
         started = time.perf_counter()
         self.plain, plain_context = self._build(0)
-        if plain_context.known_reads & self.layout.written:
-            # An attribute was read as fixed before the code was seen to change it.
+        rebuild = bool(plain_context.known_reads & self.layout.written)
+        self.load_steps = self._fixed_python_steps()
+        if rebuild or self.load_steps:
+            # An attribute was read as fixed before the code was seen to change it,
+            # or Python steps move out of the iteration.
             self.plain, plain_context = self._build(0)
+        self._local.clear()
         tangent_slots = set(self.layout.written)
         tangent_slots.update((id(state), "_value") for state in self.unknowns)
         self.derivative, derivative_context = self._build(self.lanes, tangent_slots)
@@ -94,19 +133,123 @@ class CompiledTransient:
         code.context_hooks = (context.mark, context.reset)
         n = len(self.unknowns)
         x = Array("f", (n,), pointers["x"], pointers["x_t"] if tangents else None)
-        out = Array("f", (self.rows,), pointers["out"], pointers["out_t"] if tangents else None)
         dt = code.load(Array("f", (1,), pointers["scalars"]), 0)
         dt.numpy = False
         try:
-            reader.call(drivers.transient_residual,
-                        [self.cache, self.steps, self.unknowns, x, dt, out])
+            reader.call(drivers.assign, [self.unknowns, x])
+            for index, (_, call, arguments) in enumerate(self.steps):
+                if index in self.load_steps:
+                    continue
+                before = set(self.layout.written)
+                if index in self.python_steps:
+                    self._emit_python_step(code, function, context, index)
+                else:
+                    mark = code.mark()
+                    context_mark = context.mark()
+                    try:
+                        reader.call(call, list(arguments))
+                    except Unsupported as error:
+                        code.reset(mark)
+                        context.reset(context_mark)
+                        self.python_steps[index] = describe(error)
+                        self._python_slots(index)
+                        self._emit_python_step(code, function, context, index)
+                if index in self.python_steps:
+                    self.step_writes[index] = {(id(slot.owner), slot.name)
+                                               for slot in self.python_io[index][1]}
+                else:
+                    self.step_writes.setdefault(index, set()).update(self.layout.written - before)
+            rows = library.operand(reader, reader.call(drivers.rows, [self.cache, dt]))
+            if not isinstance(rows, Array) or len(rows.shape) != 1:
+                raise Unsupported("residual rows are not one array")
+            if self.rows is None:
+                self.rows = rows.shape[0]
+            elif rows.shape[0] != self.rows:
+                raise Unsupported("the number of residual rows changed")
+            out = Array("f", (self.rows,), pointers["out"], pointers["out_t"] if tangents else None)
+            library.setitem(reader, out, Ellipsis, rows)
         except Unsupported as error:
             raise CompileFailure(describe(error)) from None
         code.finish()
         library_code = jit.Library(module)
         for index, data in enumerate(context.constants):
             library_code.set_pointer(f"constant_{index}", data.ctypes.data)
+        if self.python_steps:
+            library_code.set_pointer("python_step", ctypes.cast(self._callback, ctypes.c_void_p).value)
         return Function(library_code, "run", context.constants), context
+
+    def _fixed_python_steps(self):
+        """Python steps that read nothing Newton changes, in schedule order."""
+        varying_inputs = {(id(state), "_value") for state in self.unknowns}
+        fixed = set(self.python_steps)
+        while True:
+            varying = set(varying_inputs)
+            for index, keys in self.step_writes.items():
+                if index not in fixed:
+                    varying |= keys
+            moved = {index for index in fixed
+                     if set(self.python_io[index][0]) & (varying | self.step_writes.get(index, set()))}
+            if not moved:
+                return tuple(sorted(fixed))
+            fixed -= moved
+
+    def _emit_python_step(self, code, function, context, index):
+        """Call back into Python for a step the compiler cannot read."""
+        from llvmlite import ir
+
+        b = code.builder
+        kind = ir.FunctionType(I32, [I64, DP.as_pointer()])
+        try:
+            variable = code.module.get_global("python_step")
+        except KeyError:
+            variable = ir.GlobalVariable(code.module, kind.as_pointer(), "python_step")
+            variable.initializer = ir.Constant(kind.as_pointer(), None)
+        status = b.call(b.load(variable), [I64(index), function.args[0]])
+        code.fail(b.icmp_signed("!=", status, I32(0)), "python")
+        context.generation += 1
+
+    def _python_slots(self, index):
+        """Slots for what a Python step writes, so compiled code reads them after it."""
+        from fullflow.Engine.trace import Attribute
+        from fullflow.System.State import State
+        from .context import value_kind
+
+        reads, writes = set(), set()
+        for component in self._step_components(index):
+            reads |= self.program.trace.reads.get(id(component), set())
+            writes |= self.program.trace.writes.get(id(component), set())
+        read_keys, write_slots = [], []
+        for item in reads:
+            if type(item) is Attribute:
+                owner = item._owner()
+                if owner is not None:
+                    read_keys.append((id(owner), item.name))
+            elif isinstance(item, State):
+                read_keys.append((id(item), "_value"))
+        for item in writes:
+            if type(item) is Attribute:
+                owner, name = item._owner(), item.name
+            elif isinstance(item, State) and item._expr is None:
+                owner, name = item, "_value"
+            else:
+                continue
+            if owner is None:
+                continue
+            found = value_kind(getattr(owner, name, None))
+            if found is None:
+                continue
+            slot = self.layout.slot(owner, name, *found)
+            self.layout.written.add((id(owner), name))
+            write_slots.append(slot)
+        self.python_io[index] = (tuple(read_keys), tuple(write_slots))
+
+    def _step_components(self, index):
+        call = self.steps[index][0]
+        owner = getattr(call, "__self__", None)
+        if owner is not None:
+            return (owner,)
+        return tuple(block_call.__self__ for block_call in getattr(call, "calls", ())
+                     if hasattr(block_call, "__self__"))
 
     def _allocate(self):
         sizes = self.layout.sizes
@@ -126,6 +269,89 @@ class CompiledTransient:
             *(self.buffers[name].ctypes.data for name in _BUFFERS))
         self.address = ctypes.addressof(self.pointers)
 
+    # ---- Python steps ---------------------------------------------------------------------
+    def _run_python_step(self, index, address):
+        try:
+            if self._tangent_mode:
+                self._python_step_tangents(index)
+            else:
+                self._python_step_values(index)
+            return 0
+        except BaseException as error:  # noqa: BLE001 - reported by evaluating in Python
+            self.python_error = error
+            return 1
+
+    def _python_inputs(self, index):
+        reads, _ = self.python_io[index]
+        slots = self.layout.slots
+        return [key for key in reads if key in slots and key in self.layout.written]
+
+    def _python_step_values(self, index):
+        self.layout.scatter(self.buffers, self._python_inputs(index))
+        self.steps[index][0]()
+        _, writes = self.python_io[index]
+        self.layout.gather_slots(self.buffers, writes)
+
+    def _python_step_tangents(self, index):
+        """Values as above; tangents by small differences of this step in Python.
+
+        Only inputs that carry derivatives are moved: one at a time when there are
+        few (the local Jacobian is kept for the same point), else along each
+        direction being differentiated.
+        """
+        layout, buffers, k = self.layout, self.buffers, self.lanes
+        _, writes = self.python_io[index]
+        values, tangents = buffers["values"], buffers["values_t"].reshape(-1, k)
+        positions = []
+        for key in self._python_inputs(index):
+            slot = layout.slots[key]
+            if slot.kind == "f":
+                positions.extend(range(slot.offset, slot.offset + slot.size))
+        positions = np.asarray(positions, dtype=np.int64)
+        outputs = np.asarray([p for slot in writes if slot.kind == "f"
+                              for p in range(slot.offset, slot.offset + slot.size)], dtype=np.int64)
+        incoming = tangents[positions] if len(positions) else np.zeros((0, k))
+        moving = np.flatnonzero(np.any(incoming != 0.0, axis=1))
+        positions, incoming = positions[moving], incoming[moving]
+        point = values[positions].copy()
+        if len(positions) <= k:
+            cached = self._local.get(index)
+            if cached is not None and np.array_equal(cached[0], positions) \
+                    and np.array_equal(cached[1], point):
+                local = cached[2]
+            else:
+                self._python_step_values(index)
+                base = values[outputs].copy()
+                local = np.zeros((len(outputs), len(positions)))
+                for column, position in enumerate(positions):
+                    original = values[position]
+                    step = 1.4901161193847656e-08 * max(abs(original), 1.0)
+                    values[position] = original + step
+                    self._python_step_values(index)
+                    local[:, column] = (values[outputs] - base) / step
+                    values[position] = original
+                self._local[index] = (positions.copy(), point, local)
+            result = local @ incoming
+        else:
+            self._python_step_values(index)
+            base = values[outputs].copy()
+            result = np.zeros((len(outputs), k))
+            scale = max(float(np.max(np.abs(point))), 1.0)
+            for lane in range(k):
+                direction = incoming[:, lane]
+                size = float(np.max(np.abs(direction)))
+                if size == 0.0:
+                    continue
+                step = 1.4901161193847656e-08 * scale / size
+                values[positions] = point + step * direction
+                self._python_step_values(index)
+                result[:, lane] = (values[outputs] - base) / step
+                values[positions] = point
+        # Leave the States and buffers at the unperturbed point.
+        self._python_step_values(index)
+        if len(outputs):
+            tangents[outputs] = result
+
     # ---- Running -----------------------------------------------------------------------
     def guards_hold(self):
         return all(context.guards_hold() for context in self.contexts)
@@ -135,7 +361,16 @@ class CompiledTransient:
         if not self.guards_hold():
             return False
         self.buffers["scalars"][0] = dt
-        return self.layout.gather(self.buffers)
+        if not self.layout.gather(self.buffers):
+            return False
+        try:
+            for index in self.load_steps:
+                self.steps[index][0]()
+                self.layout.gather_slots(self.buffers, self.python_io[index][1])
+        except Exception:
+            # Python reports the error when it evaluates this point.
+            return False
+        return True
 
     def residual(self, x):
         """Rows at ``x``, or None when Python must evaluate this point."""
@@ -158,7 +393,12 @@ class CompiledTransient:
             for j in range(start, stop):
                 seeds[j * k + (j - start)] = 1.0
             buffers["values_t"][:] = 0.0
-            if self.derivative.call(self.address):
+            self._tangent_mode = True
+            try:
+                status = self.derivative.call(self.address)
+            finally:
+                self._tangent_mode = False
+            if status:
                 return None
             tangents = buffers["out_t"][:m * k].reshape(m, k)
             jacobian[:, start:stop] = tangents[:, :stop - start]
@@ -169,6 +409,11 @@ class CompiledTransient:
     def store(self):
         """Write the values of the last evaluation back into the States."""
         self.layout.scatter(self.buffers)
+        # Compiled Sequences leave their bookkeeping to one Python evaluation here.
+        for index, (python, call, _) in enumerate(self.steps):
+            if call is drivers.sequence and index not in self.python_steps \
+                    and index not in self.load_steps:
+                python()
 
 
 def describe(error):
@@ -182,18 +427,21 @@ def describe(error):
     return f"{owner} ({code.co_filename.rsplit('/', 1)[-1]}, line {line}): {error}"
 
 
-def compiled_transient(cache, program, rows):
+def compiled_transient(cache, program):
     """The compiled residual for ``program``, or None; failures are remembered."""
-    key = (id(program), rows)
     entry = cache.__dict__.get("_compiled_transient")
-    if entry is not None and entry[0] == key:
+    if entry is not None and entry[0] is program:
         return entry[1]
     try:
-        compiled = CompiledTransient(cache, program, rows)
+        compiled = CompiledTransient(cache, program)
         reason = None
     except CompileFailure as failure:
         compiled = None
         reason = str(failure)
-    cache._compiled_transient = (key, compiled)
+    except Exception as error:
+        # Compiling must never stop a solve: Python evaluates instead.
+        compiled = None
+        reason = f"{type(error).__name__}: {error}"
+    cache._compiled_transient = (program, compiled)
     cache._compiled_reason = reason
     return compiled

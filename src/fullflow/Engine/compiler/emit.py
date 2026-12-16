@@ -718,12 +718,13 @@ class Emitter:
 
     def mark(self):
         block = self.builder.block
-        return len(self.function.blocks), block, len(block.instructions)
+        return len(self.function.blocks), block, len(block.instructions), block.terminator
 
     def reset(self, mark):
-        count, block, length = mark
+        count, block, length, terminator = mark
         del self.function.blocks[count:]
         del block.instructions[length:]
+        block.terminator = terminator
         self.builder.position_at_end(block)
 
     def merge(self, paths, reader):

@@ -47,6 +47,10 @@ def contains_runtime(value, depth=0):
     return False
 
 
+def _broke(node):
+    return f"broke {id(node)}"
+
+
 class LocalList(list):
     """A list created inside compiled code; it may be changed freely."""
 
@@ -73,13 +77,22 @@ OPAQUE = Opaque()
 # ---- Source of functions --------------------------------------------------------
 
 _trees = {}
+_modules = {}
 
 
-def _source_lines(code):
-    lines = linecache.getlines(code.co_filename)
-    if not lines:
-        raise Unsupported(f"no source for {code.co_name}")
-    return lines
+def _module_tree(filename):
+    """The parsed source file, cached; None if there is no source."""
+    if filename in _modules:
+        return _modules[filename]
+    lines = linecache.getlines(filename)
+    tree = None
+    if lines:
+        try:
+            tree = ast.parse("".join(lines))
+        except SyntaxError:
+            tree = None
+    _modules[filename] = tree
+    return tree
 
 
 def function_tree(function):
@@ -88,72 +101,29 @@ def function_tree(function):
     cached = _trees.get(code)
     if cached is not None:
         return cached
-    lines = _source_lines(code)
+    module = _module_tree(code.co_filename)
+    if module is None:
+        raise Unsupported(f"no source for {code.co_name}")
     if code.co_name == "<lambda>":
-        tree = _lambda_tree(code, lines)
+        positions = {p for p in code.co_positions() if p[0] is not None}
+        found = [node for node in ast.walk(module) if isinstance(node, ast.Lambda)
+                 and node.lineno == code.co_firstlineno
+                 and (node.body.lineno, node.body.end_lineno, node.body.col_offset,
+                      node.body.end_col_offset) in positions]
     else:
-        start = code.co_firstlineno - 1
-        source = inspect.getblock(lines[start:])
-        text = textwrap.dedent("".join(source))
-        try:
-            module = ast.parse(text)
-        except SyntaxError as error:
-            raise Unsupported(f"cannot read {code.co_name}: {error}") from None
-        tree = None
-        for node in module.body:
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                tree = node
-                break
-        if tree is None or isinstance(tree, ast.AsyncFunctionDef):
-            raise Unsupported(f"cannot find the definition of {code.co_name}")
-        # Decorators were applied when the function was made.
-        tree.decorator_list = []
+        found = []
+        for node in ast.walk(module):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == code.co_name:
+                first = min([node.lineno] + [d.lineno for d in node.decorator_list])
+                if code.co_firstlineno in (first, node.lineno):
+                    found.append(node)
+    if len(found) != 1:
+        raise Unsupported(f"cannot locate the source of {code.co_qualname}")
+    tree = found[0]
+    if isinstance(tree, ast.AsyncFunctionDef):
+        raise Unsupported("async function")
     _trees[code] = tree
     return tree
-
-
-def _lambda_tree(code, lines):
-    """Find the exact lambda for ``code`` from the source positions of its body."""
-    positions = [p for p in code.co_positions() if p[0] is not None and p[2] is not None]
-    if not positions:
-        raise Unsupported("lambda without source positions")
-    first_line = min(p[0] for p in positions)
-    first_col = min(p[2] for p in positions if p[0] == first_line)
-    start = code.co_firstlineno
-    # The lambda may begin on an earlier line than its body; parse from its own line.
-    for begin in range(start, max(0, start - 20), -1):
-        chunk = None
-        for end in range(first_line, min(len(lines), first_line + 60) + 1):
-            text = "".join(lines[begin - 1:end])
-            try:
-                chunk = ast.parse(textwrap.dedent(text) if not text[:1].isspace() else "(\n" + text + "\n)")
-                break
-            except SyntaxError:
-                try:
-                    chunk = ast.parse("(\n" + text + "\n)")
-                    break
-                except SyntaxError:
-                    continue
-        if chunk is None:
-            continue
-        offset = 1 if not "".join(lines[begin - 1:begin])[:1].isspace() else 0
-        matches = []
-        for node in ast.walk(chunk):
-            if isinstance(node, ast.Lambda):
-                body = node.body
-                line = body.lineno + begin - 1 - (1 - offset if offset == 0 else 0)
-                matches.append((node, body))
-        found = []
-        for node, body in matches:
-            # Line numbers in the chunk count from ``begin`` (plus one for the added paren).
-            shift = begin - 1 if offset == 1 else begin - 2
-            if body.lineno + shift == first_line and body.col_offset == first_col:
-                found.append(node)
-        if len(found) == 1:
-            return found[0]
-        if len(found) > 1:
-            raise Unsupported("several lambdas share a position")
-    raise Unsupported("cannot locate lambda source")
 
 
 # ---- Environments ----------------------------------------------------------------
@@ -679,12 +649,27 @@ class Reader:
         """
         names = dict(frame.names)
         names.update(extra)
-        carried = self.code.loop_types(names, lambda trial: self._loop_pass(node, frame, trial, condition, body, advance))
+        def trial_pass(trial):
+            # Returns seen in a discarded pass refer to discarded code.
+            count = len(frame.returns)
+            try:
+                return self._loop_pass(node, frame, trial, condition, body, advance)
+            finally:
+                del frame.returns[count:]
+
+        carried = self.code.loop_types(names, trial_pass)
         result = self.code.loop(names, carried, lambda current: self._loop_pass(node, frame, current, condition, body, advance))
         for key in extra:
             result.pop(key, None)
         frame.names.clear()
         frame.names.update(result)
+        if node.orelse:
+            flag = _broke(node)
+            test = ast.UnaryOp(op=ast.Not(), operand=ast.Name(id=flag, ctx=ast.Load()))
+            clause = ast.copy_location(ast.If(test=ast.copy_location(test, node), body=node.orelse, orelse=[]), node)
+            ast.fix_missing_locations(clause)
+            self.statement(clause, frame)
+            frame.names.pop(flag, None)
 
     def _loop_pass(self, node, frame, names, condition, body, advance):
         """One pass through test and body; returns (test, continue paths, exit paths)."""
@@ -709,9 +694,13 @@ class Reader:
                 self.code.goto(back[0][0])
             advance(merged)
             back = [(self.code.position(), merged)]
-        exits += target.breaks
         if node.orelse:
-            raise Unsupported("else on a runtime loop")
+            # A flag tells the else clause, after the loop, whether a break left it.
+            flag = _broke(node)
+            exits = [(block, dict(names, **{flag: False})) for block, names in exits]
+            exits += [(block, dict(names, **{flag: True})) for block, names in target.breaks]
+        else:
+            exits += target.breaks
         return back, exits
 
     def s_Break(self, node, frame):

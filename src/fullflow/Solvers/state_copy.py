@@ -274,6 +274,8 @@ class NetworkStateSnapshot:
 
             if isinstance(value, (type, ModuleType, FunctionType, MethodType)):
                 return
+            if getattr(type(value), "_holds_no_states", False):
+                return
 
             if isinstance(value, dict):
                 for item in tuple(value.values()):

@@ -15,6 +15,36 @@ def engine_enabled() -> bool:
     return SCHEDULED
 
 
+# Residuals and Jacobians as machine code where llvmlite is installed. When
+# False, the scheduled evaluation runs in Python.
+COMPILED = True
+
+
+def compiled_program(cache, max_passes: int, tolerance: float, dt: float):
+    """The compiled residual of the scheduled evaluation, loaded with the network's
+    current values, or None when Python runs it."""
+    if not (SCHEDULED and COMPILED) or cache.__dict__.get("_engine_suspended"):
+        return None
+    from .compiler import jit
+
+    if not jit.available():
+        return None
+    from .compiler.program import compiled_transient
+
+    program = evaluation_program(cache, max_passes, tolerance)
+    compiled = compiled_transient(cache, program)
+    if compiled is None or compiled.load(dt):
+        return compiled
+    # A value the code was compiled for has changed; compile again a few times at most.
+    rebuilds = cache.__dict__.get("_compiled_rebuilds", 0)
+    if rebuilds >= 4:
+        return None
+    cache._compiled_rebuilds = rebuilds + 1
+    cache.__dict__.pop("_compiled_transient", None)
+    compiled = compiled_transient(cache, program)
+    return compiled if compiled is not None and compiled.load(dt) else None
+
+
 def evaluation_program(cache, max_passes: int, tolerance: float):
     """Return the scheduled evaluation for the cache's current structure."""
     from .program import EvaluationProgram

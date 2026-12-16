@@ -95,7 +95,11 @@ class TransientStepSolve:
             "colored_jacobian_builds", "colored_jacobian_rejections",
             "fast_path_jacobian_retentions",
         ), 0)
-        self.engine_statistics = {"fallbacks": 0, "rescales": 0}
+        self.engine_statistics = {"fallbacks": 0, "rescales": 0, "compiled_jacobians": 0,
+                                  "python_points": 0}
+        self._active_compiled = None
+        self._compiled_stale = False
+        self._compiled_last = False
 
     def _count_newton_jacobian(self):
         self.work_statistics["newton_jacobian_builds"] += 1
@@ -1089,17 +1093,21 @@ class TransientStepSolve:
             rescaled = self._engine_rescaled(cache, model, x, r, dt, key)
             if rescaled is not None:
                 return rescaled, False
-        program = evaluation_program(cache, self._active_state_settings.max_passes,
-                                     self._active_state_settings.tolerance)
-        colored = self._engine_colored
-        if colored is None or colored[0] != (key, program):
-            snapshot = cache.snapshot_mutable_states()
-            pattern = jacobian_structure(cache, program, len(r))
-            restore_states(cache, snapshot)
-            colored = self._engine_colored = ((key, program), ColoredJacobian(pattern, len(x), len(r)))
-        lower, upper = cache.lower_bound_array(), cache.upper_bound_array()
-        jacobian = colored[1].build(self.residual, x, r, lower, upper,
-                                    probe=self._engine_probe(cache, program, colored))
+        jacobian = self._compiled_jacobian(x)
+        if jacobian is None:
+            program = evaluation_program(cache, self._active_state_settings.max_passes,
+                                         self._active_state_settings.tolerance)
+            colored = self._engine_colored
+            if colored is None or colored[0] != (key, program):
+                snapshot = cache.snapshot_mutable_states()
+                pattern = jacobian_structure(cache, program, len(r))
+                restore_states(cache, snapshot)
+                colored = self._engine_colored = ((key, program), ColoredJacobian(pattern, len(x), len(r)))
+            lower, upper = cache.lower_bound_array(), cache.upper_bound_array()
+            jacobian = colored[1].build(self.residual, x, r, lower, upper,
+                                        probe=self._engine_probe(cache, program, colored))
+            self._compiled_stale = True
+            self._compiled_last = False
         self.work_statistics["newton_jacobian_builds"] += 1
         mask = np.ones(len(r), dtype=bool)
         for i, item in enumerate(cache.transient_items):
@@ -1117,6 +1125,41 @@ class TransientStepSolve:
         self._engine_scale_step = step
         self._engine_jacobian = model
         return model, True
+
+    def _compiled_residual(self, x):
+        """Rows at ``x`` from compiled code; Python evaluates points it cannot."""
+        compiled = self._active_compiled
+        if compiled is not None and self._compiled_stale:
+            # Python evaluated the last point: start again from its values.
+            if compiled.load(self._active_dt):
+                self._compiled_stale = False
+            else:
+                compiled = self._active_compiled = None
+        if compiled is not None:
+            residual = compiled.residual(x)
+            if residual is not None:
+                self.work_statistics["residual_calls"] += 1
+                self._compiled_last = True
+                self._last_debug_error = None
+                self._last_debug_x = self._last_valid_x = np.array(x, dtype=float)
+                self._last_debug_residual = self._last_valid_residual = residual
+                return residual
+            self.engine_statistics["python_points"] += 1
+        self._compiled_stale = True
+        self._compiled_last = False
+        return self.residual(x)
+
+    def _compiled_jacobian(self, x):
+        """The exact Jacobian at ``x`` from compiled code, or None."""
+        compiled = self._active_compiled
+        if compiled is None or self._compiled_stale:
+            return None
+        result = compiled.jacobian(x)
+        if result is None:
+            return None
+        self._compiled_last = True
+        self.engine_statistics["compiled_jacobians"] += 1
+        return result[1]
 
     def _engine_rescaled(self, cache, model, x, r, dt, key):
         """The stored Jacobian moved to a new step size without residual evaluations.
@@ -1221,6 +1264,7 @@ class TransientStepSolve:
     def _engine_run_once(self, *, t_new, dt, least_squares_settings, state_settings, commit, trial_guess):
         """Modified Newton on the scheduled residual; None hands the step to the general solver."""
         from fullflow.Engine.newton import NewtonFailure, newton_solve
+        from fullflow.Engine.runtime import compiled_program
 
         least_squares_settings.validate()
         state_settings.validate()
@@ -1246,6 +1290,10 @@ class TransientStepSolve:
             self._last_valid_residual = None
             x0 = cache.iteration_value_array()
             residual_count = len(cache.transient_items)
+            self._active_compiled = compiled_program(
+                cache, state_settings.max_passes, state_settings.tolerance, dt)
+            self._compiled_stale = False
+            self._compiled_last = False
             guess = None
             if trial_guess is not None:
                 candidate = np.asarray(trial_guess, dtype=float)
@@ -1273,16 +1321,24 @@ class TransientStepSolve:
                     points.append(np.array(xv, dtype=float))
                 else:
                     points[1] = np.array(xv, dtype=float)
-                return self.residual(xv)
+                return self._compiled_residual(xv)
 
+            if self._active_compiled is not None:
+                rebuild_cost = self._active_compiled.jacobian_cost
+            elif self._engine_colored:
+                rebuild_cost = len(self._engine_colored[1].colors)
+            else:
+                rebuild_cost = len(x0)
             try:
                 x, r, iterations, builds = newton_solve(
                     fun, start, rtol=least_squares_settings.rtol, lower=lower, upper=upper,
                     model_getter=lambda xv, rv, force: self._engine_model(cache, xv, rv, force, dt),
-                    rebuild_cost=len(self._engine_colored[1].colors) if self._engine_colored else len(x0),
+                    rebuild_cost=rebuild_cost,
                 )
                 if self._last_debug_error is not None:
                     raise NewtonFailure("accepted point came from an invalid evaluation")
+                if self._compiled_last:
+                    self._active_compiled.store()
             except NewtonFailure as failure:
                 self.last_newton_failure = str(failure)
                 self.engine_statistics["fallbacks"] += 1
@@ -1321,6 +1377,7 @@ class TransientStepSolve:
             if handed_over or commit or self._pending_trial is None:
                 cache.clear_sequence_command_pending()
             self._active_cache = None
+            self._active_compiled = None
             self._active_equation_scaling = None
 
     def _least_squares_kwargs(

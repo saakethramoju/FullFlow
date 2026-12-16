@@ -59,6 +59,7 @@ class Layout:
         self.owners = {}         # id(owner) -> owner, kept alive
         self.sizes = {"values": 0, "previous": 0, "second": 0}
         self.written = set()     # slot keys stored by compiled code
+        self.views = {}          # (id(owner), name) -> OptionalNumber
 
     def slot(self, owner, name, kind, shape):
         key = (id(owner), name)
@@ -81,7 +82,10 @@ class Layout:
     def gather(self, buffers):
         """Copy current Python values into the buffers; False if a type changed."""
         for slot in self.slots.values():
-            value = getattr(slot.owner, slot.name)
+            try:
+                value = getattr(slot.owner, slot.name)
+            except (AttributeError, TypeError, ValueError):
+                return False
             target = buffers[slot.buffer]
             if slot.shape:
                 if not isinstance(value, np.ndarray) or value.shape != slot.shape:
@@ -93,6 +97,16 @@ class Layout:
                     return False
                 target[slot.offset] = value
         return True
+
+    def gather_slots(self, buffers, slots):
+        """Copy the current Python values of ``slots`` into the buffers."""
+        for slot in slots:
+            value = getattr(slot.owner, slot.name)
+            target = buffers[slot.buffer]
+            if slot.shape:
+                target[slot.offset:slot.offset + slot.size] = np.asarray(value, dtype=float).ravel()
+            else:
+                target[slot.offset] = value
 
     def scatter(self, buffers, keys=None):
         """Write the stored values back into the Python objects."""
@@ -108,6 +122,21 @@ class Layout:
             setattr(slot.owner, slot.name, value)
 
 
+class OptionalNumber:
+    """``owner.name``, a number or None, read as a float (NaN for None)."""
+
+    __slots__ = ("owner", "name")
+
+    def __init__(self, owner, name):
+        self.owner = owner
+        self.name = name
+
+    @property
+    def value(self):
+        value = getattr(self.owner, self.name)
+        return float("nan") if value is None else float(value)
+
+
 class Guard:
     __slots__ = ("owner", "name", "value", "digest")
 
@@ -119,7 +148,9 @@ class Guard:
 
 
 def _digest(array):
-    return hashlib.blake2b(np.ascontiguousarray(array).view(np.uint8), digest_size=16).digest()
+    if array.dtype.hasobject:
+        return (array.shape, tuple(map(id, array.ravel())))
+    return (array.shape, array.dtype.str, hashlib.blake2b(np.ascontiguousarray(array).view(np.uint8), digest_size=16).digest())
 
 
 def _same(a, b):
@@ -131,6 +162,8 @@ def _same(a, b):
         return a == b or (a != a and b != b)
     if isinstance(a, (int, str, bool, bytes, type(None))):
         return a == b
+    if isinstance(a, tuple):
+        return len(a) == len(b) and all(_same(x, y) for x, y in zip(a, b))
     return False
 
 
@@ -157,10 +190,14 @@ class Context:
         self.node = node
 
     def mark(self):
-        return dict(self.known_values), self.branch_depth
+        return dict(self.known_values), self.branch_depth, set(self.layout.slots), set(self.layout.written)
 
     def reset(self, mark):
-        known, depth = mark
+        known, depth, slots, written = mark
+        # Slots made by discarded code are forgotten; their space stays unused.
+        for key in set(self.layout.slots) - slots:
+            del self.layout.slots[key]
+        self.layout.written = written
         self.known_values = dict(known)
         self.branch_depth = depth
         self.generation += 1
@@ -390,6 +427,19 @@ class Context:
             slot = self.layout.slot(owner, name, *found)
         return self.load_slot(reader, slot)
 
+    def optional_slot(self, reader, owner, name):
+        """A number that may be None, as a float that is NaN for None."""
+        views = self.layout.views
+        view = views.get((id(owner), name))
+        if view is None:
+            view = views[(id(owner), name)] = OptionalNumber(owner, name)
+        try:
+            view.value
+        except (TypeError, ValueError):
+            raise Unsupported(f"attribute {name} is not a number or None") from None
+        slot = self.layout.find(view, "value") or self.layout.slot(view, "value", "f", ())
+        return self.load_slot(reader, slot)
+
     def derived_value(self, reader, state):
         """The value of a derived State, computed once while nothing it reads changes."""
         code = reader.code
@@ -468,13 +518,14 @@ class _Namespace:
 def check(guard):
     owner = guard.owner
     current = owner.get(guard.name) if isinstance(owner, _Namespace) else getattr(owner, guard.name, _MISSING)
-    if not _same(current, guard.value):
-        return False
     if guard.digest is not None:
+        # Containers count by their contents, not by which object holds them.
+        if type(current) is not type(guard.value):
+            return False
         if isinstance(current, np.ndarray):
             return _digest(current) == guard.digest
         return _shallow(current) == guard.digest
-    return True
+    return _same(current, guard.value)
 
 
 def _shallow(value):
