@@ -1,0 +1,1081 @@
+"""Machine code for numbers and fixed-shape arrays.
+
+Every runtime number may carry a tangent: its derivative along ``width``
+directions at once, held as one vector. Arithmetic follows Python's rules,
+including the errors Python raises, which end the evaluation with a status.
+"""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+from llvmlite import ir
+
+D = ir.DoubleType()
+I64 = ir.IntType(64)
+I32 = ir.IntType(32)
+I8 = ir.IntType(8)
+I1 = ir.IntType(1)
+DP = D.as_pointer()
+
+# Arrays with at most this many elements are expanded into straight code.
+UNROLL = 16
+
+
+class Unsupported(Exception):
+    """A construct the compiler does not cover; the code runs in Python instead."""
+
+
+class Scalar:
+    """A runtime number: kind 'f' (float), 'i' (int) or 'b' (bool)."""
+
+    __slots__ = ("kind", "value", "tangent", "numpy")
+
+    def __init__(self, kind, value, tangent=None, numpy=False):
+        self.kind = kind
+        self.value = value
+        self.tangent = tangent
+        self.numpy = numpy
+
+    def __repr__(self):
+        return f"Scalar({self.kind}{', np' if self.numpy else ''})"
+
+
+class Array:
+    """A runtime array of fixed shape in contiguous C order.
+
+    Elements are stored as doubles whatever ``dtype`` says ('f', 'i' or 'b').
+    ``tangent`` points to ``size * width`` doubles, or is None for a constant.
+    """
+
+    __slots__ = ("dtype", "shape", "pointer", "tangent", "readonly")
+
+    def __init__(self, dtype, shape, pointer, tangent=None, readonly=False):
+        self.dtype = dtype
+        self.shape = tuple(int(n) for n in shape)
+        self.pointer = pointer
+        self.tangent = tangent
+        self.readonly = readonly
+
+    @property
+    def size(self):
+        return math.prod(self.shape)
+
+    @property
+    def ndim(self):
+        return len(self.shape)
+
+    def __repr__(self):
+        return f"Array({self.dtype}, {self.shape})"
+
+
+ERRORS = {
+    "ZeroDivisionError": 2, "ValueError": 3, "OverflowError": 4, "IndexError": 5,
+    "error": 6, "loop": 7, "python": 8,
+}
+
+
+class Emitter:
+    """Builds code into one function, with an exit block for errors."""
+
+    def __init__(self, function, width=0, scratch=None):
+        self.function = function
+        self.module = function.module
+        self.width = width
+        self.vector = ir.VectorType(D, width) if width else None
+        self.entry = function.append_basic_block("entry")
+        self.body = function.append_basic_block("body")
+        self.builder = ir.IRBuilder(self.body)
+        self.error_block = function.append_basic_block("error")
+        with self.builder.goto_block(self.entry):
+            self.error_status = self.builder.alloca(I32)
+        self._constants = {}
+        self.scratch = scratch
+
+    # ---- Blocks and storage -------------------------------------------------
+    def block(self, name=""):
+        return self.function.append_basic_block(name)
+
+    def alloca(self, type_, count=1):
+        """Storage in the entry block, so it is allocated once per call."""
+        with self.builder.goto_block(self.entry):
+            if count == 1:
+                return self.builder.alloca(type_)
+            return self.builder.alloca(type_, size=count)
+
+    def doubles(self, count):
+        """Pointer to ``count`` doubles of local storage."""
+        count = max(int(count), 1)
+        if self.scratch is not None and count > 64:
+            return self.scratch(self, count)
+        with self.builder.goto_block(self.entry):
+            storage = self.builder.alloca(ir.ArrayType(D, count))
+            return self.builder.bitcast(storage, DP)
+
+    def finish(self, status_ok=0):
+        """Close the function: entry falls into the body; errors return a status."""
+        with self.builder.goto_block(self.entry):
+            self.builder.branch(self.body)
+        if not self.builder.block.is_terminated:
+            self.builder.ret(I32(status_ok))
+        with self.builder.goto_block(self.error_block):
+            self.builder.ret(self.builder.load(self.error_status))
+        # Paths abandoned after an error or a return end here.
+        for block in self.function.blocks:
+            if not block.is_terminated:
+                with self.builder.goto_block(block):
+                    self.builder.unreachable()
+
+    def fail(self, condition, kind="error"):
+        """Leave with an error status when ``condition`` (an i1) is true."""
+        if isinstance(condition, ir.Constant) and condition.constant == 0:
+            return
+        go = self.block("fail")
+        stay = self.block("ok")
+        self.builder.cbranch(condition, go, stay)
+        with self.builder.goto_block(go):
+            self.builder.store(I32(ERRORS[kind]), self.error_status)
+            self.builder.branch(self.error_block)
+        self.builder.position_at_end(stay)
+
+    def fail_now(self, kind="error"):
+        self.fail(I1(1), kind)
+
+    # ---- Declarations -------------------------------------------------------
+    def intrinsic(self, name, types):
+        return self.module.declare_intrinsic(name, types)
+
+    def libm(self, name, count=1):
+        existing = self.module.globals.get(name)
+        if existing is not None:
+            return existing
+        return ir.Function(self.module, ir.FunctionType(D, [D] * count), name)
+
+    def call_math(self, name, *args):
+        if name in ("sqrt", "exp", "log", "sin", "cos", "pow", "fabs", "floor", "ceil", "trunc",
+                    "roundeven", "log10", "log2", "copysign", "minnum", "maxnum", "exp2"):
+            return self.builder.call(self.intrinsic(f"llvm.{name}", [D]), list(args))
+        return self.builder.call(self.libm(name, len(args)), list(args))
+
+    # ---- Constants and conversion -------------------------------------------
+    def zero_tangent(self):
+        return ir.Constant(self.vector, [0.0] * self.width) if self.width else None
+
+    def constant(self, value, numpy=False):
+        if isinstance(value, bool):
+            return Scalar("b", I1(int(value)))
+        if isinstance(value, int):
+            if not -2**63 <= value < 2**63:
+                raise Unsupported("integer too large")
+            return Scalar("i", I64(value), numpy=numpy)
+        return Scalar("f", D(float(value)), numpy=numpy)
+
+    def as_float(self, a):
+        if a.kind == "f":
+            return a
+        b = self.builder
+        if a.kind == "i":
+            return Scalar("f", b.sitofp(a.value, D), numpy=a.numpy)
+        return Scalar("f", b.uitofp(a.value, D), numpy=a.numpy)
+
+    def as_int(self, a):
+        b = self.builder
+        if a.kind == "i":
+            return a
+        if a.kind == "b":
+            return Scalar("i", b.zext(a.value, I64))
+        # int(x) truncates; it raises for NaN or infinity.
+        bad = b.fcmp_unordered("uno", a.value, a.value)
+        self.fail(b.or_(bad, b.fcmp_ordered("oge", self.call_math("fabs", a.value), D(9.2e18))), "ValueError")
+        return Scalar("i", b.fptosi(a.value, I64))
+
+    def truth(self, a):
+        """Python truth value as an i1."""
+        b = self.builder
+        if a.kind == "b":
+            return a.value
+        if a.kind == "i":
+            return b.icmp_signed("!=", a.value, I64(0))
+        return b.fcmp_unordered("une", a.value, D(0.0))
+
+    def tangent(self, a):
+        if not self.width or a.kind != "f":
+            return None
+        return a.tangent
+
+    def splat(self, value):
+        vector = ir.Constant(self.vector, ir.Undefined)
+        vector = self.builder.insert_element(vector, value, I32(0))
+        return self.builder.shuffle_vector(vector, ir.Constant(self.vector, ir.Undefined),
+                                           ir.Constant(ir.VectorType(I32, self.width), [0] * self.width))
+
+    def _scale(self, t, factor):
+        """tangent * factor, with None meaning zero."""
+        if t is None:
+            return None
+        return self.builder.fmul(t, self.splat(factor))
+
+    def _add_t(self, a, c):
+        if a is None:
+            return c
+        if c is None:
+            return a
+        return self.builder.fadd(a, c)
+
+    def _sub_t(self, a, c):
+        if c is None:
+            return a
+        if a is None:
+            return self.builder.fneg(c)
+        return self.builder.fsub(a, c)
+
+    def floats(self, a, c):
+        numpy = a.numpy or c.numpy
+        a, c = self.as_float(a), self.as_float(c)
+        return a, c, numpy
+
+    # ---- Arithmetic -----------------------------------------------------------
+    def add(self, a, c):
+        b = self.builder
+        if a.kind != "f" and c.kind != "f":
+            x, y = self.as_int(a), self.as_int(c)
+            return Scalar("i", b.add(x.value, y.value), numpy=a.numpy or c.numpy)
+        a, c, numpy = self.floats(a, c)
+        return Scalar("f", b.fadd(a.value, c.value), self._add_t(self.tangent(a), self.tangent(c)), numpy)
+
+    def sub(self, a, c):
+        b = self.builder
+        if a.kind != "f" and c.kind != "f":
+            x, y = self.as_int(a), self.as_int(c)
+            return Scalar("i", b.sub(x.value, y.value), numpy=a.numpy or c.numpy)
+        a, c, numpy = self.floats(a, c)
+        return Scalar("f", b.fsub(a.value, c.value), self._sub_t(self.tangent(a), self.tangent(c)), numpy)
+
+    def mul(self, a, c):
+        b = self.builder
+        if a.kind != "f" and c.kind != "f":
+            x, y = self.as_int(a), self.as_int(c)
+            return Scalar("i", b.mul(x.value, y.value), numpy=a.numpy or c.numpy)
+        a, c, numpy = self.floats(a, c)
+        t = self._add_t(self._scale(self.tangent(a), c.value), self._scale(self.tangent(c), a.value))
+        return Scalar("f", b.fmul(a.value, c.value), t, numpy)
+
+    def div(self, a, c):
+        b = self.builder
+        a, c, numpy = self.floats(a, c)
+        if not numpy:
+            self.fail(b.fcmp_ordered("oeq", c.value, D(0.0)), "ZeroDivisionError")
+        value = b.fdiv(a.value, c.value)
+        t = self._sub_t(self.tangent(a), self._scale(self.tangent(c), value))
+        if t is not None:
+            t = b.fdiv(t, self.splat(c.value))
+        return Scalar("f", value, t, numpy)
+
+    def floordiv(self, a, c):
+        b = self.builder
+        if a.kind != "f" and c.kind != "f":
+            x, y = self.as_int(a).value, self.as_int(c).value
+            self.fail(b.icmp_signed("==", y, I64(0)), "ZeroDivisionError")
+            q = b.sdiv(x, y)
+            r = b.srem(x, y)
+            adjust = b.and_(b.icmp_signed("!=", r, I64(0)),
+                            b.icmp_signed("!=", b.icmp_signed("<", r, I64(0)), b.icmp_signed("<", y, I64(0))))
+            return Scalar("i", b.select(adjust, b.sub(q, I64(1)), q))
+        a, c, numpy = self.floats(a, c)
+        if not numpy:
+            self.fail(b.fcmp_ordered("oeq", c.value, D(0.0)), "ZeroDivisionError")
+        mod = self.mod(a, c).value
+        return Scalar("f", self.call_math("floor", b.fdiv(b.fsub(a.value, mod), c.value)), None, numpy)
+
+    def mod(self, a, c):
+        b = self.builder
+        if a.kind != "f" and c.kind != "f":
+            x, y = self.as_int(a).value, self.as_int(c).value
+            self.fail(b.icmp_signed("==", y, I64(0)), "ZeroDivisionError")
+            r = b.srem(x, y)
+            adjust = b.and_(b.icmp_signed("!=", r, I64(0)),
+                            b.icmp_signed("!=", b.icmp_signed("<", r, I64(0)), b.icmp_signed("<", y, I64(0))))
+            return Scalar("i", b.select(adjust, b.add(r, y), r))
+        a, c, numpy = self.floats(a, c)
+        if not numpy:
+            self.fail(b.fcmp_ordered("oeq", c.value, D(0.0)), "ZeroDivisionError")
+        r = b.frem(a.value, c.value)
+        # Python's remainder takes the sign of the divisor.
+        adjust = b.and_(b.fcmp_ordered("one", r, D(0.0)),
+                        b.xor(b.fcmp_ordered("olt", r, D(0.0)), b.fcmp_ordered("olt", c.value, D(0.0))))
+        value = b.select(adjust, b.fadd(r, c.value), r)
+        zero = b.fcmp_ordered("oeq", r, D(0.0))
+        value = b.select(zero, self.call_math("copysign", D(0.0), c.value), value)
+        return Scalar("f", value, self.tangent(a), numpy)
+
+    def neg(self, a):
+        b = self.builder
+        if a.kind != "f":
+            return Scalar("i", b.neg(self.as_int(a).value), numpy=a.numpy)
+        t = self.tangent(a)
+        return Scalar("f", b.fneg(a.value), None if t is None else b.fneg(t), a.numpy)
+
+    def pow(self, a, c, constant_exponent=None):
+        b = self.builder
+        if a.kind != "f" and c.kind != "f" and constant_exponent is not None and constant_exponent >= 0:
+            # Small integer powers of integers stay integers.
+            result = self.constant(1)
+            base = self.as_int(a)
+            for _ in range(int(constant_exponent)):
+                result = self.mul(result, base)
+            return result
+        a, c, numpy = self.floats(a, c)
+        x, y = a.value, c.value
+        if constant_exponent == 2:
+            value = b.fmul(x, x)
+        elif constant_exponent == 1:
+            value = x
+        elif constant_exponent == 0.5 and not numpy:
+            value = self.call_math("sqrt", x)
+            self.fail(b.fcmp_ordered("olt", x, D(0.0)), "ValueError")
+        else:
+            value = self.call_math("pow", x, y)
+            if not numpy:
+                # Python raises for a negative base with a fractional exponent,
+                # for zero to a negative power, and on overflow.
+                fractional = b.fcmp_ordered("one", self.call_math("floor", y), y)
+                self.fail(b.and_(b.fcmp_ordered("olt", x, D(0.0)), fractional), "ValueError")
+                self.fail(b.and_(b.fcmp_ordered("oeq", x, D(0.0)), b.fcmp_ordered("olt", y, D(0.0))),
+                          "ZeroDivisionError")
+                finite_inputs = b.and_(self._finite(x), self._finite(y))
+                self.fail(b.and_(finite_inputs, b.not_(self._finite(value))), "OverflowError")
+        ta, tc = self.tangent(a), self.tangent(c)
+        t = None
+        if ta is not None:
+            if constant_exponent == 2:
+                t = self._scale(ta, b.fmul(D(2.0), x))
+            elif constant_exponent == 1:
+                t = ta
+            else:
+                # d(x**y)/dx = y * x**(y-1), written to stay finite at x = 0 for y >= 1.
+                slope = b.fmul(y, self.call_math("pow", x, b.fsub(y, D(1.0))))
+                t = self._scale(ta, slope)
+        if tc is not None:
+            positive = b.fcmp_ordered("ogt", x, D(0.0))
+            logx = self.call_math("log", b.select(positive, x, D(1.0)))
+            t = self._add_t(t, self._scale(tc, b.select(positive, b.fmul(value, logx), D(0.0))))
+        return Scalar("f", value, t, numpy)
+
+    def _finite(self, x):
+        b = self.builder
+        return b.fcmp_ordered("olt", self.call_math("fabs", x), D(math.inf))
+
+    # ---- Comparison and selection ---------------------------------------------
+    def compare(self, op, a, c):
+        b = self.builder
+        if a.kind != "f" and c.kind != "f":
+            x, y = self.as_int(a).value, self.as_int(c).value
+            return Scalar("b", b.icmp_signed(op, x, y))
+        a, c, _ = self.floats(a, c)
+        if op == "!=":
+            return Scalar("b", b.fcmp_unordered("!=", a.value, c.value))
+        return Scalar("b", b.fcmp_ordered(op, a.value, c.value))
+
+    def select(self, condition, a, c):
+        """``a if condition else c`` for two numbers of any kind."""
+        b = self.builder
+        if a.kind == c.kind and a.kind != "f":
+            return Scalar(a.kind, b.select(condition, a.value, c.value), numpy=a.numpy or c.numpy)
+        a, c, numpy = self.floats(a, c)
+        ta, tc = self.tangent(a), self.tangent(c)
+        t = None
+        if ta is not None or tc is not None:
+            ta = ta if ta is not None else self.zero_tangent()
+            tc = tc if tc is not None else self.zero_tangent()
+            t = b.select(condition, ta, tc)
+        return Scalar("f", b.select(condition, a.value, c.value), t, numpy)
+
+    def logical_not(self, a):
+        return Scalar("b", self.builder.not_(self.truth(a)))
+
+    # ---- Functions of one or two numbers -------------------------------------
+    def unary(self, name, a, numpy=False):
+        """Math function ``name`` with Python's errors unless ``numpy``."""
+        b = self.builder
+        numpy = numpy or a.numpy
+        a = self.as_float(a)
+        x = a.value
+        t = self.tangent(a)
+        check = not numpy
+        if name == "sqrt":
+            v = self.call_math("sqrt", x)
+            if check:
+                self.fail(b.fcmp_ordered("olt", x, D(0.0)), "ValueError")
+            d = None if t is None else b.fdiv(D(0.5), v)
+        elif name == "exp":
+            v = self.call_math("exp", x)
+            if check:
+                self.fail(b.and_(self._finite(x), b.not_(self._finite(v))), "OverflowError")
+            d = v
+        elif name == "expm1":
+            v = self.call_math("expm1", x)
+            if check:
+                self.fail(b.and_(self._finite(x), b.not_(self._finite(v))), "OverflowError")
+            d = None if t is None else b.fadd(v, D(1.0))
+        elif name in ("log", "log10", "log2", "log1p"):
+            v = self.call_math(name, x)
+            limit = D(-1.0) if name == "log1p" else D(0.0)
+            if check:
+                self.fail(b.fcmp_unordered("ule", x, limit) if name != "log1p" else
+                          b.fcmp_ordered("ole", x, limit), "ValueError")
+            if t is None:
+                d = None
+            else:
+                base = b.fadd(x, D(1.0)) if name == "log1p" else x
+                factor = {"log": 1.0, "log1p": 1.0, "log10": 1.0 / math.log(10.0), "log2": 1.0 / math.log(2.0)}[name]
+                d = b.fdiv(D(factor), base)
+        elif name == "sin":
+            v = self.call_math("sin", x)
+            if check:
+                self.fail(b.fcmp_ordered("oeq", self.call_math("fabs", x), D(math.inf)), "ValueError")
+            d = None if t is None else self.call_math("cos", x)
+        elif name == "cos":
+            v = self.call_math("cos", x)
+            if check:
+                self.fail(b.fcmp_ordered("oeq", self.call_math("fabs", x), D(math.inf)), "ValueError")
+            d = None if t is None else b.fneg(self.call_math("sin", x))
+        elif name == "tan":
+            v = self.call_math("tan", x)
+            if check:
+                self.fail(b.fcmp_ordered("oeq", self.call_math("fabs", x), D(math.inf)), "ValueError")
+            d = None if t is None else b.fadd(D(1.0), b.fmul(v, v))
+        elif name in ("asin", "acos"):
+            v = self.call_math(name, x)
+            if check:
+                self.fail(b.fcmp_ordered("ogt", self.call_math("fabs", x), D(1.0)), "ValueError")
+            if t is None:
+                d = None
+            else:
+                root = self.call_math("sqrt", b.fsub(D(1.0), b.fmul(x, x)))
+                d = b.fdiv(D(1.0 if name == "asin" else -1.0), root)
+        elif name == "atan":
+            v = self.call_math("atan", x)
+            d = None if t is None else b.fdiv(D(1.0), b.fadd(D(1.0), b.fmul(x, x)))
+        elif name == "sinh":
+            v = self.call_math("sinh", x)
+            if check:
+                self.fail(b.and_(self._finite(x), b.not_(self._finite(v))), "OverflowError")
+            d = None if t is None else self.call_math("cosh", x)
+        elif name == "cosh":
+            v = self.call_math("cosh", x)
+            if check:
+                self.fail(b.and_(self._finite(x), b.not_(self._finite(v))), "OverflowError")
+            d = None if t is None else self.call_math("sinh", x)
+        elif name == "tanh":
+            v = self.call_math("tanh", x)
+            d = None if t is None else b.fsub(D(1.0), b.fmul(v, v))
+        elif name == "asinh":
+            v = self.call_math("asinh", x)
+            d = None if t is None else b.fdiv(D(1.0), self.call_math("sqrt", b.fadd(b.fmul(x, x), D(1.0))))
+        elif name == "acosh":
+            v = self.call_math("acosh", x)
+            if check:
+                self.fail(b.fcmp_ordered("olt", x, D(1.0)), "ValueError")
+            d = None if t is None else b.fdiv(D(1.0), self.call_math("sqrt", b.fsub(b.fmul(x, x), D(1.0))))
+        elif name == "atanh":
+            v = self.call_math("atanh", x)
+            if check:
+                self.fail(b.fcmp_ordered("oge", self.call_math("fabs", x), D(1.0)), "ValueError")
+            d = None if t is None else b.fdiv(D(1.0), b.fsub(D(1.0), b.fmul(x, x)))
+        elif name == "erf":
+            v = self.call_math("erf", x)
+            d = None if t is None else b.fmul(D(2.0 / math.sqrt(math.pi)), self.call_math("exp", b.fneg(b.fmul(x, x))))
+        elif name == "erfc":
+            v = self.call_math("erfc", x)
+            d = None if t is None else b.fmul(D(-2.0 / math.sqrt(math.pi)), self.call_math("exp", b.fneg(b.fmul(x, x))))
+        elif name == "fabs":
+            v = self.call_math("fabs", x)
+            d = None if t is None else b.select(b.fcmp_ordered("olt", x, D(0.0)), D(-1.0), D(1.0))
+        elif name == "degrees":
+            v = b.fmul(x, D(180.0 / math.pi))
+            d = D(180.0 / math.pi)
+        elif name == "radians":
+            v = b.fmul(x, D(math.pi / 180.0))
+            d = D(math.pi / 180.0)
+        elif name in ("floor", "ceil", "trunc", "roundeven"):
+            v = self.call_math(name, x)
+            d = None
+        elif name == "sign":
+            v = b.select(b.fcmp_ordered("ogt", x, D(0.0)), D(1.0),
+                         b.select(b.fcmp_ordered("olt", x, D(0.0)), D(-1.0),
+                                  b.select(b.fcmp_ordered("oeq", x, D(0.0)), D(0.0), x)))
+            d = None
+        elif name == "cbrt":
+            v = self.call_math("cbrt", x)
+            d = None if t is None else b.fdiv(D(1.0), b.fmul(D(3.0), b.fmul(v, v)))
+        else:
+            raise Unsupported(f"math function {name}")
+        tangent = None if (t is None or d is None) else self._scale(t, d)
+        return Scalar("f", v, tangent, numpy)
+
+    def atan2(self, y, x, numpy=False):
+        b = self.builder
+        numpy = numpy or y.numpy or x.numpy
+        y, x = self.as_float(y), self.as_float(x)
+        v = self.call_math("atan2", y.value, x.value)
+        ty, tx = self.tangent(y), self.tangent(x)
+        t = None
+        if ty is not None or tx is not None:
+            r2 = b.fadd(b.fmul(x.value, x.value), b.fmul(y.value, y.value))
+            safe = b.select(b.fcmp_ordered("oeq", r2, D(0.0)), D(1.0), r2)
+            t = self._sub_t(self._scale(ty, b.fdiv(x.value, safe)), self._scale(tx, b.fdiv(y.value, safe)))
+        return Scalar("f", v, t, numpy)
+
+    def hypot(self, x, y, numpy=False):
+        b = self.builder
+        numpy = numpy or x.numpy or y.numpy
+        x, y = self.as_float(x), self.as_float(y)
+        v = self.call_math("hypot", x.value, y.value)
+        tx, ty = self.tangent(x), self.tangent(y)
+        t = None
+        if tx is not None or ty is not None:
+            safe = b.select(b.fcmp_ordered("oeq", v, D(0.0)), D(1.0), v)
+            t = self._add_t(self._scale(tx, b.fdiv(x.value, safe)), self._scale(ty, b.fdiv(y.value, safe)))
+        return Scalar("f", v, t, numpy)
+
+    def copysign(self, x, y, numpy=False):
+        b = self.builder
+        x, y = self.as_float(x), self.as_float(y)
+        v = self.call_math("copysign", x.value, y.value)
+        t = self.tangent(x)
+        if t is not None:
+            same = b.fcmp_ordered("oeq", v, x.value)
+            t = self._scale(t, b.select(same, D(1.0), D(-1.0)))
+        return Scalar("f", v, t, numpy or x.numpy or y.numpy)
+
+    def fmod(self, x, y, numpy=False):
+        b = self.builder
+        x, y = self.as_float(x), self.as_float(y)
+        if not numpy:
+            self.fail(b.fcmp_ordered("oeq", y.value, D(0.0)), "ValueError")
+        return Scalar("f", b.frem(x.value, y.value), self.tangent(x), numpy or x.numpy or y.numpy)
+
+    def python_max(self, a, c):
+        """``max(a, c)``: the first argument unless the second is larger."""
+        return self.select(self.compare(">", c, a).value, c, a)
+
+    def python_min(self, a, c):
+        return self.select(self.compare("<", c, a).value, c, a)
+
+    def numpy_maximum(self, a, c):
+        """``np.maximum``: NaN wins."""
+        b = self.builder
+        a, c, _ = self.floats(a, c)
+        isnan = b.fcmp_unordered("uno", a.value, a.value)
+        pick = b.or_(isnan, b.fcmp_ordered("oge", a.value, c.value))
+        result = self.select(pick, a, c)
+        result.numpy = True
+        return result
+
+    def numpy_minimum(self, a, c):
+        b = self.builder
+        a, c, _ = self.floats(a, c)
+        isnan = b.fcmp_unordered("uno", a.value, a.value)
+        pick = b.or_(isnan, b.fcmp_ordered("ole", a.value, c.value))
+        result = self.select(pick, a, c)
+        result.numpy = True
+        return result
+
+    def isnan(self, a):
+        if a.kind != "f":
+            return Scalar("b", I1(0))
+        return Scalar("b", self.builder.fcmp_unordered("uno", a.value, a.value))
+
+    def isinf(self, a):
+        if a.kind != "f":
+            return Scalar("b", I1(0))
+        return Scalar("b", self.builder.fcmp_ordered("oeq", self.call_math("fabs", a.value), D(math.inf)))
+
+    def isfinite(self, a):
+        if a.kind != "f":
+            return Scalar("b", I1(1))
+        return Scalar("b", self._finite(a.value))
+
+    # ---- Memory ----------------------------------------------------------------
+    def element_pointer(self, pointer, index):
+        return self.builder.gep(pointer, [index if isinstance(index, ir.Value) else I64(index)])
+
+    def load(self, array, index):
+        """Element ``index`` (flat, int or i64) of an array as a Scalar."""
+        b = self.builder
+        value = b.load(self.element_pointer(array.pointer, index))
+        t = None
+        if self.width and array.tangent is not None and array.dtype == "f":
+            t = self.load_tangent(array.tangent, index)
+        if array.dtype == "f":
+            return Scalar("f", value, t, numpy=True)
+        if array.dtype == "i":
+            return Scalar("i", b.fptosi(value, I64), numpy=True)
+        return Scalar("b", b.fcmp_unordered("une", value, D(0.0)))
+
+    def load_tangent(self, pointer, index):
+        b = self.builder
+        offset = b.mul(index, I64(self.width)) if isinstance(index, ir.Value) else I64(index * self.width)
+        address = b.bitcast(b.gep(pointer, [offset]), self.vector.as_pointer())
+        return b.load(address, align=8)
+
+    def store_tangent(self, pointer, index, tangent):
+        b = self.builder
+        offset = b.mul(index, I64(self.width)) if isinstance(index, ir.Value) else I64(index * self.width)
+        address = b.bitcast(b.gep(pointer, [offset]), self.vector.as_pointer())
+        b.store(tangent if tangent is not None else self.zero_tangent(), address, align=8)
+
+    def store(self, array, index, scalar):
+        b = self.builder
+        if array.dtype == "f":
+            value = self.as_float(scalar).value
+        elif array.dtype == "i":
+            value = b.sitofp(self.as_int(scalar).value, D)
+        else:
+            value = b.uitofp(self.truth(scalar), D)
+        b.store(value, self.element_pointer(array.pointer, index))
+        if self.width and array.tangent is not None:
+            self.store_tangent(array.tangent, index, self.tangent(self.as_float(scalar)) if array.dtype == "f" else None)
+
+    def new_array(self, dtype, shape, tangent=True):
+        size = math.prod(shape) if shape else 1
+        pointer = self.doubles(size)
+        t = self.doubles(size * self.width) if (self.width and tangent and dtype == "f") else None
+        return Array(dtype, shape, pointer, t)
+
+    def copy_into(self, destination, source):
+        """Copy ``source`` into ``destination`` (same size)."""
+        b = self.builder
+        size = destination.size
+        self.memcpy(destination.pointer, source.pointer, size)
+        if self.width and destination.tangent is not None:
+            if source.tangent is not None:
+                self.memcpy(destination.tangent, source.tangent, size * self.width)
+            else:
+                self.memset_zero(destination.tangent, size * self.width)
+
+    def memcpy(self, destination, source, count):
+        b = self.builder
+        if count <= 0:
+            return
+        function = self.intrinsic("llvm.memcpy", [ir.IntType(8).as_pointer(), ir.IntType(8).as_pointer(), I64])
+        b.call(function, [b.bitcast(destination, I8.as_pointer()), b.bitcast(source, I8.as_pointer()),
+                          I64(8 * count), I1(0)])
+
+    def memset_zero(self, destination, count):
+        b = self.builder
+        if count <= 0:
+            return
+        function = self.intrinsic("llvm.memset", [I8.as_pointer(), I64])
+        b.call(function, [b.bitcast(destination, I8.as_pointer()), I8(0), I64(8 * count), I1(0)])
+
+    # ---- Loops -----------------------------------------------------------------
+    def count_loop(self, count, body):
+        """Run ``body(index)`` for index in range(count); unrolled when small."""
+        if isinstance(count, int) and count <= UNROLL:
+            for i in range(count):
+                body(i)
+            return
+        b = self.builder
+        counter = self.alloca(I64)
+        b.store(I64(0), counter)
+        head = self.block("loop")
+        inside = self.block("loop_body")
+        after = self.block("loop_end")
+        b.branch(head)
+        b.position_at_end(head)
+        index = b.load(counter)
+        limit = count if isinstance(count, ir.Value) else I64(count)
+        b.cbranch(b.icmp_signed("<", index, limit), inside, after)
+        b.position_at_end(inside)
+        body(index)
+        b.store(b.add(index, I64(1)), counter)
+        b.branch(head)
+        b.position_at_end(after)
+
+    # ---- Control flow for the reader -------------------------------------------
+    symbolic = False
+
+    def position(self):
+        return self.builder.block
+
+    def goto(self, block):
+        self.builder.position_at_end(block)
+
+    def branch(self, condition):
+        """End the current block on ``condition``; return (then, else) blocks."""
+        if isinstance(condition, Scalar):
+            condition = self.truth(condition)
+        then_block = self.block("then")
+        else_block = self.block("else")
+        self.builder.cbranch(condition, then_block, else_block)
+        return then_block, else_block
+
+    def raise_error(self):
+        self.fail_now("error")
+
+    def mark(self):
+        block = self.builder.block
+        return len(self.function.blocks), block, len(block.instructions)
+
+    def reset(self, mark):
+        count, block, length = mark
+        del self.function.blocks[count:]
+        del block.instructions[length:]
+        self.builder.position_at_end(block)
+
+    def merge(self, paths, reader):
+        """Join ``paths`` [(block, names)] into one new block; returns the names there."""
+        if len(paths) == 1:
+            block, names = paths[0]
+            self.goto(block)
+            return dict(names)
+        keys = []
+        for _, names in paths:
+            for key in names:
+                if key not in keys:
+                    keys.append(key)
+        plans = {key: merge_plan([names.get(key, MISSING) for _, names in paths], key) for key in keys}
+        target = self.block("merge")
+        incoming = {key: [] for key in keys}
+        for block, names in paths:
+            self.goto(block)
+            for key in keys:
+                plan = plans[key]
+                if plan.kind in ("same", "unbound"):
+                    continue
+                incoming[key].append(self.conform(plan, names.get(key, MISSING), reader))
+            end = self.builder.block
+            self.builder.branch(target)
+            for key in keys:
+                if plans[key].kind not in ("same", "unbound"):
+                    incoming[key][-1] = (incoming[key][-1], end)
+        self.goto(target)
+        result = {}
+        for key in keys:
+            plan = plans[key]
+            if plan.kind == "same":
+                result[key] = plan.value
+            elif plan.kind == "unbound":
+                result[key] = plan.value
+            else:
+                result[key] = self.join(plan, incoming[key])
+        return result
+
+    def conform(self, plan, value, reader):
+        """Convert ``value`` to the form ``plan`` describes, in the current block."""
+        if plan.kind == "scalar":
+            scalar = reader.as_scalar(value)
+            if plan.scalar_kind == "f":
+                scalar = self.as_float(scalar)
+            elif plan.scalar_kind == "i":
+                scalar = self.as_int(scalar)
+            elif scalar.kind != "b":
+                raise Unsupported("merge of bool with number")
+            if plan.scalar_kind == "f" and self.width:
+                t = scalar.tangent if scalar.tangent is not None else self.zero_tangent()
+            else:
+                t = None
+            return (scalar.value, t)
+        if plan.kind == "array":
+            array = value if isinstance(value, Array) else reader.library.constant_array(reader, value)
+            if array.shape != plan.shape:
+                raise Unsupported("merge of arrays with different shapes")
+            t = array.tangent
+            if self.width and plan.dtype == "f" and t is None:
+                t = self.zero_buffer(array.size * self.width)
+            return (array.pointer, t)
+        if plan.kind == "sequence":
+            return tuple(None if part.kind in ("same", "unbound") else self.conform(part, item, reader)
+                         for part, item in zip(plan.parts, value))
+        raise Unsupported(f"merge {plan.kind}")
+
+    def join(self, plan, incoming):
+        """Phi nodes for ``incoming`` [((value, tangent), block)]."""
+        b = self.builder
+        if plan.kind == "scalar":
+            type_ = {"f": D, "i": I64, "b": I1}[plan.scalar_kind]
+            phi = b.phi(type_)
+            for (value, _), block in incoming:
+                phi.add_incoming(value, block)
+            t = None
+            if plan.scalar_kind == "f" and self.width:
+                t = b.phi(self.vector)
+                for (_, tangent), block in incoming:
+                    t.add_incoming(tangent, block)
+            return Scalar(plan.scalar_kind, phi, t, plan.numpy)
+        if plan.kind == "array":
+            phi = b.phi(DP)
+            for (pointer, _), block in incoming:
+                phi.add_incoming(pointer, block)
+            t = None
+            if self.width and plan.dtype == "f":
+                t = b.phi(DP)
+                for (_, tangent), block in incoming:
+                    t.add_incoming(tangent, block)
+            return Array(plan.dtype, plan.shape, phi, t)
+        if plan.kind == "sequence":
+            items = []
+            for index, part in enumerate(plan.parts):
+                if part.kind in ("same", "unbound"):
+                    items.append(part.value)
+                else:
+                    items.append(self.join(part, [(value[index], block) for value, block in incoming]))
+            return plan.container(items)
+        raise Unsupported(f"join {plan.kind}")
+
+    def zero_buffer(self, count):
+        pointer = self.doubles(count)
+        self.memset_zero(pointer, count)
+        return pointer
+
+    # ---- Loops on runtime tests --------------------------------------------------
+    def loop_types(self, names, one_pass):
+        """Find the names a loop body changes, by passes whose code is discarded."""
+        carried = {}
+        for _ in range(6):
+            start = self.mark()
+            trial = dict(names)
+            context_mark = self.reader_context_mark()
+            scratch = self.block("trial")
+            self.goto(scratch)
+            for key, plan in carried.items():
+                trial[key] = self.placeholder(plan)
+            back, _ = one_pass(trial)
+            self.reader_context_reset(context_mark)
+            changed = dict(carried)
+            for _, back_names in back:
+                for key, value in back_names.items():
+                    entry = names.get(key, MISSING)
+                    if key in changed:
+                        plan = merge_plan([plan_value(changed[key]), value], key)
+                    elif value is entry or key not in names:
+                        continue
+                    else:
+                        plan = merge_plan([entry, value], key)
+                        if plan.kind == "same":
+                            continue
+                    changed[key] = plan
+            self.reset(start)
+            if all(key in carried and same_plan(carried[key], plan) for key, plan in changed.items()):
+                return carried
+            carried = changed
+        raise Unsupported("loop variable types do not settle")
+
+    def reader_context_mark(self):
+        return self.context_hooks[0]() if getattr(self, "context_hooks", None) else None
+
+    def reader_context_reset(self, mark):
+        if getattr(self, "context_hooks", None):
+            self.context_hooks[1](mark)
+
+    def placeholder(self, plan):
+        if plan.kind == "scalar":
+            type_ = {"f": D, "i": I64, "b": I1}[plan.scalar_kind]
+            t = ir.Constant(self.vector, ir.Undefined) if (plan.scalar_kind == "f" and self.width) else None
+            return Scalar(plan.scalar_kind, ir.Constant(type_, ir.Undefined), t, plan.numpy)
+        if plan.kind == "array":
+            return self.new_array(plan.dtype, plan.shape)
+        if plan.kind == "sequence":
+            return plan.container([plan_value(part) if part.kind in ("same", "unbound") else self.placeholder(part)
+                                   for part in plan.parts])
+        return plan.value
+
+    def loop(self, names, carried, one_pass):
+        """Emit the loop; returns the names after it."""
+        b = self.builder
+        header = self.block("loop")
+        entry_values = {}
+        storages = {}
+        for key, plan in carried.items():
+            if plan.kind == "array":
+                storage = self.new_array(plan.dtype, plan.shape)
+                self.copy_into(storage, names[key] if isinstance(names.get(key), Array) else
+                               self.reader.library.constant_array(self.reader, names[key]))
+                storages[key] = storage
+            elif plan.kind in ("scalar", "sequence"):
+                entry_values[key] = self.conform(plan, names[key], self.reader)
+            else:
+                raise Unsupported("loop variable")
+        preheader = b.block
+        b.branch(header)
+        self.goto(header)
+        current = dict(names)
+        phis = {}
+        for key, plan in carried.items():
+            if key in storages:
+                current[key] = storages[key]
+            else:
+                value = self.join(plan, [(entry_values[key], preheader)])
+                current[key] = value
+                phis[key] = value
+        back, exits = one_pass(current)
+        for block, back_names in back:
+            self.goto(block)
+            copies = []
+            for key in storages:
+                value = back_names[key]
+                if value is not storages[key]:
+                    temporary = self.new_array(storages[key].dtype, storages[key].shape)
+                    self.copy_into(temporary, value if isinstance(value, Array)
+                                   else self.reader.library.constant_array(self.reader, value))
+                    copies.append((storages[key], temporary))
+            for storage, temporary in copies:
+                self.copy_into(storage, temporary)
+            values = {key: self.conform(carried[key], back_names[key], self.reader) for key in phis}
+            end = b.block
+            b.branch(header)
+            for key, phi in phis.items():
+                add_incoming(phi, values[key], end)
+        return self.merge(exits, self.reader)
+
+
+def add_incoming(value, conformed, block):
+    if isinstance(value, Scalar):
+        value.value.add_incoming(conformed[0], block)
+        if value.tangent is not None:
+            value.tangent.add_incoming(conformed[1], block)
+    elif isinstance(value, Array):
+        value.pointer.add_incoming(conformed[0], block)
+        if value.tangent is not None:
+            value.tangent.add_incoming(conformed[1], block)
+    elif isinstance(value, (tuple, list)):
+        for item, part in zip(value, conformed):
+            if isinstance(item, (Scalar, Array, tuple, list)):
+                add_incoming(item, part, block)
+
+
+class _Missing:
+    pass
+
+
+MISSING = _Missing()
+
+
+class Plan:
+    """How values from several paths are joined."""
+
+    def __init__(self, kind, value=None, scalar_kind=None, numpy=False, shape=None, dtype=None,
+                 parts=None, container=None):
+        self.kind = kind
+        self.value = value
+        self.scalar_kind = scalar_kind
+        self.numpy = numpy
+        self.shape = shape
+        self.dtype = dtype
+        self.parts = parts
+        self.container = container
+
+
+def same_plan(a, b):
+    if a.kind != b.kind:
+        return False
+    if a.kind == "scalar":
+        return a.scalar_kind == b.scalar_kind and a.numpy == b.numpy
+    if a.kind == "array":
+        return a.shape == b.shape and a.dtype == b.dtype
+    if a.kind == "sequence":
+        return len(a.parts) == len(b.parts) and all(same_plan(x, y) for x, y in zip(a.parts, b.parts))
+    return a.value is b.value
+
+
+def plan_value(plan):
+    """A value standing for ``plan`` when it is merged again."""
+    if plan.kind in ("same", "unbound"):
+        return plan.value
+    return _PlanValue(plan)
+
+
+class _PlanValue:
+    def __init__(self, plan):
+        self.plan = plan
+
+
+_NUMBER = (bool, int, float, np.bool_, np.integer, np.floating)
+
+
+def _scalar_kind(value):
+    if isinstance(value, Scalar):
+        return value.kind
+    if isinstance(value, (bool, np.bool_)):
+        return "b"
+    if isinstance(value, (int, np.integer)):
+        return "i"
+    return "f"
+
+
+def merge_plan(values, name=""):
+    """Decide how to join ``values`` (one per path)."""
+    from .reader import LocalList, Unbound
+
+    if any(v is MISSING for v in values):
+        return Plan("unbound", Unbound(name, "not set on every path"))
+    unbound = [v for v in values if isinstance(v, Unbound)]
+    if unbound:
+        return Plan("unbound", unbound[0])
+    first = values[0]
+    if all(v is first for v in values):
+        return Plan("same", first)
+    resolved = []
+    for v in values:
+        resolved.append(v.plan if isinstance(v, _PlanValue) else v)
+    if all(not isinstance(v, (Scalar, Array, Plan, tuple, list)) for v in resolved):
+        try:
+            if all(type(v) is type(first) and bool(np.all(v == first)) and np.shape(v) == np.shape(first)
+                   for v in resolved):
+                return Plan("same", first)
+        except Exception:
+            pass
+    kinds = []
+    for v in resolved:
+        if isinstance(v, Plan):
+            kinds.append(v.kind)
+        elif isinstance(v, (Scalar,) + _NUMBER):
+            kinds.append("scalar")
+        elif isinstance(v, (Array, np.ndarray)):
+            kinds.append("array")
+        elif isinstance(v, (tuple, list)):
+            kinds.append("sequence")
+        else:
+            kinds.append("other")
+    if all(k == "scalar" for k in kinds):
+        order = "bif"
+        kind = "b"
+        numpy = False
+        for v in resolved:
+            k = v.scalar_kind if isinstance(v, Plan) else _scalar_kind(v)
+            numpy = numpy or (v.numpy if isinstance(v, (Plan, Scalar)) else isinstance(v, (np.floating, np.integer)))
+            if order.index(k) > order.index(kind):
+                kind = k
+        return Plan("scalar", scalar_kind=kind, numpy=numpy)
+    if all(k == "array" for k in kinds):
+        shapes = {tuple(v.shape) for v in resolved}
+        if len(shapes) != 1:
+            return Plan("unbound", Unbound(name, "arrays of different shapes"))
+        dtypes = set()
+        for v in resolved:
+            if isinstance(v, Plan):
+                dtypes.add(v.dtype)
+            elif isinstance(v, Array):
+                dtypes.add(v.dtype)
+            else:
+                dtypes.add({"b": "b", "i": "i", "u": "i"}.get(v.dtype.kind, "f"))
+        dtype = dtypes.pop() if len(dtypes) == 1 else "f"
+        return Plan("array", shape=shapes.pop(), dtype=dtype)
+    if all(k == "sequence" for k in kinds):
+        lengths = {len(v.parts) if isinstance(v, Plan) else len(v) for v in resolved}
+        if len(lengths) != 1:
+            return Plan("unbound", Unbound(name, "sequences of different lengths"))
+        count = lengths.pop()
+        parts = []
+        for index in range(count):
+            items = [plan_value(v.parts[index]) if isinstance(v, Plan) else v[index] for v in resolved]
+            parts.append(merge_plan(items, f"{name}[{index}]"))
+        container = tuple if all(isinstance(v, tuple) or (isinstance(v, Plan) and v.container is tuple)
+                                 for v in resolved) else LocalList
+        if all(p.kind == "same" for p in parts) and container is tuple:
+            return Plan("same", tuple(p.value for p in parts))
+        return Plan("sequence", parts=parts, container=container)
+    return Plan("unbound", Unbound(name, "set to different objects on different paths"))

@@ -1,0 +1,1103 @@
+"""Read Python functions and turn the parts that depend on numbers into code.
+
+The reader walks a function's syntax tree once per call site. Anything already
+known when a solve starts (``self``, wiring, shapes, options, loops over fixed
+lists) is run directly in Python. What depends on numbers becomes code through
+an emitter: ``Scalar`` and ``Array`` values stand for runtime numbers, every
+other Python object is a known value. Branches and loops on runtime numbers
+stay branches and loops.
+"""
+
+from __future__ import annotations
+
+import ast
+import builtins
+import inspect
+import linecache
+import math
+import operator
+import textwrap
+import types
+
+import numpy as np
+
+from .emit import Array, Scalar, Unsupported
+
+
+def runtime(value):
+    return isinstance(value, (Scalar, Array))
+
+
+def python_method(value, name):
+    """The Python function behind ``type(value).name``, or None if it is built in."""
+    for klass in type(value).__mro__:
+        if name in klass.__dict__:
+            attribute = klass.__dict__[name]
+            return attribute if isinstance(attribute, types.FunctionType) else None
+    return None
+
+
+def contains_runtime(value, depth=0):
+    if runtime(value):
+        return True
+    if depth < 4 and isinstance(value, (list, tuple)):
+        return any(contains_runtime(item, depth + 1) for item in value)
+    if depth < 4 and isinstance(value, dict):
+        return any(contains_runtime(item, depth + 1) for item in value.values())
+    return False
+
+
+class LocalList(list):
+    """A list created inside compiled code; it may be changed freely."""
+
+
+class LocalDict(dict):
+    """A dictionary created inside compiled code."""
+
+
+class Unbound:
+    """A name bound on only some paths, or to values that cannot be merged."""
+
+    def __init__(self, name, reason="unbound"):
+        self.name = name
+        self.reason = reason
+
+
+class Opaque:
+    """A value only good for an error message."""
+
+
+OPAQUE = Opaque()
+
+
+# ---- Source of functions --------------------------------------------------------
+
+_trees = {}
+
+
+def _source_lines(code):
+    lines = linecache.getlines(code.co_filename)
+    if not lines:
+        raise Unsupported(f"no source for {code.co_name}")
+    return lines
+
+
+def function_tree(function):
+    """The syntax tree of ``function`` (a def or lambda), cached per code object."""
+    code = function.__code__
+    cached = _trees.get(code)
+    if cached is not None:
+        return cached
+    lines = _source_lines(code)
+    if code.co_name == "<lambda>":
+        tree = _lambda_tree(code, lines)
+    else:
+        start = code.co_firstlineno - 1
+        source = inspect.getblock(lines[start:])
+        text = textwrap.dedent("".join(source))
+        try:
+            module = ast.parse(text)
+        except SyntaxError as error:
+            raise Unsupported(f"cannot read {code.co_name}: {error}") from None
+        tree = None
+        for node in module.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                tree = node
+                break
+        if tree is None or isinstance(tree, ast.AsyncFunctionDef):
+            raise Unsupported(f"cannot find the definition of {code.co_name}")
+        # Decorators were applied when the function was made.
+        tree.decorator_list = []
+    _trees[code] = tree
+    return tree
+
+
+def _lambda_tree(code, lines):
+    """Find the exact lambda for ``code`` from the source positions of its body."""
+    positions = [p for p in code.co_positions() if p[0] is not None and p[2] is not None]
+    if not positions:
+        raise Unsupported("lambda without source positions")
+    first_line = min(p[0] for p in positions)
+    first_col = min(p[2] for p in positions if p[0] == first_line)
+    start = code.co_firstlineno
+    # The lambda may begin on an earlier line than its body; parse from its own line.
+    for begin in range(start, max(0, start - 20), -1):
+        chunk = None
+        for end in range(first_line, min(len(lines), first_line + 60) + 1):
+            text = "".join(lines[begin - 1:end])
+            try:
+                chunk = ast.parse(textwrap.dedent(text) if not text[:1].isspace() else "(\n" + text + "\n)")
+                break
+            except SyntaxError:
+                try:
+                    chunk = ast.parse("(\n" + text + "\n)")
+                    break
+                except SyntaxError:
+                    continue
+        if chunk is None:
+            continue
+        offset = 1 if not "".join(lines[begin - 1:begin])[:1].isspace() else 0
+        matches = []
+        for node in ast.walk(chunk):
+            if isinstance(node, ast.Lambda):
+                body = node.body
+                line = body.lineno + begin - 1 - (1 - offset if offset == 0 else 0)
+                matches.append((node, body))
+        found = []
+        for node, body in matches:
+            # Line numbers in the chunk count from ``begin`` (plus one for the added paren).
+            shift = begin - 1 if offset == 1 else begin - 2
+            if body.lineno + shift == first_line and body.col_offset == first_col:
+                found.append(node)
+        if len(found) == 1:
+            return found[0]
+        if len(found) > 1:
+            raise Unsupported("several lambdas share a position")
+    raise Unsupported("cannot locate lambda source")
+
+
+# ---- Environments ----------------------------------------------------------------
+
+class Frame:
+    """One function invocation."""
+
+    def __init__(self, function, names, globals_, closure):
+        self.function = function
+        self.names = names
+        self.globals = globals_
+        self.closure = closure
+        self.returns = []      # (position, value)
+        self.loops = []        # stack of LoopTarget
+
+
+class LoopTarget:
+    def __init__(self):
+        self.breaks = []       # (position, names)
+        self.continues = []
+
+
+class Exit(Exception):
+    """All paths left the current statement list (return, break, continue or raise)."""
+
+
+_BINARY = {
+    ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv,
+    ast.FloorDiv: operator.floordiv, ast.Mod: operator.mod, ast.Pow: operator.pow,
+    ast.MatMult: operator.matmul, ast.BitAnd: operator.and_, ast.BitOr: operator.or_,
+    ast.BitXor: operator.xor, ast.LShift: operator.lshift, ast.RShift: operator.rshift,
+}
+_COMPARE = {
+    ast.Lt: operator.lt, ast.LtE: operator.le, ast.Gt: operator.gt, ast.GtE: operator.ge,
+    ast.Eq: operator.eq, ast.NotEq: operator.ne, ast.Is: operator.is_, ast.IsNot: operator.is_not,
+    ast.In: lambda a, b: a in b, ast.NotIn: lambda a, b: a not in b,
+}
+_COMPARE_LLVM = {ast.Lt: "<", ast.LtE: "<=", ast.Gt: ">", ast.GtE: ">=", ast.Eq: "==", ast.NotEq: "!="}
+
+# Runtime loops are unrolled when they run this many times or fewer.
+UNROLL_LOOPS = 8
+# Loops that must be unrolled may run at most this many times.
+MAX_UNROLL = 512
+
+
+class Reader:
+    """Evaluates functions over known and runtime values through ``self.code``."""
+
+    def __init__(self, code, context, library):
+        self.code = code            # the emitter
+        self.context = context      # knows States, components and slots
+        self.library = library      # handlers for builtins, math and NumPy
+        self.depth = 0
+
+    # ---- Calls ---------------------------------------------------------------------
+    def call(self, function, args, kwargs=None):
+        kwargs = kwargs or {}
+        handler = self.library.handler(function)
+        if handler is not None:
+            return handler(self, args, kwargs)
+        if isinstance(function, types.BuiltinMethodType) and isinstance(
+                getattr(function, "__self__", None), (LocalList, LocalDict)):
+            result = self.library.known_method(self, function.__self__, function.__name__, args, kwargs)
+            if result is not NotImplemented:
+                return result
+        if isinstance(function, types.MethodType):
+            return self.call(function.__func__, [function.__self__] + list(args), kwargs)
+        if isinstance(function, types.FunctionType):
+            return self.inline(function, args, kwargs)
+        if isinstance(function, (staticmethod, classmethod)):
+            raise Unsupported("descriptor call")
+        if isinstance(function, type):
+            return self.library.construct(self, function, args, kwargs)
+        call = getattr(type(function), "__call__", None)
+        if isinstance(call, types.FunctionType):
+            return self.inline(call, [function] + list(args), kwargs)
+        if not any(contains_runtime(a) for a in args) and not any(contains_runtime(v) for v in kwargs.values()):
+            return self.library.known_call(self, function, args, kwargs)
+        raise Unsupported(f"call of {getattr(function, '__name__', function)!r}")
+
+    def inline(self, function, args, kwargs):
+        if self.depth > 40:
+            raise Unsupported("recursion")
+        tree = function_tree(function)
+        names = self.bind(function, tree.args, list(args), dict(kwargs))
+        closure = {}
+        if function.__closure__:
+            for name, cell in zip(function.__code__.co_freevars, function.__closure__):
+                try:
+                    closure[name] = cell.cell_contents
+                except ValueError:
+                    raise Unsupported(f"empty closure cell {name}") from None
+                self.context.guard_closure(cell, closure[name])
+        frame = Frame(function, names, function.__globals__, closure)
+        self.depth += 1
+        try:
+            if isinstance(tree, ast.Lambda):
+                return self.expression(tree.body, frame)
+            try:
+                self.statements(tree.body, frame)
+                frame.returns.append((self.code.position(), None))
+            except Exit:
+                pass
+            return self.merge_returns(frame)
+        except Unsupported as error:
+            if not hasattr(error, "where"):
+                node = self.context.node
+                error.where = (function, getattr(node, "lineno", None))
+            raise
+        finally:
+            self.depth -= 1
+
+    def bind(self, function, arguments, args, kwargs):
+        names = {}
+        positional = list(arguments.posonlyargs) + list(arguments.args)
+        defaults = function.__defaults__ or ()
+        kwdefaults = function.__kwdefaults__ or {}
+        first_default = len(positional) - len(defaults)
+        for index, parameter in enumerate(positional):
+            if index < len(args):
+                names[parameter.arg] = args[index]
+            elif parameter.arg in kwargs:
+                names[parameter.arg] = kwargs.pop(parameter.arg)
+            elif index >= first_default:
+                names[parameter.arg] = defaults[index - first_default]
+            else:
+                raise Unsupported(f"missing argument {parameter.arg}")
+        extra = args[len(positional):]
+        if arguments.vararg is not None:
+            names[arguments.vararg.arg] = tuple(extra)
+        elif extra:
+            raise Unsupported("too many arguments")
+        for parameter in arguments.kwonlyargs:
+            if parameter.arg in kwargs:
+                names[parameter.arg] = kwargs.pop(parameter.arg)
+            elif parameter.arg in kwdefaults:
+                names[parameter.arg] = kwdefaults[parameter.arg]
+            else:
+                raise Unsupported(f"missing argument {parameter.arg}")
+        if arguments.kwarg is not None:
+            names[arguments.kwarg.arg] = LocalDict(kwargs)
+        elif kwargs:
+            raise Unsupported(f"unexpected arguments {sorted(kwargs)}")
+        return names
+
+    def merge_returns(self, frame):
+        returns = frame.returns
+        if not returns:
+            # Every path raised.
+            return None
+        if len(returns) == 1:
+            position, value = returns[0]
+            self.code.goto(position)
+            return value
+        names = self.code.merge([(position, {"value": value}) for position, value in returns], self)
+        value = names["value"]
+        if isinstance(value, Unbound):
+            raise Unsupported(f"return values cannot be merged ({value.reason})")
+        return value
+
+    # ---- Statements -----------------------------------------------------------------
+    def statements(self, body, frame):
+        for node in body:
+            self.statement(node, frame)
+
+    def statement(self, node, frame):
+        method = getattr(self, "s_" + type(node).__name__, None)
+        if method is None:
+            raise Unsupported(f"statement {type(node).__name__}")
+        self.context.at(node)
+        method(node, frame)
+
+    def s_Expr(self, node, frame):
+        value = node.value
+        if isinstance(value, ast.Constant):
+            return
+        self.expression(value, frame)
+
+    def s_Pass(self, node, frame):
+        pass
+
+    def s_Assign(self, node, frame):
+        value = self.expression(node.value, frame)
+        for target in node.targets:
+            self.assign(target, value, frame)
+
+    def s_AnnAssign(self, node, frame):
+        if node.value is not None:
+            self.assign(node.target, self.expression(node.value, frame), frame)
+
+    def s_AugAssign(self, node, frame):
+        target = node.target
+        op = type(node.op)
+        if isinstance(target, ast.Name):
+            current = self.name(target.id, frame)
+            if isinstance(current, Array):
+                # NumPy arrays change in place.
+                result = self.binary(op, current, self.expression(node.value, frame), inplace=True)
+                self.library.assign_into(self, current, result)
+                return
+            if isinstance(current, LocalList) and op is ast.Add:
+                current.extend(self.iterate(self.expression(node.value, frame)))
+                return
+            self.assign(target, self.binary(op, current, self.expression(node.value, frame)), frame)
+            return
+        if isinstance(target, ast.Attribute):
+            owner = self.expression(target.value, frame)
+            current = self.attribute(owner, target.attr)
+            value = self.binary(op, current, self.expression(node.value, frame), inplace=isinstance(current, Array))
+            if isinstance(current, Array) and not current.readonly and self.context.is_view(owner, target.attr) is False:
+                self.library.assign_into(self, current, value)
+                return
+            self.set_attribute(owner, target.attr, value)
+            return
+        if isinstance(target, ast.Subscript):
+            owner = self.expression(target.value, frame)
+            index = self.index_expression(target.slice, frame)
+            current = self.library.getitem(self, owner, index)
+            self.library.setitem(self, owner, index, self.binary(op, current, self.expression(node.value, frame)))
+            return
+        raise Unsupported("augmented assignment target")
+
+    def assign(self, target, value, frame):
+        if isinstance(target, ast.Name):
+            frame.names[target.id] = value
+        elif isinstance(target, (ast.Tuple, ast.List)):
+            starred = [i for i, item in enumerate(target.elts) if isinstance(item, ast.Starred)]
+            items = self.iterate(value)
+            if starred:
+                s = starred[0]
+                after = len(target.elts) - s - 1
+                if len(items) < len(target.elts) - 1:
+                    raise Unsupported("unpacking count")
+                head, middle, tail = items[:s], items[s:len(items) - after], items[len(items) - after:]
+                for t, v in zip(target.elts[:s], head):
+                    self.assign(t, v, frame)
+                self.assign(target.elts[s].value, LocalList(middle), frame)
+                for t, v in zip(target.elts[s + 1:], tail):
+                    self.assign(t, v, frame)
+            else:
+                if len(items) != len(target.elts):
+                    raise Unsupported("unpacking count")
+                for t, v in zip(target.elts, items):
+                    self.assign(t, v, frame)
+        elif isinstance(target, ast.Attribute):
+            self.set_attribute(self.expression(target.value, frame), target.attr, value)
+        elif isinstance(target, ast.Subscript):
+            owner = self.expression(target.value, frame)
+            index = self.index_expression(target.slice, frame)
+            self.library.setitem(self, owner, index, value)
+        elif isinstance(target, ast.Starred):
+            raise Unsupported("starred assignment")
+        else:
+            raise Unsupported(f"assignment to {type(target).__name__}")
+
+    def s_Return(self, node, frame):
+        value = None if node.value is None else self.expression(node.value, frame)
+        frame.returns.append((self.code.position(), value))
+        raise Exit
+
+    def s_Raise(self, node, frame):
+        # The message is formed in Python when the point is evaluated again there.
+        self.code.raise_error()
+        raise Exit
+
+    def s_Assert(self, node, frame):
+        test = self.boolean(self.expression(node.test, frame))
+        if not runtime(test):
+            if not test:
+                self.code.raise_error()
+                raise Exit
+            return
+        self.code.fail(self.code.logical_not(self.truth(test)).value, "error")
+
+    def s_Delete(self, node, frame):
+        for target in node.targets:
+            if isinstance(target, ast.Name):
+                frame.names.pop(target.id, None)
+            else:
+                raise Unsupported("del")
+
+    def s_Global(self, node, frame):
+        raise Unsupported("global statement")
+
+    s_Nonlocal = s_Global
+
+    def s_Import(self, node, frame):
+        for alias in node.names:
+            module = __import__(alias.name)
+            if alias.asname:
+                for part in alias.name.split(".")[1:]:
+                    module = getattr(module, part)
+                frame.names[alias.asname] = module
+            else:
+                frame.names[alias.name.split(".")[0]] = module
+
+    def s_ImportFrom(self, node, frame):
+        if node.level:
+            raise Unsupported("relative import")
+        module = __import__(node.module, fromlist=[a.name for a in node.names])
+        for alias in node.names:
+            frame.names[alias.asname or alias.name] = getattr(module, alias.name)
+
+    def s_With(self, node, frame):
+        for item in node.items:
+            manager = self.expression(item.context_expr, frame)
+            if not self.library.harmless_context(manager):
+                raise Unsupported("with statement")
+            if item.optional_vars is not None:
+                raise Unsupported("with ... as")
+        self.statements(node.body, frame)
+
+    def s_FunctionDef(self, node, frame):
+        raise Unsupported("nested function definition")
+
+    def s_ClassDef(self, node, frame):
+        raise Unsupported("class definition")
+
+    def s_Try(self, node, frame):
+        # Errors raised at runtime end the evaluation, and Python evaluates the
+        # point again; only errors raised while compiling reach the handlers.
+        snapshot = dict(frame.names)
+        returns = len(frame.returns)
+        mark = self.code.mark()
+        context_mark = self.context.mark()
+        try:
+            self.statements(node.body, frame)
+        except (Unsupported, Exit) as stop:
+            if isinstance(stop, Exit) and node.finalbody:
+                raise Unsupported("leaving a try block that has finally") from None
+            raise
+        except Exception as error:
+            self.code.reset(mark)
+            self.context.reset(context_mark)
+            del frame.returns[returns:]
+            frame.names.clear()
+            frame.names.update(snapshot)
+            for handler in node.handlers:
+                kind = Exception if handler.type is None else self.expression(handler.type, frame)
+                if isinstance(error, kind):
+                    if handler.name:
+                        frame.names[handler.name] = error
+                    self.statements(handler.body, frame)
+                    break
+            else:
+                raise
+            self.statements(node.finalbody, frame)
+            return
+        self.statements(node.orelse, frame)
+        self.statements(node.finalbody, frame)
+
+    s_TryStar = s_Try
+
+    # ---- Branches ----------------------------------------------------------------------
+    def s_If(self, node, frame):
+        test = self.boolean(self.expression(node.test, frame))
+        if not runtime(test):
+            self.statements(node.body if self.known_truth(test) else node.orelse, frame)
+            return
+        condition = self.truth(test)
+        paths = []
+        then_position, else_position = self.code.branch(condition)
+        for position, body in ((then_position, node.body), (else_position, node.orelse)):
+            self.code.goto(position)
+            names = dict(frame.names)
+            branch = Frame(frame.function, names, frame.globals, frame.closure)
+            branch.returns, branch.loops = frame.returns, frame.loops
+            self.context.enter_branch(test)
+            try:
+                self.statements(body, branch)
+                paths.append((self.code.position(), names))
+            except Exit:
+                pass
+            finally:
+                self.context.leave_branch()
+        if not paths:
+            raise Exit
+        frame.names.clear()
+        frame.names.update(self.code.merge(paths, self))
+
+    def known_truth(self, value):
+        if isinstance(value, Unbound):
+            raise Unsupported(f"name {value.name} is {value.reason}")
+        try:
+            return bool(value)
+        except Exception as error:
+            raise Unsupported(f"truth of {type(value).__name__}: {error}") from None
+
+    def truth(self, value):
+        """An i1 for the truth of a runtime value."""
+        if isinstance(value, Scalar):
+            return self.code.truth(value)
+        if isinstance(value, Array):
+            if value.size != 1:
+                raise Unsupported("truth of an array")
+            return self.code.truth(self.code.load(value, 0))
+        raise Unsupported("truth")
+
+    # ---- Loops -------------------------------------------------------------------------
+    def s_For(self, node, frame):
+        iterable = self.expression(node.iter, frame)
+        count = self.library.runtime_range(iterable)
+        if count is not None:
+            self.runtime_for(node, frame, *count)
+            return
+        items = self.iterate(iterable)
+        if len(items) > MAX_UNROLL:
+            raise Unsupported("loop too long to unroll")
+        self.unrolled_loop(node, frame, items)
+
+    def unrolled_loop(self, node, frame, items):
+        target = LoopTarget()
+        frame.loops.append(target)
+        exits = []
+        try:
+            for item in items:
+                self.assign(node.target, item, frame)
+                target.continues = []
+                try:
+                    self.statements(node.body, frame)
+                    fallthrough = [(self.code.position(), dict(frame.names))]
+                except Exit:
+                    fallthrough = []
+                paths = fallthrough + target.continues
+                if not paths:
+                    break
+                frame.names.clear()
+                frame.names.update(self.code.merge(paths, self))
+            else:
+                try:
+                    self.statements(node.orelse, frame)
+                    exits.append((self.code.position(), dict(frame.names)))
+                except Exit:
+                    pass
+            exits.extend(target.breaks)
+        finally:
+            frame.loops.pop()
+        if not exits:
+            raise Exit
+        frame.names.clear()
+        frame.names.update(self.code.merge(exits, self))
+
+    def runtime_for(self, node, frame, start, stop, step, element):
+        """A loop over a runtime or long range: kept as a loop in the code."""
+        known = not runtime(start) and not runtime(stop) and not runtime(step)
+        if known:
+            items = range(start, stop, step)
+            if len(items) <= UNROLL_LOOPS or self.code.symbolic:
+                self.unrolled_loop(node, frame, [element(self, i) for i in items])
+                return
+        if not isinstance(node.target, ast.Name) and element is None:
+            raise Unsupported("loop target")
+
+        def condition(names):
+            return self.code.compare("<" if (known and step > 0) or not known else ">",
+                                     names["\0i"], self.as_scalar(stop))
+
+        def body(names, loop_frame):
+            index = names["\0i"]
+            self.assign(node.target, element(self, index), loop_frame)
+            self.statements(node.body, loop_frame)
+
+        def advance(names):
+            names["\0i"] = self.code.add(names["\0i"], self.as_scalar(step))
+
+        try:
+            self.runtime_loop(node, frame, {"\0i": self.as_scalar(start)}, condition, body, advance)
+        except NeedsUnroll:
+            if not known:
+                raise Unsupported("loop needs known indices")
+            items = range(start, stop, step)
+            if len(items) > MAX_UNROLL:
+                raise Unsupported("loop too long to unroll")
+            self.unrolled_loop(node, frame, [element(self, i) for i in items])
+
+    def s_While(self, node, frame):
+        # Iterations whose test is known are run here; the rest becomes a loop.
+        target = LoopTarget()
+        for _ in range(MAX_UNROLL):
+            test = self.boolean(self.expression(node.test, frame))
+            if runtime(test):
+                break
+            if not self.known_truth(test):
+                self.statements(node.orelse, frame)
+                return
+            frame.loops.append(target)
+            target.continues = []
+            try:
+                try:
+                    self.statements(node.body, frame)
+                    paths = [(self.code.position(), dict(frame.names))]
+                except Exit:
+                    paths = []
+            finally:
+                frame.loops.pop()
+            paths += target.continues
+            if target.breaks:
+                raise Unsupported("break in a known while loop on a runtime branch")
+            if not paths:
+                raise Exit
+            frame.names.clear()
+            frame.names.update(self.code.merge(paths, self))
+        else:
+            raise Unsupported("while loop too long to unroll")
+
+        def condition(names):
+            names_frame = Frame(frame.function, names, frame.globals, frame.closure)
+            value = self.boolean(self.expression(node.test, names_frame))
+            if not runtime(value):
+                return self.code.constant(bool(value))
+            return value
+
+        def body(names, loop_frame):
+            self.statements(node.body, loop_frame)
+
+        self.runtime_loop(node, frame, {}, condition, body, None)
+
+    def runtime_loop(self, node, frame, extra, condition, body, advance):
+        """Emit a loop whose test is evaluated at runtime.
+
+        A first pass, whose code is thrown away, finds the names the body
+        changes and the type each must have.
+        """
+        names = dict(frame.names)
+        names.update(extra)
+        carried = self.code.loop_types(names, lambda trial: self._loop_pass(node, frame, trial, condition, body, advance))
+        result = self.code.loop(names, carried, lambda current: self._loop_pass(node, frame, current, condition, body, advance))
+        for key in extra:
+            result.pop(key, None)
+        frame.names.clear()
+        frame.names.update(result)
+
+    def _loop_pass(self, node, frame, names, condition, body, advance):
+        """One pass through test and body; returns (test, continue paths, exit paths)."""
+        test = condition(names)
+        enter, leave = self.code.branch(test.value if isinstance(test, Scalar) else test)
+        exits = [(leave, dict(names))]
+        self.code.goto(enter)
+        target = LoopTarget()
+        loop_names = dict(names)
+        loop_frame = Frame(frame.function, loop_names, frame.globals, frame.closure)
+        loop_frame.returns = frame.returns
+        loop_frame.loops = frame.loops + [target]
+        try:
+            body(loop_names, loop_frame)
+            back = [(self.code.position(), loop_names)]
+        except Exit:
+            back = []
+        back += target.continues
+        if advance is not None and back:
+            merged = self.code.merge(back, self) if len(back) > 1 else back[0][1]
+            if len(back) == 1:
+                self.code.goto(back[0][0])
+            advance(merged)
+            back = [(self.code.position(), merged)]
+        exits += target.breaks
+        if node.orelse:
+            raise Unsupported("else on a runtime loop")
+        return back, exits
+
+    def s_Break(self, node, frame):
+        if not frame.loops:
+            raise Unsupported("break outside loop")
+        frame.loops[-1].breaks.append((self.code.position(), dict(frame.names)))
+        raise Exit
+
+    def s_Continue(self, node, frame):
+        if not frame.loops:
+            raise Unsupported("continue outside loop")
+        frame.loops[-1].continues.append((self.code.position(), dict(frame.names)))
+        raise Exit
+
+    def iterate(self, value):
+        """Items of a known sequence (or a runtime array along its first axis)."""
+        if isinstance(value, Unbound):
+            raise Unsupported(f"name {value.name} is {value.reason}")
+        if isinstance(value, Array):
+            if not value.shape:
+                raise Unsupported("iterating over a 0-d array")
+            return [self.library.getitem(self, value, i) for i in range(value.shape[0])]
+        if isinstance(value, Scalar):
+            raise Unsupported("iterating over a number")
+        if isinstance(value, (str, bytes)):
+            return list(value)
+        try:
+            items = self.library.items(self, value)
+        except Unsupported:
+            raise
+        except TypeError as error:
+            raise Unsupported(f"iteration: {error}") from None
+        return items
+
+    # ---- Expressions ---------------------------------------------------------------------
+    def expression(self, node, frame):
+        method = getattr(self, "e_" + type(node).__name__, None)
+        if method is None:
+            raise Unsupported(f"expression {type(node).__name__}")
+        return method(node, frame)
+
+    def e_Constant(self, node, frame):
+        return node.value
+
+    def e_Name(self, node, frame):
+        return self.name(node.id, frame)
+
+    def name(self, name, frame):
+        names = frame.names
+        if name in names:
+            value = names[name]
+            if isinstance(value, Unbound):
+                raise Unsupported(f"name {name} is {value.reason}")
+            return value
+        if name in frame.closure:
+            return frame.closure[name]
+        if name in frame.globals:
+            value = frame.globals[name]
+            self.context.guard_global(frame.globals, name, value)
+            return value
+        if hasattr(builtins, name):
+            return getattr(builtins, name)
+        raise Unsupported(f"unknown name {name}")
+
+    def e_Tuple(self, node, frame):
+        return tuple(self.starred_items(node.elts, frame))
+
+    def e_List(self, node, frame):
+        return LocalList(self.starred_items(node.elts, frame))
+
+    def e_Set(self, node, frame):
+        items = self.starred_items(node.elts, frame)
+        if any(contains_runtime(item) for item in items):
+            raise Unsupported("set of runtime values")
+        return set(items)
+
+    def starred_items(self, nodes, frame):
+        items = []
+        for item in nodes:
+            if isinstance(item, ast.Starred):
+                items.extend(self.iterate(self.expression(item.value, frame)))
+            else:
+                items.append(self.expression(item, frame))
+        return items
+
+    def e_Dict(self, node, frame):
+        result = LocalDict()
+        for key, value in zip(node.keys, node.values):
+            if key is None:
+                result.update(self.expression(value, frame))
+                continue
+            k = self.expression(key, frame)
+            if contains_runtime(k):
+                raise Unsupported("runtime dictionary key")
+            result[k] = self.expression(value, frame)
+        return result
+
+    def e_JoinedStr(self, node, frame):
+        parts = []
+        for value in node.values:
+            if isinstance(value, ast.Constant):
+                parts.append(str(value.value))
+                continue
+            inner = self.expression(value.value, frame)
+            if contains_runtime(inner):
+                return OPAQUE
+            spec = "" if value.format_spec is None else self.expression(value.format_spec, frame)
+            if spec is OPAQUE:
+                return OPAQUE
+            if value.conversion == ord("r"):
+                inner = repr(inner)
+            elif value.conversion == ord("s"):
+                inner = str(inner)
+            parts.append(format(inner, spec))
+        return "".join(parts)
+
+    def e_FormattedValue(self, node, frame):
+        return OPAQUE
+
+    def e_Attribute(self, node, frame):
+        return self.attribute(self.expression(node.value, frame), node.attr)
+
+    def attribute(self, owner, name):
+        if isinstance(owner, Unbound):
+            raise Unsupported(f"name {owner.name} is {owner.reason}")
+        if runtime(owner):
+            return self.library.runtime_attribute(self, owner, name)
+        return self.context.get_attribute(self, owner, name)
+
+    def set_attribute(self, owner, name, value):
+        if runtime(owner):
+            raise Unsupported("attribute of a runtime value")
+        self.context.set_attribute(self, owner, name, value)
+
+    def e_Subscript(self, node, frame):
+        owner = self.expression(node.value, frame)
+        index = self.index_expression(node.slice, frame)
+        return self.library.getitem(self, owner, index)
+
+    def index_expression(self, node, frame):
+        if isinstance(node, ast.Slice):
+            parts = [None if part is None else self.expression(part, frame)
+                     for part in (node.lower, node.upper, node.step)]
+            if any(runtime(p) for p in parts):
+                raise Unsupported("slice with runtime bounds")
+            return slice(*parts)
+        if isinstance(node, ast.Tuple):
+            return tuple(self.index_expression(item, frame) for item in node.elts)
+        return self.expression(node, frame)
+
+    def e_Starred(self, node, frame):
+        raise Unsupported("starred expression")
+
+    def e_UnaryOp(self, node, frame):
+        operand = self.expression(node.operand, frame)
+        op = type(node.op)
+        if op is ast.Not:
+            return self.logical_not(operand)
+        return self.e_unary_value(op, operand)
+
+    def e_unary_value(self, op, operand):
+        if not runtime(operand):
+            return self.library.known_unary(self, op, operand)
+        return self.library.unary(self, op, operand)
+
+    def boolean(self, value):
+        """``bool(value)``: a known bool or a runtime one, through ``__bool__`` and ``__len__``."""
+        if isinstance(value, Unbound):
+            raise Unsupported(f"name {value.name} is {value.reason}")
+        for _ in range(8):
+            if runtime(value):
+                if isinstance(value, Scalar) and value.kind == "b":
+                    return value
+                return Scalar("b", self.truth(value))
+            if isinstance(value, (bool, int, float, str, tuple, list, dict, type(None), np.generic)) \
+                    or not hasattr(type(value), "__bool__") and not hasattr(type(value), "__len__"):
+                return self.known_truth(value)
+            function = python_method(value, "__bool__")
+            if function is None and not hasattr(type(value), "__bool__"):
+                function = python_method(value, "__len__")
+            if function is None:
+                return self.known_truth(value)
+            value = self.inline(function, [value], {})
+        raise Unsupported("truth value")
+
+    def logical_not(self, value):
+        truth = self.boolean(value)
+        if runtime(truth):
+            return self.code.logical_not(truth)
+        return not truth
+
+    def e_BinOp(self, node, frame):
+        left = self.expression(node.left, frame)
+        right = self.expression(node.right, frame)
+        return self.binary(type(node.op), left, right)
+
+    def binary(self, op, left, right, inplace=False):
+        if isinstance(left, Unbound) or isinstance(right, Unbound):
+            raise Unsupported("unbound name in arithmetic")
+        if not contains_runtime(left) and not contains_runtime(right):
+            return self.library.known_binary(self, _BINARY[op], left, right)
+        return self.library.binary(self, op, left, right)
+
+    def e_BoolOp(self, node, frame):
+        # Short-circuit: later operands run only when needed.
+        is_and = isinstance(node.op, ast.And)
+        paths = []
+        value = None
+        for index, item in enumerate(node.values):
+            value = self.expression(item, frame)
+            last = index == len(node.values) - 1
+            if last:
+                break
+            truth = self.boolean(value)
+            if not runtime(truth):
+                if truth != is_and:
+                    break
+                continue
+            condition = truth.value
+            stop, go = self.code.branch(condition) if not is_and else self.code.branch(condition)[::-1]
+            paths.append((stop, {"value": value}))
+            self.code.goto(go)
+        if not paths:
+            return value
+        paths.append((self.code.position(), {"value": value}))
+        merged = self.code.merge(paths, self)["value"]
+        if isinstance(merged, Unbound):
+            raise Unsupported("and/or of values that cannot be merged")
+        return merged
+
+    def e_Compare(self, node, frame):
+        left = self.expression(node.left, frame)
+        if len(node.ops) == 1:
+            return self.compare(type(node.ops[0]), left, self.expression(node.comparators[0], frame))
+        # a < b < c: each comparison runs only if the previous one held.
+        paths = []
+        result = None
+        for index, (op, item) in enumerate(zip(node.ops, node.comparators)):
+            right = self.expression(item, frame)
+            result = self.compare(type(op), left, right)
+            last = index == len(node.ops) - 1
+            if runtime(result):
+                if not last:
+                    go, stop = self.code.branch(self.truth(result))
+                    paths.append((stop, {"value": result}))
+                    self.code.goto(go)
+            elif not self.known_truth(result) and not last:
+                break
+            left = right
+        if not paths:
+            return result
+        paths.append((self.code.position(), {"value": result}))
+        return self.code.merge(paths, self)["value"]
+
+    def compare(self, op, left, right):
+        if not contains_runtime(left) and not contains_runtime(right):
+            return self.library.known_compare(self, _COMPARE[op], left, right)
+        if op in (ast.Is, ast.IsNot):
+            if not runtime(left) and not runtime(right):
+                return (left is right) == (op is ast.Is)
+            if not runtime(left) or not runtime(right):
+                # A runtime number is never the same object as a known one.
+                return op is ast.IsNot
+            raise Unsupported("identity of runtime values")
+        if op in (ast.In, ast.NotIn):
+            return self.library.contains(self, left, right, op is ast.NotIn)
+        return self.library.compare(self, _COMPARE_LLVM[op], left, right)
+
+    def e_IfExp(self, node, frame):
+        test = self.boolean(self.expression(node.test, frame))
+        if not runtime(test):
+            return self.expression(node.body if self.known_truth(test) else node.orelse, frame)
+        then_position, else_position = self.code.branch(self.truth(test))
+        paths = []
+        for position, item in ((then_position, node.body), (else_position, node.orelse)):
+            self.code.goto(position)
+            self.context.enter_branch(test)
+            try:
+                paths.append((self.code.position(), {"value": self.expression(item, frame)}))
+            finally:
+                self.context.leave_branch()
+            paths[-1] = (self.code.position(), paths[-1][1])
+        merged = self.code.merge(paths, self)["value"]
+        if isinstance(merged, Unbound):
+            raise Unsupported("conditional expression values cannot be merged")
+        return merged
+
+    def e_Call(self, node, frame):
+        function_node = node.func
+        args = self.starred_items(node.args, frame)
+        kwargs = {}
+        for keyword in node.keywords:
+            if keyword.arg is None:
+                mapping = self.expression(keyword.value, frame)
+                kwargs.update(mapping)
+            else:
+                kwargs[keyword.arg] = self.expression(keyword.value, frame)
+        if isinstance(function_node, ast.Attribute):
+            owner = self.expression(function_node.value, frame)
+            if runtime(owner):
+                return self.library.runtime_method(self, owner, function_node.attr, args, kwargs)
+            method = self.library.known_method(self, owner, function_node.attr, args, kwargs)
+            if method is not NotImplemented:
+                return method
+            function = self.attribute(owner, function_node.attr)
+        else:
+            function = self.expression(function_node, frame)
+        if isinstance(function, Unbound):
+            raise Unsupported(f"name {function.name} is {function.reason}")
+        if function is super:
+            raise Unsupported("super()")
+        return self.call(function, args, kwargs)
+
+    def e_Lambda(self, node, frame):
+        raise Unsupported("lambda inside compiled code")
+
+    def comprehension(self, node, frame, make):
+        """List, set, dict comprehensions and generators over known sequences."""
+        names = dict(frame.names)
+        inner = Frame(frame.function, names, frame.globals, frame.closure)
+        results = []
+
+        def walk(index):
+            if index == len(node.generators):
+                results.append(make(inner))
+                return
+            generator = node.generators[index]
+            iterable = self.expression(generator.iter, inner)
+            count = self.library.runtime_range(iterable)
+            if count is not None:
+                start, stop, step, element = count
+                if runtime(start) or runtime(stop) or runtime(step):
+                    raise Unsupported("comprehension over a runtime range")
+                items = [element(self, i) for i in range(start, stop, step)]
+            else:
+                items = self.iterate(iterable)
+            if len(items) > MAX_UNROLL:
+                raise Unsupported("comprehension too long")
+            for item in items:
+                self.assign(generator.target, item, inner)
+                keep = True
+                for condition in generator.ifs:
+                    test = self.boolean(self.expression(condition, inner))
+                    if runtime(test):
+                        raise Unsupported("comprehension filter on a runtime value")
+                    if not self.known_truth(test):
+                        keep = False
+                        break
+                if keep:
+                    walk(index + 1)
+
+        walk(0)
+        return results
+
+    def e_ListComp(self, node, frame):
+        return LocalList(self.comprehension(node, frame, lambda inner: self.expression(node.elt, inner)))
+
+    def e_GeneratorExp(self, node, frame):
+        return LocalList(self.comprehension(node, frame, lambda inner: self.expression(node.elt, inner)))
+
+    def e_SetComp(self, node, frame):
+        items = self.comprehension(node, frame, lambda inner: self.expression(node.elt, inner))
+        if any(contains_runtime(item) for item in items):
+            raise Unsupported("set of runtime values")
+        return set(items)
+
+    def e_DictComp(self, node, frame):
+        pairs = self.comprehension(
+            node, frame, lambda inner: (self.expression(node.key, inner), self.expression(node.value, inner)))
+        return LocalDict(pairs)
+
+    def e_NamedExpr(self, node, frame):
+        value = self.expression(node.value, frame)
+        self.assign(node.target, value, frame)
+        return value
+
+    # ---- Helpers ---------------------------------------------------------------------------
+    def as_scalar(self, value):
+        if isinstance(value, Scalar):
+            return value
+        if isinstance(value, (bool, int, float, np.floating, np.integer, np.bool_)):
+            return self.library.scalar_constant(self, value)
+        if isinstance(value, Array) and value.size == 1:
+            return self.code.load(value, 0)
+        raise Unsupported(f"expected a number, got {type(value).__name__}")
+
+
+class NeedsUnroll(Unsupported):
+    """A loop body needs its index to be known; the loop is unrolled instead."""

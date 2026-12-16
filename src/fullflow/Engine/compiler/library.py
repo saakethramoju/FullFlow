@@ -1,0 +1,2360 @@
+"""Builtins, ``math`` and NumPy over runtime numbers and arrays.
+
+Each handler takes the reader, the positional and the keyword arguments and
+returns a runtime value or a known Python object. Known arguments are run in
+Python. Results follow Python and NumPy rules, including NumPy broadcasting
+and the difference between views and copies.
+"""
+
+from __future__ import annotations
+
+import ast
+import bisect
+import builtins
+import math
+import numbers
+import operator
+import types
+
+import numpy as np
+from llvmlite import ir
+
+from .emit import D, I1, I64, Array, Scalar, Unsupported
+from .reader import OPAQUE, LocalDict, LocalList, Unbound, contains_runtime, runtime
+
+
+_PLAIN = (type(None), bool, int, float, complex, str, bytes, np.generic, np.ndarray, range, slice,
+          types.FunctionType, types.BuiltinFunctionType, types.ModuleType, type, np.ufunc, np.dtype,
+          type(Ellipsis))
+
+
+def plain(value, depth=0):
+    """True when Python can work on ``value`` without reading any State."""
+    if isinstance(value, _PLAIN):
+        if isinstance(value, np.ndarray):
+            return value.dtype != object
+        return True
+    if depth < 6 and type(value) in (tuple, list, LocalList, frozenset, set):
+        return all(plain(item, depth + 1) for item in value)
+    if depth < 6 and type(value) in (dict, LocalDict):
+        return all(plain(k, depth + 1) and plain(v, depth + 1) for k, v in value.items())
+    return False
+
+
+def python_method(value, name):
+    """The Python function behind ``type(value).name``, or None if it is built in."""
+    for klass in type(value).__mro__:
+        if name in klass.__dict__:
+            attribute = klass.__dict__[name]
+            if isinstance(attribute, types.FunctionType):
+                return attribute
+            return None
+    return None
+
+
+def representative(value):
+    """A Python object of the same type as a runtime value."""
+    if isinstance(value, Array):
+        return np.zeros(value.shape, dtype={"f": float, "i": np.int64, "b": bool}[value.dtype])
+    if value.kind == "f":
+        return np.float64(0.0) if value.numpy else 0.0
+    if value.kind == "i":
+        return np.int64(0) if value.numpy else 0
+    return np.bool_(False) if value.numpy else False
+
+
+_BINARY_NAMES = {
+    ast.Add: ("__add__", "__radd__"), ast.Sub: ("__sub__", "__rsub__"),
+    ast.Mult: ("__mul__", "__rmul__"), ast.Div: ("__truediv__", "__rtruediv__"),
+    ast.FloorDiv: ("__floordiv__", "__rfloordiv__"), ast.Mod: ("__mod__", "__rmod__"),
+    ast.Pow: ("__pow__", "__rpow__"), ast.MatMult: ("__matmul__", "__rmatmul__"),
+    ast.BitAnd: ("__and__", "__rand__"), ast.BitOr: ("__or__", "__ror__"),
+    ast.BitXor: ("__xor__", "__rxor__"),
+}
+_OPERATOR_AST = {
+    operator.add: ast.Add, operator.sub: ast.Sub, operator.mul: ast.Mult, operator.truediv: ast.Div,
+    operator.floordiv: ast.FloorDiv, operator.mod: ast.Mod, operator.pow: ast.Pow,
+    operator.matmul: ast.MatMult, operator.and_: ast.BitAnd, operator.or_: ast.BitOr,
+    operator.xor: ast.BitXor,
+}
+_COMPARE_NAMES = {
+    operator.lt: ("__lt__", "__gt__"), operator.le: ("__le__", "__ge__"),
+    operator.gt: ("__gt__", "__lt__"), operator.ge: ("__ge__", "__le__"),
+    operator.eq: ("__eq__", "__eq__"), operator.ne: ("__ne__", "__ne__"),
+}
+_COMPARE_SYMBOL = {operator.lt: "<", operator.le: "<=", operator.gt: ">", operator.ge: ">=",
+                   operator.eq: "==", operator.ne: "!="}
+_SYMBOL_OPERATOR = {v: k for k, v in _COMPARE_SYMBOL.items()}
+_UNARY_NAMES = {ast.USub: "__neg__", ast.UAdd: "__pos__", ast.Invert: "__invert__"}
+
+# Functions that must not run while compiling.
+_IMPURE = {print, input, open, exec, eval, compile, breakpoint, globals, locals, vars, setattr, delattr}
+
+# Element-wise NumPy functions of one argument and the emitter operation for each.
+_UFUNC1 = {
+    np.sqrt: "sqrt", np.exp: "exp", np.expm1: "expm1", np.log: "log", np.log10: "log10",
+    np.log2: "log2", np.log1p: "log1p", np.sin: "sin", np.cos: "cos", np.tan: "tan",
+    np.arcsin: "asin", np.arccos: "acos", np.arctan: "atan", np.sinh: "sinh", np.cosh: "cosh",
+    np.tanh: "tanh", np.arcsinh: "asinh", np.arccosh: "acosh", np.arctanh: "atanh",
+    np.floor: "floor", np.ceil: "ceil", np.trunc: "trunc", np.rint: "roundeven",
+    np.degrees: "degrees", np.radians: "radians", np.rad2deg: "degrees", np.deg2rad: "radians",
+    np.sign: "sign", np.cbrt: "cbrt", np.fabs: "fabs",
+}
+_MATH1 = {
+    math.sqrt: "sqrt", math.exp: "exp", math.expm1: "expm1", math.log10: "log10", math.log2: "log2",
+    math.log1p: "log1p", math.sin: "sin", math.cos: "cos", math.tan: "tan", math.asin: "asin",
+    math.acos: "acos", math.atan: "atan", math.sinh: "sinh", math.cosh: "cosh", math.tanh: "tanh",
+    math.asinh: "asinh", math.acosh: "acosh", math.atanh: "atanh", math.erf: "erf",
+    math.erfc: "erfc", math.fabs: "fabs", math.degrees: "degrees", math.radians: "radians",
+}
+if hasattr(math, "cbrt"):
+    _MATH1[math.cbrt] = "cbrt"
+
+
+class Library:
+    """Handlers for functions, operators, indexing and iteration."""
+
+    def __init__(self, context):
+        self.context = context
+        self.handlers = {}
+        self._register()
+
+    # ---- Dispatch ------------------------------------------------------------
+    def handler(self, function):
+        try:
+            return self.handlers.get(function)
+        except TypeError:
+            return None
+
+    def _register(self):
+        h = self.handlers
+        for function, name in _MATH1.items():
+            h[function] = self._math1(name)
+        for function, name in _UFUNC1.items():
+            h[function] = self._ufunc1(name)
+        h[math.log] = self.math_log
+        h[math.floor] = self._math_round("floor")
+        h[math.ceil] = self._math_round("ceil")
+        h[math.trunc] = self._math_round("trunc")
+        h[math.atan2] = lambda r, a, k: self.scalar2(r, a, k, lambda c, x, y: c.atan2(x, y))
+        h[math.hypot] = self.math_hypot
+        h[math.copysign] = lambda r, a, k: self.scalar2(r, a, k, lambda c, x, y: c.copysign(x, y))
+        h[math.fmod] = lambda r, a, k: self.scalar2(r, a, k, lambda c, x, y: c.fmod(x, y))
+        h[math.pow] = self.math_pow
+        h[math.isnan] = lambda r, a, k: r.code.isnan(self.number(r, a[0]))
+        h[math.isinf] = lambda r, a, k: r.code.isinf(self.number(r, a[0]))
+        h[math.isfinite] = lambda r, a, k: r.code.isfinite(self.number(r, a[0]))
+        h[math.isclose] = self.math_isclose
+        h[np.arctan2] = self._ufunc2(lambda c, x, y: c.atan2(x, y, numpy=True))
+        h[np.hypot] = self._ufunc2(lambda c, x, y: c.hypot(x, y, numpy=True))
+        h[np.copysign] = self._ufunc2(lambda c, x, y: c.copysign(x, y, numpy=True))
+        h[np.fmod] = self._ufunc2(lambda c, x, y: c.fmod(x, y, numpy=True))
+        h[np.maximum] = self._ufunc2(lambda c, x, y: c.numpy_maximum(x, y))
+        h[np.minimum] = self._ufunc2(lambda c, x, y: c.numpy_minimum(x, y))
+        h[np.fmax] = self._ufunc2(self._fmax)
+        h[np.fmin] = self._ufunc2(self._fmin)
+        h[np.power] = self._ufunc2(lambda c, x, y: self._numpy_pow(c, x, y))
+        h[np.add] = self._ufunc2(lambda c, x, y: self._numpy_scalar(c.add(x, y)))
+        h[np.subtract] = self._ufunc2(lambda c, x, y: self._numpy_scalar(c.sub(x, y)))
+        h[np.multiply] = self._ufunc2(lambda c, x, y: self._numpy_scalar(c.mul(x, y)))
+        h[np.divide] = self._ufunc2(lambda c, x, y: c.div(self._np(x), self._np(y)))
+        h[np.true_divide] = h[np.divide]
+        h[np.square] = self._ufunc1_function(lambda c, x: self._numpy_scalar(c.mul(x, x)))
+        h[np.negative] = self._ufunc1_function(lambda c, x: self._numpy_scalar(c.neg(x)))
+        h[np.abs] = self._ufunc1_function(self._numpy_abs)
+        h[np.absolute] = h[np.abs]
+        h[np.isnan] = self._ufunc1_function(lambda c, x: self._numpy_bool(c.isnan(x)))
+        h[np.isinf] = self._ufunc1_function(lambda c, x: self._numpy_bool(c.isinf(x)))
+        h[np.isfinite] = self._ufunc1_function(lambda c, x: self._numpy_bool(c.isfinite(x)))
+        h[np.logical_not] = self._ufunc1_function(lambda c, x: self._numpy_bool(c.logical_not(x)))
+        h[np.logical_and] = self._ufunc2(lambda c, x, y: self._numpy_bool(
+            Scalar("b", c.builder.and_(c.truth(x), c.truth(y)))))
+        h[np.logical_or] = self._ufunc2(lambda c, x, y: self._numpy_bool(
+            Scalar("b", c.builder.or_(c.truth(x), c.truth(y)))))
+        h[np.clip] = self.np_clip
+        h[np.where] = self.np_where
+        h[np.array] = lambda r, a, k: self.np_array(r, a, k, copy=k.pop("copy", True))
+        h[np.asarray] = lambda r, a, k: self.np_array(r, a, k, copy=False)
+        h[np.asanyarray] = h[np.asarray]
+        h[np.ascontiguousarray] = h[np.asarray]
+        h[np.atleast_1d] = self.np_atleast_1d
+        h[np.copy] = lambda r, a, k: self.copy(r, self.as_array(r, a[0]))
+        h[np.zeros] = self._filled(0.0)
+        h[np.ones] = self._filled(1.0)
+        h[np.empty] = self._filled(0.0)
+        h[np.full] = self.np_full
+        h[np.zeros_like] = self._filled_like(0.0)
+        h[np.ones_like] = self._filled_like(1.0)
+        h[np.empty_like] = self._filled_like(0.0)
+        h[np.full_like] = self.np_full_like
+        h[np.float64] = self.np_float64
+        h[np.int64] = self.np_int64
+        h[np.bool_] = self.np_bool
+        h[np.sum] = self._reduction("sum")
+        h[np.prod] = self._reduction("prod")
+        h[np.max] = self._reduction("max")
+        h[np.amax] = h[np.max]
+        h[np.min] = self._reduction("min")
+        h[np.amin] = h[np.min]
+        h[np.mean] = self._reduction("mean")
+        h[np.all] = self._reduction("all")
+        h[np.any] = self._reduction("any")
+        h[np.argmax] = self._reduction("argmax")
+        h[np.argmin] = self._reduction("argmin")
+        h[np.cumsum] = self.np_cumsum
+        h[np.diff] = self.np_diff
+        h[np.dot] = lambda r, a, k: self.dot(r, a[0], a[1])
+        h[np.matmul] = lambda r, a, k: self.matmul(r, a[0], a[1])
+        h[np.inner] = lambda r, a, k: self.dot(r, a[0], a[1])
+        h[np.vdot] = lambda r, a, k: self.dot(r, self.ravel(r, a[0]), self.ravel(r, a[1]))
+        h[np.outer] = self.np_outer
+        h[np.cross] = self.np_cross
+        h[np.linalg.norm] = self.np_norm
+        h[np.linalg.solve] = self.np_solve
+        h[np.linalg.inv] = self.np_inv
+        h[np.linalg.det] = self.np_det
+        h[np.trace] = self.np_trace
+        h[np.transpose] = lambda r, a, k: self.transpose(r, self.as_array(r, a[0]))
+        h[np.reshape] = lambda r, a, k: self.reshape(r, self.as_array(r, a[0]), a[1] if len(a) > 1 else k["newshape"])
+        h[np.ravel] = lambda r, a, k: self.ravel(r, a[0])
+        h[np.concatenate] = self.np_concatenate
+        h[np.hstack] = self.np_hstack
+        h[np.vstack] = self.np_vstack
+        h[np.stack] = self.np_stack
+        h[np.column_stack] = self.np_column_stack
+        h[np.block] = self.np_block
+        h[np.interp] = self.np_interp
+        h[np.searchsorted] = self.np_searchsorted
+        h[np.diag] = self.np_diag
+        h[np.isclose] = self.np_isclose
+        h[np.allclose] = self.np_allclose
+        h[np.round] = self.np_round
+        h[np.around] = self.np_round
+        h[np.shape] = lambda r, a, k: self.as_array(r, a[0]).shape if contains_runtime(a[0]) else np.shape(a[0])
+        h[np.size] = lambda r, a, k: self.as_array(r, a[0]).size if contains_runtime(a[0]) else np.size(a[0])
+        h[np.ndim] = lambda r, a, k: self.as_array(r, a[0]).ndim if contains_runtime(a[0]) else np.ndim(a[0])
+        h[abs] = self.builtin_abs
+        h[min] = self._builtin_extreme("min")
+        h[max] = self._builtin_extreme("max")
+        h[float] = self.builtin_float
+        h[int] = self.builtin_int
+        h[bool] = self.builtin_bool
+        h[len] = self.builtin_len
+        h[range] = self.builtin_range
+        h[enumerate] = self.builtin_enumerate
+        h[zip] = self.builtin_zip
+        h[sum] = self.builtin_sum
+        h[round] = self.builtin_round
+        h[isinstance] = self.builtin_isinstance
+        h[issubclass] = lambda r, a, k: issubclass(*a)
+        h[type] = self.builtin_type
+        h[getattr] = self.builtin_getattr
+        h[hasattr] = self.builtin_hasattr
+        h[any] = self._builtin_any_all(any)
+        h[all] = self._builtin_any_all(all)
+        h[list] = lambda r, a, k: LocalList(r.iterate(a[0]) if a else [])
+        h[tuple] = lambda r, a, k: tuple(r.iterate(a[0]) if a else ())
+        h[dict] = self.builtin_dict
+        h[reversed] = lambda r, a, k: LocalList(reversed(r.iterate(a[0])))
+        h[sorted] = self.builtin_sorted
+        h[divmod] = lambda r, a, k: (r.binary(ast.FloorDiv, a[0], a[1]), r.binary(ast.Mod, a[0], a[1]))
+        h[pow] = lambda r, a, k: r.binary(ast.Pow, a[0], a[1])
+        h[id] = lambda r, a, k: self._known_only("id", id, a)
+        h[callable] = lambda r, a, k: callable(a[0]) if not runtime(a[0]) else False
+        h[repr] = lambda r, a, k: OPAQUE if contains_runtime(a[0]) else repr(a[0])
+        h[str] = lambda r, a, k: OPAQUE if a and contains_runtime(a[0]) else str(*a)
+        h[format] = lambda r, a, k: OPAQUE if contains_runtime(a) else format(*a)
+        h[iter] = lambda r, a, k: iter(r.iterate(a[0]))
+        h[next] = self.builtin_next
+        h[map] = self.builtin_map
+        h[filter] = self.builtin_filter
+        for function, node in _OPERATOR_AST.items():
+            h[function] = (lambda node: lambda r, a, k: r.binary(node, a[0], a[1]))(node)
+        for function in _COMPARE_SYMBOL:
+            h[function] = (lambda function: lambda r, a, k: self.compare_values(r, function, a[0], a[1]))(function)
+        h[operator.neg] = lambda r, a, k: r.e_unary_value(ast.USub, a[0])
+        h[operator.abs] = self.builtin_abs
+        h[operator.getitem] = lambda r, a, k: self.getitem(r, a[0], a[1])
+        h[operator.not_] = lambda r, a, k: r.logical_not(a[0])
+        h[operator.truth] = self.builtin_bool
+        h[object.__setattr__] = lambda r, a, k: self.context.set_attribute(r, a[0], a[1], a[2], direct=True)
+        h[object.__getattribute__] = lambda r, a, k: self.context.get_attribute(r, a[0], a[1])
+        h[bisect.bisect_right] = self._bisect("right")
+        h[bisect.bisect] = h[bisect.bisect_right]
+        h[bisect.bisect_left] = self._bisect("left")
+
+    def _known_only(self, name, function, args):
+        if contains_runtime(args):
+            raise Unsupported(f"{name} of a runtime value")
+        return function(*args)
+
+    # ---- Converting arguments --------------------------------------------------
+    def value_of(self, reader, value):
+        """A State-like object read for its value; others unchanged."""
+        if runtime(value) or plain(value):
+            return value
+        if getattr(type(value), "_fullflow_state_like", False) or getattr(type(value), "_fullflow_state_array", False):
+            return reader.attribute(value, "value")
+        function = python_method(value, "__array__")
+        if function is not None:
+            return reader.inline(function, [value], {})
+        return value
+
+    def number(self, reader, value):
+        """A Scalar, or a known Python number, from a number-like argument."""
+        value = self.value_of(reader, value)
+        if isinstance(value, Scalar):
+            return value
+        if isinstance(value, Array):
+            if value.size != 1:
+                raise TypeError("only length-1 arrays can be converted to Python scalars")
+            return reader.code.load(value, 0)
+        if isinstance(value, (bool, int, float, np.number, np.bool_)):
+            return self.scalar_constant(reader, value)
+        function = python_method(value, "__float__")
+        if function is not None:
+            return self.number(reader, reader.inline(function, [value], {}))
+        raise Unsupported(f"expected a number, got {type(value).__name__}")
+
+    def scalar_constant(self, reader, value):
+        if isinstance(value, (np.bool_, bool)):
+            scalar = reader.code.constant(bool(value))
+            scalar.numpy = isinstance(value, np.bool_)
+            return scalar
+        if isinstance(value, (np.integer, int)):
+            return reader.code.constant(int(value), numpy=isinstance(value, np.integer))
+        if isinstance(value, (np.floating, float)):
+            return reader.code.constant(float(value), numpy=isinstance(value, np.floating))
+        raise Unsupported(f"constant of type {type(value).__name__}")
+
+    def constant_array(self, reader, value):
+        return self.context.constant_array(reader, np.asarray(value))
+
+    def as_array(self, reader, value):
+        """An Array from an array-like argument (runtime or known)."""
+        value = self.value_of(reader, value)
+        if isinstance(value, Array):
+            return value
+        if isinstance(value, Scalar):
+            array = reader.code.new_array(value.kind, ())
+            reader.code.store(array, 0, value)
+            return array
+        if isinstance(value, (list, tuple)) and contains_runtime(value):
+            return self.array_from_nested(reader, value)
+        if isinstance(value, (list, tuple)):
+            value = [self.value_of(reader, item) for item in value]
+            if contains_runtime(value):
+                return self.array_from_nested(reader, value)
+        known = np.asarray(value)
+        if known.dtype == object or known.dtype.kind not in "biuf":
+            raise Unsupported(f"array of {known.dtype}")
+        return self.constant_array(reader, known)
+
+    def operand(self, reader, value):
+        """Scalar, Array or known number for element-wise work."""
+        value = self.value_of(reader, value)
+        if runtime(value):
+            return value
+        if isinstance(value, (bool, int, float, np.number, np.bool_)):
+            return value
+        if isinstance(value, np.ndarray) and value.ndim == 0:
+            return value[()]
+        return self.as_array(reader, value)
+
+    def array_from_nested(self, reader, value):
+        """``np.array`` of nested lists of numbers, Scalars and Arrays."""
+        code = reader.code
+
+        def shape_of(item):
+            item = self.value_of(reader, item)
+            if isinstance(item, Array):
+                return item.shape
+            if isinstance(item, (list, tuple)):
+                shapes = [shape_of(x) for x in item]
+                if any(s != shapes[0] for s in shapes):
+                    raise Unsupported("ragged array")
+                return (len(item),) + (shapes[0] if shapes else ())
+            if isinstance(item, np.ndarray):
+                return item.shape
+            return ()
+
+        def kinds(item, out):
+            item = self.value_of(reader, item)
+            if isinstance(item, Array):
+                out.add(item.dtype)
+            elif isinstance(item, Scalar):
+                out.add(item.kind)
+            elif isinstance(item, (list, tuple)):
+                for x in item:
+                    kinds(x, out)
+            else:
+                kind = np.asarray(item).dtype.kind
+                out.add({"b": "b", "i": "i", "u": "i", "f": "f"}.get(kind, "?"))
+            return out
+
+        shape = shape_of(value)
+        found = kinds(value, set())
+        if "?" in found:
+            raise Unsupported("array of non-numbers")
+        dtype = "f" if "f" in found else ("i" if "i" in found else "b")
+        result = code.new_array(dtype, shape)
+        flat = []
+
+        def collect(item):
+            item = self.value_of(reader, item)
+            if isinstance(item, Array):
+                for i in range(item.size):
+                    flat.append((item, i))
+            elif isinstance(item, (list, tuple)):
+                for x in item:
+                    collect(x)
+            elif isinstance(item, np.ndarray):
+                for x in item.ravel():
+                    flat.append(x.item())
+            else:
+                flat.append(item)
+
+        collect(value)
+        for index, item in enumerate(flat):
+            if isinstance(item, tuple):
+                scalar = code.load(item[0], item[1])
+            else:
+                scalar = item if isinstance(item, Scalar) else self.scalar_constant(reader, item)
+            code.store(result, index, scalar)
+        return result
+
+    # ---- Element-wise work -----------------------------------------------------
+    def elementwise(self, reader, function, operands, dtype=None):
+        """Apply ``function(code, *scalars)`` element by element with broadcasting."""
+        code = reader.code
+        operands = [self.operand(reader, item) for item in operands]
+        arrays = [item for item in operands if isinstance(item, Array)]
+        if not arrays:
+            scalars = [item if isinstance(item, Scalar) else self.scalar_constant(reader, item) for item in operands]
+            return function(code, *scalars)
+        try:
+            shape = np.broadcast_shapes(*(item.shape for item in arrays))
+        except ValueError as error:
+            raise ValueError(str(error)) from None
+        size = math.prod(shape)
+        constants = [None if isinstance(item, (Array, Scalar)) else self.scalar_constant(reader, item)
+                     for item in operands]
+        if dtype is None:
+            # The result type is found from the first element.
+            probe = self._element_kinds(reader, function, operands, constants)
+            dtype = probe
+        result = code.new_array(dtype, shape)
+
+        def body(index):
+            scalars = []
+            for item, constant in zip(operands, constants):
+                if isinstance(item, Array):
+                    scalars.append(code.load(item, self._broadcast_index(code, index, item.shape, shape)))
+                elif isinstance(item, Scalar):
+                    scalars.append(item)
+                else:
+                    scalars.append(constant)
+            code.store(result, index, function(code, *scalars))
+
+        code.count_loop(size, body)
+        return result
+
+    def _element_kinds(self, reader, function, operands, constants):
+        """Kind of ``function``'s result, from a throwaway call on the element types."""
+        code = reader.code
+        mark = code.mark()
+        try:
+            scalars = []
+            for item, constant in zip(operands, constants):
+                if isinstance(item, Array):
+                    zero = {"f": D(0.0), "i": I64(0), "b": I1(0)}[item.dtype]
+                    scalars.append(Scalar(item.dtype, zero, numpy=True))
+                elif isinstance(item, Scalar):
+                    scalars.append(item)
+                else:
+                    scalars.append(constant)
+            kind = function(code, *scalars).kind
+        finally:
+            code.reset(mark)
+        return kind
+
+    @staticmethod
+    def _broadcast_index(code, index, shape, full):
+        """Flat index into an operand of ``shape`` broadcast to ``full``."""
+        if tuple(shape) == tuple(full):
+            return index
+        size = math.prod(shape)
+        if size == 1:
+            return 0
+        offset = len(full) - len(shape)
+        strides = []
+        stride = 1
+        for n in reversed(shape):
+            strides.append(stride)
+            stride *= n
+        strides.reverse()
+        full_strides = []
+        stride = 1
+        for n in reversed(full):
+            full_strides.append(stride)
+            stride *= n
+        full_strides.reverse()
+        if isinstance(index, int):
+            total = 0
+            for axis, n in enumerate(shape):
+                if n == 1:
+                    continue
+                coordinate = (index // full_strides[axis + offset]) % full[axis + offset]
+                total += coordinate * strides[axis]
+            return total
+        b = code.builder
+        total = I64(0)
+        for axis, n in enumerate(shape):
+            if n == 1:
+                continue
+            coordinate = b.urem(b.udiv(index, I64(full_strides[axis + offset])), I64(full[axis + offset]))
+            total = b.add(total, b.mul(coordinate, I64(strides[axis])))
+        return total
+
+    @staticmethod
+    def _np(scalar):
+        return Scalar(scalar.kind, scalar.value, scalar.tangent, numpy=True)
+
+    @staticmethod
+    def _numpy_scalar(scalar):
+        scalar.numpy = True
+        return scalar
+
+    @staticmethod
+    def _numpy_bool(scalar):
+        scalar.numpy = True
+        return scalar
+
+    def _numpy_abs(self, code, x):
+        if x.kind == "f":
+            return code.unary("fabs", x, numpy=True)
+        if x.kind == "b":
+            return x
+        b = code.builder
+        value = code.as_int(x).value
+        return Scalar("i", b.select(b.icmp_signed("<", value, I64(0)), b.neg(value), value), numpy=True)
+
+    def _numpy_pow(self, code, x, y):
+        if x.kind != "f" and y.kind != "f":
+            raise Unsupported("integer power of arrays")
+        return code.pow(self._np(x), self._np(y))
+
+    def _fmax(self, code, x, y):
+        b = code.builder
+        x, y, _ = code.floats(x, y)
+        pick = b.or_(b.fcmp_unordered("uno", y.value, y.value), b.fcmp_ordered("oge", x.value, y.value))
+        return self._numpy_scalar(code.select(pick, x, y))
+
+    def _fmin(self, code, x, y):
+        b = code.builder
+        x, y, _ = code.floats(x, y)
+        pick = b.or_(b.fcmp_unordered("uno", y.value, y.value), b.fcmp_ordered("ole", x.value, y.value))
+        return self._numpy_scalar(code.select(pick, x, y))
+
+    def _math1(self, name):
+        def handler(reader, args, kwargs):
+            value = self.number(reader, args[0])
+            return reader.code.unary(name, Scalar(value.kind, value.value, value.tangent, False))
+        return handler
+
+    def _math_round(self, name):
+        def handler(reader, args, kwargs):
+            value = self.number(reader, args[0])
+            if value.kind != "f":
+                return reader.code.as_int(value)
+            result = reader.code.unary(name, value)
+            return reader.code.as_int(result)
+        return handler
+
+    def math_log(self, reader, args, kwargs):
+        x = self.number(reader, args[0])
+        result = reader.code.unary("log", Scalar(x.kind, x.value, x.tangent, False))
+        if len(args) > 1:
+            base = reader.code.unary("log", Scalar(*self._parts(self.number(reader, args[1]))))
+            result = reader.code.div(result, base)
+        return result
+
+    @staticmethod
+    def _parts(scalar):
+        return scalar.kind, scalar.value, scalar.tangent, False
+
+    def math_hypot(self, reader, args, kwargs):
+        code = reader.code
+        values = [self.number(reader, a) for a in args]
+        if len(values) == 2:
+            return code.hypot(values[0], values[1])
+        total = code.constant(0.0)
+        for value in values:
+            total = code.add(total, code.mul(value, value))
+        return code.unary("sqrt", total)
+
+    def math_pow(self, reader, args, kwargs):
+        code = reader.code
+        x = code.as_float(self.number(reader, args[0]))
+        y = code.as_float(self.number(reader, args[1]))
+        exponent = args[1] if isinstance(args[1], (int, float)) else None
+        return code.pow(Scalar(*self._parts(x)), Scalar(*self._parts(y)), exponent)
+
+    def math_isclose(self, reader, args, kwargs):
+        code = reader.code
+        a, c = self.number(reader, args[0]), self.number(reader, args[1])
+        rel = self.number(reader, kwargs.get("rel_tol", 1e-9))
+        absolute = self.number(reader, kwargs.get("abs_tol", 0.0))
+        difference = code.unary("fabs", code.sub(a, c))
+        scale = code.python_max(code.unary("fabs", a), code.unary("fabs", c))
+        limit = code.python_max(code.mul(rel, scale), absolute)
+        b = code.builder
+        equal = code.compare("==", a, c).value
+        close = code.compare("<=", difference, limit).value
+        return Scalar("b", b.or_(equal, close))
+
+    def scalar2(self, reader, args, kwargs, function):
+        x, y = self.number(reader, args[0]), self.number(reader, args[1])
+        return function(reader.code, Scalar(*self._parts(x)), Scalar(*self._parts(y)))
+
+    def _ufunc1(self, name):
+        def handler(reader, args, kwargs):
+            self._no_out(kwargs)
+            return self.elementwise(reader, lambda code, x: code.unary(name, x, numpy=True), [args[0]],
+                                    dtype=None)
+        return handler
+
+    def _ufunc1_function(self, function):
+        def handler(reader, args, kwargs):
+            self._no_out(kwargs)
+            return self.elementwise(reader, function, [args[0]])
+        return handler
+
+    def _ufunc2(self, function):
+        def handler(reader, args, kwargs):
+            self._no_out(kwargs)
+            return self.elementwise(reader, function, [args[0], args[1]])
+        return handler
+
+    @staticmethod
+    def _no_out(kwargs):
+        if kwargs:
+            raise Unsupported(f"NumPy keyword arguments {sorted(kwargs)}")
+
+    # ---- Operators ---------------------------------------------------------------
+    def known_binary(self, reader, function, left, right):
+        if plain(left) and plain(right):
+            return function(left, right)
+        return self.dispatch_binary(reader, _OPERATOR_AST[function], left, right)
+
+    def dispatch_binary(self, reader, op, left, right):
+        """Python's operator protocol for objects that define it in Python."""
+        name, reflected = _BINARY_NAMES[op]
+        right_first = (type(right) is not type(left) and isinstance(right, type(left))
+                       and python_method(right, reflected) is not None)
+        attempts = [(right, reflected, left), (left, name, right)] if right_first else \
+            [(left, name, right), (right, reflected, left)]
+        for owner, method, other in attempts:
+            if runtime(owner) or plain(owner):
+                continue
+            function = python_method(owner, method)
+            if function is None:
+                continue
+            result = reader.inline(function, [owner, other], {})
+            if result is not NotImplemented:
+                return result
+        raise Unsupported(f"operator {name} for {type(left).__name__} and {type(right).__name__}")
+
+    def binary(self, reader, op, left, right):
+        if not runtime(left) and not plain(left) and not isinstance(left, (list, tuple)):
+            return self.dispatch_binary(reader, op, left, right)
+        if not runtime(right) and not plain(right) and not isinstance(right, (list, tuple)):
+            return self.dispatch_binary(reader, op, left, right)
+        if isinstance(left, (list, tuple)) and isinstance(right, (list, tuple)) or \
+                (isinstance(left, (list, tuple)) and isinstance(right, int)) or \
+                (isinstance(right, (list, tuple)) and isinstance(left, int)):
+            result = _OPERATOR_FUNCTIONS[op](left, right)
+            return LocalList(result) if isinstance(result, list) else result
+        code = reader.code
+        if op is ast.MatMult:
+            return self.matmul(reader, left, right)
+        if isinstance(left, Array) or isinstance(right, Array) or \
+                isinstance(left, (np.ndarray, list, tuple)) or isinstance(right, (np.ndarray, list, tuple)):
+            return self.elementwise(reader, lambda c, x, y: self.scalar_binary(c, op, self._np(x), self._np(y)),
+                                    [left, right])
+        x = self.number(reader, left)
+        y = self.number(reader, right)
+        return self.scalar_binary(code, op, x, y, exponent=right if isinstance(right, (int, float)) else None)
+
+    def scalar_binary(self, code, op, x, y, exponent=None):
+        if op is ast.Add:
+            return code.add(x, y)
+        if op is ast.Sub:
+            return code.sub(x, y)
+        if op is ast.Mult:
+            return code.mul(x, y)
+        if op is ast.Div:
+            return code.div(x, y)
+        if op is ast.FloorDiv:
+            return code.floordiv(x, y)
+        if op is ast.Mod:
+            return code.mod(x, y)
+        if op is ast.Pow:
+            if x.kind != "f" and y.kind != "f" and exponent is None:
+                raise Unsupported("integer power with a runtime exponent")
+            if x.kind != "f" and y.kind != "f" and exponent is not None and exponent < 0:
+                x = code.as_float(x)
+            return code.pow(x, y, exponent)
+        if op in (ast.BitAnd, ast.BitOr, ast.BitXor):
+            b = code.builder
+            numpy = x.numpy or y.numpy
+            if x.kind == "b" and y.kind == "b":
+                function = {ast.BitAnd: b.and_, ast.BitOr: b.or_, ast.BitXor: b.xor}[op]
+                return Scalar("b", function(x.value, y.value), numpy=numpy)
+            if "f" in (x.kind, y.kind):
+                raise TypeError("unsupported operand type(s) for bitwise operation on floats")
+            xi, yi = code.as_int(x), code.as_int(y)
+            function = {ast.BitAnd: b.and_, ast.BitOr: b.or_, ast.BitXor: b.xor}[op]
+            return Scalar("i", function(xi.value, yi.value), numpy=numpy)
+        raise Unsupported(f"operator {op.__name__}")
+
+    def known_unary(self, reader, op, operand):
+        if plain(operand):
+            return {ast.USub: operator.neg, ast.UAdd: operator.pos, ast.Not: operator.not_,
+                    ast.Invert: operator.invert}[op](operand)
+        if op is ast.Not:
+            return reader.logical_not(operand)
+        function = python_method(operand, _UNARY_NAMES[op])
+        if function is None:
+            raise Unsupported(f"unary {op.__name__} of {type(operand).__name__}")
+        return reader.inline(function, [operand], {})
+
+    def unary(self, reader, op, operand):
+        code = reader.code
+        if op is ast.UAdd:
+            return operand
+        if op is ast.USub:
+            if isinstance(operand, Array):
+                return self.elementwise(reader, lambda c, x: c.neg(x), [operand])
+            return code.neg(self.number(reader, operand))
+        if op is ast.Invert:
+            if isinstance(operand, Array):
+                return self.elementwise(reader, lambda c, x: self._invert(c, x), [operand])
+            return self._invert(code, operand)
+        raise Unsupported(f"unary {op.__name__}")
+
+    @staticmethod
+    def _invert(code, x):
+        if x.kind == "b":
+            if x.numpy:
+                return Scalar("b", code.builder.not_(x.value), numpy=True)
+            return Scalar("i", code.builder.sub(I64(-1), code.builder.zext(x.value, I64)))
+        if x.kind == "i":
+            return Scalar("i", code.builder.not_(x.value), numpy=x.numpy)
+        raise TypeError("bad operand type for unary ~: 'float'")
+
+    def known_compare(self, reader, function, left, right):
+        if function in (operator.is_, operator.is_not):
+            return function(left, right)
+        if function in (operator.contains, ) or function.__name__ == "<lambda>":
+            return self.contains_known(reader, function, left, right)
+        if plain(left) and plain(right):
+            return function(left, right)
+        return self.compare_values(reader, function, left, right)
+
+    def contains_known(self, reader, function, left, right):
+        if plain(left) and plain(right):
+            return function(left, right)
+        negate = function(0, (1,))
+        return self.contains(reader, left, right, negate)
+
+    def compare_values(self, reader, function, left, right):
+        """Comparison following Python's protocol, for runtime or object operands."""
+        for owner, other, name in ((left, right, _COMPARE_NAMES[function][0]),
+                                   (right, left, _COMPARE_NAMES[function][1])):
+            if runtime(owner) or plain(owner):
+                continue
+            method = python_method(owner, name)
+            if method is None:
+                continue
+            result = reader.inline(method, [owner, other], {})
+            if result is not NotImplemented:
+                return result
+        if not contains_runtime(left) and not contains_runtime(right):
+            if plain(left) and plain(right):
+                return function(left, right)
+            if function in (operator.eq, operator.ne):
+                return function(left is right, True)
+            raise Unsupported(f"comparison of {type(left).__name__}")
+        return self.compare(reader, _COMPARE_SYMBOL[function], left, right)
+
+    def compare(self, reader, symbol, left, right):
+        code = reader.code
+        if left is None or right is None or isinstance(left, str) or isinstance(right, str):
+            # A number never equals None or a string.
+            if symbol in ("==", "!="):
+                return symbol == "!="
+            raise TypeError("comparison with None")
+        left = self.value_of(reader, left)
+        right = self.value_of(reader, right)
+        if not runtime(left) and not runtime(right) and not contains_runtime((left, right)):
+            return self.compare_values(reader, _SYMBOL_OPERATOR[symbol], left, right)
+        if isinstance(left, Array) or isinstance(right, Array) or isinstance(left, np.ndarray) \
+                or isinstance(right, np.ndarray):
+            return self.elementwise(reader, lambda c, x, y: self._numpy_bool(c.compare(symbol, x, y)),
+                                    [left, right], dtype="b")
+        if isinstance(left, (list, tuple)) or isinstance(right, (list, tuple)):
+            if symbol in ("==", "!=") and isinstance(left, (list, tuple)) and isinstance(right, (list, tuple)):
+                if len(left) != len(right):
+                    return symbol == "!="
+                result = True
+                for a, c in zip(left, right):
+                    result = self.logical_and(reader, result, self.compare(reader, "==", a, c))
+                return result if symbol == "==" else reader.logical_not(result)
+            raise Unsupported("ordering of sequences with runtime items")
+        x, y = self.number(reader, left), self.number(reader, right)
+        result = code.compare(symbol, x, y)
+        result.numpy = x.numpy or y.numpy
+        return result
+
+    def logical_and(self, reader, a, c):
+        if not runtime(a):
+            return c if a else a
+        if not runtime(c):
+            return a if c else c
+        code = reader.code
+        return Scalar("b", code.builder.and_(reader.truth(a), reader.truth(c)))
+
+    def contains(self, reader, item, container, negate):
+        code = reader.code
+        if isinstance(container, (list, tuple, set, frozenset)):
+            result = False
+            for candidate in container:
+                equal = self.compare(reader, "==", item, candidate) if (runtime(item) or runtime(candidate)) \
+                    else (item == candidate)
+                if not runtime(equal) and equal:
+                    result = True
+                    break
+                if runtime(equal):
+                    result = equal if result is False else Scalar(
+                        "b", code.builder.or_(reader.truth(result), reader.truth(equal)))
+            return reader.logical_not(result) if negate else result
+        if isinstance(container, (dict, LocalDict)) and not runtime(item):
+            return (item not in container) if negate else (item in container)
+        function = python_method(container, "__contains__")
+        if function is not None:
+            result = reader.inline(function, [container, item], {})
+            return reader.logical_not(result) if negate else reader.boolean(result)
+        raise Unsupported("membership test")
+
+    # ---- Calls of known functions ------------------------------------------------
+    def known_call(self, reader, function, args, kwargs):
+        if function in _IMPURE:
+            raise Unsupported(f"call of {getattr(function, '__name__', function)}")
+        module = getattr(function, "__module__", "") or ""
+        if module.startswith(("random", "numpy.random", "time", "os", "sys", "io", "logging")):
+            raise Unsupported(f"call of {module}.{getattr(function, '__name__', '')}")
+        if not plain(list(args)) or not plain(dict(kwargs)):
+            raise Unsupported(f"call of {getattr(function, '__name__', function)!r} with objects")
+        result = function(*args, **kwargs)
+        return result
+
+    def construct(self, reader, cls, args, kwargs):
+        if issubclass(cls, BaseException):
+            return OPAQUE
+        if not contains_runtime(list(args)) and not contains_runtime(dict(kwargs)) \
+                and plain(list(args)) and plain(dict(kwargs)):
+            if cls.__init__ is object.__init__ or not isinstance(cls.__init__, types.FunctionType):
+                return cls(*args, **kwargs)
+        raise Unsupported(f"creating a {cls.__name__} while evaluating")
+
+    def known_method(self, reader, owner, name, args, kwargs):
+        if isinstance(owner, LocalList):
+            if name == "append":
+                owner.append(args[0])
+                return None
+            if name == "extend":
+                owner.extend(reader.iterate(args[0]))
+                return None
+            if name == "insert":
+                owner.insert(args[0], args[1])
+                return None
+            if name == "pop":
+                return owner.pop(*args)
+            if name == "copy":
+                return LocalList(owner)
+            if name == "index" and not contains_runtime(args):
+                return owner.index(*args)
+        if isinstance(owner, LocalDict):
+            if name in ("get", "keys", "values", "items", "setdefault", "pop", "update", "copy"):
+                if name == "update":
+                    owner.update(*args, **kwargs)
+                    return None
+                result = getattr(owner, name)(*args, **kwargs)
+                if name in ("keys", "values", "items"):
+                    return LocalList(result)
+                if name == "copy":
+                    return LocalDict(result)
+                return result
+        if isinstance(owner, (list, dict, set)) and name in (
+                "append", "extend", "insert", "pop", "remove", "clear", "update", "setdefault", "add",
+                "discard", "sort", "reverse"):
+            if not contains_runtime(args):
+                return self.context.mutate_known(reader, owner, name, args, kwargs)
+            raise Unsupported(f"changing a {type(owner).__name__} with runtime values")
+        if isinstance(owner, np.ndarray) and contains_runtime((args, kwargs)):
+            return self.runtime_method(reader, self.constant_array(reader, owner), name, args, kwargs)
+        if isinstance(owner, str) and name == "format" and contains_runtime((args, kwargs)):
+            return OPAQUE
+        return NotImplemented
+
+    # ---- Attributes and methods of runtime values ----------------------------------
+    def runtime_attribute(self, reader, owner, name):
+        if isinstance(owner, Array):
+            if name == "shape":
+                return owner.shape
+            if name == "size":
+                return owner.size
+            if name == "ndim":
+                return owner.ndim
+            if name == "T":
+                return self.transpose(reader, owner)
+            if name == "dtype":
+                return representative(owner).dtype
+            if name == "real":
+                return owner
+            if name == "flat":
+                return self.ravel(reader, owner)
+        if isinstance(owner, Scalar):
+            if name == "real":
+                return owner
+            if name == "imag":
+                return reader.code.constant(0.0)
+            if name in ("shape", "ndim", "size") and owner.numpy:
+                return {"shape": (), "ndim": 0, "size": 1}[name]
+        raise Unsupported(f"attribute {name} of a runtime value")
+
+    def runtime_method(self, reader, owner, name, args, kwargs):
+        code = reader.code
+        if isinstance(owner, Scalar):
+            if name == "is_integer":
+                x = code.as_float(owner)
+                return code.compare("==", code.unary("floor", Scalar("f", x.value, None, True)), x)
+            if name in ("item", "__float__", "conjugate"):
+                return Scalar(owner.kind, owner.value, owner.tangent, False) if name != "__float__" \
+                    else code.as_float(owner)
+            if name == "copy":
+                return owner
+            if name in ("sum", "max", "min", "mean", "prod", "all", "any") and owner.numpy:
+                return owner
+            raise Unsupported(f"method {name} of a number")
+        array = owner
+        if name in ("sum", "prod", "max", "min", "mean", "all", "any", "argmax", "argmin"):
+            return self.reduce(reader, name, array, *args, **kwargs)
+        if name == "dot":
+            return self.dot(reader, array, args[0])
+        if name == "copy":
+            return self.copy(reader, array)
+        if name == "reshape":
+            shape = args[0] if len(args) == 1 else tuple(args)
+            return self.reshape(reader, array, shape)
+        if name == "ravel":
+            return self.ravel(reader, array)
+        if name == "flatten":
+            return self.copy(reader, self.ravel(reader, array))
+        if name == "astype":
+            kind = np.dtype(args[0]).kind
+            dtype = {"f": "f", "i": "i", "u": "i", "b": "b"}.get(kind)
+            if dtype is None:
+                raise Unsupported(f"astype {args[0]}")
+            return self.elementwise(reader, lambda c, x: self._convert(c, x, dtype), [array], dtype=dtype)
+        if name == "item":
+            if args:
+                return self.getitem(reader, self.ravel(reader, array), args[0])
+            if array.size != 1:
+                raise ValueError("can only convert an array of size 1 to a Python scalar")
+            scalar = code.load(array, 0)
+            return Scalar(scalar.kind, scalar.value, scalar.tangent, False)
+        if name == "tolist":
+            if array.ndim == 0:
+                return self.runtime_method(reader, array, "item", (), {})
+            return LocalList(self.runtime_method(reader, item, "tolist", (), {}) if isinstance(item, Array)
+                             else Scalar(item.kind, item.value, item.tangent, False)
+                             for item in reader.iterate(array))
+        if name == "transpose":
+            return self.transpose(reader, array)
+        if name == "clip":
+            return self.np_clip(reader, [array] + list(args), kwargs)
+        if name == "cumsum":
+            return self.np_cumsum(reader, [array] + list(args), kwargs)
+        if name == "fill":
+            value = self.number(reader, args[0])
+            if array.readonly:
+                raise Unsupported("writing to a read-only array")
+            code.count_loop(array.size, lambda i: code.store(array, i, value))
+            self.context.wrote_array(reader, array)
+            return None
+        if name == "trace":
+            return self.np_trace(reader, [array], {})
+        if name == "nonzero":
+            raise Unsupported("nonzero of a runtime array")
+        raise Unsupported(f"array method {name}")
+
+    @staticmethod
+    def _convert(code, x, dtype):
+        if dtype == "f":
+            return Library._np(code.as_float(x))
+        if dtype == "i":
+            if x.kind == "f":
+                # astype(int) truncates toward zero.
+                return Scalar("i", code.builder.fptosi(x.value, I64), numpy=True)
+            return Library._np(code.as_int(x))
+        return Scalar("b", code.truth(x), numpy=True)
+
+    # ---- Indexing --------------------------------------------------------------------
+    def getitem(self, reader, owner, index):
+        code = reader.code
+        if isinstance(owner, Unbound):
+            raise Unsupported(f"name {owner.name} is {owner.reason}")
+        if not runtime(owner):
+            if not contains_runtime(index) and (plain(owner) or isinstance(owner, (list, tuple, dict))) \
+                    and plain(index):
+                if isinstance(owner, (list, LocalList)) and isinstance(index, slice):
+                    return LocalList(owner[index])
+                return owner[index]
+            if not plain(owner) and not isinstance(owner, (list, tuple, dict)):
+                function = python_method(owner, "__getitem__")
+                if function is not None:
+                    return reader.inline(function, [owner, index], {})
+                if getattr(type(owner), "__class_getitem__", None) and isinstance(owner, type):
+                    return owner[index]
+                raise Unsupported(f"indexing a {type(owner).__name__}")
+            if isinstance(owner, (list, tuple)):
+                if isinstance(index, Scalar):
+                    items = [self.value_of(reader, item) for item in owner]
+                    if all(isinstance(item, (Scalar, bool, int, float, np.number)) for item in items):
+                        return self.getitem(reader, self.array_from_nested(reader, items), index)
+                    return self.select_item(reader, owner, index)
+                raise Unsupported("index into a list")
+            if isinstance(owner, dict):
+                raise Unsupported("dictionary lookup with a runtime key")
+            if isinstance(owner, np.ndarray):
+                owner = self.constant_array(reader, owner)
+            else:
+                raise Unsupported(f"indexing a {type(owner).__name__} with a runtime index")
+        if isinstance(owner, Scalar):
+            raise TypeError("a number cannot be indexed")
+        return self.array_index(reader, owner, index)
+
+    def select_item(self, reader, items, index):
+        """``items[index]`` for a known sequence and a runtime index, by branches."""
+        code = reader.code
+        index = code.as_int(index)
+        n = len(items)
+        b = code.builder
+        position = b.select(b.icmp_signed("<", index.value, I64(0)), b.add(index.value, I64(n)), index.value)
+        code.fail(b.or_(b.icmp_signed("<", position, I64(0)), b.icmp_signed(">=", position, I64(n))), "IndexError")
+        paths = []
+        for k, item in enumerate(items):
+            go, rest = code.branch(b.icmp_signed("==", position, I64(k)))
+            code.goto(go)
+            paths.append((code.position(), {"value": item}))
+            code.goto(rest)
+        code.fail_now("IndexError")
+        merged = code.merge(paths, reader)["value"]
+        if isinstance(merged, Unbound):
+            raise Unsupported("items of different kinds chosen at runtime")
+        return merged
+
+    def _index_parts(self, reader, array, index):
+        """Split an index into a known NumPy index and runtime integer offsets."""
+        if not isinstance(index, tuple):
+            index = (index,)
+        index = tuple(self.value_of(reader, item) if not isinstance(item, (slice, type(None), type(Ellipsis)))
+                      else item for item in index)
+        known = []
+        offsets = []
+        axis = 0
+        ellipsis_seen = False
+        for item in index:
+            if item is Ellipsis:
+                ellipsis_seen = True
+                consumed = sum(1 for x in index if x is not None and x is not Ellipsis
+                               and not (isinstance(x, (Array, np.ndarray)) and getattr(x, "dtype", None) in ("b", np.bool_)))
+                axis = array.ndim - (consumed - sum(1 for x in known if x is not None and x is not Ellipsis))
+                known.append(Ellipsis)
+                continue
+            if isinstance(item, Scalar):
+                if axis >= array.ndim:
+                    raise IndexError("too many indices for array")
+                offsets.append((axis, item))
+                known.append(0)
+                axis += 1
+                continue
+            if isinstance(item, Array):
+                raise Unsupported("indexing with a runtime array")
+            if isinstance(item, (list, tuple)) and contains_runtime(item):
+                raise Unsupported("indexing with runtime values")
+            known.append(item)
+            if item is not None:
+                axis += 1
+        del ellipsis_seen
+        return tuple(known), offsets
+
+    def array_index(self, reader, array, index):
+        code = reader.code
+        known, offsets = self._index_parts(reader, array, index)
+        positions = np.arange(array.size, dtype=np.int64).reshape(array.shape)
+        selected = positions[known if len(known) != 1 else known[0]]
+        advanced = any(isinstance(item, (list, np.ndarray)) for item in known)
+        offset = self._runtime_offset(code, array, offsets)
+        if np.ndim(selected) == 0:
+            flat = int(selected)
+            where = flat if offset is None else code.builder.add(offset, I64(flat))
+            return code.load(array, where)
+        selected = np.asarray(selected)
+        flat = selected.ravel()
+        contiguous = flat.size == 0 or bool(np.all(np.diff(flat) == 1))
+        if contiguous and not advanced:
+            start = int(flat[0]) if flat.size else 0
+            return self.view(code, array, start, selected.shape, offset)
+        result = code.new_array(array.dtype, selected.shape, tangent=array.tangent is not None)
+        self._gather(code, array, flat, offset, result)
+        if not advanced:
+            # A strided view in NumPy: reading is exact, writing through it is not.
+            result.readonly = True
+        return result
+
+    def _runtime_offset(self, code, array, offsets):
+        if not offsets:
+            return None
+        b = code.builder
+        strides = []
+        stride = 1
+        for n in reversed(array.shape):
+            strides.append(stride)
+            stride *= n
+        strides.reverse()
+        total = I64(0)
+        for axis, scalar in offsets:
+            n = array.shape[axis]
+            value = code.as_int(scalar).value if scalar.kind != "b" else None
+            if value is None:
+                raise Unsupported("boolean index")
+            position = b.select(b.icmp_signed("<", value, I64(0)), b.add(value, I64(n)), value)
+            code.fail(b.or_(b.icmp_signed("<", position, I64(0)), b.icmp_signed(">=", position, I64(n))),
+                      "IndexError")
+            total = b.add(total, b.mul(position, I64(strides[axis])))
+        return total
+
+    def view(self, code, array, start, shape, offset=None):
+        b = code.builder
+        where = I64(start) if offset is None else b.add(offset, I64(start))
+        pointer = b.gep(array.pointer, [where]) if (offset is not None or start) else array.pointer
+        tangent = None
+        if array.tangent is not None and code.width:
+            if offset is None and not start:
+                tangent = array.tangent
+            else:
+                tangent = b.gep(array.tangent, [b.mul(where, I64(code.width))])
+        result = Array(array.dtype, shape, pointer, tangent, array.readonly)
+        self.context.note_view(array, result)
+        return result
+
+    def _gather(self, code, array, flat, offset, result):
+        b = code.builder
+        if flat.size <= 64 or offset is not None and flat.size <= 256:
+            for k, position in enumerate(flat):
+                where = int(position) if offset is None else b.add(offset, I64(int(position)))
+                code.store(result, k, code.load(array, where))
+            return
+        table = self.context.index_table(code, flat)
+
+        def body(k):
+            position = b.load(b.gep(table, [k]))
+            where = position if offset is None else b.add(offset, position)
+            code.store(result, k, code.load(array, where))
+
+        code.count_loop(flat.size, body)
+
+    def setitem(self, reader, owner, index, value):
+        code = reader.code
+        if isinstance(owner, (LocalList, LocalDict)) and not contains_runtime(index):
+            owner[index] = value
+            return
+        if not runtime(owner):
+            if not plain(owner) and not isinstance(owner, (list, dict, tuple)):
+                function = python_method(owner, "__setitem__")
+                if function is not None:
+                    reader.inline(function, [owner, index, value], {})
+                    return
+            if not contains_runtime(index) and not contains_runtime(value) and plain(value):
+                self.context.mutate_known(reader, owner, "__setitem__", (index, value), {})
+                return
+            raise Unsupported(f"assigning into a {type(owner).__name__}")
+        if isinstance(owner, Scalar):
+            raise TypeError("a number does not support item assignment")
+        array = owner
+        if array.readonly:
+            raise Unsupported("writing through a strided view or into a constant")
+        known, offsets = self._index_parts(reader, array, index)
+        positions = np.arange(array.size, dtype=np.int64).reshape(array.shape)
+        selected = np.asarray(positions[known if len(known) != 1 else known[0]])
+        offset = self._runtime_offset(code, array, offsets)
+        flat = selected.ravel()
+        value = self.operand(reader, value)
+        b = code.builder
+        if isinstance(value, Array):
+            if value.size != flat.size or value.shape != selected.shape:
+                try:
+                    np.broadcast_shapes(value.shape, selected.shape)
+                except ValueError:
+                    raise ValueError("could not broadcast input array") from None
+            if value.pointer is array.pointer or self.context.may_overlap(value, array):
+                value = self.copy(reader, value)
+        elif not isinstance(value, Scalar):
+            value = self.scalar_constant(reader, value)
+        if flat.size <= 64:
+            for k, position in enumerate(flat):
+                where = int(position) if offset is None else b.add(offset, I64(int(position)))
+                item = value if isinstance(value, Scalar) else code.load(
+                    value, self._broadcast_index(code, k, value.shape, selected.shape))
+                code.store(array, where, item)
+        else:
+            contiguous = bool(np.all(np.diff(flat) == 1))
+            table = None if contiguous else self.context.index_table(code, flat)
+            first = int(flat[0])
+
+            def body(k):
+                if contiguous:
+                    position = b.add(k, I64(first)) if isinstance(k, ir.Value) else I64(int(k) + first)
+                else:
+                    position = b.load(b.gep(table, [k]))
+                where = position if offset is None else b.add(offset, position)
+                item = value if isinstance(value, Scalar) else code.load(
+                    value, self._broadcast_index(code, k, value.shape, selected.shape))
+                code.store(array, where, item)
+
+            code.count_loop(flat.size, body)
+        self.context.wrote_array(reader, array)
+
+    def assign_into(self, reader, target, value):
+        """``target[...] = value`` for in-place operators."""
+        if target is value:
+            return
+        self.setitem(reader, target, Ellipsis, value)
+
+    # ---- Iteration ------------------------------------------------------------------
+    def items(self, reader, value):
+        if isinstance(value, (list, tuple, LocalList)):
+            return list(value)
+        if isinstance(value, (dict, LocalDict)):
+            return list(value)
+        if isinstance(value, (range, set, frozenset, str, bytes, np.ndarray, type({}.items()),
+                              type({}.keys()), type({}.values()))):
+            return list(value)
+        if isinstance(value, types.GeneratorType):
+            raise Unsupported("generator")
+        if plain(value):
+            return list(value)
+        function = python_method(value, "__iter__")
+        if function is not None:
+            iterator = reader.inline(function, [value], {})
+            if isinstance(iterator, types.GeneratorType) or not plain(iterator) and not hasattr(iterator, "__next__"):
+                raise Unsupported("iteration through a generator")
+            return list(iterator)
+        if hasattr(type(value), "__iter__"):
+            return list(value)
+        function = python_method(value, "__getitem__")
+        if function is not None:
+            raise Unsupported("iteration through __getitem__")
+        raise TypeError(f"'{type(value).__name__}' object is not iterable")
+
+    def runtime_range(self, value):
+        """(start, stop, step, element) for loops kept at runtime, or None."""
+        if isinstance(value, _RuntimeRange):
+            return value.start, value.stop, value.step, lambda reader, i: i
+        if isinstance(value, range) and len(value) > 8:
+            return value.start, value.stop, value.step, lambda reader, i: \
+                i if runtime(i) else i
+        if isinstance(value, Array) and value.ndim >= 1 and value.shape[0] > 8:
+            return 0, value.shape[0], 1, lambda reader, i: self.getitem(reader, value, i)
+        if isinstance(value, _RuntimeEnumerate):
+            inner = self.runtime_range(value.iterable)
+            if inner is None:
+                return None
+            start, stop, step, element = inner
+            return start, stop, step, lambda reader, i: (i, element(reader, i))
+        return None
+
+    def harmless_context(self, manager):
+        return isinstance(manager, np.errstate) or type(manager).__name__ in ("catch_warnings", "suppress")
+
+    # ---- Builtins -----------------------------------------------------------------------
+    def builtin_abs(self, reader, args, kwargs):
+        value = self.value_of(reader, args[0])
+        if isinstance(value, Array):
+            return self.elementwise(reader, self._numpy_abs, [value])
+        if not runtime(value):
+            if plain(value):
+                return abs(value)
+            function = python_method(value, "__abs__")
+            if function is None:
+                raise Unsupported("abs of an object")
+            return reader.inline(function, [value], {})
+        if value.kind == "f":
+            return reader.code.unary("fabs", value)
+        return self._numpy_abs(reader.code, value) if value.numpy else \
+            Scalar("i", self._numpy_abs(reader.code, value).value)
+
+    def _builtin_extreme(self, which):
+        def handler(reader, args, kwargs):
+            if kwargs.get("key") is not None:
+                raise Unsupported(f"{which} with a key")
+            items = list(args)
+            if len(items) == 1:
+                items = reader.iterate(items[0])
+            if not items:
+                if "default" in kwargs:
+                    return kwargs["default"]
+                raise ValueError(f"{which}() arg is an empty sequence")
+            if not contains_runtime(items) and plain(items):
+                return (min if which == "min" else max)(items)
+            result = items[0]
+            for item in items[1:]:
+                # Python keeps the first item unless a later one is strictly better.
+                better = self.compare(reader, "<" if which == "min" else ">", item, result)
+                if not runtime(better):
+                    result = item if better else result
+                    continue
+                result = self.choose(reader, better, item, result)
+            return result
+        return handler
+
+    def choose(self, reader, condition, a, c):
+        """``a if condition else c`` for two numbers or two same-shape arrays."""
+        code = reader.code
+        a, c = self.value_of(reader, a), self.value_of(reader, c)
+        if isinstance(a, Array) or isinstance(c, Array):
+            return self.np_where(reader, [condition, a, c], {})
+        x = a if isinstance(a, Scalar) else self.scalar_constant(reader, a)
+        y = c if isinstance(c, Scalar) else self.scalar_constant(reader, c)
+        if x.kind != y.kind and "f" not in (x.kind, y.kind):
+            x, y = code.as_int(x), code.as_int(y)
+        result = code.select(reader.truth(condition), x, y)
+        return result
+
+    def builtin_float(self, reader, args, kwargs):
+        if not args:
+            return 0.0
+        value = self.value_of(reader, args[0])
+        if not runtime(value):
+            if plain(value):
+                return float(value)
+            function = python_method(value, "__float__")
+            if function is None:
+                raise Unsupported("float of an object")
+            return self.builtin_float(reader, [reader.inline(function, [value], {})], {})
+        scalar = self.number(reader, value)
+        result = reader.code.as_float(scalar)
+        return Scalar("f", result.value, result.tangent, False)
+
+    def builtin_int(self, reader, args, kwargs):
+        if not args:
+            return 0
+        value = self.value_of(reader, args[0])
+        if not runtime(value):
+            if plain(value):
+                return int(*args)
+            function = python_method(value, "__int__") or python_method(value, "__index__")
+            if function is None:
+                raise Unsupported("int of an object")
+            return self.builtin_int(reader, [reader.inline(function, [value], {})], {})
+        scalar = self.number(reader, value)
+        if scalar.kind == "f":
+            truncated = reader.code.unary("trunc", scalar)
+            return Scalar("i", reader.code.as_int(truncated).value)
+        return Scalar("i", reader.code.as_int(scalar).value)
+
+    def builtin_bool(self, reader, args, kwargs):
+        if not args:
+            return False
+        return reader.boolean(args[0])
+
+    def builtin_len(self, reader, args, kwargs):
+        value = args[0]
+        if isinstance(value, Array):
+            if not value.shape:
+                raise TypeError("len() of unsized object")
+            return value.shape[0]
+        if isinstance(value, Scalar):
+            raise TypeError("object of type 'float' has no len()")
+        if plain(value) or isinstance(value, (list, tuple, dict, LocalList, LocalDict)):
+            return len(value)
+        function = python_method(value, "__len__")
+        if function is not None:
+            return reader.inline(function, [value], {})
+        return len(value)
+
+    def builtin_range(self, reader, args, kwargs):
+        if not contains_runtime(args):
+            return range(*[self._known_int(reader, a) for a in args])
+        values = [reader.code.as_int(self.number(reader, a)) for a in args]
+        if len(values) == 1:
+            return _RuntimeRange(0, values[0], 1)
+        if len(values) == 2:
+            return _RuntimeRange(values[0], values[1], 1)
+        if runtime(args[2]):
+            raise Unsupported("range with a runtime step")
+        return _RuntimeRange(values[0], values[1], args[2])
+
+    def _known_int(self, reader, value):
+        value = self.value_of(reader, value)
+        if runtime(value):
+            raise Unsupported("runtime integer")
+        return operator.index(value)
+
+    def builtin_enumerate(self, reader, args, kwargs):
+        start = args[1] if len(args) > 1 else kwargs.get("start", 0)
+        iterable = args[0]
+        if self.runtime_range(iterable) is not None and start == 0:
+            if isinstance(iterable, _RuntimeRange) or (isinstance(iterable, Array) and iterable.shape[0] > 8):
+                return _RuntimeEnumerate(iterable)
+        return LocalList(enumerate(reader.iterate(iterable), start))
+
+    def builtin_zip(self, reader, args, kwargs):
+        lists = [reader.iterate(a) for a in args]
+        return LocalList(zip(*lists, **kwargs))
+
+    def builtin_sum(self, reader, args, kwargs):
+        items = reader.iterate(args[0])
+        total = args[1] if len(args) > 1 else kwargs.get("start", 0)
+        for item in items:
+            total = reader.binary(ast.Add, total, item)
+        return total
+
+    def builtin_round(self, reader, args, kwargs):
+        value = self.value_of(reader, args[0])
+        digits = args[1] if len(args) > 1 else kwargs.get("ndigits")
+        if not runtime(value):
+            if plain(value) and not runtime(digits):
+                return round(value, digits) if digits is not None else round(value)
+            function = python_method(value, "__round__")
+            if function is None:
+                raise Unsupported("round of an object")
+            return reader.inline(function, [value] + ([digits] if digits is not None else []), {})
+        if isinstance(value, Array):
+            return self.np_round(reader, [value] + ([digits] if digits is not None else []), {})
+        code = reader.code
+        if digits is not None:
+            raise Unsupported("round to digits at runtime")
+        if value.kind != "f":
+            return code.as_int(value)
+        return Scalar("i", code.as_int(code.unary("roundeven", value)).value)
+
+    def builtin_isinstance(self, reader, args, kwargs):
+        value, kind = args
+        if runtime(value):
+            return isinstance(representative(value), kind)
+        return isinstance(value, kind)
+
+    def builtin_type(self, reader, args, kwargs):
+        if len(args) != 1:
+            raise Unsupported("type() with three arguments")
+        if runtime(args[0]):
+            return type(representative(args[0]))
+        return type(args[0])
+
+    def builtin_getattr(self, reader, args, kwargs):
+        owner, name = args[0], args[1]
+        if runtime(name):
+            raise Unsupported("runtime attribute name")
+        if len(args) > 2:
+            try:
+                return reader.attribute(owner, name)
+            except AttributeError:
+                return args[2]
+        return reader.attribute(owner, name)
+
+    def builtin_hasattr(self, reader, args, kwargs):
+        try:
+            reader.attribute(args[0], args[1])
+            return True
+        except AttributeError:
+            return False
+
+    def _builtin_any_all(self, function):
+        def handler(reader, args, kwargs):
+            items = reader.iterate(args[0]) if not isinstance(args[0], Array) else None
+            if items is None:
+                return self.reduce(reader, function.__name__, args[0])
+            result = function is all
+            for item in items:
+                truth = reader.boolean(item)
+                if not runtime(truth):
+                    if truth != (function is all):
+                        return truth
+                    continue
+                result = truth if result in (True, False) else Scalar(
+                    "b", (reader.code.builder.and_ if function is all else reader.code.builder.or_)(
+                        reader.truth(result), reader.truth(truth)))
+            return result
+        return handler
+
+    def builtin_dict(self, reader, args, kwargs):
+        result = LocalDict()
+        if args:
+            source = args[0]
+            if isinstance(source, dict):
+                result.update(source)
+            else:
+                for key, value in reader.iterate(source):
+                    result[key] = value
+        result.update(kwargs)
+        return result
+
+    def builtin_sorted(self, reader, args, kwargs):
+        items = reader.iterate(args[0])
+        if contains_runtime(items):
+            raise Unsupported("sorting runtime values")
+        return LocalList(sorted(items, **kwargs))
+
+    def builtin_next(self, reader, args, kwargs):
+        iterator = args[0]
+        if contains_runtime(iterator):
+            raise Unsupported("next of a runtime value")
+        try:
+            return next(iterator)
+        except StopIteration:
+            if len(args) > 1:
+                return args[1]
+            raise
+
+    def builtin_map(self, reader, args, kwargs):
+        function = args[0]
+        lists = [reader.iterate(a) for a in args[1:]]
+        return LocalList(reader.call(function, list(items)) for items in zip(*lists))
+
+    def builtin_filter(self, reader, args, kwargs):
+        function, items = args[0], reader.iterate(args[1])
+        result = LocalList()
+        for item in items:
+            keep = reader.boolean(item if function is None else reader.call(function, [item]))
+            if runtime(keep):
+                raise Unsupported("filter on runtime values")
+            if keep:
+                result.append(item)
+        return result
+
+    # ---- NumPy constructors ----------------------------------------------------------
+    @staticmethod
+    def _dtype(dtype, default="f"):
+        if dtype is None:
+            return default
+        kind = np.dtype(dtype).kind
+        result = {"f": "f", "i": "i", "u": "i", "b": "b"}.get(kind)
+        if result is None:
+            raise Unsupported(f"dtype {dtype}")
+        return result
+
+    def _filled(self, fill):
+        def handler(reader, args, kwargs):
+            shape = args[0] if args else kwargs["shape"]
+            dtype = args[1] if len(args) > 1 else kwargs.get("dtype")
+            if contains_runtime(shape):
+                raise Unsupported("array with a runtime shape")
+            shape = (shape,) if isinstance(shape, (int, np.integer)) else tuple(shape)
+            return self.full(reader, shape, fill, self._dtype(dtype))
+        return handler
+
+    def full(self, reader, shape, fill, dtype):
+        code = reader.code
+        array = code.new_array(dtype, shape)
+        value = fill if isinstance(fill, Scalar) else self.scalar_constant(
+            reader, {"f": float, "i": int, "b": bool}[dtype](fill))
+        if math.prod(shape) > 16 and not isinstance(fill, Scalar) and float(fill) == 0.0:
+            code.memset_zero(array.pointer, math.prod(shape))
+            if array.tangent is not None:
+                code.memset_zero(array.tangent, math.prod(shape) * code.width)
+        else:
+            code.count_loop(math.prod(shape), lambda i: code.store(array, i, value))
+        return array
+
+    def np_full(self, reader, args, kwargs):
+        shape = args[0]
+        fill = self.operand(reader, args[1] if len(args) > 1 else kwargs["fill_value"])
+        dtype = args[2] if len(args) > 2 else kwargs.get("dtype")
+        shape = (shape,) if isinstance(shape, (int, np.integer)) else tuple(shape)
+        if isinstance(fill, Array):
+            raise Unsupported("np.full with an array")
+        kind = self._dtype(dtype, fill.kind if isinstance(fill, Scalar) else np.asarray(fill).dtype.kind
+                           .replace("u", "i"))
+        return self.full(reader, shape, fill, kind)
+
+    def _filled_like(self, fill):
+        def handler(reader, args, kwargs):
+            like = self.operand(reader, args[0])
+            dtype = kwargs.get("dtype", args[1] if len(args) > 1 else None)
+            if isinstance(like, Array):
+                shape, kind = like.shape, like.dtype
+            elif isinstance(like, Scalar):
+                shape, kind = (), like.kind
+            else:
+                known = np.asarray(like)
+                shape, kind = known.shape, {"u": "i"}.get(known.dtype.kind, known.dtype.kind)
+            return self.full(reader, shape, fill, self._dtype(dtype, kind))
+        return handler
+
+    def np_full_like(self, reader, args, kwargs):
+        like = self.operand(reader, args[0])
+        fill = self.operand(reader, args[1])
+        shape = like.shape if isinstance(like, Array) else np.shape(like)
+        kind = like.dtype if isinstance(like, Array) else "f"
+        return self.full(reader, shape, fill, self._dtype(kwargs.get("dtype"), kind))
+
+    def np_array(self, reader, args, kwargs, copy):
+        value = self.value_of(reader, args[0])
+        dtype = kwargs.get("dtype", args[1] if len(args) > 1 else None)
+        if not contains_runtime(value):
+            if plain(value):
+                return np.array(value, dtype=dtype) if dtype is not None else np.array(value)
+            value = [self.value_of(reader, item) for item in reader.iterate(value)]
+            if not contains_runtime(value):
+                return np.array(value, dtype=dtype)
+        if isinstance(value, Scalar):
+            array = self.as_array(reader, value)
+        elif isinstance(value, Array):
+            array = value
+        else:
+            array = self.array_from_nested(reader, value)
+        if dtype is not None:
+            kind = self._dtype(dtype)
+            if kind != array.dtype:
+                return self.elementwise(reader, lambda c, x: self._convert(c, x, kind), [array], dtype=kind)
+        if isinstance(value, Array):
+            # np.array copies; np.asarray returns the same array.
+            return self.copy(reader, array) if copy else array
+        return array
+
+    def np_atleast_1d(self, reader, args, kwargs):
+        array = self.as_array(reader, args[0])
+        if array.ndim == 0:
+            return Array(array.dtype, (1,), array.pointer, array.tangent, array.readonly)
+        return array
+
+    def np_float64(self, reader, args, kwargs):
+        if not args:
+            return np.float64(0.0)
+        value = self.value_of(reader, args[0])
+        if not runtime(value):
+            return np.float64(value)
+        if isinstance(value, Array):
+            return self.elementwise(reader, lambda c, x: self._np(c.as_float(x)), [value], dtype="f")
+        result = reader.code.as_float(value)
+        return Scalar("f", result.value, result.tangent, True)
+
+    def np_int64(self, reader, args, kwargs):
+        value = self.value_of(reader, args[0])
+        if not runtime(value):
+            return np.int64(value)
+        if isinstance(value, Array):
+            return self.elementwise(reader, lambda c, x: self._convert(c, x, "i"), [value], dtype="i")
+        return self._convert(reader.code, value, "i")
+
+    def np_bool(self, reader, args, kwargs):
+        value = self.value_of(reader, args[0])
+        if not runtime(value):
+            return np.bool_(value)
+        return Scalar("b", reader.truth(value), numpy=True)
+
+    # ---- Array shape work ---------------------------------------------------------------
+    def copy(self, reader, array):
+        code = reader.code
+        result = code.new_array(array.dtype, array.shape, tangent=array.tangent is not None)
+        if array.size <= 16:
+            for i in range(array.size):
+                code.store(result, i, code.load(array, i))
+        else:
+            code.copy_into(result, array)
+        return result
+
+    def reshape(self, reader, array, shape):
+        if contains_runtime(shape):
+            raise Unsupported("reshape to a runtime shape")
+        shape = (shape,) if isinstance(shape, (int, np.integer)) else tuple(shape)
+        if -1 in shape:
+            known = math.prod(n for n in shape if n != -1)
+            shape = tuple(array.size // known if n == -1 else n for n in shape)
+        if math.prod(shape) != array.size:
+            raise ValueError(f"cannot reshape array of size {array.size} into shape {shape}")
+        result = Array(array.dtype, shape, array.pointer, array.tangent, array.readonly)
+        self.context.note_view(array, result)
+        return result
+
+    def ravel(self, reader, value):
+        array = self.as_array(reader, value)
+        return self.reshape(reader, array, (array.size,))
+
+    def transpose(self, reader, array):
+        if array.ndim < 2:
+            return array
+        positions = np.arange(array.size).reshape(array.shape).T
+        result = reader.code.new_array(array.dtype, positions.shape, tangent=array.tangent is not None)
+        self._gather(reader.code, array, positions.ravel(), None, result)
+        # A transposed view: reading is exact, writing through it is not.
+        result.readonly = True
+        return result
+
+    def _join(self, reader, arrays, axis):
+        code = reader.code
+        arrays = [self.as_array(reader, a) for a in arrays]
+        shapes = [a.shape for a in arrays]
+        dtype = "f" if any(a.dtype == "f" for a in arrays) else ("i" if any(a.dtype == "i" for a in arrays) else "b")
+        try:
+            layout = np.concatenate([np.full(s, k, dtype=np.int64) for k, s in enumerate(shapes)], axis=axis)
+            within = np.concatenate([np.arange(math.prod(s), dtype=np.int64).reshape(s) for s in shapes], axis=axis)
+        except ValueError as error:
+            raise ValueError(str(error)) from None
+        result = code.new_array(dtype, layout.shape)
+        for k, (source, position) in enumerate(zip(layout.ravel(), within.ravel())):
+            code.store(result, k, code.load(arrays[int(source)], int(position)))
+        return result
+
+    def np_concatenate(self, reader, args, kwargs):
+        axis = args[1] if len(args) > 1 else kwargs.get("axis", 0)
+        return self._join(reader, reader.iterate(args[0]), axis)
+
+    def np_hstack(self, reader, args, kwargs):
+        arrays = [self.as_array(reader, a) for a in reader.iterate(args[0])]
+        arrays = [Array(a.dtype, (1,), a.pointer, a.tangent, a.readonly) if a.ndim == 0 else a for a in arrays]
+        return self._join(reader, arrays, 0 if arrays[0].ndim == 1 else 1)
+
+    def np_vstack(self, reader, args, kwargs):
+        arrays = [self.as_array(reader, a) for a in reader.iterate(args[0])]
+        arrays = [Array(a.dtype, (1,) + a.shape if a.ndim < 2 else a.shape, a.pointer, a.tangent, a.readonly)
+                  for a in arrays]
+        return self._join(reader, arrays, 0)
+
+    def np_stack(self, reader, args, kwargs):
+        axis = args[1] if len(args) > 1 else kwargs.get("axis", 0)
+        arrays = [self.as_array(reader, a) for a in reader.iterate(args[0])]
+        ndim = arrays[0].ndim + 1
+        axis = axis + ndim if axis < 0 else axis
+        expanded = [Array(a.dtype, a.shape[:axis] + (1,) + a.shape[axis:], a.pointer, a.tangent, a.readonly)
+                    for a in arrays]
+        return self._join(reader, expanded, axis)
+
+    def np_column_stack(self, reader, args, kwargs):
+        arrays = [self.as_array(reader, a) for a in reader.iterate(args[0])]
+        arrays = [Array(a.dtype, (a.size, 1), a.pointer, a.tangent, a.readonly) if a.ndim < 2 else a for a in arrays]
+        return self._join(reader, arrays, 1)
+
+    def np_block(self, reader, args, kwargs):
+        def depth(item):
+            return 1 + depth(item[0]) if isinstance(item, (list, LocalList)) else 0
+
+        nested = args[0]
+        levels = depth(nested)
+
+        def build(item, level):
+            if not isinstance(item, (list, LocalList)):
+                array = self.as_array(reader, item)
+                while array.ndim < levels:
+                    array = Array(array.dtype, (1,) + array.shape, array.pointer, array.tangent, array.readonly)
+                return array
+            parts = [build(x, level + 1) for x in item]
+            return self._join(reader, parts, -(levels - level))
+
+        return build(nested, 0)
+
+    def np_diag(self, reader, args, kwargs):
+        array = self.as_array(reader, args[0])
+        code = reader.code
+        if array.ndim == 1:
+            n = array.shape[0]
+            result = self.full(reader, (n, n), 0.0, array.dtype)
+            for i in range(n):
+                code.store(result, i * n + i, code.load(array, i))
+            return result
+        n = min(array.shape)
+        result = code.new_array(array.dtype, (n,))
+        for i in range(n):
+            code.store(result, i, code.load(array, i * array.shape[1] + i))
+        return result
+
+    # ---- Reductions --------------------------------------------------------------------
+    def _reduction(self, name):
+        def handler(reader, args, kwargs):
+            value = self.operand(reader, args[0])
+            if not runtime(value):
+                return getattr(np, name)(*args, **kwargs)
+            if isinstance(value, Scalar):
+                value = self.as_array(reader, value)
+            return self.reduce(reader, name, value, *args[1:], **kwargs)
+        return handler
+
+    def reduce(self, reader, name, array, axis=None, **kwargs):
+        code = reader.code
+        if kwargs.get("keepdims") or kwargs.get("out") is not None or kwargs.get("initial") is not None \
+                or kwargs.get("where") is not None or kwargs.get("dtype") is not None:
+            raise Unsupported(f"{name} with options")
+        if isinstance(axis, tuple):
+            raise Unsupported(f"{name} over several axes")
+        if axis is None:
+            groups = [np.arange(array.size)]
+            shape = ()
+        else:
+            axis = axis + array.ndim if axis < 0 else axis
+            positions = np.moveaxis(np.arange(array.size).reshape(array.shape), axis, -1)
+            shape = positions.shape[:-1]
+            groups = list(positions.reshape(-1, positions.shape[-1]))
+        if any(len(g) == 0 for g in groups) and name in ("max", "min", "argmax", "argmin"):
+            raise ValueError(f"zero-size array to reduction operation {name}")
+        results = [self._reduce_group(reader, name, array, group) for group in groups]
+        if not shape:
+            return results[0]
+        out = code.new_array(results[0].kind, shape)
+        for k, scalar in enumerate(results):
+            code.store(out, k, scalar)
+        return out
+
+    def _reduce_group(self, reader, name, array, group):
+        code = reader.code
+        b = code.builder
+        contiguous = len(group) > 16 and bool(np.all(np.diff(group) == 1))
+        if contiguous and name in ("sum", "mean", "prod", "max", "min", "all", "any"):
+            return self._reduce_loop(reader, name, array, int(group[0]), len(group))
+        items = [code.load(array, int(i)) for i in group]
+        if name in ("sum", "mean"):
+            if array.dtype == "b":
+                items = [Scalar("i", b.zext(x.value, I64), numpy=True) for x in items]
+            total = self._pairwise_sum(code, items) if items else self.scalar_constant(
+                reader, np.float64(0.0) if array.dtype == "f" else np.int64(0))
+            if name == "mean":
+                total = code.div(self._np(code.as_float(total)), code.constant(float(len(items)), numpy=True))
+            return self._np(total)
+        if name == "prod":
+            total = self.scalar_constant(reader, np.float64(1.0) if array.dtype == "f" else np.int64(1))
+            for x in items:
+                total = code.mul(total, x)
+            return self._np(total)
+        if name in ("max", "min"):
+            pick = code.numpy_maximum if name == "max" else code.numpy_minimum
+            result = items[0]
+            for x in items[1:]:
+                result = pick(result, x) if array.dtype == "f" else code.select(
+                    code.compare(">" if name == "max" else "<", x, result).value, x, result)
+            return self._np(result)
+        if name in ("all", "any"):
+            truth = I1(1 if name == "all" else 0)
+            for x in items:
+                truth = (b.and_ if name == "all" else b.or_)(truth, code.truth(x))
+            return Scalar("b", truth, numpy=True)
+        if name in ("argmax", "argmin"):
+            best = items[0]
+            index = I64(0)
+            found_nan = code.isnan(best).value if array.dtype == "f" else I1(0)
+            for k, x in enumerate(items[1:], 1):
+                better = code.compare(">" if name == "argmax" else "<", x, best).value
+                if array.dtype == "f":
+                    nan = code.isnan(x).value
+                    better = b.and_(b.not_(found_nan), b.or_(better, nan))
+                    found_nan = b.or_(found_nan, nan)
+                best = code.select(better, x, best)
+                index = b.select(better, I64(k), index)
+            return Scalar("i", index, numpy=True)
+        raise Unsupported(f"reduction {name}")
+
+    def _pairwise_sum(self, code, items):
+        """Sum in NumPy's order: blocks of eight partial sums below 128 items."""
+        n = len(items)
+        if n < 8:
+            total = items[0]
+            for x in items[1:]:
+                total = code.add(total, x)
+            return total
+        if n <= 128:
+            partial = list(items[:8])
+            for i in range(8, n - n % 8, 8):
+                for j in range(8):
+                    partial[j] = code.add(partial[j], items[i + j])
+            total = code.add(code.add(code.add(partial[0], partial[1]), code.add(partial[2], partial[3])),
+                             code.add(code.add(partial[4], partial[5]), code.add(partial[6], partial[7])))
+            for x in items[n - n % 8:]:
+                total = code.add(total, x)
+            return total
+        half = n // 2
+        half -= half % 8
+        return code.add(self._pairwise_sum(code, items[:half]), self._pairwise_sum(code, items[half:]))
+
+    def _reduce_loop(self, reader, name, array, start, count):
+        """Reductions over long contiguous runs, kept as loops."""
+        code = reader.code
+        if name in ("sum", "mean") and array.dtype == "f" and count <= 128:
+            return self._reduce_group(reader, name, array, list(range(start, start + count))) \
+                if count <= 512 else None
+        b = code.builder
+        if name in ("sum", "mean") and array.dtype == "f" and count <= 512:
+            items = [code.load(array, start + i) for i in range(count)]
+            total = self._np(self._pairwise_sum(code, items))
+            if name == "mean":
+                total = code.div(total, code.constant(float(count), numpy=True))
+            return total
+        accumulator = code.new_array("f" if array.dtype == "f" or name in ("mean",) else
+                                     ("b" if name in ("all", "any") else "i"), ())
+        if name in ("sum", "mean"):
+            if array.dtype == "f":
+                raise Unsupported("long float sum")
+            initial = self.scalar_constant(reader, np.int64(0))
+        elif name == "prod":
+            initial = self.scalar_constant(reader, np.float64(1.0) if array.dtype == "f" else np.int64(1))
+        elif name in ("max", "min"):
+            initial = code.load(array, start)
+        else:
+            initial = self.scalar_constant(reader, np.bool_(name == "all"))
+        code.store(accumulator, 0, initial)
+
+        def body(i):
+            position = b.add(i, I64(start)) if isinstance(i, ir.Value) else start + i
+            x = code.load(array, position)
+            current = code.load(accumulator, 0)
+            if name in ("sum", "mean"):
+                new = code.add(current, x if x.kind != "b" else Scalar("i", b.zext(x.value, I64)))
+            elif name == "prod":
+                new = code.mul(current, x)
+            elif name == "max":
+                new = code.numpy_maximum(current, x) if x.kind == "f" else code.select(
+                    code.compare(">", x, current).value, x, current)
+            elif name == "min":
+                new = code.numpy_minimum(current, x) if x.kind == "f" else code.select(
+                    code.compare("<", x, current).value, x, current)
+            elif name == "all":
+                new = Scalar("b", b.and_(code.truth(current), code.truth(x)))
+            else:
+                new = Scalar("b", b.or_(code.truth(current), code.truth(x)))
+            code.store(accumulator, 0, new)
+
+        code.count_loop(count, body)
+        result = self._np(code.load(accumulator, 0))
+        if name == "mean":
+            result = code.div(self._np(code.as_float(result)), code.constant(float(count), numpy=True))
+        return result
+
+    def np_cumsum(self, reader, args, kwargs):
+        array = self.ravel(reader, self.as_array(reader, args[0]))
+        if (len(args) > 1 and args[1] is not None) or kwargs.get("axis") is not None:
+            raise Unsupported("cumsum along an axis")
+        code = reader.code
+        result = code.new_array(array.dtype if array.dtype != "b" else "i", array.shape)
+        total = None
+        for i in range(array.size):
+            x = code.load(array, i)
+            total = x if total is None else code.add(total, x)
+            code.store(result, i, total)
+        return result
+
+    def np_diff(self, reader, args, kwargs):
+        array = self.as_array(reader, args[0])
+        if array.ndim != 1 or len(args) > 1 or kwargs:
+            raise Unsupported("diff with options")
+        code = reader.code
+        result = code.new_array(array.dtype, (array.size - 1,))
+        for i in range(array.size - 1):
+            code.store(result, i, code.sub(code.load(array, i + 1), code.load(array, i)))
+        return result
+
+    # ---- Linear algebra -----------------------------------------------------------------
+    def dot(self, reader, left, right):
+        a, c = self.operand(reader, left), self.operand(reader, right)
+        if not isinstance(a, Array) or not isinstance(c, Array):
+            return self.binary(reader, ast.Mult, a, c)
+        if a.ndim == 1 and c.ndim == 1:
+            if a.size != c.size:
+                raise ValueError("shapes not aligned")
+            return self._sum_products(reader, [(a, i, c, i) for i in range(a.size)])
+        return self.matmul(reader, a, c)
+
+    def _sum_products(self, reader, terms):
+        code = reader.code
+        if not terms:
+            return code.constant(0.0, numpy=True)
+        # NumPy's dot of short vectors adds products in order.
+        total = None
+        for a, i, c, j in terms:
+            product = code.mul(code.load(a, i), code.load(c, j))
+            total = product if total is None else code.add(total, product)
+        return self._np(total)
+
+    def matmul(self, reader, left, right):
+        code = reader.code
+        a, c = self.as_array(reader, left), self.as_array(reader, right)
+        if a.ndim == 0 or c.ndim == 0:
+            raise ValueError("matmul: Input operand does not have enough dimensions")
+        if a.ndim > 2 or c.ndim > 2:
+            raise Unsupported("matmul of stacks")
+        a_shape = a.shape if a.ndim == 2 else (1,) + a.shape
+        c_shape = c.shape if c.ndim == 2 else c.shape + (1,)
+        n, k = a_shape
+        k2, m = c_shape
+        if k != k2:
+            raise ValueError("matmul: Input operand 1 has a mismatch in its core dimension")
+        if n * m * k > 4096:
+            raise Unsupported("large matrix product")
+        out_shape = ((n,) if a.ndim == 2 else ()) + ((m,) if c.ndim == 2 else ())
+        dtype = "f" if "f" in (a.dtype, c.dtype) else "i"
+        result = code.new_array(dtype, out_shape)
+        for i in range(n):
+            for j in range(m):
+                value = self._sum_products(reader, [(a, i * k + p, c, p * m + j) for p in range(k)])
+                code.store(result, i * m + j, value)
+        if not out_shape:
+            return code.load(result, 0)
+        return result
+
+    def np_outer(self, reader, args, kwargs):
+        a = self.ravel(reader, args[0])
+        c = self.ravel(reader, args[1])
+        code = reader.code
+        result = code.new_array("f", (a.size, c.size))
+        for i in range(a.size):
+            for j in range(c.size):
+                code.store(result, i * c.size + j, code.mul(code.load(a, i), code.load(c, j)))
+        return result
+
+    def np_cross(self, reader, args, kwargs):
+        if kwargs:
+            raise Unsupported("cross with options")
+        a, c = self.as_array(reader, args[0]), self.as_array(reader, args[1])
+        code = reader.code
+        if a.ndim != 1 or c.ndim != 1:
+            raise Unsupported("cross of stacked vectors")
+        if a.size == 3 and c.size == 3:
+            x = [code.load(a, i) for i in range(3)]
+            y = [code.load(c, i) for i in range(3)]
+            result = code.new_array("f" if "f" in (a.dtype, c.dtype) else "i", (3,))
+            for i in range(3):
+                j, k = (i + 1) % 3, (i + 2) % 3
+                code.store(result, i, code.sub(code.mul(x[j], y[k]), code.mul(x[k], y[j])))
+            return result
+        if a.size == 2 and c.size == 2:
+            x = [code.load(a, i) for i in range(2)]
+            y = [code.load(c, i) for i in range(2)]
+            return self._np(code.sub(code.mul(x[0], y[1]), code.mul(x[1], y[0])))
+        raise ValueError("incompatible dimensions for cross product")
+
+    def np_norm(self, reader, args, kwargs):
+        array = self.as_array(reader, args[0])
+        order = args[1] if len(args) > 1 else kwargs.get("ord")
+        axis = args[2] if len(args) > 2 else kwargs.get("axis")
+        if axis is not None or kwargs.get("keepdims"):
+            raise Unsupported("norm along an axis")
+        code = reader.code
+        if order is None or (order == 2 and array.ndim == 1) or (order == "fro"):
+            items = [code.load(array, i) for i in range(array.size)] if array.size <= 512 else None
+            if items is None:
+                raise Unsupported("norm of a long array")
+            # NumPy forms the sum of squares with a dot product.
+            squares = self._sum_products(reader, [(array, i, array, i) for i in range(array.size)]) \
+                if array.dtype == "f" else self._pairwise_sum(code, [code.mul(x, x) for x in items])
+            return code.unary("sqrt", self._np(code.as_float(squares)), numpy=True)
+        if array.ndim == 1 and order in (1, np.inf, -np.inf):
+            items = [code.unary("fabs", self._np(code.as_float(code.load(array, i))), numpy=True)
+                     for i in range(array.size)]
+            if order == 1:
+                return self._np(self._pairwise_sum(code, items))
+            pick = code.numpy_maximum if order == np.inf else code.numpy_minimum
+            result = items[0]
+            for x in items[1:]:
+                result = pick(result, x)
+            return result
+        raise Unsupported(f"norm of order {order}")
+
+    def np_trace(self, reader, args, kwargs):
+        array = self.as_array(reader, args[0])
+        code = reader.code
+        n = min(array.shape)
+        total = None
+        for i in range(n):
+            x = code.load(array, i * array.shape[1] + i)
+            total = x if total is None else code.add(total, x)
+        return self._np(total)
+
+    def _lu(self, reader, matrix):
+        """Partial-pivot elimination of a small square matrix, as straight code."""
+        code = reader.code
+        b = code.builder
+        n = matrix.shape[0]
+        if matrix.ndim != 2 or matrix.shape[1] != n:
+            raise Unsupported("non-square solve")
+        if n > 12:
+            raise Unsupported("solve of a large system")
+        a = [[code.as_float(code.load(matrix, i * n + j)) for j in range(n)] for i in range(n)]
+        order = [I64(i) for i in range(n)]
+        singular = I1(0)
+        swaps = I1(0)
+        for k in range(n):
+            # Pick the largest pivot below the diagonal, as LAPACK does.
+            best = code.unary("fabs", a[k][k])
+            row = I64(k)
+            for i in range(k + 1, n):
+                size = code.unary("fabs", a[i][k])
+                better = b.fcmp_ordered("ogt", size.value, best.value)
+                best = code.select(better, size, best)
+                row = b.select(better, I64(i), row)
+            # Swap rows k and the chosen one with selects.
+            for i in range(k + 1, n):
+                chosen = b.icmp_signed("==", row, I64(i))
+                for j in range(n):
+                    upper, lower = a[k][j], a[i][j]
+                    a[k][j] = code.select(chosen, lower, upper)
+                    a[i][j] = code.select(chosen, upper, lower)
+                order_k, order_i = order[k], order[i]
+                order[k] = b.select(chosen, order_i, order_k)
+                order[i] = b.select(chosen, order_k, order_i)
+                swaps = b.xor(swaps, chosen)
+            pivot = a[k][k]
+            singular = b.or_(singular, b.fcmp_ordered("oeq", pivot.value, D(0.0)))
+            for i in range(k + 1, n):
+                factor = code.div(self._np(a[i][k]), self._np(pivot))
+                a[i][k] = factor
+                for j in range(k + 1, n):
+                    a[i][j] = code.sub(a[i][j], code.mul(factor, a[k][j]))
+        return a, order, singular, swaps
+
+    def np_solve(self, reader, args, kwargs):
+        code = reader.code
+        b = code.builder
+        matrix = self.as_array(reader, args[0])
+        rhs = self.as_array(reader, args[1])
+        n = matrix.shape[0]
+        a, order, singular, _ = self._lu(reader, matrix)
+        code.fail(singular, "error")
+        columns = 1 if rhs.ndim == 1 else rhs.shape[1]
+        if rhs.shape[0] != n:
+            raise ValueError("solve: dimension mismatch")
+        result = code.new_array("f", rhs.shape)
+        for column in range(columns):
+            values = [code.as_float(code.load(rhs, i * columns + column)) for i in range(n)]
+            # Apply the row order: entry i of the permuted vector is values[order[i]].
+            permuted = []
+            for i in range(n):
+                entry = values[0]
+                for j in range(1, n):
+                    entry = code.select(b.icmp_signed("==", order[i], I64(j)), values[j], entry)
+                permuted.append(entry)
+            y = []
+            for i in range(n):
+                total = permuted[i]
+                for j in range(i):
+                    total = code.sub(total, code.mul(a[i][j], y[j]))
+                y.append(total)
+            x = [None] * n
+            for i in reversed(range(n)):
+                total = y[i]
+                for j in range(i + 1, n):
+                    total = code.sub(total, code.mul(a[i][j], x[j]))
+                x[i] = code.div(self._np(total), self._np(a[i][i]))
+            for i in range(n):
+                code.store(result, i * columns + column, x[i])
+        return result
+
+    def np_inv(self, reader, args, kwargs):
+        matrix = self.as_array(reader, args[0])
+        n = matrix.shape[0]
+        identity = self.constant_array(reader, np.eye(n))
+        return self.np_solve(reader, [matrix, identity], {})
+
+    def np_det(self, reader, args, kwargs):
+        code = reader.code
+        matrix = self.as_array(reader, args[0])
+        a, _, _, swaps = self._lu(reader, matrix)
+        total = a[0][0]
+        for i in range(1, matrix.shape[0]):
+            total = code.mul(total, a[i][i])
+        negated = code.neg(total)
+        return self._np(code.select(swaps, negated, total))
+
+    # ---- Other NumPy functions ------------------------------------------------------------
+    def np_clip(self, reader, args, kwargs):
+        value = args[0]
+        lower = args[1] if len(args) > 1 else kwargs.get("a_min", kwargs.get("min"))
+        upper = args[2] if len(args) > 2 else kwargs.get("a_max", kwargs.get("max"))
+
+        def clip(code, x, *bounds):
+            bounds = list(bounds)
+            result = x
+            if lower is not None:
+                result = code.numpy_maximum(result, bounds.pop(0)) if "f" in (result.kind, ) or True else result
+            if upper is not None:
+                result = code.numpy_minimum(result, bounds.pop(0))
+            return result
+
+        operands = [value] + [bound for bound in (lower, upper) if bound is not None]
+        return self.elementwise(reader, clip, operands)
+
+    def np_where(self, reader, args, kwargs):
+        if len(args) != 3:
+            raise Unsupported("np.where with one argument")
+        condition, a, c = args
+
+        def where(code, test, x, y):
+            if x.kind != y.kind and "f" not in (x.kind, y.kind):
+                x, y = code.as_int(x), code.as_int(y)
+            result = code.select(code.truth(test), x, y)
+            result.numpy = True
+            return result
+
+        return self.elementwise(reader, where, [condition, a, c])
+
+    def np_isclose(self, reader, args, kwargs):
+        rtol = kwargs.get("rtol", args[2] if len(args) > 2 else 1e-5)
+        atol = kwargs.get("atol", args[3] if len(args) > 3 else 1e-8)
+
+        def close(code, x, y, r, t):
+            b = code.builder
+            difference = code.unary("fabs", code.sub(x, y), numpy=True)
+            limit = code.add(t, code.mul(r, code.unary("fabs", y, numpy=True)))
+            inside = code.compare("<=", difference, limit).value
+            same = code.compare("==", x, y).value
+            return Scalar("b", b.or_(inside, same), numpy=True)
+
+        return self.elementwise(reader, close, [args[0], args[1], rtol, atol], dtype="b")
+
+    def np_allclose(self, reader, args, kwargs):
+        close = self.np_isclose(reader, args, kwargs)
+        if isinstance(close, Scalar):
+            return Scalar("b", close.value)
+        result = self.reduce(reader, "all", close)
+        return Scalar("b", result.value)
+
+    def np_round(self, reader, args, kwargs):
+        decimals = args[1] if len(args) > 1 else kwargs.get("decimals", 0)
+        if decimals != 0:
+            raise Unsupported("rounding to decimals at runtime")
+        return self.elementwise(reader, lambda c, x: c.unary("roundeven", x, numpy=True) if x.kind == "f" else x,
+                                [args[0]])
+
+    def np_interp(self, reader, args, kwargs):
+        if kwargs.get("period") is not None:
+            raise Unsupported("periodic interpolation")
+        x, xp, fp = args[0], args[1], args[2]
+        left = args[3] if len(args) > 3 else kwargs.get("left")
+        right = args[4] if len(args) > 4 else kwargs.get("right")
+        xp_array = self.as_array(reader, xp)
+        fp_array = self.as_array(reader, fp)
+        if xp_array.ndim != 1 or fp_array.shape != xp_array.shape:
+            raise ValueError("fp and xp are not of the same length")
+        operands = [x] + [bound for bound in (left, right) if bound is not None]
+
+        def interp(code, value, *bounds):
+            bounds = list(bounds)
+            low = bounds.pop(0) if left is not None else None
+            high = bounds.pop(0) if right is not None else None
+            return self._interp1(reader, code.as_float(value), xp_array, fp_array, low, high)
+
+        return self.elementwise(reader, interp, operands, dtype="f")
+
+    def _interp1(self, reader, x, xp, fp, left, right):
+        """NumPy's interpolation of one value, with its rules at the ends and at nodes."""
+        code = reader.code
+        b = code.builder
+        n = xp.size
+        first_x, last_x = code.load(xp, 0), code.load(xp, n - 1)
+        first_f, last_f = code.load(fp, 0), code.load(fp, n - 1)
+        left = first_f if left is None else code.as_float(left)
+        right = last_f if right is None else code.as_float(right)
+        if n == 1:
+            below = code.compare("<", x, first_x).value
+            above = code.compare(">", x, first_x).value
+            return self._np(code.select(below, left, code.select(above, right, first_f)))
+        j = self._search(reader, xp, x, "right")
+        j = Scalar("i", b.sub(j.value, I64(1)))
+        # Keep j within [0, n - 2] for the formula; the ends are chosen below.
+        jj = b.select(b.icmp_signed("<", j.value, I64(0)), I64(0), j.value)
+        jj = b.select(b.icmp_signed(">", jj, I64(n - 2)), I64(n - 2), jj)
+        x0, x1 = code.load(xp, jj), code.load(xp, b.add(jj, I64(1)))
+        f0, f1 = code.load(fp, jj), code.load(fp, b.add(jj, I64(1)))
+        slope = code.div(self._np(code.sub(f1, f0)), self._np(code.sub(x1, x0)))
+        value = code.add(code.mul(slope, code.sub(x, x0)), f0)
+        nan = code.isnan(value).value
+        other = code.add(code.mul(slope, code.sub(x, x1)), f1)
+        value = code.select(nan, other, value)
+        flat = b.and_(code.isnan(value).value, code.compare("==", f0, f1).value)
+        value = code.select(flat, f0, value)
+        exact = code.compare("==", x0, x).value
+        value = code.select(exact, f0, value)
+        value = code.select(code.compare("==", x, last_x).value, last_f, value)
+        value = code.select(code.compare("<", x, first_x).value, left, value)
+        value = code.select(code.compare(">", x, last_x).value, right, value)
+        return self._np(value)
+
+    def _search(self, reader, array, x, side):
+        """Index where ``x`` would be inserted in the sorted 1-d ``array``."""
+        code = reader.code
+        b = code.builder
+        n = array.size
+        x = code.as_float(x)
+        if n <= 8:
+            count = I64(0)
+            for i in range(n):
+                element = code.as_float(code.load(array, i))
+                before = code.compare("<" if side == "left" else "<=", element, x).value
+                count = b.add(count, b.zext(before, I64))
+            return Scalar("i", count, numpy=True)
+        low = code.alloca(I64)
+        high = code.alloca(I64)
+        b.store(I64(0), low)
+        b.store(I64(n), high)
+        head, body, done = code.block("search"), code.block("search_step"), code.block("search_end")
+        b.branch(head)
+        b.position_at_end(head)
+        lo, hi = b.load(low), b.load(high)
+        b.cbranch(b.icmp_signed("<", lo, hi), body, done)
+        b.position_at_end(body)
+        middle = b.lshr(b.add(lo, hi), I64(1))
+        element = b.load(b.gep(array.pointer, [middle]))
+        before = b.fcmp_ordered("olt" if side == "left" else "ole", element, x.value)
+        if side == "left":
+            # NaN sorts last: a NaN value is inserted after every number.
+            before = b.or_(before, b.and_(b.fcmp_unordered("uno", x.value, x.value),
+                                          b.fcmp_ordered("ord", element, element)))
+        else:
+            before = b.or_(before, b.fcmp_unordered("uno", x.value, x.value))
+        b.store(b.select(before, b.add(middle, I64(1)), lo), low)
+        b.store(b.select(before, hi, middle), high)
+        b.branch(head)
+        b.position_at_end(done)
+        return Scalar("i", b.load(low), numpy=True)
+
+    def np_searchsorted(self, reader, args, kwargs):
+        array = self.as_array(reader, args[0])
+        side = kwargs.get("side", args[2] if len(args) > 2 else "left")
+        if kwargs.get("sorter") is not None:
+            raise Unsupported("searchsorted with a sorter")
+        return self.elementwise(reader, lambda c, v: self._search(reader, array, v, side), [args[1]], dtype="i")
+
+
+    def _bisect(self, side):
+        def handler(reader, args, kwargs):
+            items, value = args[0], args[1]
+            if len(args) > 2 or kwargs:
+                raise Unsupported("bisect with bounds")
+            if not contains_runtime([items, value]):
+                return (bisect.bisect_right if side == "right" else bisect.bisect_left)(items, value)
+            array = self.as_array(reader, items)
+            result = self._search(reader, array, self.number(reader, value), side)
+            return Scalar("i", result.value)
+        return handler
+
+
+class _RuntimeRange:
+    def __init__(self, start, stop, step):
+        self.start, self.stop, self.step = start, stop, step
+
+
+class _RuntimeEnumerate:
+    def __init__(self, iterable):
+        self.iterable = iterable
+
+
+_OPERATOR_FUNCTIONS = {ast.Add: operator.add, ast.Mult: operator.mul, ast.Sub: operator.sub}

@@ -1,0 +1,490 @@
+"""Where compiled code finds State values and what it may assume about objects.
+
+Every State value and previous value the code touches gets a slot in shared
+float buffers. Everything else read while compiling is assumed to stay as it
+was; those assumptions are recorded as guards and checked before the code runs.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import math
+import types
+
+import numpy as np
+from llvmlite import ir
+
+from fullflow.System.State import State
+
+from .emit import D, DP, I64, Array, Scalar, Unsupported
+from .reader import LocalDict, LocalList, python_method, runtime
+
+
+_KIND = {float: "f", bool: "b", int: "i"}
+# Attributes the solver changes between steps; they are read from slots.
+RUNTIME_ATTRIBUTES = frozenset({"_transient_dt"})
+_SLOT_ATTRIBUTES = {"_value": "values", "_previous": "previous", "_second_previous": "second"}
+
+
+class Slot:
+    __slots__ = ("buffer", "offset", "kind", "shape", "size", "owner", "name")
+
+    def __init__(self, buffer, offset, kind, shape, owner, name):
+        self.buffer = buffer
+        self.offset = offset
+        self.kind = kind
+        self.shape = tuple(shape)
+        self.size = math.prod(self.shape)
+        self.owner = owner
+        self.name = name
+
+
+def value_kind(value):
+    """(kind, shape) of a number or numeric array, or None."""
+    kind = _KIND.get(type(value))
+    if kind is not None:
+        return kind, ()
+    if isinstance(value, np.ndarray) and value.dtype.kind in "biuf":
+        return {"b": "b", "i": "i", "u": "i", "f": "f"}[value.dtype.kind], value.shape
+    if isinstance(value, np.floating):
+        return "f", ()
+    return None
+
+
+class Layout:
+    """Slots in the value, previous and attribute buffers."""
+
+    def __init__(self):
+        self.slots = {}          # (id(owner), name) -> Slot
+        self.owners = {}         # id(owner) -> owner, kept alive
+        self.sizes = {"values": 0, "previous": 0, "second": 0}
+        self.written = set()     # slot keys stored by compiled code
+
+    def slot(self, owner, name, kind, shape):
+        key = (id(owner), name)
+        slot = self.slots.get(key)
+        if slot is not None:
+            return slot
+        buffer = _SLOT_ATTRIBUTES.get(name, "values")
+        slot = Slot(buffer, self.sizes[buffer], kind, shape, owner, name)
+        self.sizes[buffer] += slot.size
+        self.slots[key] = slot
+        self.owners[id(owner)] = owner
+        return slot
+
+    def find(self, owner, name):
+        return self.slots.get((id(owner), name))
+
+    def buffers(self):
+        return {name: np.zeros(max(size, 1)) for name, size in self.sizes.items()}
+
+    def gather(self, buffers):
+        """Copy current Python values into the buffers; False if a type changed."""
+        for slot in self.slots.values():
+            value = getattr(slot.owner, slot.name)
+            target = buffers[slot.buffer]
+            if slot.shape:
+                if not isinstance(value, np.ndarray) or value.shape != slot.shape:
+                    return False
+                target[slot.offset:slot.offset + slot.size] = value.ravel()
+            else:
+                found = value_kind(value)
+                if found is None or found[0] != slot.kind or found[1]:
+                    return False
+                target[slot.offset] = value
+        return True
+
+    def scatter(self, buffers, keys=None):
+        """Write the stored values back into the Python objects."""
+        for key in (self.written if keys is None else keys):
+            slot = self.slots[key]
+            source = buffers[slot.buffer]
+            if slot.shape:
+                dtype = {"f": float, "i": np.int64, "b": bool}[slot.kind]
+                value = source[slot.offset:slot.offset + slot.size].astype(dtype).reshape(slot.shape)
+            else:
+                number = float(source[slot.offset])
+                value = number if slot.kind == "f" else (bool(number) if slot.kind == "b" else int(number))
+            setattr(slot.owner, slot.name, value)
+
+
+class Guard:
+    __slots__ = ("owner", "name", "value", "digest")
+
+    def __init__(self, owner, name, value, digest=None):
+        self.owner = owner
+        self.name = name
+        self.value = value
+        self.digest = digest
+
+
+def _digest(array):
+    return hashlib.blake2b(np.ascontiguousarray(array).view(np.uint8), digest_size=16).digest()
+
+
+def _same(a, b):
+    if a is b:
+        return True
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, float):
+        return a == b or (a != a and b != b)
+    if isinstance(a, (int, str, bool, bytes, type(None))):
+        return a == b
+    return False
+
+
+class Context:
+    """Answers the reader's questions about objects, and records what it assumed."""
+
+    def __init__(self, layout, buffers):
+        self.layout = layout
+        self.buffers = buffers          # name -> (pointer, tangent pointer or None)
+        self.guards = {}
+        self.no_runtime_errors = []
+        self.node = None
+        self.known_values = {}          # (id(owner), name) -> value written while compiling
+        self.memo = {}
+        self.generation = 0
+        self.branch_depth = 0
+        self.constants = []             # arrays whose data the code reads
+        self.tangent_slots = None       # slot keys that may carry a tangent; None means all
+        self.known_reads = set()        # attributes read as fixed values
+        self.code = None
+
+    # ---- Reader hooks ------------------------------------------------------------
+    def at(self, node):
+        self.node = node
+
+    def mark(self):
+        return dict(self.known_values), self.branch_depth
+
+    def reset(self, mark):
+        known, depth = mark
+        self.known_values = dict(known)
+        self.branch_depth = depth
+        self.generation += 1
+        self.memo.clear()
+
+    def enter_branch(self, test):
+        self.branch_depth += 1
+        self.generation += 1
+
+    def leave_branch(self):
+        self.branch_depth -= 1
+        self.generation += 1
+
+    def is_view(self, owner, name):
+        return None
+
+    def guard_closure(self, cell, value):
+        self._guard(cell, "cell_contents", value)
+
+    def guard_global(self, namespace, name, value):
+        if isinstance(value, (types.ModuleType, types.FunctionType, type, types.BuiltinFunctionType)):
+            # Modules, functions and classes are taken as fixed once imported.
+            return
+        self._guard(_Namespace(namespace), name, value)
+
+    def _guard(self, owner, name, value):
+        key = (id(owner) if not isinstance(owner, _Namespace) else id(owner.namespace), name)
+        if key in self.guards:
+            return
+        digest = None
+        if isinstance(value, np.ndarray):
+            digest = _digest(value)
+        elif isinstance(value, (list, dict)) and not isinstance(value, (LocalList, LocalDict)):
+            digest = _shallow(value)
+        self.guards[key] = Guard(owner, name, value, digest)
+
+    # ---- Attributes ------------------------------------------------------------------
+    def get_attribute(self, reader, owner, name):
+        key = (id(owner), name)
+        if key in self.known_values:
+            return self.known_values[key]
+        if isinstance(owner, State):
+            if name in _SLOT_ATTRIBUTES:
+                return self.state_slot(reader, owner, name)
+            if name == "value" and owner._expr is not None:
+                return self.derived_value(reader, owner)
+        if name in RUNTIME_ATTRIBUTES and name in getattr(owner, "__dict__", {}):
+            return self.attribute_slot(reader, owner, name)
+        slot = self.layout.find(owner, name)
+        if slot is not None and not isinstance(owner, State):
+            return self.load_slot(reader, slot)
+        return self.lookup(reader, owner, name)
+
+    def lookup(self, reader, owner, name):
+        """Python's attribute lookup, running properties and ``__getattr__`` through the reader."""
+        if isinstance(owner, (types.ModuleType,)):
+            value = getattr(owner, name)
+            return value
+        if isinstance(owner, type):
+            return getattr(owner, name)
+        kind = type(owner)
+        descriptor = None
+        for klass in kind.__mro__:
+            if name in klass.__dict__:
+                descriptor = klass.__dict__[name]
+                break
+        if isinstance(descriptor, property):
+            if isinstance(descriptor.fget, types.FunctionType):
+                return reader.inline(descriptor.fget, [owner], {})
+            if descriptor.fget is None:
+                raise AttributeError(name)
+            raise Unsupported(f"built-in property {name}")
+        if isinstance(descriptor, types.FunctionType):
+            return types.MethodType(descriptor, owner)
+        if isinstance(descriptor, staticmethod):
+            return descriptor.__func__
+        if isinstance(descriptor, classmethod):
+            return types.MethodType(descriptor.__func__, kind)
+        if descriptor is not None and hasattr(type(descriptor), "__get__") and not isinstance(
+                descriptor, (types.MemberDescriptorType, types.GetSetDescriptorType)) and \
+                (hasattr(type(descriptor), "__set__") or hasattr(type(descriptor), "__delete__")):
+            if python_method(descriptor, "__get__") is not None:
+                return reader.inline(python_method(descriptor, "__get__"), [descriptor, owner, kind], {})
+        instance = getattr(owner, "__dict__", None)
+        if isinstance(descriptor, types.MemberDescriptorType) or (instance is not None and name in instance):
+            try:
+                value = getattr(owner, name)
+            except AttributeError:
+                value = _MISSING
+            if value is not _MISSING:
+                if not isinstance(owner, (LocalList, LocalDict)):
+                    self._guard(owner, name, value)
+                    self.known_reads.add((id(owner), name))
+                return value
+        if descriptor is not None:
+            if python_method(descriptor, "__get__") is not None:
+                return reader.inline(python_method(descriptor, "__get__"), [descriptor, owner, kind], {})
+            return getattr(owner, name)
+        getattr_function = python_method(owner, "__getattr__")
+        if getattr_function is not None:
+            return reader.inline(getattr_function, [owner, name], {})
+        return getattr(owner, name)
+
+    def set_attribute(self, reader, owner, name, value, direct=False):
+        if isinstance(owner, State) and name in _SLOT_ATTRIBUTES:
+            if name != "_value":
+                raise Unsupported("changing the history of a State")
+            return self.store_state(reader, owner, value)
+        if name in RUNTIME_ATTRIBUTES:
+            raise Unsupported(f"setting {name} while evaluating")
+        for klass in (() if direct else type(owner).__mro__):
+            if name in klass.__dict__:
+                descriptor = klass.__dict__[name]
+                if isinstance(descriptor, property):
+                    if not isinstance(descriptor.fset, types.FunctionType):
+                        raise Unsupported(f"setting property {name}")
+                    reader.inline(descriptor.fset, [owner, value], {})
+                    return
+                break
+        setter = None if direct else python_method(owner, "__setattr__")
+        if setter is not None:
+            reader.inline(setter, [owner, name, value], {})
+            return
+        key = (id(owner), name)
+        found = ((value.dtype, value.shape) if isinstance(value, Array) else (value.kind, ())) \
+            if runtime(value) else value_kind(value)
+        slot = self.layout.find(owner, name)
+        if found is not None and not isinstance(owner, (types.ModuleType, type)):
+            # A number kept on an object between evaluations lives in a slot.
+            if slot is None:
+                slot = self.layout.slot(owner, name, *found)
+            if (slot.kind, slot.shape) != found:
+                raise Unsupported(f"attribute {name} changes type while evaluating")
+            self.store_slot(reader, slot, value)
+            return
+        current = self.known_values.get(key, getattr(owner, name, _MISSING))
+        if slot is None and not runtime(value) and _same(current, value):
+            return
+        raise Unsupported(f"setting attribute {name} of a {type(owner).__name__} while evaluating")
+
+    def mutate_known(self, reader, owner, name, args, kwargs):
+        raise Unsupported(f"changing a {type(owner).__name__} while evaluating")
+
+    # ---- State slots --------------------------------------------------------------------
+    def state_slot(self, reader, state, name):
+        layout = self.layout
+        slot = layout.find(state, name)
+        if slot is None:
+            value = getattr(state, name)
+            found = value_kind(value)
+            if found is None:
+                # None, strings and other objects are taken as fixed.
+                self._guard(state, name, value)
+                return value
+            slot = layout.slot(state, name, *found)
+        return self.load_slot(reader, slot)
+
+    def load_slot(self, reader, slot):
+        code = reader.code
+        pointer, tangents = self.buffers[slot.buffer]
+        b = code.builder
+        where = b.gep(pointer, [I64(slot.offset)]) if slot.offset else pointer
+        tangent = None
+        if code.width and tangents is not None and slot.kind == "f" and self._has_tangent(slot):
+            tangent = b.gep(tangents, [I64(slot.offset * code.width)]) if slot.offset else tangents
+        array = Array(slot.kind, slot.shape, where, tangent, readonly=slot.buffer != "values")
+        if slot.shape:
+            return array
+        scalar = code.load(array, 0)
+        scalar.numpy = False
+        return scalar
+
+    def _has_tangent(self, slot):
+        if slot.buffer != "values":
+            return False
+        return self.tangent_slots is None or (id(slot.owner), slot.name) in self.tangent_slots
+
+    def store_state(self, reader, state, value):
+        code = reader.code
+        layout = self.layout
+        slot = layout.find(state, "_value")
+        found = None
+        if runtime(value):
+            found = (value.dtype, value.shape) if isinstance(value, Array) else (value.kind, ())
+        else:
+            found = value_kind(value)
+            if found is None:
+                current = self.known_values.get((id(state), "_value"), state._value)
+                if slot is None and _same(current, value):
+                    return
+                raise Unsupported("storing a value that is not a number in a State")
+        if slot is None:
+            slot = layout.slot(state, "_value", *found)
+        if found != (slot.kind, slot.shape):
+            raise Unsupported("a State changes type while evaluating")
+        self.store_slot(reader, slot, value)
+
+    def store_slot(self, reader, slot, value):
+        code = reader.code
+        if slot.shape:
+            target = self.load_slot(reader, slot)
+            source = value if runtime(value) else reader.library.constant_array(reader, np.asarray(value))
+            if source.pointer is not target.pointer:
+                if source.size <= 16:
+                    for i in range(source.size):
+                        code.store(target, i, code.load(source, i))
+                else:
+                    code.copy_into(target, source)
+        else:
+            pointer, tangents = self.buffers["values"]
+            where = code.builder.gep(pointer, [I64(slot.offset)]) if slot.offset else pointer
+            t = None
+            if code.width and tangents is not None and slot.kind == "f" and self._has_tangent(slot):
+                t = code.builder.gep(tangents, [I64(slot.offset * code.width)]) if slot.offset else tangents
+            target = Array(slot.kind, (), where, t)
+            scalar = value if runtime(value) else reader.library.scalar_constant(reader, value)
+            code.store(target, 0, scalar)
+        self.layout.written.add((id(slot.owner), slot.name))
+        self.generation += 1
+
+    def attribute_slot(self, reader, owner, name):
+        slot = self.layout.find(owner, name)
+        if slot is None:
+            found = value_kind(getattr(owner, name))
+            if found is None or found[1]:
+                raise Unsupported(f"attribute {name} is not a number")
+            slot = self.layout.slot(owner, name, *found)
+        return self.load_slot(reader, slot)
+
+    def derived_value(self, reader, state):
+        """The value of a derived State, computed once while nothing it reads changes."""
+        code = reader.code
+        block = code.position()
+        entry = self.memo.get(id(state))
+        if entry is not None:
+            generation, memo_block, length, value = entry
+            if generation == self.generation and memo_block is block and len(block.instructions) >= length:
+                return value
+        value = self.lookup(reader, state, "value")
+        block = code.position()
+        self.memo[id(state)] = (self.generation, block, len(block.instructions), value)
+        return value
+
+    # ---- Arrays --------------------------------------------------------------------------
+    def note_view(self, base, view):
+        pass
+
+    def may_overlap(self, a, b):
+        return a.pointer is b.pointer
+
+    def wrote_array(self, reader, array):
+        self.generation += 1
+
+    def constant_array(self, reader, value):
+        """A read-only array whose data stay in the NumPy array."""
+        kind = value.dtype.kind
+        if kind not in "biuf":
+            raise Unsupported(f"array of {value.dtype}")
+        data = np.ascontiguousarray(value, dtype=float)
+        if data is not value:
+            data = data.copy()
+        data.setflags(write=False)
+        code = reader.code
+        index = len(self.constants)
+        self.constants.append(data)
+        pointer = self.constant_pointer(code, index)
+        dtype = {"b": "b", "i": "i", "u": "i", "f": "f"}[kind]
+        return Array(dtype, value.shape, pointer, None, readonly=True)
+
+    def constant_pointer(self, code, index):
+        name = f"constant_{index}"
+        module = code.module
+        try:
+            variable = module.get_global(name)
+        except KeyError:
+            variable = ir.GlobalVariable(module, DP, name)
+            variable.initializer = ir.Constant(DP, None)
+        return code.builder.load(variable)
+
+    def index_table(self, code, flat):
+        table = np.asarray(flat, dtype=np.int64)
+        name = f"index_{len(code.module.globals)}"
+        array_type = ir.ArrayType(I64, len(table))
+        variable = ir.GlobalVariable(code.module, array_type, name)
+        variable.initializer = ir.Constant(array_type, [int(v) for v in table])
+        variable.global_constant = True
+        variable.linkage = "internal"
+        return code.builder.bitcast(variable, I64.as_pointer())
+
+    # ---- Guards ---------------------------------------------------------------------------
+    def guards_hold(self):
+        return all(check(guard) for guard in self.guards.values())
+
+
+class _Namespace:
+    """A module's globals, so they can be guarded like attributes."""
+
+    def __init__(self, namespace):
+        self.namespace = namespace
+
+    def get(self, name):
+        return self.namespace.get(name, _MISSING)
+
+
+def check(guard):
+    owner = guard.owner
+    current = owner.get(guard.name) if isinstance(owner, _Namespace) else getattr(owner, guard.name, _MISSING)
+    if not _same(current, guard.value):
+        return False
+    if guard.digest is not None:
+        if isinstance(current, np.ndarray):
+            return _digest(current) == guard.digest
+        return _shallow(current) == guard.digest
+    return True
+
+
+def _shallow(value):
+    if isinstance(value, dict):
+        return tuple((id(k), id(v)) for k, v in value.items())
+    return tuple(id(v) for v in value)
+
+
+class _Missing:
+    pass
+
+
+_MISSING = _Missing()
