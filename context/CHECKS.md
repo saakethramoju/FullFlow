@@ -29,7 +29,11 @@ Three examples cannot repeat a solve in 5.0.1, and a fourth repeats it different
 
 ## A private model
 
-If one is in the environment, work on a scratch copy and leave its repository unchanged. Test it as it is, without rewriting it to suit FullFlow. Compare every track with 5.0.1 for the plain run and for the variations the prompt lists. Keep its name, code, data and results out of this repository. If it shows a slow pattern that `vehicle.py` lacks, add a made-up version there.
+If one is in the environment, work on a scratch copy and leave its repository unchanged. Test it as it is, without rewriting it to suit FullFlow.
+
+Use the branch the prompt names, and check it is the one checked out, because a clone may start on another. Fetch it, note the commit, and stay on that commit for every comparison. If newer commits have arrived by the end, test the newest one too, against 5.0.1 results from that same commit.
+
+Compare every track with 5.0.1 for the plain run, a long run, and the variations the prompt lists. Keep its name, code, data and results out of this repository. If it shows a slow pattern that `vehicle.py` lacks, add a made-up version there.
 
 ## What to test
 
