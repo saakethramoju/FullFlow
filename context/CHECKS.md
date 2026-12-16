@@ -1,0 +1,64 @@
+# Checks
+
+## Environments
+
+```bash
+uv venv --python 3.13 ~/reference
+uv pip install --python ~/reference/bin/python "fullflow[examples]==5.0.1"
+
+uv venv --python 3.13 ~/work
+uv pip install --python ~/work/bin/python numpy scipy rich h5py "fullplot>=2.0.0" "thermoprop>=2.0.0" matplotlib llvmlite pytest
+uv pip install --python ~/work/bin/python --no-deps -e .
+```
+
+The experiment in `context/prototype` also needs a C compiler. FullFlow itself must not.
+
+## Compare with 5.0.1
+
+```bash
+~/reference/bin/python context/benchmarks/measure.py reference.npz      # about 10 minutes
+~/work/bin/python context/benchmarks/measure.py new.npz
+~/work/bin/python context/benchmarks/measure.py --compare reference.npz new.npz
+```
+
+Name scripts after the output file to run only those. The comparison prints the speed ratio of each solve and the largest difference in any saved number. Summary entries such as `time_max` can jump when a track has two nearly equal peaks, so look at the track itself before calling that a failure.
+
+Three examples cannot repeat a solve in 5.0.1, and a fourth repeats it differently (see `RISKS.md`). They show `REPEAT FAILED` or no repeat ratio.
+
+## What to test
+
+**Accuracy**
+
+- Models with a known answer: exponential decay, an oscillator, a draining tank, two coupled tanks, a stiff pair, and one with a stored state different from its variable
+- Error against `dt` falls at the method's rate
+- Conserved mass, energy and momentum stay conserved
+- Compiled and Python evaluations agree at random valid points, for every built-in component
+- Derivatives agree with differences, and linearization with a hand-worked case
+
+**Unusual models**
+
+- Components that branch on data, loop until converged, return early, or raise an error
+- Inputs that are unassigned, `None`, text, dictionaries, lists, or other components
+- Values stored on `self`, module constants changed between solves, lambdas, nested functions, functions without source
+- Printing, random numbers and lists that grow inside `evaluate_states`
+- Array states, derived array states, grouped equations, tables of 100,000 values
+- Real loops, false loops, and more equations than unknowns
+- Bounds, invalid trial points, and steps that fail and are retried
+
+**Running**
+
+- Two networks in turn, two solvers on one network, nested solves, separate processes
+- Snapshot, restore and repeat gives exactly the first result
+- Switches at a step boundary, several at once, and fast sampling
+- History modes `full`, `tracked` and `summary`
+- No compiler, no writable cache, damaged cache
+- Memory stays level over a million steps with summary history
+
+**Speed**
+
+- Each target in `GOALS.md`
+- Time against size for 10, 100, 1000 and 5000 unknowns
+- Time per step constant from the start to the end of a long run
+- For each example with outside code, the time with that code and the time without it. To take it out, record its inputs and outputs in one run and replay them in the next.
+
+Time one thing at a time on a quiet machine, and report the median of at least three runs.
