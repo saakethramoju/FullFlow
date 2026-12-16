@@ -69,7 +69,6 @@ one- and two-axis groups that store `x` and `y` axis datasets next to the output
 
 `Map` evaluates all outputs together, caches the most recently interpolated
 point, and uses a direct interpolation path for one- and two-dimensional maps.
-On long runs FullFlow also turns Map tables into fast native code by itself.
 Map outputs have a `.derivative` like any State.
 This is useful inside repeated network evaluations, but it does not change the
 model's physical or numerical accuracy: the grid density and interpolation

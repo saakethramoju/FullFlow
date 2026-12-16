@@ -22,10 +22,6 @@ __all__ = [
     "label_state_refs",
 ]
 
-# Returned by a native kernel that does not answer a read.
-NATIVE_MISS = object()
-
-
 @runtime_checkable
 class StateLike(Protocol):
     """Protocol implemented by objects that behave like FullFlow states."""
@@ -138,7 +134,6 @@ class State(StateValueOperations):
         "_labels",
         "_iteration_observer",
         "_derivative",
-        "_native",
     )
 
     def __init__(
@@ -160,7 +155,6 @@ class State(StateValueOperations):
         self._labels: list[str] = []
         self._iteration_observer = None
         self._derivative = None
-        self._native = None
 
         if value is not None:
             self.value = value
@@ -356,11 +350,6 @@ class State(StateValueOperations):
     @property
     def value(self) -> Any:
         if self._expr is not None:
-            native = self._native
-            if native is not None:
-                value = native.read(self)
-                if value is not NATIVE_MISS:
-                    return value
             try:
                 value = self._expr()
                 if type(value) is float and self._array_shape is None and type(self) is State:

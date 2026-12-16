@@ -6,7 +6,7 @@ from collections import OrderedDict
 
 import numpy as np
 
-from fullflow.System.State import State, is_state_like
+from fullflow.System.State import State, _is_state_like_type, is_state_like
 from fullflow.System.Component import Component
 from fullflow.Solvers.state_copy import (
     NetworkStateSnapshot, _SCALAR_TYPES, field_names as _field_names, output_owners, release_pins,
@@ -26,19 +26,45 @@ _DIAGNOSTIC_ATTRIBUTES = {
 
 
 _ATOMIC = frozenset((str, int, float, bool, type(None), bytes))
+_FOREIGN_MODULES = ('numpy', 'scipy', 'fullplot', 'builtins')
+_MODE_NAMES: dict[str, bool] = {}
+_SIGNATURE_TYPES = (str, int, float, bool, type(None), bytes, complex, np.number,
+                    np.ndarray, list, tuple, dict, set, frozenset)
+_SIGNATURE_EXACT = frozenset(_SIGNATURE_TYPES)
+_CAPTURED_TYPES = (str, int, float, bool, type(None), bytes, np.ndarray, list, tuple, dict, set, frozenset,
+                   Component)
 
 
 def _frozen(value) -> bool:
     """True for scalars and tuples of them, which a checkpoint can share."""
     kind = type(value)
-    return kind in _ATOMIC or (kind is tuple and all(_frozen(item) for item in value))
+    if kind in _ATOMIC:
+        return True
+    if kind is not tuple:
+        return False
+    for item in value:
+        if type(item) not in _ATOMIC and not _frozen(item):
+            return False
+    return True
 
 
 def _copy(value, array_cache=None):
     """Return a checkpoint-safe copy, reusing unchanged array snapshots."""
     kind = type(value)
-    if kind in _ATOMIC:
+    if kind in _ATOMIC or kind is State:
         return value
+    if kind is list or kind is tuple:
+        shared = True
+        for item in value:
+            item_kind = type(item)
+            if item_kind is State:
+                shared = False
+            elif item_kind not in _ATOMIC:
+                break
+        else:
+            if kind is list:
+                return list(value)
+            return value if shared else tuple(list(value))
     if kind is tuple and _frozen(value):
         return value
     if kind is list and all(type(item) in _ATOMIC for item in value):
@@ -78,7 +104,7 @@ def _copy(value, array_cache=None):
     return value
 
 
-def _same(actual, expected):
+def _same(actual, expected, _active=None):
     """Compare numerical contents while preserving State and Component identity."""
     if is_state_like(expected) or isinstance(expected, Component):
         return actual is expected
@@ -91,11 +117,11 @@ def _same(actual, expected):
             return np.array_equal(actual, expected)
     if isinstance(expected, dict):
         return isinstance(actual, dict) and actual.keys() == expected.keys() and all(
-            _same(actual[key], value) for key, value in expected.items()
+            _same(actual[key], value, _active) for key, value in expected.items()
         )
     if isinstance(expected, (list, tuple)):
         return type(actual) is type(expected) and len(actual) == len(expected) and all(
-            _same(left, right) for left, right in zip(actual, expected)
+            _same(left, right, _active) for left, right in zip(actual, expected)
         )
     if isinstance(expected, (set, frozenset)):
         return type(actual) is type(expected) and actual == expected
@@ -103,7 +129,35 @@ def _same(actual, expected):
         return isinstance(actual, (int, float, complex, np.number)) and bool(np.isnan(actual))
     if isinstance(expected, (str, int, float, bool, type(None), bytes, complex, np.number)):
         return actual == expected
-    return actual is expected
+    if actual is expected:
+        return True
+    kind = type(expected)
+    if type(actual) is not kind or kind.__eq__ is not object.__eq__:
+        return False
+    # An object without value comparison matches a copy with the same fields.
+    names = _field_names(expected)
+    if not names or _field_names(actual) != names:
+        return False
+    key = (id(actual), id(expected))
+    if _active is None:
+        _active = set()
+    elif key in _active:
+        return True
+    _active.add(key)
+    try:
+        for name in names:
+            try:
+                left, right = getattr(actual, name), getattr(expected, name)
+            except AttributeError:
+                return False
+            try:
+                if not _same(left, right, _active):
+                    return False
+            except (ValueError, TypeError, RecursionError):
+                return False
+        return True
+    finally:
+        _active.discard(key)
 
 
 class OperatingCheckpoint:
@@ -156,32 +210,39 @@ class OperatingCheckpoint:
     def _capture_attributes(self):
         """Capture mutable attributes needed to restore the operating point."""
         seen = set()
+        network = self.network
+        array_cache = self._array_cache
+        attributes = self.attributes
+        scalar_types = _SCALAR_TYPES
+        state_like = _is_state_like_type
+        passive = _SCALAR_TYPES | {State}
 
         def visit(obj, depth):
             """Visit nested values while collecting checkpoint data."""
-            # Exact built-in scalars cannot contain restorable attributes.
-            # Avoid inspecting them on every accepted timestep.
-            if type(obj) in (str, int, float, bool, bytes, type(None), complex):
+            kind = type(obj)
+            if kind in scalar_types:
                 return
-            if depth > 4 or id(obj) in seen or (is_state_like(obj) and not isinstance(obj, Component)) or obj is self.network:
+            if depth > 4 or id(obj) in seen or (state_like(kind) and not isinstance(obj, Component)) or obj is network:
                 return
             seen.add(id(obj))
             if isinstance(obj, (list, tuple, set, frozenset)):
-                for item in tuple(obj):
-                    if type(item) not in _SCALAR_TYPES:
-                        visit(item, depth + 1)
+                if depth < 4:
+                    for item in tuple(obj):
+                        if type(item) not in passive:
+                            visit(item, depth + 1)
                 return
             if isinstance(obj, dict):
-                for item in tuple(obj.values()):
-                    if type(item) not in _SCALAR_TYPES:
-                        visit(item, depth + 1)
+                if depth < 4:
+                    for item in tuple(obj.values()):
+                        if type(item) not in passive:
+                            visit(item, depth + 1)
                 return
-            if depth and getattr(type(obj), '__module__', '').startswith(('numpy', 'scipy', 'fullplot', 'builtins')):
+            if depth and getattr(kind, '__module__', '').startswith(_FOREIGN_MODULES):
                 return
             names = _field_names(obj)
             if not names:
                 return
-            static = getattr(type(obj), "_checkpoint_static", None)
+            static = getattr(kind, "_checkpoint_static", None)
             if static:
                 names = [name for name in names if name not in static]
             attrs = {}
@@ -190,28 +251,29 @@ class OperatingCheckpoint:
                     value = getattr(obj, name)
                 except Exception:
                     continue
-                if type(value) in _SCALAR_TYPES:
+                value_kind = type(value)
+                if value_kind in scalar_types:
                     attrs[name] = value
                     continue
-                if value is self.network or (is_state_like(value) and not isinstance(value, Component)):
+                if value is network or (state_like(value_kind) and not isinstance(value, Component)):
                     continue
-                if isinstance(value, (str, int, float, bool, type(None), bytes, np.ndarray, list, tuple, dict, set, frozenset, Component)):
-                    attrs[name] = _copy(value, self._array_cache)
+                if isinstance(value, _CAPTURED_TYPES):
+                    attrs[name] = _copy(value, array_cache)
                 visit(value, depth + 1)
-            self.attributes.append((obj, attrs))
+            attributes.append((obj, attrs))
 
-        for component in self.network.component_list:
+        for component in network.component_list:
             visit(component, 0)
-        for balance in self.network.balance_list:
+        for balance in network.balance_list:
             visit(balance, 0)
 
     def _signature(self):
         """Return the checkpoint signature used for validation."""
         values = []
+        captured = self.states.values
         for state in self.states.states:
-            raw = self.states.values[state][0]
-            if isinstance(raw, (str, int, float, bool, type(None), bytes, complex, np.number,
-                                np.ndarray, list, tuple, dict, set, frozenset)):
+            raw = captured[state][0]
+            if type(raw) in _SIGNATURE_EXACT or isinstance(raw, _SIGNATURE_TYPES):
                 values.append((state, raw, state._expr, state.bounds))
         return values
 
@@ -221,11 +283,18 @@ class OperatingCheckpoint:
         for state in self.states.states:
             if isinstance(state._value, (bool, str)):
                 flags.append((id(state), state._value))
+        mode_names = _MODE_NAMES
         for obj, attrs in self.attributes:
             for name in attrs:
-                value = getattr(obj, name, None)
-                if isinstance(value, bool) and (name in ('is_active', 'is_triggered', 'has_aborted') or name.startswith('_active') or name.endswith(('_enabled', '_active'))):
-                    flags.append((id(obj), name, value))
+                is_mode = mode_names.get(name)
+                if is_mode is None:
+                    is_mode = mode_names[name] = (
+                        name in ('is_active', 'is_triggered', 'has_aborted')
+                        or name.startswith('_active') or name.endswith(('_enabled', '_active')))
+                if is_mode:
+                    value = getattr(obj, name, None)
+                    if isinstance(value, bool):
+                        flags.append((id(obj), name, value))
         return tuple(flags)
 
     def validate(self):

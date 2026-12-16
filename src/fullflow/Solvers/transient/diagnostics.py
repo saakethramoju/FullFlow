@@ -62,6 +62,10 @@ def _sensor_value_text(value: Any, role: str, fmt: str = ".6g") -> Text:
     return _plain(text, SENSOR_ROLE_STYLES.get(_sensor_role(role)))
 
 
+def _count(n: int, one: str, many: str) -> str:
+    return f"{n} {one if n == 1 else many}"
+
+
 class TransientPrinter:
     """Build and print transient solver diagnostics."""
 
@@ -107,22 +111,26 @@ class TransientPrinter:
 
     def print_step(self, diagnostics) -> None:
         """Print one compact accepted-step progress line."""
-        retry_text = f", retries={diagnostics.retries}" if diagnostics.retries else ""
+        parts = [
+            f"t={diagnostics.time:.9g}",
+            f"dt={diagnostics.dt:.9g}",
+            f"error={diagnostics.max_scaled_residual:.1e}",
+        ]
+        if diagnostics.retries:
+            parts.append(_count(diagnostics.retries, "retry", "retries"))
         work = diagnostics.work or {}
-        work_text = (
-            f", compute time={work['wall_seconds']:.4f} s"
-            f", model evaluations={work['residual_calls']}"
-            f", Jacobian builds={work['newton_jacobian_builds']}"
-            f", fallback solves={work['scipy_solves']}"
-            if work else ""
-        )
-        self.console.print(
-            f"Step: "
-            f"t={diagnostics.time:.9g}, "
-            f"dt={diagnostics.dt:.9g}, "
-            f"largest scaled error={diagnostics.max_scaled_residual:.3e}"
-            f"{retry_text}{work_text}"
-        )
+        if work:
+            parts += [
+                f"{work['wall_seconds']:.3f} s",
+                _count(work["residual_calls"], "eval", "evals"),
+                _count(work["newton_jacobian_builds"], "Jacobian", "Jacobians"),
+            ]
+            if work["scipy_solves"]:
+                parts.append(_count(work["scipy_solves"], "fallback solve", "fallback solves"))
+        console = self.console
+        # Highlighting only adds styles, which a console without colors never writes.
+        plain = console.color_system is None and not console.record and not console.is_jupyter
+        console.print("  ".join(parts), highlight=False if plain else None)
 
     def print_summary(
         self,

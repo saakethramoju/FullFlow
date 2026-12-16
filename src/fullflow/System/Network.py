@@ -11,6 +11,9 @@ if TYPE_CHECKING:
     from fullflow.System import Balance, Component, State
 
 
+_PLAIN_EXPORT_TYPES = frozenset((float, int, str, bool, type(None)))
+
+
 class _NetworkSnapshot:
     """Reusable initial operating point for one unchanged Network."""
 
@@ -139,16 +142,20 @@ class Network:
         self.mark_structure_changed()
 
     def _validate_export_names(self) -> None:
-        for names in (
+        checked = (
             [owner.name for owner in self.component_list + self.balance_list],
             [track["name"] for track in self.tracked_state_list],
-        ):
+        )
+        if checked == self.__dict__.get("_valid_export_names"):
+            return
+        for names in checked:
             seen = set()
             for name in names:
                 key = safe_group_name(name)
                 if key in seen:
                     raise ValueError(f"{self.name}: duplicate export name {name!r}.")
                 seen.add(key)
+        self._valid_export_names = checked
 
     def validate_component_references(self) -> None:
         """Reject cross-network or stale Component references before solving."""
@@ -363,6 +370,19 @@ class Network:
 
     @staticmethod
     def _safe_value(value: Any) -> Any:
+        kind = type(value)
+        if kind in _PLAIN_EXPORT_TYPES:
+            return value
+        if kind is State:
+            if value._expr is None and value._value is None:
+                return "<uninitialized>"
+            try:
+                inner = value.value
+                if type(inner) in _PLAIN_EXPORT_TYPES:
+                    return inner
+                return Network._safe_value(inner)
+            except Exception:
+                return "<unavailable>"
         if isinstance(value, Component):
             return f"<{type(value).__name__}: {value.name}>"
         if is_state_like(value):
@@ -548,17 +568,19 @@ class Network:
         records: list[dict[str, Any]],
         ignored_attributes: set[str],
     ) -> None:
+        owner_name = owner.name
+        owner_type = owner.__class__.__name__
+        safe_value = self._safe_value
+        append = records.append
         for attr_name, attr_value in tuple(owner.__dict__.items()):
             if attr_name in ignored_attributes or attr_name.startswith("_"):
                 continue
-
-            self._append_record(
-                records,
-                owner.name,
-                owner.__class__.__name__,
-                attr_name,
-                self._safe_value(attr_value),
-            )
+            append({
+                "component_name": owner_name,
+                "component_type": owner_type,
+                "attribute": attr_name,
+                "value": safe_value(attr_value),
+            })
 
         # Include virtual attributes supplied specifically for export.
         export_attributes = getattr(owner, "export_attributes", {})

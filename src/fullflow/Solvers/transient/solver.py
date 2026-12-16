@@ -148,11 +148,11 @@ class Transient:
 
     @staticmethod
     def _validate_timestep(dt: float) -> float:
-        """Return numeric ``dt`` and reject removed automatic timestep modes."""
+        """Return ``dt`` as a positive float."""
         if isinstance(dt, str):
             raise ValueError(
-                "dt must be a positive number. Automatic timestep modes "
-                "were removed so timestep accuracy stays under user control."
+                "dt must be a positive number; FullFlow does not choose "
+                "the timestep automatically."
             )
 
         dt = float(dt)
@@ -333,7 +333,10 @@ class Transient:
             cache.set_transient_context(dt=0.0)
             if consistent:
                 references = switches.consistency.references(cache)
+                known, hold = context.known, context.hold
                 switches.consistency.solve(cache, t, settings, state_settings, references)
+                # Same point: the rates being resolved still apply to its history.
+                context.known, context.hold = known, hold
                 cache.clear_previous_values()
                 cache.store_previous_values()
             else:

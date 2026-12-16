@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from numbers import Real
 from typing import Any
 
@@ -20,12 +21,21 @@ class SolutionRecords(list):
         from .linearization.checkpoints import _copy
 
         rows = []
-        for record in records:
-            row = dict(record)
-            row["value"] = _copy(record["value"])
-            if time_value is not None:
-                row["time"] = float(time_value)
-            rows.append(row)
+        append = rows.append
+        if time_value is None:
+            for record in records:
+                row = dict(record)
+                row["value"] = _copy(record["value"])
+                append(row)
+        else:
+            time_float = None
+            for record in records:
+                row = dict(record)
+                row["value"] = _copy(record["value"])
+                if time_float is None:
+                    time_float = float(time_value)
+                row["time"] = time_float
+                append(row)
         self.extend(rows)
         return rows
 
@@ -43,6 +53,8 @@ def _snapshot(value: Any) -> Any:
 
 
 def _scalar(value: Any) -> float | None:
+    if type(value) is float:
+        return value if math.isfinite(value) else None
     if isinstance(value, (bool, np.bool_)):
         return None
     if isinstance(value, (Real, np.number)):

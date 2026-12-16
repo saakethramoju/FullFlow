@@ -17,9 +17,7 @@ from fullflow.Exceptions import SensorDataStop, SolverSetupError, TransientStepE
 from .newton import JacobianStructure, ModifiedNewtonFailure, solve_modified_newton
 from fullflow.Solvers.equation_scaling import EquationScaling
 from fullflow.Engine.runtime import (
-    ScheduleChanged, arm_native_residual, compare_native, defer_states, disarm_native_residual, drop_deferred,
-    engine_enabled, has_native, native_armed, native_residual, restore_states, resume, retrace, settle_states, suspend,
-    transient_rows, verify_evaluation,
+    ScheduleChanged, engine_enabled, restore_states, resume, retrace, suspend, verify_evaluation,
 )
 from fullflow.Solvers.nonlinear import HAS_LEAST_SQUARES_CALLBACK, NumericalJacobian, residual_converged
 
@@ -296,7 +294,6 @@ class TransientStepSolve:
 
     def _control_values(self, cache) -> tuple:
         """Return the current transient control values."""
-        settle_states(cache)
         components = tuple(getattr(cache, "component_list", ()))
         component_ids = tuple(id(component) for component in components)
         cache_key = (id(cache), component_ids)
@@ -446,7 +443,6 @@ class TransientStepSolve:
     ) -> np.ndarray:
         """Undo speculative evaluations before retrying from the accepted state."""
         cache.clear_sequence_command_pending()
-        drop_deferred(cache)
         cache.restore_mutable_states(snapshot)
         self.network.time.value = t_new
         if hasattr(cache, "configure_sensor_balances"):
@@ -611,19 +607,6 @@ class TransientStepSolve:
             sol.message = "FullFlow accepted a converged residual at a SciPy iteration callback."
 
 
-    def _evaluate_at(self, x) -> None:
-        """Full evaluation at a trial point whose residual was formed natively."""
-        cache = self._active_cache or self._cache_getter()
-        cache.assign_iteration_values(x)
-        self.network.time.value = self._active_time
-        cache.set_transient_context(dt=self._active_dt)
-        cache.apply_sequence_commands(self._active_time)
-        self.evaluator.run(
-            max_passes=self._active_state_settings.max_passes,
-            tolerance=self._active_state_settings.tolerance,
-            cache=cache,
-        )
-
     def residual(self, x: np.ndarray) -> np.ndarray:
         """Compute current trial residual: dynamics, algebraic, then balances."""
         self.work_statistics["residual_calls"] += 1
@@ -633,15 +616,6 @@ class TransientStepSolve:
         self._last_debug_x = trial_snapshot
         self._last_debug_residual = None
         self._last_debug_error = None
-
-        context = (getattr(cache, "version", None), self._active_time, self._active_dt)
-        fused = native_residual(cache, trial_snapshot, context)
-        if fused is not None:
-            defer_states(cache, self._evaluate_at, trial_snapshot)
-            self._last_debug_residual = fused
-            self._last_valid_x = trial_snapshot
-            self._last_valid_residual = fused.copy()
-            return fused
 
         # Restore the trial coordinates and command context before evaluating
         # component equations; a residual call is not an accepted timestep.
@@ -656,8 +630,7 @@ class TransientStepSolve:
                 tolerance=self._active_state_settings.tolerance,
                 cache=cache,
             )
-            residual = transient_rows(cache, self._active_dt)
-            arm_native_residual(cache, context)
+            residual = cache.collect_residuals(self._active_dt)
             self._last_debug_residual = residual
             self._last_valid_x = trial_snapshot
 
@@ -1090,7 +1063,6 @@ class TransientStepSolve:
             self._pending_trial = None
             self._clear_newton_jacobian()
             cache.clear_sequence_command_pending()
-            drop_deferred(cache)
             cache.restore_mutable_states(accepted_snapshot)
             self.network.time.value = accepted_time
             raise
@@ -1160,7 +1132,6 @@ class TransientStepSolve:
         raw = getattr(model, "raw", None)
         if raw is None or not model.dt > 0.0 or not dt > 0.0:
             return None
-        settle_states(cache)
         position = {id(state): j for j, state in enumerate(cache.iteration_variables)}
         rows, columns, shifts = [], [], []
         change = 1.0 / dt - 1.0 / model.dt
@@ -1197,58 +1168,25 @@ class TransientStepSolve:
         self._engine_jacobian = rescaled
         return rescaled
 
-    def _native_probe_check(self, cache, program, trial):
-        """Python evaluation and rows at a probe point; native parts that disagree are disabled."""
-        cache.assign_iteration_values(trial)
-        self.network.time.value = self._active_time
-        cache.set_transient_context(dt=self._active_dt)
-        cache.apply_sequence_commands(self._active_time)
-        program.evaluate_python(trial.tolist())
-        rows = np.asarray(cache.collect_residuals(self._active_dt), dtype=float)
-        context = (getattr(cache, "version", None), self._active_time, self._active_dt)
-        compare_native(cache, program, trial, context, rows)
-        return rows
-
     def _engine_probe(self, cache, program, colored):
         """Jacobian probe that reruns only the blocks and rows a color group affects."""
         from fullflow.Engine.rows import RowSegments
 
-        if len(colored) < 3 or colored[4] != program.generation:
+        if len(colored) < 3:
             functions = program.probe_functions(colored[1].colors)
-            colored = self._engine_colored = colored[:2] + (functions, [None], program.generation)
+            colored = self._engine_colored = colored[:2] + (functions, [None])
         functions, layout = colored[2], colored[3]
         group_rows = colored[1].group_rows
         base = [None]
-        check = [has_native(program)]
 
         def probe(trial, k):
             if k == 0:
                 base[0] = r = self.residual(trial)
                 return r
-            if check[0]:
-                # Once per Jacobian: the native parts against the Python path at a probe point.
-                check[0] = False
-                try:
-                    rows = self._native_probe_check(cache, program, trial)
-                except Exception:
-                    rows = None
-                if rows is not None:
-                    self.work_statistics["residual_calls"] += 1
-                    return rows
-            if "_native_pending" in cache.__dict__ or native_armed(
-                    cache, (getattr(cache, "version", None), self._active_time, self._active_dt)):
-                # A fused residual is armed, or the States are not at the base point.
-                return self.residual(trial)
             self.work_statistics["residual_calls"] += 1
-            disarm_native_residual(cache)
             try:
                 # Time, step size and commands were set by the full evaluation of probe 0.
                 functions[k](trial.tolist())
-                rows_kernel = program.__dict__.get("rows_kernel")
-                if rows_kernel:
-                    rows = rows_kernel(self._active_dt)
-                    if rows is not None:
-                        return rows
                 if layout[0] is None:
                     layout[0] = RowSegments(cache, len(base[0]), self._active_dt)
                 segments = layout[0].segments_for(group_rows[k])
@@ -1281,7 +1219,7 @@ class TransientStepSolve:
         return guess
 
     def _engine_run_once(self, *, t_new, dt, least_squares_settings, state_settings, commit, trial_guess):
-        """Modified Newton on the compiled residual; None hands the step to the general solver."""
+        """Modified Newton on the scheduled residual; None hands the step to the general solver."""
         from fullflow.Engine.newton import NewtonFailure, newton_solve
 
         least_squares_settings.validate()

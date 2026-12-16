@@ -32,9 +32,15 @@ def _atomic(value: Any) -> bool:
     if kind in _ATOMS:
         return True
     if kind is list or kind is tuple:
-        return all(_atomic(item) for item in value)
+        for item in value:
+            if type(item) not in _ATOMS and not _atomic(item):
+                return False
+        return True
     if kind is dict:
-        return all(type(key) in _ATOMS and _atomic(item) for key, item in value.items())
+        for key, item in value.items():
+            if type(key) not in _ATOMS or (type(item) not in _ATOMS and not _atomic(item)):
+                return False
+        return True
     return False
 
 
@@ -46,10 +52,67 @@ def _inert_input(value: Any) -> bool:
     if kind is State:
         return value._expr is not None or type(value._value) in _ATOMS
     if kind is list or kind is tuple:
-        return all(_inert_input(item) for item in value)
+        for item in value:
+            if not _inert_input(item):
+                return False
+        return True
     if kind is dict:
-        return all(type(key) in _ATOMS and _inert_input(item) for key, item in value.items())
+        for key, item in value.items():
+            if type(key) not in _ATOMS or not _inert_input(item):
+                return False
+        return True
     return False
+
+
+# Sort orders by ``repr`` of all-string key tuples.
+_REPR_ORDER: dict[tuple, tuple] = {}
+
+
+def _repr_sorted_items(value: dict) -> list:
+    """``sorted(value.items(), key=lambda item: repr(item[0]))``."""
+    keys = tuple(value)
+    for key in keys:
+        if type(key) is not str:
+            return sorted(value.items(), key=lambda item: repr(item[0]))
+    order = _REPR_ORDER.get(keys)
+    if order is None:
+        order = tuple(sorted(keys, key=repr))
+        if len(_REPR_ORDER) < 4096:
+            _REPR_ORDER[keys] = order
+    return [(key, value[key]) for key in order]
+
+
+def _fingerprint(lookup: Any, value: Any, exact: bool) -> Any:
+    """``lookup._fingerprint_value(value)`` for a Lookup that does not override it."""
+    kind = type(value)
+    if kind is float:
+        if exact and value - value == 0.0:
+            return value
+    elif kind is str:
+        return value
+    elif kind is dict:
+        return tuple((_fingerprint(lookup, key, exact), _fingerprint(lookup, item, exact))
+                     for key, item in _repr_sorted_items(value))
+    return lookup._fingerprint_value(value)
+
+
+def _structure(lookup: Any, value: Any, positional: bool, exact: bool) -> Any:
+    """``lookup._structure_fingerprint(value, positional)`` for a Lookup that does not override it."""
+    kind = type(value)
+    if kind is str:
+        return value
+    if kind is float:
+        return _fingerprint(lookup, value, exact) if positional else "<numeric>"
+    if kind is dict:
+        return tuple((_structure(lookup, key, True, exact), _structure(lookup, item, positional, exact))
+                     for key, item in _repr_sorted_items(value))
+    return lookup._structure_fingerprint(value, positional=positional)
+
+
+# Lookup classes whose input resolution and cache keys are Lookup's own.
+_PLAIN_INPUT_TYPES: dict[type, bool] = {}
+_INPUT_METHODS = ("_resolve_args_kwargs", "get_input", "_value", "_input_key", "_structure_key",
+                  "_fingerprint_value", "_structure_fingerprint", "_is_identity_like")
 
 
 def _release_pins(obj: Any) -> None:
@@ -71,6 +134,17 @@ def _release_owned(lookup: Any, args: list[Any], kwargs: dict[str, Any]) -> None
 
 
 def _resolve_lookup_value(x: Any) -> Any:
+    kind = type(x)
+    if kind in _ATOMS:
+        return x
+    if kind is State:
+        return x.value
+    if kind is dict:
+        return {
+            _resolve_lookup_value(k): _resolve_lookup_value(v)
+            for k, v in x.items()
+        }
+
     if isinstance(x, State):
         return x.value
 
@@ -1404,7 +1478,11 @@ class Lookup(Component, Generic[T]):
 
         try:
             try:
-                args, kwargs = self._resolve_args_kwargs()
+                plain = self._plain_inputs()
+                if plain:
+                    args, kwargs = self._resolve_plain()
+                else:
+                    args, kwargs = self._resolve_args_kwargs()
             except Exception as exc:
                 self._last_error = exc
 
@@ -1415,10 +1493,13 @@ class Lookup(Component, Generic[T]):
 
                 raise
 
-            component_input = not (_atomic(args) and _atomic(kwargs)) and (
-                next(Component._component_references((args, kwargs)), None) is not None)
-            input_key = self._input_key(args, kwargs)
-            structure_key = self._structure_key(args, kwargs)
+            if plain:
+                component_input, input_key, structure_key = self._plain_keys(args, kwargs)
+            else:
+                component_input = not (_atomic(args) and _atomic(kwargs)) and (
+                    next(Component._component_references((args, kwargs)), None) is not None)
+                input_key = self._input_key(args, kwargs)
+                structure_key = self._structure_key(args, kwargs)
 
             if (
                 self.cache
@@ -1479,6 +1560,132 @@ class Lookup(Component, Generic[T]):
             self.dirty = False
         finally:
             object.__setattr__(self, "_is_evaluating", False)
+
+    def _plain_inputs(self) -> bool:
+        """True when inputs resolve without priority groups or input fallbacks."""
+        if self.priority or self._input_fallback_states:
+            return False
+        cls = type(self)
+        plain = _PLAIN_INPUT_TYPES.get(cls)
+        if plain is None:
+            plain = _PLAIN_INPUT_TYPES[cls] = all(
+                getattr(cls, name) is getattr(Lookup, name) for name in _INPUT_METHODS)
+        return plain
+
+    def _resolve_plain(self) -> tuple[list[Any], dict[str, Any]]:
+        """Resolve inputs exactly as :meth:`_resolve_args_kwargs` does without priority."""
+        atoms = _ATOMS
+        args = []
+        for raw in self.args:
+            kind = type(raw)
+            if kind in atoms:
+                args.append(raw)
+            elif kind is State:
+                args.append(raw.value)
+            else:
+                args.append(_resolve_lookup_value(raw))
+
+        kwargs = {}
+        for name, raw in self.kwargs.items():
+            kind = type(raw)
+            if kind in atoms:
+                kwargs[name] = raw
+                continue
+            try:
+                kwargs[name] = raw.value if kind is State else _resolve_lookup_value(raw)
+            except Exception as exc:
+                raise ValueError(
+                    f"{self.name!r}.{name} is not available yet and has no "
+                    "input fallback / initial guess."
+                ) from exc
+
+        if self._last_priority:
+            object.__setattr__(self, "_last_priority", {})
+        if self._inactive_priority_inputs:
+            object.__setattr__(self, "_inactive_priority_inputs", set())
+        return args, kwargs
+
+    def _plain_keys(self, args: list[Any], kwargs: dict[str, Any]) -> tuple[bool, Any, Any]:
+        """Return the component-input flag, :meth:`_input_key` and :meth:`_structure_key`."""
+        atoms = _ATOMS
+        component_input = False
+        for value in args:
+            if type(value) not in atoms:
+                component_input = True
+                break
+        else:
+            for value in kwargs.values():
+                if type(value) not in atoms:
+                    component_input = True
+                    break
+        if component_input:
+            component_input = not (_atomic(args) and _atomic(kwargs)) and (
+                next(Component._component_references((args, kwargs)), None) is not None)
+
+        raw_kwargs = self.kwargs
+        inert = True
+        for raw in (*self.args, *raw_kwargs.values()):
+            kind = type(raw)
+            if kind in atoms:
+                continue
+            if kind is State:
+                if raw._expr is None and type(raw._value) not in atoms:
+                    inert = False
+                    break
+            elif not _inert_input(raw):
+                inert = False
+                break
+        if inert:
+            for name in raw_kwargs:
+                if type(name) not in atoms:
+                    inert = False
+                    break
+
+        names = sorted(kwargs)
+        exact = self.cache_tol <= 0.0
+        if inert:
+            values = []
+            for value in args:
+                kind = type(value)
+                if (kind is float and exact and value - value == 0.0) or kind is str:
+                    values.append(value)
+                else:
+                    values.append(_fingerprint(self, value, exact))
+            items = []
+            for name in names:
+                value = kwargs[name]
+                kind = type(value)
+                if (kind is float and exact and value - value == 0.0) or kind is str:
+                    items.append((name, value))
+                else:
+                    items.append((name, _fingerprint(self, value, exact)))
+            input_key = ((), tuple(values), tuple(items))
+        else:
+            input_key = self._input_key(args, kwargs)
+
+        positional = []
+        for value in args:
+            kind = type(value)
+            if kind is str or (kind is float and exact and value - value == 0.0):
+                positional.append(value)
+            else:
+                positional.append(_structure(self, value, True, exact))
+        identity = []
+        for name in names:
+            value = kwargs[name]
+            kind = type(value)
+            if kind is float:
+                continue
+            if kind is str:
+                identity.append((name, value))
+            elif self._is_identity_like(value):
+                identity.append((name, _structure(self, value, False, exact)))
+        function = self.callable
+        qualname = getattr(function, "__qualname__", _MISSING)
+        if qualname is _MISSING:
+            qualname = repr(function)
+        structure_key = (getattr(function, "__module__", None), qualname, tuple(positional), tuple(identity))
+        return component_input, input_key, structure_key
 
     def _call_new(self, args: list[Any], kwargs: dict[str, Any]) -> Any:
         if self.wrap_errors:

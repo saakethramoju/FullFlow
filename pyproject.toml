@@ -1,6 +1,6 @@
 [project]
 name = "fullflow"
-version = "5.0.0"
+version = "5.0.1"
 description = "Python-native fluid, thermal, propulsion, control, and transient network simulation."
 readme = "README.md"
 license = "GPL-3.0-only"
@@ -42,6 +42,7 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Operating System :: OS Independent",
 ]
 
@@ -51,7 +52,6 @@ dependencies = [
     "rich>=13.7",
     "h5py>=3.10",
     "fullplot>=2.0.0",
-    "casadi>=3.6",
 ]
 
 [project.optional-dependencies]

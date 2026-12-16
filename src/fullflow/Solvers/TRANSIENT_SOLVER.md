@@ -237,15 +237,8 @@ where `q_new` is the value the solver is working out for the end of the step and
 - A State you integrate in `dynamics` reports exactly the rate you declared. `network.time.derivative` is 1, and inputs that nothing changes have rate 0.
 - At the start of a run, and right after a time breakpoint, a Sequence switch or a Sensor event, there is no previous value to compare with. FullFlow then estimates the rate from a few small look-ahead steps (the first one a tenth of `dt`) that it discards afterwards, and starts comparing again from the value just after the event. A jump in a value therefore never appears as a `jump / dt` spike in its rate.
 - If nothing in a network uses `.derivative`, nothing extra is stored or computed.
+- `linearize()` uses the instantaneous rates at the operating point rather than the step-to-step rates; see [LINEARIZATION.md](LINEARIZATION.md#equations-that-read-rates).
 - Rates that cannot be computed raise `DerivativeError`: non-numeric values, a model that has not been solved, or a look-ahead step that fails.
-
-## Automatic native code
-
-On long runs FullFlow compiles parts of your model, including your own component code, derived expressions, `Map` tables and the equations, into fast native code using CasADi. It decides by itself, the same way every time for the same model: compiling starts only after enough work has been done to pay for it, so short runs and small models stay in plain Python. There is no setting for it.
-
-Code that cannot be compiled simply keeps running in Python. That includes strings, `Lookup` functions, unsupported library calls and components with a great many `if` branches. Compiled code is used only while the branches it took still apply; otherwise that call runs in Python. Every accepted step is checked against your Python code, and any compiled part that disagrees is switched off and the step is solved again. Results with and without compiled code agree to within the solver tolerance. If CasADi cannot be loaded, every run uses Python only.
-
-The gain is largest for models whose components do a lot of arithmetic. Work that is not model evaluation, such as checking and saving each step, takes the same time either way, so whole runs speed up less than the compiled parts themselves.
 
 ## History, output, and linearization
 
@@ -324,7 +317,7 @@ Use `exceptions=[...]` to retain genuine transient integration for selected comp
 - `transient/runtime.py`, `evaluation.py`: equation discovery, residual assembly, and component evaluation
 - `transient/operations.py`: timestep solve, numerical scaling, prediction, and acceptance
 - `transient/newton.py`: safeguarded Newton/Broyden algorithm (general solver)
-- `../Engine/`: evaluation order, Newton solver, Jacobians and native code
+- `../Engine/`: evaluation order, Newton solver and Jacobians
 - `rates.py`: `.derivative` operator, probes and event restarts
 - `transient/results.py`: transient results and history
 - `state_copy.py`: restorable State snapshots

@@ -14,6 +14,7 @@ from fullflow.System.Component import Component
 from fullflow.Solvers.workspace import CompactStatePlan
 from fullflow.System.StateArray import StateArray
 from fullflow.Solvers.state_copy import (
+    _SCALAR_TYPES,
     snapshot_triplet, array_state_change, copy_state_value, output_owners, snapshot_state, adopt_copy,
 )
 from fullflow.System.State import (
@@ -746,7 +747,6 @@ class TransientRuntimeCache(RuntimeMetadata):
                 f"but expected {self.iteration_count}."
             )
 
-        self.__dict__.pop("_native_pending", None)
         for value, state in zip(values, self.iteration_variables):
             state.value = value
 
@@ -754,18 +754,19 @@ class TransientRuntimeCache(RuntimeMetadata):
 
     def snapshot_mutable_states(self, exclude_state_ids=None) -> tuple[tuple[Any, ...], ...]:
         """Capture mutable State values, optionally skipping previously copied States."""
-        if "_native_pending" in self.__dict__:
-            from fullflow.Engine.runtime import settle_states
-
-            settle_states(self)
         snapshot: list[tuple[Any, ...]] = []
         owners = output_owners(self)
+        scalars = _SCALAR_TYPES
 
         for state in self.all_state_refs:
             if exclude_state_ids is not None and id(state) in exclude_state_ids:
                 continue
             if isinstance(state, State):
-                snapshot.append(("state", state, *snapshot_state(state, owners)))
+                value, previous, second_previous = state._value, state._previous, state._second_previous
+                if type(value) in scalars and type(previous) in scalars and type(second_previous) in scalars:
+                    snapshot.append(("state", state, value, previous, second_previous))
+                else:
+                    snapshot.append(("state", state, *snapshot_state(state, owners)))
                 continue
 
             if not is_assignable_state_like(state):

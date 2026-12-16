@@ -51,6 +51,9 @@ def field_names(obj):
         names = getattr(obj, "__dict__", None)
         if names is None:
             return ()
+        names = tuple(names)
+        if "_fullflow_equation_layouts" not in names:
+            return names
         return tuple(name for name in names if name != "_fullflow_equation_layouts")
     names = list(vars(obj)) if hasattr(obj, "__dict__") else []
     names.extend(name for name in _class_field_names(type(obj))

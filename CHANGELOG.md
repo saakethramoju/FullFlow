@@ -1,5 +1,15 @@
 # Changelog
 
+## 5.0.1
+
+- `linearize()` now works for models whose equations use `.derivative`, the rate of change of a quantity. If a model depends on how fast an input changes, it stops with a clear message that suggests a fix.
+- FullFlow no longer needs CasADi and now supports Python 3.14. Most transient runs are 10–30% faster, and long runs no longer pause or take occasional slow recovery steps.
+- Models that use `Lookup`, such as fluid property lookups, run up to about 30% faster, and writing results to HDF5 files is faster.
+- Saving a run, or solving with `filename`, no longer fails with "changed since the successful solve" when a value holds an object such as a FullPlot `Trace`.
+- A transient no longer fails at the start with "No rate is available" when a component uses a value built from `.derivative`, such as an acceleration taken from a velocity that is calculated rather than integrated.
+- Reading a value built from `.derivative` after `Network.restore()`, before solving again, now gives the same clear message as before the first solve.
+- The line printed for each transient step with `statistics=True` is shorter.
+
 ## 5.0.0
 
 - Added `.derivative` to States, `StateArray` groups, Lookup and Map outputs, and expressions. It gives the rate of change over time and can be tracked, exported, or used in your equations.

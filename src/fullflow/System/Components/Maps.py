@@ -391,14 +391,14 @@ class Map(Component):
                 )
 
             if "axes" in map_group and isinstance(map_group["axes"], h5py.Group):
-                axes, output_maps, inputs = cls._read_v2_group(
+                axes, output_maps, inputs = cls._read_axes_group(
                     name,
                     map_group,
                     inputs,
                     outputs,
                 )
             else:
-                axes, output_maps, inputs = cls._read_legacy_group(
+                axes, output_maps, inputs = cls._read_flat_group(
                     name,
                     map_group,
                     inputs,
@@ -415,7 +415,7 @@ class Map(Component):
         )
 
     @classmethod
-    def _read_v2_group(
+    def _read_axes_group(
         cls,
         name: str,
         map_group: h5py.Group,
@@ -481,7 +481,7 @@ class Map(Component):
         return axes, output_maps, ordered_inputs
 
     @classmethod
-    def _read_legacy_group(
+    def _read_flat_group(
         cls,
         name: str,
         map_group: h5py.Group,
@@ -490,7 +490,7 @@ class Map(Component):
     ):
         axes = {}
         axis_order = []
-        legacy_axis_datasets = []
+        axis_datasets = []
 
         if "x" in map_group:
             x_dataset = map_group["x"]
@@ -501,7 +501,7 @@ class Map(Component):
                 "spacing": _decode_string(x_dataset.attrs.get("spacing", "linear")),
             }
             axis_order.append(x_name)
-            legacy_axis_datasets.append("x")
+            axis_datasets.append("x")
 
         if "y" in map_group:
             y_dataset = map_group["y"]
@@ -512,7 +512,7 @@ class Map(Component):
                 "spacing": _decode_string(y_dataset.attrs.get("spacing", "linear")),
             }
             axis_order.append(y_name)
-            legacy_axis_datasets.append("y")
+            axis_datasets.append("y")
 
         if not axes:
             raise MapLoadError(f"{name}: HDF5 group does not contain map axes.")
@@ -532,7 +532,7 @@ class Map(Component):
             for axis_name in axis_order
         }
 
-        available_outputs = dataset_names(map_group, set(legacy_axis_datasets))
+        available_outputs = dataset_names(map_group, set(axis_datasets))
         output_name_map = cls._hdf5_output_name_map(name, outputs, available_outputs)
         cls._validate_hdf5_output_name_map(name, output_name_map)
 
@@ -550,7 +550,7 @@ class Map(Component):
         for dataset_name, output_name in output_name_map.items():
             values = np.asarray(map_group[dataset_name][()], dtype=float)
 
-            if legacy_axis_datasets == ["x", "y"]:
+            if axis_datasets == ["x", "y"]:
                 values = values.T
 
             output_maps[output_name] = values

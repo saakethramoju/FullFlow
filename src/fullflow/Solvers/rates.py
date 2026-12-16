@@ -138,6 +138,7 @@ def context_for(network, create=False):
     context = network.__dict__.get("_rate_context")
     if context is None and create:
         context = network._rate_context = RateContext(network)
+        _contexts[:] = [ref for ref in _contexts if ref() is not None]
         _contexts.append(weakref.ref(context))
     return context
 
@@ -166,6 +167,8 @@ class RateContext:
         # In a linearization: the States that can change (None: unknown).
         self.moved = None
         self.fixed = {}
+        # In a linearization: rates supplied for changing quantities (None: unsupported).
+        self.supplied = None
         # Steps for which a chained node of order m still reports its probe rate.
         self.hold = {}
         self.evaluating = set()
@@ -243,9 +246,15 @@ class RateContext:
             return 0.0
         if self.linear is not None:
             rate = self.linear.get(id(source))
+            if rate is not None and self.supplied is not None:
+                value = _numeric(_current(rate))
+                self.supplied.declared[id(rate)] = (rate, value)
+                return value
             if rate is None:
                 if self._held_fixed(source):
                     return _zero_like(_current(source))
+                if self.supplied is not None:
+                    return self.supplied.read(node, self)
                 raise DerivativeError(
                     "linearize() does not support governing equations that read the .derivative "
                     "of a quantity that can change, other than an integrated State: one that "
@@ -296,8 +305,19 @@ class RateContext:
             if self.allow_unknown:
                 self.used_unknown = True
                 return _zero_like(_current(source))
+            if not self.solving:
+                raise RatesUnavailable("A State derivative requires a solved network operating point.")
             raise DerivativeError("No rate is available for this State derivative at this point.")
         return rate
+
+    def operating_rate(self, node):
+        """Rate stored at the accepted operating point, else 0."""
+        source_value = _current(node.source)
+        if self.mode != "steady":
+            rate = self.known.get(id(node))
+            if rate is not None and np.shape(rate) == np.shape(source_value):
+                return np.array(rate, dtype=float) if np.ndim(rate) else float(rate)
+        return _zero_like(source_value)
 
     def _held_fixed(self, source):
         """True when nothing that can change affects ``source``; its rate is 0."""
@@ -306,6 +326,10 @@ class RateContext:
             return False
         if not moved:
             return True
+        inner = _source_of(source)
+        if inner is not None:
+            # A rate changes exactly when the quantity it is the rate of changes.
+            return inner.source is not self.time and self._held_fixed(inner.source)
         fixed = self.fixed.get(id(source))
         if fixed is None:
             from fullflow.Engine.trace import instrumented, read_set
@@ -473,23 +497,61 @@ class RateContext:
             rates[key] = rate
         return rates
 
+class SuppliedRates:
+    """Rates of changing quantities, given as values during linearization evaluations.
+
+    While ``discover`` is set, a first read registers the derivative and returns
+    its operating rate: the stored rate of an accepted transient step, else 0.
+    Afterwards only registered derivatives may be read.
+    """
+
+    def __init__(self):
+        self.nodes = []
+        self.values = {}
+        self.discover = True
+        # Declared rates read in the current evaluation: id -> (rate State, value read).
+        self.declared = {}
+
+    def stale(self):
+        """True when a declared rate was read before its owner updated it."""
+        for rate, value in self.declared.values():
+            current = _numeric(_current(rate))
+            if not np.allclose(current, value, rtol=1e-13, atol=0.0):
+                return True
+        return False
+
+    def read(self, node, context):
+        key = id(node)
+        value = self.values.get(key)
+        if value is None:
+            if not self.discover:
+                raise DerivativeError(
+                    "A rate was read only at a perturbed point, not at the operating point; "
+                    "the equations change form there.")
+            value = context.operating_rate(node)
+            self.nodes.append(node)
+            self.values[key] = value
+        return value
+
+
 @contextmanager
-def linearizing(network, rates, moved=None):
+def linearizing(network, rates, moved=None, supplied=None):
     """Perturbation evaluations: declared rates by State id.
 
-    Other rates are 0 for quantities that depend on no State in ``moved`` and raise
-    otherwise; with ``moved`` None every other rate raises.
+    Other rates are 0 for quantities that depend on no State in ``moved``. The
+    rest come from ``supplied`` (a ``SuppliedRates``), or raise without it; with
+    ``moved`` None no rate is taken to be 0.
     """
     context = context_for(network)
     if context is None:
         yield
         return
-    saved = context.linear, context.moved, context.fixed
-    context.linear, context.moved, context.fixed = rates, moved, {}
+    saved = context.linear, context.moved, context.fixed, context.supplied
+    context.linear, context.moved, context.fixed, context.supplied = rates, moved, {}, supplied
     try:
         yield
     finally:
-        context.linear, context.moved, context.fixed = saved
+        context.linear, context.moved, context.fixed, context.supplied = saved
 
 
 def prepare(network, cache, nominal_dt):

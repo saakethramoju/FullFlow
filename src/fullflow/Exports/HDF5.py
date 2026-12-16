@@ -6,17 +6,21 @@ from dataclasses import dataclass
 from numbers import Real
 from pathlib import Path
 from typing import Any
+from functools import lru_cache
 import datetime as _datetime
 import json
 import math
 import re
 
 import h5py
+from h5py import h5a, h5s, h5t
 import numpy as np
 
 
 HDF5_EXTENSIONS = {".h5", ".hdf5"}
 _STRING_DTYPE = h5py.string_dtype(encoding="utf-8")
+_TEXT_FILE_TYPE = h5t.py_create(_STRING_DTYPE, logical=True)
+_TEXT_MEMORY_TYPE = h5t.py_create(_STRING_DTYPE)
 _FORMAT = "fullflow-simple-hdf5"
 _SCHEMA_VERSION = 8
 
@@ -71,10 +75,31 @@ def hdf5_target(filename: str | Path | HDF5Target, group_path: str) -> HDF5Targe
 
 def safe_group_name(name: Any) -> str:
     """Return a compact HDF5-safe group/dataset name."""
-    text = str(name).strip()
+    return _safe_name(str(name))
+
+
+@lru_cache(maxsize=65536)
+def _safe_name(text: str) -> str:
+    text = text.strip()
     text = re.sub(r"[\\/\x00]", "_", text)
     text = re.sub(r"\s+", "_", text)
     return text or "unnamed"
+
+
+def _set_text_attribute(obj: Any, key: str, text: str) -> None:
+    """``obj.attrs[key] = text`` for an ASCII key and a ``str`` value."""
+    name = key.encode("ascii")
+    if h5a.exists(obj.id, name):
+        h5a.delete(obj.id, name)
+    data = np.asarray(text, order="C", dtype=_STRING_DTYPE).view(dtype=_STRING_DTYPE)
+    attribute = h5a.create(obj.id, name, _TEXT_FILE_TYPE, h5s.create_simple(()))
+    try:
+        attribute.write(data, mtype=_TEXT_MEMORY_TYPE)
+    except BaseException:
+        attribute.close()
+        h5a.delete(obj.id, name)
+        raise
+    attribute.close()
 
 
 def object_path(name: Any) -> str:
@@ -95,6 +120,9 @@ def _initialize_file(h5: h5py.File) -> None:
 
 
 _PLAIN_SCALARS = frozenset((str, int, float, bool, type(None)))
+_STR_TYPE = frozenset((str,))
+_FLOAT_TYPE = frozenset((float,))
+_NUMERIC_TYPES = frozenset((float, int, bool, type(None)))
 
 
 def _plain(value: Any) -> Any:
@@ -120,6 +148,11 @@ def _plain(value: Any) -> Any:
 
 
 def _as_text(value: Any) -> str:
+    kind = type(value)
+    if kind is str:
+        return value
+    if kind is float or kind is int or kind is bool:
+        return str(value)
     value = _plain(value)
 
     if isinstance(value, str):
@@ -147,7 +180,10 @@ def _is_numeric_column(values: list[Any]) -> bool:
         return False
 
     for value in values:
-        if value is None or isinstance(value, (bool, np.bool_)):
+        kind = type(value)
+        if kind is float or kind is int or kind is bool or value is None:
+            continue
+        if isinstance(value, np.bool_):
             continue
         if isinstance(value, Real):
             continue
@@ -232,9 +268,10 @@ def _write_metadata(parent: h5py.Group, metadata: dict[str, Any] | None = None) 
     return _write_table(parent, "metadata", _metadata_rows(metadata))
 
 
-def _write_dataset(parent: h5py.Group, name: str, value: Any, attrs: dict[str, Any] | None = None) -> h5py.Dataset:
+def _write_dataset(parent: h5py.Group, name: str, value: Any, attrs: dict[str, Any] | None = None,
+                   *, absent: bool = False) -> h5py.Dataset:
     name = safe_group_name(name)
-    if name in parent:
+    if not absent and name in parent:
         del parent[name]
 
     if not isinstance(value, np.ndarray):
@@ -257,7 +294,10 @@ def _write_dataset(parent: h5py.Group, name: str, value: Any, attrs: dict[str, A
             dataset = parent.create_dataset(name, data=array)
 
     for key, item in attrs.items():
-        dataset.attrs[key] = _as_text(item) if isinstance(item, (dict, list, tuple)) else item
+        if type(item) is str and type(key) is str and key.isascii():
+            _set_text_attribute(dataset, key, item)
+        else:
+            dataset.attrs[key] = _as_text(item) if isinstance(item, (dict, list, tuple)) else item
 
     return dataset
 
@@ -277,11 +317,20 @@ def _write_table(parent: h5py.Group, name: str, rows: list[dict[str, Any]]) -> h
     for column in columns:
         values = [row.get(column) for row in rows]
 
-        if _is_numeric_column(values):
-            data = np.array([_as_float(value) for value in values], dtype=float)
+        kinds = set(map(type, values))
+        if kinds <= _NUMERIC_TYPES or _is_numeric_column(values):
+            if kinds <= _FLOAT_TYPE:
+                data = np.array(values, dtype=float)
+            else:
+                data = np.array(
+                    [value if type(value) is float else _as_float(value) for value in values], dtype=float)
             group.create_dataset(safe_group_name(column), data=data)
         else:
-            data = np.array([_as_text(value) for value in values], dtype=object)
+            if kinds <= _STR_TYPE:
+                data = np.empty(len(values), dtype=object)
+                data[:] = values
+            else:
+                data = np.array([_as_text(value) for value in values], dtype=object)
             group.create_dataset(safe_group_name(column), data=data, dtype=_STRING_DTYPE)
 
     return group
@@ -308,17 +357,32 @@ def solution_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     normalized: list[dict[str, Any]] = []
     plain_scalars = _PLAIN_SCALARS
 
+    plain_keys = _STR_TYPE
     for record in records:
         if type(record) is _SolutionRow:
-            normalized.append(_SolutionRow(record))
+            normalized.append(record)
             continue
-        row = _SolutionRow()
+        if plain_scalars.issuperset(map(type, record.values())) and plain_keys.issuperset(map(type, record)):
+            row = _SolutionRow(record)
+            if "value" in row and "numeric_value" not in row:
+                value = row["value"]
+                row["numeric_value"] = value if type(value) is float else _numeric_value(value)
+            normalized.append(row)
+            continue
         for key, value in record.items():
-            if type(value) not in plain_scalars and not isinstance(value, np.ndarray):
-                value = _plain(value)
-            row[key if type(key) is str else str(key)] = value
+            if type(key) is not str or (
+                    type(value) not in plain_scalars and not isinstance(value, np.ndarray)):
+                row = _SolutionRow()
+                for key, value in record.items():
+                    if type(value) not in plain_scalars and not isinstance(value, np.ndarray):
+                        value = _plain(value)
+                    row[key if type(key) is str else str(key)] = value
+                break
+        else:
+            row = _SolutionRow(record)
         if "value" in row and "numeric_value" not in row:
-            row["numeric_value"] = _numeric_value(row["value"])
+            value = row["value"]
+            row["numeric_value"] = value if type(value) is float else _numeric_value(value)
         normalized.append(row)
 
     return normalized
@@ -336,6 +400,8 @@ def _write_component_values(parent: h5py.Group, records: list[dict[str, Any]]) -
     components_group = _replace_group(parent, "components")
     components_group.attrs["kind"] = "components"
 
+    groups = {}
+    written = set()
     for row in _records_without_tracks(solution_records(records)):
         component_name = row.get("component_name", "<unknown>")
         component_type = row.get("component_type", "<unknown>")
@@ -343,15 +409,23 @@ def _write_component_values(parent: h5py.Group, records: list[dict[str, Any]]) -
         value = row.get("value")
         numeric_value = row.get("numeric_value")
 
-        component_group = components_group.require_group(safe_group_name(component_name))
-        component_group.attrs["name"] = str(component_name)
-        component_group.attrs["type"] = str(component_type)
+        group_name = safe_group_name(component_name)
+        labels = (str(component_name), str(component_type))
+        known = groups.get(group_name)
+        if known is None or known[1] != labels:
+            component_group = components_group.require_group(group_name)
+            _set_text_attribute(component_group, "name", labels[0])
+            _set_text_attribute(component_group, "type", labels[1])
+            groups[group_name] = (component_group, labels)
+        else:
+            component_group = known[0]
 
         if numeric_value is not None and math.isfinite(_as_float(numeric_value)):
             dataset_value = float(numeric_value)
         else:
             dataset_value = value
 
+        dataset_name = (group_name, safe_group_name(str(attribute)))
         _write_dataset(
             component_group,
             str(attribute),
@@ -361,7 +435,9 @@ def _write_component_values(parent: h5py.Group, records: list[dict[str, Any]]) -
                 "component_name": str(component_name),
                 "component_type": str(component_type),
             },
+            absent=dataset_name not in written,
         )
+        written.add(dataset_name)
 
     return components_group
 
@@ -380,8 +456,26 @@ def _ordered_times(rows: list[dict[str, Any]]) -> np.ndarray:
     return np.asarray(times, dtype=float)
 
 
-def _history_data(items, time_values):
+def _float_history(items, time_values, time_index):
+    """Values of one float sample per output time, in order; None otherwise."""
+    if not items or len(items) != len(time_values) or len(time_index) != len(time_values):
+        return None
+    values = []
+    for row, time_value in zip(items, time_values):
+        value = row.get("value")
+        if type(value) is not float or float(row["time"]) != time_value:
+            return None
+        values.append(value)
+    return np.array(values, dtype=float)
+
+
+def _history_data(items, time_values, time_index=None):
     """Stack fixed-shape numeric samples; retain JSON for irregular values."""
+    if time_index is None:
+        time_index = {float(value): i for i, value in enumerate(time_values)}
+    data = _float_history(items, time_values, time_index)
+    if data is not None:
+        return data
     present = [row.get("value") for row in items if row.get("value") is not None]
     arrays = []
     for value in present:
@@ -395,7 +489,6 @@ def _history_data(items, time_values):
     numeric = bool(arrays) and len(arrays) == len(present)
     if numeric:
         numeric = all(array.shape == arrays[0].shape for array in arrays)
-    time_index = {float(value): i for i, value in enumerate(time_values)}
     if numeric:
         dtype = np.result_type(*(array.dtype for array in arrays))
         missing = len({float(row["time"]) for row in items if row.get("value") is not None}) < len(time_values)
@@ -436,18 +529,24 @@ def _write_solution_table(parent, rows):
     """Reference native array datasets rather than serializing their buffers twice."""
     table_rows = []
     time_index = {float(t): i for i, t in enumerate(parent["time"][()])} if "time" in parent else {}
+    datasets = {}
     for row in rows:
-        row = dict(row)
         value = row.get("value")
         if isinstance(value, (np.ndarray, list, tuple)):
+            row = dict(row)
             section = "tracks" if row.get("component_type") == "TrackedState" else "components"
             parts = [section]
             if section == "components":
                 parts.append(safe_group_name(row.get("component_name", "<unknown>")))
             parts.append(safe_group_name(row.get("attribute", "value")))
             path = "/".join(parts)
-            if path in parent and parent[path].dtype.kind in "biufc":
-                reference = {"dataset": parent[path].name}
+            name = datasets.get(path, False)
+            if name is False:
+                name = (parent[path].name if path in parent and parent[path].dtype.kind in "biufc"
+                        else None)
+                datasets[path] = name
+            if name is not None:
+                reference = {"dataset": name}
                 if "time" in row and time_index:
                     reference["index"] = time_index.get(float(row["time"]))
                 row["value"] = reference
@@ -469,14 +568,18 @@ def _write_component_history(parent: h5py.Group, rows: list[dict[str, Any]], tim
         )
         grouped.setdefault(key, []).append(row)
 
+    time_index = {float(value): i for i, value in enumerate(time_values)}
+    written = set()
     for (component_name, component_type, attribute), items in grouped.items():
 
-        component_group = components_group.require_group(safe_group_name(component_name))
-        component_group.attrs["name"] = component_name
-        component_group.attrs["type"] = component_type
+        group_name = safe_group_name(component_name)
+        component_group = components_group.require_group(group_name)
+        _set_text_attribute(component_group, "name", component_name)
+        _set_text_attribute(component_group, "type", component_type)
 
-        data = _history_data(items, time_values)
+        data = _history_data(items, time_values, time_index)
 
+        dataset_name = (group_name, safe_group_name(attribute))
         dataset = _write_dataset(
             component_group,
             attribute,
@@ -486,7 +589,9 @@ def _write_component_history(parent: h5py.Group, rows: list[dict[str, Any]], tim
                 "component_name": component_name,
                 "component_type": component_type,
             },
+            absent=dataset_name not in written,
         )
+        written.add(dataset_name)
 
         _history_dimensions(dataset, parent)
 
@@ -503,9 +608,10 @@ def _write_tracks(parent: h5py.Group, rows: list[dict[str, Any]], time_values: n
         track_name = str(row.get("attribute", "track"))
         grouped.setdefault(track_name, []).append(row)
 
+    time_index = {float(value): i for i, value in enumerate(time_values)}
     for track_name, items in grouped.items():
 
-        data = _history_data(items, time_values)
+        data = _history_data(items, time_values, time_index)
 
         dataset = _write_dataset(tracks_group, track_name, data, attrs={"name": track_name})
         _history_dimensions(dataset, parent)

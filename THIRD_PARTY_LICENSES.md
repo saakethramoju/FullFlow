@@ -74,17 +74,6 @@ Project:
 License:
 BSD-style license.
 
-## CasADi
-
-CasADi is used to turn parts of a model into fast native code during long runs.
-FullFlow runs without it, only more slowly.
-
-Project:
-<https://web.casadi.org/>
-
-License:
-GNU Lesser General Public License v3 or later (LGPL-3.0-or-later).
-
 ## Optional and indirect dependencies
 
 When users install optional ThermoProp-backed workflows, they may also interact
@@ -95,6 +84,6 @@ file for details.
 ## Disclaimer
 
 FullFlow is an independent project and is not affiliated with, endorsed by, or
-sponsored by FullPlot, ThermoProp, NumPy, SciPy, h5py, Rich, CasADi, CoolProp, PYroMat,
+sponsored by FullPlot, ThermoProp, NumPy, SciPy, h5py, Rich, CoolProp, PYroMat,
 RocketProps, or any other third-party dependency.  All trademarks, copyrights,
 and licenses remain the property of their respective owners.

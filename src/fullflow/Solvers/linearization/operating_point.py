@@ -34,7 +34,36 @@ def _number(value):
     return result
 
 
+def _flat_values(nodes):
+    """Values of the quantities whose rates ``nodes`` give, as one flat array."""
+    parts = []
+    for node in nodes:
+        value = node.source.value
+        if is_state_like(value):
+            value = value.value
+        array = np.asarray(value, dtype=float).ravel()
+        if not np.all(np.isfinite(array)):
+            raise OperatingPointError("Non-finite value of a quantity whose rate is read.")
+        parts.append(array)
+    return np.concatenate(parts) if parts else np.zeros(0)
+
+
 from .checkpoints import OperatingCheckpoint as EvaluationSnapshot
+
+
+class _DeclaredRate:
+    """Current rate of a State whose dynamics declare it as a plain value."""
+
+    def __init__(self, owner, state):
+        self.owner = owner
+        self.state = state
+
+    @property
+    def value(self):
+        for eq in component_dynamics(self.owner):
+            if eq.state is self.state:
+                return _number(eq.derivative)
+        raise OperatingPointError("A dynamic State is no longer declared by its component.")
 
 
 @dataclass(frozen=True)
@@ -86,7 +115,9 @@ class OperatingPointEvaluator:
         self._dependencies = self._trace_dependencies()
         self._moved_by = {}
         try:
-            with self._linear_rates():
+            from fullflow.Solvers.rates import SuppliedRates
+
+            with self._linear_rates(supplied=SuppliedRates()):
                 self.solver.evaluator.run(max_passes=12, tolerance=1e-10)
             if self.snapshot.mode_signature() != self.mode_signature:
                 raise OperatingPointError("An operating mode changed during baseline evaluation.")
@@ -97,7 +128,10 @@ class OperatingPointEvaluator:
             self.snapshot.restore()
 
     def _declared_rates(self):
-        return {id(eq.state): eq.derivative for eq in self.dynamic}
+        return {
+            id(eq.state): eq.derivative if is_state_like(eq.derivative) else _DeclaredRate(eq.owner, eq.state)
+            for eq in self.dynamic
+        }
 
     def _trace_dependencies(self):
         """States each component reads and writes, or None when tracing fails."""
@@ -143,16 +177,18 @@ class OperatingPointEvaluator:
         return moved
 
     @contextmanager
-    def _linear_rates(self, inputs=()):
+    def _linear_rates(self, inputs=(), supplied=None):
         """Declared rates follow perturbations and constant quantities have rate 0.
 
-        A rate of anything that can change is unsupported.
+        Rates of other changing quantities come from ``supplied``; without it they
+        are unsupported.
         """
         from fullflow.Exceptions import DerivativeError
         from fullflow.Solvers.rates import linearizing
 
         try:
-            with linearizing(self.network, self._declared_rates(), moved=self._moved(inputs)):
+            with linearizing(self.network, self._declared_rates(), moved=self._moved(inputs),
+                             supplied=supplied):
                 yield
         except DerivativeError as error:
             raise OperatingPointError(str(error)) from error
@@ -217,8 +253,13 @@ class OperatingPointEvaluator:
             raise OperatingPointError("The active equation set changed during evaluation.")
         return dynamics, balances
 
-    def evaluate_raw(self, variables=None, inputs=None, outputs=None):
-        """Evaluate physical states, derivatives, balances and outputs at fixed coordinates."""
+    def evaluate_raw(self, variables=None, inputs=None, outputs=None, rates=None, time=None):
+        """Evaluate physical states, derivatives, balances and outputs at fixed coordinates.
+
+        With ``rates`` (a ``SuppliedRates``) the values of the quantities whose rates
+        were read are returned as a fifth array, and outputs are evaluated with the
+        supplied rates. ``time`` replaces the network time.
+        """
         self._check_configuration()
         variables = self.w0 if variables is None else np.asarray(variables, dtype=float)
         if variables.shape != self.w0.shape:
@@ -227,12 +268,18 @@ class OperatingPointEvaluator:
         outputs = () if outputs is None else tuple(outputs)
         try:
             self.snapshot.restore()
+            if time is not None:
+                self.network.time.value = float(time)
             for state, value in inputs.items():
                 state.value = float(value)
             for state, value in zip(self.variables, variables):
                 state.value = float(value)
-            with self._linear_rates(inputs):
+            if rates is not None:
+                rates.declared.clear()
+            with self._linear_rates(inputs, rates):
                 self.solver.evaluator.run(max_passes=12, tolerance=1e-10)
+                if rates is not None:
+                    self._settle(rates)
                 for state, value in inputs.items():
                     if not np.isclose(_number(state), float(value), rtol=1e-12, atol=0):
                         raise OperatingPointError("An evaluated component overwrote a prescribed input.")
@@ -242,6 +289,10 @@ class OperatingPointEvaluator:
                 x = np.asarray([_number(eq.state) for eq in dynamics])
                 f = np.asarray([_number(eq.derivative) for eq in dynamics])
                 g = np.asarray([_number(eq.residual) for eq in balances])
+                if rates is not None:
+                    y = np.asarray([_number(item) for item in outputs])
+                    q = _flat_values(rates.nodes)
+                    return x, f, g, y, q
             return x, f, g, np.asarray([_number(item) for item in outputs])
         except OperatingPointError:
             raise
@@ -249,6 +300,15 @@ class OperatingPointEvaluator:
             raise OperatingPointError(f"Equation evaluation failed: {error}") from error
         finally:
             self.snapshot.restore()
+
+    def _settle(self, rates):
+        """Evaluate again until every declared rate read equals its owner's final value."""
+        for _ in range(12):
+            if not rates.stale():
+                return
+            rates.declared.clear()
+            self.solver.evaluator.run(max_passes=12, tolerance=1e-10)
+        raise OperatingPointError("The rates of integrated States read by the equations did not settle.")
 
     def _residual(self, w, x):
         """Evaluate operating-point residuals for trial variables."""

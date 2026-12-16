@@ -169,6 +169,30 @@ The implementation uses central finite differences of the network's existing equ
 
 `D` is the **instantaneous** input/output sensitivity at fixed conserved states. It should not be confused with the eventual steady-state gain, which may include the slow state response.
 
+## Equations that read rates
+
+Your equations can read the `.derivative` (rate of change) of any quantity. That includes a quantity that depends on the model's states, one that follows a schedule or Sequence command, and a rate of a rate. `linearize()` handles all of them the same way, for built-in and custom components.
+
+**How it works.** Each rate your equations read is treated as an extra unknown. FullFlow measures how the state derivatives and outputs depend on these rates, and how the rates depend on the states, inputs and time. It then solves for everything together:
+
+```math
+E=I-f_r\,Q_x,\qquad A=E^{-1}\left(f_x+f_r H_x\right),\qquad B=E^{-1}\left(f_u+f_r H_u\right).
+```
+
+Here `f_r` is how the state derivatives depend on the rates, `Q_x` is how the quantities whose rates are read depend on the states, and `H` accounts for an operating point that is moving (it is zero at a steady state). `C` and `D` are built the same way. When no state derivative depends on such a rate, `E` is the identity and you get the usual result.
+
+**Values at the operating point.** `xdot0` and `y0` use the instantaneous rates at the operating point. In a transient these can differ slightly from the rates the transient reported, which compare values one step apart.
+
+**Rates of rates.** If you read a rate of a rate, such as `price.derivative.derivative`, the inner rate can become an extra state of the linear model. It appears in `result.states` with a name such as `"Follower.image.derivative"`.
+
+**When it fails.** `linearize()` raises `LinearizationError` and names the quantities involved when:
+
+- the equations do not pin down the rates they read. Make the quantity an integrated State, or set its rate directly;
+- the model depends on how fast an input changes. A linear model cannot represent that. Give the input a short first-order lag;
+- the rates cannot be worked out reliably, for example right at a schedule change. Linearize at a nearby time.
+
+At the exact time of a schedule change, FullFlow uses the rates just after the change.
+
 ## Operating modes and relief valves
 
 An open relief valve and a closed relief valve can have **different local linearizations**. FullFlow analyzes the mode present at the selected operating point and tries to ensure perturbations do not change it.
@@ -218,6 +242,7 @@ The returned `diagnostics` includes:
 - `max_abs_balance_residual`: maximum absolute algebraic residual at the operating point.
 - `max_abs_steady_derivative`: maximum absolute dynamic derivative for a steady-state linearization; reported as zero for transient results.
 - `sensitivity_condition_number`: condition number of the scaled state transformation system.
+- `rate_condition_number`: how close the rate equations are to having no unique answer (larger is worse). Present only when the equations read rates of changing quantities.
 
 `LinearizationError` is available from `fullflow.Solvers.linearization`. Typical failures include stale or unsolved operating points, non-independent inputs, inconsistent equations, invalid bounds, singular transformations, unavailable checkpoint times, and detected mode changes.
 
@@ -234,7 +259,7 @@ The returned `diagnostics` includes:
 9. **Snapshot scope.** Checkpointing restores FullFlow State values/history, recognized mutable containers, and nested component attributes to a bounded depth. It cannot guarantee restoration of arbitrary external resources, closures, global variables, or custom side effects.
 10. **No guarantee for arbitrary custom branches.** Mode checks recognize exposed discrete flags and equation changes, but cannot exhaustively analyze every user-written conditional.
 11. **Special dynamic modes.** The transient `force_steady` configuration is not supported for ordinary transient linearization. Steady-state linearization requires a successful nonlinear equilibrium, except for networks with no solver equations, which can be analyzed after `SteadyState.solve()`. Calling `static=True` does not initialize a linearization checkpoint.
-12. **Derivatives in equations.** Inside a linearization, the `.derivative` of a State integrated through `dynamics` is its declared rate. The `.derivative` of a constant is 0. In a transient linearization, if your equations read the `.derivative` of anything else that can change, for example a volume that depends on pressure, follows a time schedule or Sequence command, or is chosen as an input, the network cannot be put in the A/B/C/D form, and `linearize()` raises `LinearizationError` (from `fullflow.Solvers.linearization`). Rates that are only tracked or exported never block linearization.
+12. **Equations that read rates.** These are supported; see [Equations that read rates](#equations-that-read-rates). A model that depends on how fast an input changes, or whose equations do not pin down the rates they read, is refused.
 13. **Storage and scaling.** Checkpoints consume memory proportional to the number of retained points and the size of the network state. Dense sensitivity solves scale poorly for very large systems. Absolute residual tolerances and conditioning are affected by equation units/scaling.
 
 ## Practical validation

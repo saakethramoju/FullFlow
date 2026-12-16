@@ -19,6 +19,8 @@ pressurization systems, virtual test stands, and controller-driven startup seque
 
 ## Installation
 
+FullFlow supports Python 3.11 through 3.14.
+
 ```bash
 pip3 install fullflow
 ```
@@ -45,9 +47,6 @@ Core FullFlow depends on:
 - `rich` for optional terminal diagnostics.
 - `h5py` for HDF5 result export.
 - `fullplot` for trace objects, command traces, sensor traces, and map-generation workflows.
-- `casadi` to compile parts of a model into fast native code on long runs.
-  FullFlow decides this by itself. If CasADi cannot be loaded, everything still
-  runs and gives the same results, only more slowly.
 
 ThermoProp is optional.  FullFlow's core package does not require a specific
 fluid-property backend, because `Lookup` can wrap any callable or class.  Many
@@ -513,6 +512,8 @@ What the rate means:
 - **Steady state.** In a plain `SteadyState.solve()` or `static_evaluate()` every
   rate is 0, and `network.time.derivative` is 1. In a steady-state time sweep (`dt=` and
   `t_final=`), quantities report how fast they change between sweep points.
+- **Linearization.** `linearize()` works with equations that read rates. See
+  [LINEARIZATION.md](src/fullflow/Solvers/LINEARIZATION.md#equations-that-read-rates).
 - **Errors.** A rate that cannot be computed (for example a non-numeric value,
   or a model that was never solved) raises `DerivativeError` instead of
   returning a made-up number.
@@ -1135,9 +1136,9 @@ pressure -> property lookup -> density -> flow branch -> node balance
 ```
 
 Before solving, FullFlow runs component `pre_evaluation()` hooks and discovers
-the active equations. On the compiled path each component runs once per trial
-`x`, in dependency order, and only mutually dependent components are iterated.
-In the general solvers, for every trial `x`, it then:
+the active equations. Normally each component then runs once per trial `x`, in
+dependency order, and only mutually dependent components are iterated. When no
+such order can be used, for every trial `x`, it:
 
 1. writes `x` into the iteration states,
 2. calls component `evaluate_states()` methods,
@@ -1659,10 +1660,27 @@ when used, including in fixed-time consistency solves.
 For a large campaign, prefer `history="summary"` and `filename=None` unless
 time series are needed. Use `history="tracked"` for registered tracks or
 `history="full"` for complete Component histories and historical linearization.
-Use a separate Network and solver **per process**, not one Network shared between workers. Each worker can restore its
-own initial snapshot for multiple cases, and return only compact results.
-Avoid concurrent writes to the same HDF5 filename. Seed randomized cases
-independently of worker scheduling.
+
+### Running many simulations in parallel
+
+A Monte Carlo study or parameter sweep runs fastest with one worker process per
+CPU core. Python threads do not speed it up. The simplest pattern:
+
+- Build the Network, its snapshot and its `Transient` solver at the top level of
+  the script, so every worker process builds its own copy once.
+- In the function that runs one case, restore the snapshot, set that case's
+  inputs, solve, and return a few numbers rather than the whole result.
+- Make the cases, with their random inputs, in the main process under
+  `if __name__ == "__main__":`, so the results do not depend on which worker
+  runs which case.
+- Hand the cases to `concurrent.futures.ProcessPoolExecutor`.
+- To keep every run in one HDF5 file, give each run its own `group` and let one
+  worker write at a time (a `multiprocessing.Lock`), or write one file per worker.
+
+Never share one Network between processes or threads. A worker gives the same
+results as running the same cases one after another.
+[`examples/transient/30monte_carlo.py`](examples/transient/30monte_carlo.py)
+shows the whole pattern with 96 flights on four workers.
 
 ## Linearization and local state-space models
 

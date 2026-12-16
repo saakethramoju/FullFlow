@@ -1,4 +1,4 @@
-"""Compiled single-pass residual programs.
+"""Scheduled single-pass residual programs.
 
 A program fixes the unknown layout and the component schedule of one network
 structure. Its residual assigns the unknowns, runs each component once in
@@ -24,7 +24,7 @@ from .trace import Attribute, Trace, component_frames, instrumented, traced_call
 
 
 class StructureChanged(Exception):
-    """Raised when equation structure no longer matches the compiled program."""
+    """Raised when equation structure no longer matches the scheduled program."""
 
 
 def _settle_value(state):
@@ -182,113 +182,8 @@ class EvaluationProgram:
                     seen.add(id(state))
                     written.append(state)
         self.written = tuple(written)
-        self.native = None
-        self.native_blocks = ()
-        self.native_breaks = {}
-        self.derived_breaks = {}
-        self._block_native = {}
-        # Evaluations so far; native parts are built once, at an accepted point after enough of them.
         self.evaluations = [0]
-        self.generation = 0
-        self.native_tried = False
         self._build()
-        from . import native
-        if native._FORCE:
-            self.native_tried = True
-            self._build_native()
-
-    def _native_runs(self):
-        """Maximal runs of consecutive acyclic schedule blocks eligible for native evaluation."""
-        runs, current = [], []
-        for number, block in enumerate(self.blocks):
-            component = block.components[0]
-            if block.cyclic or id(component) in self.unknown_writers:
-                if current:
-                    runs.append(current)
-                current = []
-                continue
-            current.append((number, component))
-        if current:
-            runs.append(current)
-        return runs
-
-    def _build_native_blocks(self, xs):
-        from . import native_blocks
-
-        runs = self._native_runs()
-        number_of = {id(component): number for run in runs for number, component in run}
-        blocks, breaks = native_blocks.build_blocks([[component for _, component in run] for run in runs])
-        self.native_breaks = {reason: [getattr(c, "name", type(c).__name__) for c in components]
-                              for reason, components in breaks.items()}
-        kept = []
-        for block in blocks:
-            if native_blocks.worthwhile(block):
-                kept.append(block)
-            else:
-                names = [getattr(c, "name", type(c).__name__) for c in block.components]
-                self.native_breaks.setdefault("native call slower than Python", []).extend(names)
-        self.native_blocks = tuple(kept)
-        self._block_native = {}
-        for j, block in enumerate(kept):
-            for component in block.components:
-                self._block_native[number_of[id(component)]] = j
-
-    def _build_native(self):
-        from . import native
-
-        if not native.available():
-            return
-        xs = self.current()
-        try:
-            self.evaluate(xs)
-            self._build_native_blocks(xs)
-        finally:
-            self.evaluate(xs)
-            if self.restore is not None:
-                self.restore()
-        if self.native_blocks:
-            self._build()
-        try:
-            roots = native.discover_roots(self, xs)
-            kernel = native.DerivedKernel(roots) if roots else None
-        finally:
-            self.evaluate(xs)
-            if self.restore is not None:
-                self.restore()
-        reads = getattr(self, "_native_root_reads", {})
-        served = sum(reads.get(id(root), 0) for root in kernel.roots) if kernel is not None else 0
-        if (kernel is None or not kernel.roots or kernel.disabled is not None
-                or served < native._PASS_MIN_READS):
-            if kernel is not None and kernel.disabled is None:
-                kernel.disable("served reads too cheap")
-            self.derived_breaks = dict(kernel.breaks) if kernel is not None else {}
-            return
-        self.native = kernel
-        self._build()
-
-    def activate_native(self, restore) -> bool:
-        """Build native parts at the current point; ``restore`` resets the unknowns.
-
-        The network is left holding a Python evaluation of the current point.
-        True when any native part was kept; callers then drop functions taken
-        from earlier generations of the program.
-        """
-        if self.native_tried:
-            return False
-        self.native_tried = True
-        saved = self.restore
-        self.restore = restore
-        try:
-            self._build_native()
-        finally:
-            self.restore = saved
-        if not (self.native_blocks or self.native is not None):
-            return False
-        self.generation += 1
-        for name in ("rows_kernel", "fused_residual"):
-            self.__dict__.pop(name, None)
-        self.evaluate_python(self.current())
-        return True
 
     def _build(self):
         namespace = {"_State": State, "_evaluations": self.evaluations}
@@ -308,22 +203,6 @@ class EvaluationProgram:
                 assign.append(f"    {name}.value = xs[{index}]")
         self._assign = assign
         calls = []
-        kernel = getattr(self, "native", None)
-        if kernel is not None:
-            namespace["_nk"] = kernel
-            for k, group in enumerate(kernel.groups):
-                namespace[f"_ng{k}"] = group
-        native_calls = []
-        for j, native_block in enumerate(self.native_blocks):
-            namespace[f"_nb{j}"] = native_block
-            lines = [f"    _nb{j}()"]
-            native_block.dirty_groups = ()
-            if kernel is not None:
-                written = {id(state) for component in native_block.components
-                           for state in self.trace.writes.get(id(component), ())}
-                native_block.dirty_groups = tuple(group for group in kernel.groups if written & group.leaf_ids)
-            native_calls.append(lines)
-        self._native_calls = native_calls
         for number, block in enumerate(self.blocks):
             if block.cyclic:
                 name = f"b{number}"
@@ -344,17 +223,9 @@ class EvaluationProgram:
             if any(id(owner) in self.unknown_writers for owner in owners):
                 # Components never change the current unknowns of a residual evaluation.
                 lines.extend(assign)
-            if kernel is not None:
-                written = {id(state) for component in block.components
-                           for state in self.trace.writes.get(id(component), ())}
-                for k, group in enumerate(kernel.groups):
-                    if written & group.leaf_ids:
-                        lines.append(f"    _ng{k}.dirty = True")
             calls.append(lines)
         self._calls = calls
         source = self._source("evaluate", range(len(self.blocks)))
-        if self.native_blocks or kernel is not None:
-            source += "\n" + self._source("evaluate_python", range(len(self.blocks)), python=True)
         reads = ["def current():", "    return ["]
         for index, state in enumerate(self.unknowns):
             reads.append(f"        u{index}._value," if index in fast else f"        u{index}.value,")
@@ -362,23 +233,9 @@ class EvaluationProgram:
         self.source = source + "\n" + "\n".join(reads)
         exec(compile(self.source, "<fullflow-evaluation>", "exec"), namespace)
         self.evaluate = namespace["evaluate"]
-        self.evaluate_python = namespace.get("evaluate_python", self.evaluate)
         self.current = namespace["current"]
 
-    def _block_lines(self, blocks, python=False):
-        emitted = set()
-        lines = []
-        for number in blocks:
-            j = None if python else self._block_native.get(number)
-            if j is None:
-                lines.extend(self._calls[number])
-            elif j not in emitted:
-                # A native block runs whole wherever any of its components is needed.
-                emitted.add(j)
-                lines.extend(self._native_calls[j])
-        return lines
-
-    def _source(self, name, blocks, assigned=None, python=False) -> str:
+    def _source(self, name, blocks, assigned=None) -> str:
         lines = [f"def {name}(xs):", "    _evaluations[0] += 1"]
         if assigned is None or self.unknown_writers:
             lines.extend(self._assign)
@@ -386,17 +243,8 @@ class EvaluationProgram:
             lines.extend(self._assign[index] for index in sorted(assigned))
         if self.unknown_writers:
             lines.append("    _xs_box[0] = xs")
-        if python or getattr(self, "native", None) is None:
-            lines.extend(self._block_lines(blocks, python))
-            lines.append("    return None")
-            return "\n".join(lines)
-        lines.append("    _nk.begin()")
-        lines.append("    try:")
-        for line in self._block_lines(blocks):
-            lines.append("    " + line)
-        lines.append("        pass")
-        lines.append("    finally:")
-        lines.append("        _nk.end()")
+        for number in blocks:
+            lines.extend(self._calls[number])
         lines.append("    return None")
         return "\n".join(lines)
 
@@ -462,42 +310,11 @@ class EvaluationProgram:
         return restore
 
     def verify(self) -> bool:
-        """Re-run the schedule at the current point; False if any written State changes.
-
-        With native blocks the second pass runs in Python, and every block whose native
-        outputs at the inputs of that pass differ from the Python outputs is disabled
-        (NativeMismatch)."""
+        """Re-run the schedule at the current point; False if any written State changes."""
         before = [_settle_value(state) for state in self.written]
-        if self.native_blocks:
-            self.evaluate_python(self.current())
-            failed = [block for block in self.native_blocks if block.mismatch()]
-            if failed:
-                from .native import NativeMismatch
-
-                for block in failed:
-                    block.disable("native outputs differ from the Python path")
-                names = ", ".join(getattr(c, "name", type(c).__name__) for b in failed for c in b.components)
-                raise NativeMismatch(names)
-        else:
-            self.run_current()
+        self.run_current()
         after = [_settle_value(state) for state in self.written]
         return all(_change(a, b) < self.tolerance for a, b in zip(before, after))
-
-    @property
-    def native_statistics(self) -> dict:
-        blocks = self.native_blocks
-        native = sum(len(block.native_components) for block in blocks)
-        return {
-            "native_blocks": len(blocks),
-            "native_segments": sum(len(block.segments) for block in blocks),
-            "native_components": native,
-            "opaque_components": len(self.components) - native,
-            "native_block_instructions": sum(block.instructions for block in blocks),
-            "native_block_misses": sum(block.misses for block in blocks),
-            "native_segments_in_python": {", ".join(getattr(c, "name", "") for c in segment.components):
-                                          segment.disabled for block in blocks for segment in block.python_segments},
-            "graph_breaks": dict(self.native_breaks),
-        }
 
     def run_current(self) -> None:
         """Evaluate at the unknown values currently held by the States."""

@@ -69,9 +69,9 @@ def _step(value, state):
     return step
 
 
-def _column(evaluate, value, state):
+def _column(evaluate, value, state, step=None):
     """Evaluate one finite-difference derivative column."""
-    step = _step(value, state)
+    step = _step(value, state) if step is None else step
     last_error = None
     for _ in range(5):
         try:
@@ -196,16 +196,33 @@ def linearize(
     k = len(point.balances)
     count = n + n + k + r
 
+    from fullflow.Solvers.rates import SuppliedRates
+
+    rates = SuppliedRates()
+
     def sample(w=w0, u=u0):
         """Evaluate the local equations at trial variables and inputs."""
         overrides = {state: float(value) for state, value in zip(inputs, u)}
-        x, f, g, y = point.evaluate_raw(w, overrides, outputs)
+        x, f, g, y, q = point.evaluate_raw(w, overrides, outputs, rates=rates)
         return np.concatenate((x, f, g, y))
+
+    def check_rows(derivatives_w, w, base):
+        """Verify the point with the relative criterion that accepted the solve."""
+        if _row_error(derivatives_w, w, base, 2 * n, 2 * n + k) > _balance_tolerance(solver):
+            raise LinearizationError("The operating point does not satisfy its algebraic balances.")
+        if not point.transient and _row_error(derivatives_w, w, base, n, 2 * n) > _balance_tolerance(solver):
+            raise LinearizationError("The steady-state dynamic derivatives are not zero. Solve again before linearizing.")
 
     try:
         base = sample()
+        rates.discover = False
         if not np.allclose(base[:n], point.x0, rtol=1e-8, atol=1e-9):
             raise LinearizationError("Physical states do not match the solved operating point.")
+        if rates.nodes:
+            return _finish(
+                solver, point, inputs, outputs, label, filename, verbose,
+                _linearize_rates(point, rates, inputs, outputs, w0, u0, (n, k, r), label, check_rows),
+            )
 
         derivatives_w = np.empty((count, len(w0)))
         for i, variable in enumerate(point.variables):
@@ -213,27 +230,7 @@ def linearize(
                 lambda value, i=i: sample(np.array([value if j == i else w for j, w in enumerate(w0)])),
                 w0[i], variable,
             )
-
-        # Verify consistency using the same relative equation criterion that
-        # accepts the steady/transient nonlinear solve, not raw dimensional
-        # pressure errors (which can be O(1) Pa at a very accurate solution).
-        def row_error(first, last):
-            rows = derivatives_w[first:last]
-            if not len(rows):
-                return 0.0
-            sizes = np.max(
-                np.abs(rows) * np.maximum(np.abs(w0), 1.0)[None, :],
-                axis=1, initial=0.0,
-            )
-            scales = np.ones(len(rows))
-            valid = np.isfinite(sizes) & (sizes >= 1e-10)
-            scales[valid] = np.clip(sizes[valid], 1e-10, 1e12)
-            return float(np.max(np.abs(base[first:last]) / scales, initial=0.0))
-
-        if row_error(2 * n, 2 * n + k) > _balance_tolerance(solver):
-            raise LinearizationError("The operating point does not satisfy its algebraic balances.")
-        if not point.transient and row_error(n, 2 * n) > _balance_tolerance(solver):
-            raise LinearizationError("The steady-state dynamic derivatives are not zero. Solve again before linearizing.")
+        check_rows(derivatives_w, w0, base)
 
         derivatives_u = np.empty((count, m))
         for i, state in enumerate(inputs):
@@ -255,35 +252,21 @@ def linearize(
         du = -np.vstack((Xu, Gu))
         transform, condition = _solve(system, np.hstack((dx, du)))
         wx, wu = transform[:, :n], transform[:, n:]
-        result = LinearizationResult(
-            A=Fw @ wx,
-            B=Fu + Fw @ wu,
-            C=Yw @ wx,
-            D=Yu + Yw @ wu,
-            x0=base[:n].copy(),
-            xdot0=base[n:2 * n].copy(),
-            u0=u0.copy(),
-            y0=base[2 * n + k:].copy(),
-            states=tuple(_display_label(name) for name in point.state_labels),
-            inputs=tuple(label(state) for state in inputs),
-            outputs=tuple(label(state) for state in outputs),
-            time=point.time,
-            network_name=solver.network.name,
-            solver_type="transient" if point.transient else "steady_state",
-            diagnostics={
+        return _finish(solver, point, inputs, outputs, label, filename, verbose, {
+            "A": Fw @ wx,
+            "B": Fu + Fw @ wu,
+            "C": Yw @ wx,
+            "D": Yu + Yw @ wu,
+            "x0": base[:n].copy(),
+            "xdot0": base[n:2 * n].copy(),
+            "u0": u0.copy(),
+            "y0": base[2 * n + k:].copy(),
+            "diagnostics": {
                 "max_abs_balance_residual": float(np.max(np.abs(base[2 * n:2 * n + k]), initial=0.0)),
                 "max_abs_steady_derivative": float(np.max(np.abs(base[n:2 * n]), initial=0.0)) if not point.transient else 0.0,
                 "sensitivity_condition_number": condition,
             },
-        )
-        if filename is not None:
-            if not str(filename).strip():
-                raise LinearizationError("filename must not be empty.")
-            result.save(filename)
-        if verbose:
-            from .diagnostics import print_linearization
-            print_linearization(result, console=getattr(solver, "console", None))
-        return result
+        })
     except LinearizationError:
         raise
     except OperatingPointError as error:
@@ -292,6 +275,99 @@ def linearize(
         raise LinearizationError(f"Linearization failed: {error}") from error
     finally:
         point.snapshot.restore()
+
+
+def _row_error(derivatives_w, w0, base, first, last):
+    """Largest residual in rows ``first:last`` relative to its sensitivity scale."""
+    rows = derivatives_w[first:last]
+    if not len(rows):
+        return 0.0
+    sizes = np.max(
+        np.abs(rows) * np.maximum(np.abs(w0), 1.0)[None, :],
+        axis=1, initial=0.0,
+    )
+    scales = np.ones(len(rows))
+    valid = np.isfinite(sizes) & (sizes >= 1e-10)
+    scales[valid] = np.clip(sizes[valid], 1e-10, 1e12)
+    return float(np.max(np.abs(base[first:last]) / scales, initial=0.0))
+
+
+def _finish(solver, point, inputs, outputs, label, filename, verbose, parts):
+    """Build, save and print a linearization result."""
+    states = tuple(_display_label(name) for name in point.state_labels)
+    result = LinearizationResult(
+        A=parts["A"], B=parts["B"], C=parts["C"], D=parts["D"],
+        x0=parts["x0"], xdot0=parts["xdot0"], u0=parts["u0"], y0=parts["y0"],
+        states=states + tuple(parts.get("extra_states", ())),
+        inputs=tuple(label(state) for state in inputs),
+        outputs=tuple(label(state) for state in outputs),
+        time=point.time,
+        network_name=solver.network.name,
+        solver_type="transient" if point.transient else "steady_state",
+        diagnostics=parts["diagnostics"],
+    )
+    if filename is not None:
+        if not str(filename).strip():
+            raise LinearizationError("filename must not be empty.")
+        result.save(filename)
+    if verbose:
+        from .diagnostics import print_linearization
+        print_linearization(result, console=getattr(solver, "console", None))
+    return result
+
+
+def _rate_label(node, label):
+    """Readable name of the quantity whose rate ``node`` gives."""
+    from fullflow.Solvers.rates import _source_of
+
+    source = node.source
+    inner = _source_of(source)
+    if inner is not None:
+        return _rate_label(inner, label) + ".derivative"
+    return label(source)
+
+
+def _linearize_rates(point, rates, inputs, outputs, w0, u0, sizes, label, check_rows):
+    """Linearize with the rates of the quantities in ``rates`` as unknowns."""
+    from .rate_reads import RateLinearization, RateProblem
+
+    n, k, ny = sizes
+    shapes = [np.shape(rates.values[id(node)]) for node in rates.nodes]
+    names = []
+    for node, shape in zip(rates.nodes, shapes):
+        name = _rate_label(node, label)
+        names.extend([name] if not shape else [f"{name}[{i}]" for i in range(int(np.prod(shape)))])
+    r0 = np.concatenate([np.ravel(np.asarray(rates.values[id(node)], dtype=float)) for node in rates.nodes])
+
+    def assign(r):
+        start = 0
+        for node, shape in zip(rates.nodes, shapes):
+            size = int(np.prod(shape)) if shape else 1
+            part = np.asarray(r[start:start + size], dtype=float)
+            rates.values[id(node)] = float(part[0]) if not shape else part.reshape(shape).copy()
+            start += size
+
+    def evaluate(w, u, r, t):
+        assign(r)
+        overrides = {state: float(value) for state, value in zip(inputs, u)}
+        x, f, g, y, q = point.evaluate_raw(w, overrides, outputs, rates=rates,
+                                           time=t if point.transient else None)
+        if len(q) != len(r0):
+            raise LinearizationError("The quantities whose rates are read changed shape during a perturbation.")
+        return np.concatenate((x, f, g, y, q))
+
+    problem = RateProblem(evaluate, (n, k, ny, len(r0)), point.variables, inputs, point.time, point.transient)
+    problem.input_labels = tuple(label(state) for state in inputs)
+    model = RateLinearization(problem, w0, u0, r0, names, lambda J, w, base: check_rows(J, w, base))
+    parts = model.run()
+    parts["u0"] = np.asarray(u0, dtype=float).copy()
+    parts["diagnostics"] = {
+        "max_abs_balance_residual": float(np.max(np.abs(model.base[problem.G]), initial=0.0)),
+        "max_abs_steady_derivative": float(np.max(np.abs(model.base[problem.F]), initial=0.0)) if not point.transient else 0.0,
+        "sensitivity_condition_number": parts.pop("condition"),
+        "rate_condition_number": parts.pop("rate_condition"),
+    }
+    return parts
 
 
 def _linearize_many(solver, inputs, outputs, filename, times, verbose=False):
