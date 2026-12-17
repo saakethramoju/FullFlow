@@ -34,10 +34,8 @@ class ConsistencySolver:
         self.max_scaled_residual = 0.0
         self.engine_solves = 0
         self.engine_fallbacks = 0
-        self._engine_pattern = None
         self._held_point = None
         self.compiled_rows = 0
-        self._formulas = None
         self._formula_values = None
 
     @staticmethod
@@ -137,8 +135,9 @@ class ConsistencySolver:
         from fullflow.Engine.newton import ColoredJacobian
         from fullflow.Engine.structure import jacobian_structure
 
-        key = (id(cache), cache.version, program, tuple(id(s) for s in variables), tuple(indices), m)
-        saved = self._engine_pattern
+        # Kept with the network's runtime data, so later solves reuse it.
+        key = (cache.version, program, tuple(id(s) for s in variables), tuple(indices), m)
+        saved = cache.__dict__.get("_consistency_colored")
         if saved is None or saved[0] != key:
             item_count = len(cache.transient_items)
             full_rows = item_count + m - len(indices)
@@ -152,16 +151,16 @@ class ConsistencySolver:
                 rows = list(indices) + list(range(item_count, full_rows))
                 columns = [position[id(state)] for state in variables]
                 pattern = pattern[np.ix_(rows, columns)]
-            saved = self._engine_pattern = (key, ColoredJacobian(pattern, n, m))
+            saved = cache._consistency_colored = (key, ColoredJacobian(pattern, n, m))
         return saved[1]
 
     def _buffer_solve(self, cache, t, settings, state_settings, references, fixed_values,
                       variables, indices, mask, rows):
         """The whole solve in the compiled buffers, or None; the States hold the result.
 
-        Used once every assumption of the compiled code was checked in this solve,
-        so no Python evaluation is needed to confirm the point, as for a plain step.
-        None leaves the States for the Python solve to set.
+        Used once the compiled rows have matched Python's. Like a plain step, the
+        point is then confirmed by the compiled code's assumptions, not by a
+        Python evaluation. None leaves the States for the Python solve to set.
         """
         from fullflow.Engine import runtime
         from fullflow.Engine.newton import JacobianModel, NewtonFailure, newton_solve
@@ -171,7 +170,7 @@ class ConsistencySolver:
             return None
         entry = cache.__dict__.get("_compiled_transient")
         compiled = entry[1] if entry is not None else None
-        if (compiled is None or cache.__dict__.get("_checked_compiled") is not compiled
+        if (compiled is None or not compiled.consistency_compared
                 or compiled.python_steps or compiled.load_steps or not compiled.schedule_holds
                 or compiled.consistency_rows != rows or compiled.consistency_indices != tuple(indices)
                 or entry[0] is not runtime.evaluation_program(
@@ -186,8 +185,10 @@ class ConsistencySolver:
         compiled.consistency_inputs.references[:] = [
             np.nan if value is None else value for value in references]
         formulas = self._formula_entry(cache, compiled)
-        if not compiled.load(0.0, every=False):
+        # Every assumption is checked once per solve, as for a step.
+        if not compiled.load(0.0, every=cache.__dict__.get("_checked_compiled") is not compiled):
             return None
+        cache._checked_compiled = compiled
         base = np.asarray([float(state.value) for state in compiled.unknowns])
         columns = np.asarray([place[id(state)] for state in variables], dtype=int)
 
@@ -245,10 +246,13 @@ class ConsistencySolver:
     def _formula_entry(self, cache, compiled):
         """An entry giving the formula States with a history from the buffers, or None.
 
-        Made once, at the first solve that needs it; it can add slots to the buffers.
+        Made once for the program, at the first solve that needs it; it can add
+        slots to the buffers.
         """
-        saved = self._formulas
-        if saved is not None and saved[0] is compiled:
+        refs = cache._history_state_refs
+        key = tuple(map(id, refs))
+        saved = compiled.formula_entry
+        if saved is not None and saved[0] == key:
             return saved[1]
         from fullflow.Engine.compiler import drivers
         from fullflow.Engine.compiler.program import CompileFailure
@@ -282,13 +286,13 @@ class ConsistencySolver:
             if entry is not None:
                 slots = [compiled.layout.find(holder, f"value_{index}") for index in range(len(states))]
                 found = (entry, states, slots, kinds, compiled.entry_contexts[-1])
-        self._formulas = (compiled, found)
+        compiled.formula_entry = (key, found)
         return found
 
     def _formulas_now(self, cache, compiled):
         """{id(state): value} for the formula States with a history, from the buffers."""
-        saved = self._formulas
-        found = saved[1] if saved is not None and saved[0] is compiled else None
+        saved = compiled.formula_entry
+        found = saved[1] if saved is not None else None
         if found is None:
             return None
         entry, states, slots, kinds, context = found
@@ -351,6 +355,8 @@ class ConsistencySolver:
         scale = max(1.0, float(np.max(np.abs(remaining), initial=0.0)))
         if not np.max(np.abs(rows - remaining), initial=0.0) <= 1e-10 * scale:
             return None
+        # The steps never run these rows: they are compared with Python once.
+        compiled.consistency_compared = True
         self.compiled_rows += 1
         return held
 

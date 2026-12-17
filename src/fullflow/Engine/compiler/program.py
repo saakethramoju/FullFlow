@@ -138,6 +138,9 @@ class CompiledTransient:
         self.consistency_inputs = ConsistencyInputs(len(items))
         self.consistency_rows = None
         self.consistency_reason = None
+        self.consistency_compared = False
+        # (history States, entry) giving formula values after a consistency solve.
+        self.formula_entry = None
         self.lanes = max(1, min(LANES, len(self.unknowns)))
         # A Jacobian costs about one evaluation per chunk of directions, each a few times a plain one.
         self.jacobian_cost = 2 * -(-len(self.unknowns) // self.lanes)
@@ -392,6 +395,7 @@ class CompiledTransient:
             library.setitem(reader, Array("f", rows.shape, pointers["held_out"]), Ellipsis, rows)
             self.consistency_rows = rows.shape[0]
             self.consistency_reason = None
+            self.consistency_compared = False
         except Unsupported as error:
             code.reset(mark)
             context.reset(context_mark)
