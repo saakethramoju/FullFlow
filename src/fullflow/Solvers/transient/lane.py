@@ -1,0 +1,542 @@
+"""Plain transient steps solved on the compiled buffers.
+
+A plain step has no event, Sequence breakpoint, retry or Python fallback.
+Runs of such steps keep every value in the compiled program's buffers and
+bring the Python objects up to date once, when the run ends. Anything else
+ends the run before that step, and the general step solves it.
+"""
+
+from __future__ import annotations
+
+import copy
+import time
+
+import numpy as np
+from scipy.optimize import OptimizeResult
+
+from fullflow.System.State import State, is_state_like
+
+
+# Runs of plain steps use the compiled buffers; False solves every step in the general way.
+ENABLED = True
+
+
+class _Holder:
+    """Plain attributes that compiled code keeps in slots."""
+
+
+class _NoLane(Exception):
+    pass
+
+
+class Lane:
+    """Solves runs of plain steps of one compiled program."""
+
+    # Network snapshots need not look inside.
+    _holds_no_states = True
+
+    def __init__(self, solver, cache, compiled, switches):
+        from fullflow.Engine.compiler import drivers
+        from fullflow.Engine.compiler.program import CompileFailure
+        from fullflow.Solvers import rates as rate_module
+
+        self.solver = solver
+        self.cache = cache
+        self.compiled = compiled
+        self.network = solver.network
+        network = self.network
+        step = solver.step_solver
+        layout = compiled.layout
+        components = tuple(cache.component_list)
+        self.sequences = tuple(c for c in components if id(c) in compiled.component_drivers
+                               and compiled.component_drivers[id(c)][0] is drivers.sequence)
+        if any(getattr(c, "_sample_enabled", False) or getattr(c, "_abort_entries", ()) for c in components):
+            raise _NoLane("a sampled or aborting Sequence")
+        if any(type(c).__name__ == "Sequence" and id(c) not in compiled.component_drivers for c in components):
+            raise _NoLane("a Sequence runs in Python")
+        if getattr(cache, "_active_sensor_balance_owner_ids", ()) or getattr(cache, "_direct_sensor_balance_owner_ids", ()):
+            raise _NoLane("Sensor balances")
+        self.events = tuple(switches.sequences)
+        self.sensors = tuple(network.sensor_components())
+        history = tuple(cache._history_state_refs)
+        if any(type(state) is not State for state in history):
+            raise _NoLane("history of a State-like value")
+        self.history_states = history
+        context = network.__dict__.get("_rate_context")
+        self.rates = context
+        self.nodes = tuple(context.nodes) if context is not None else ()
+        if any(node.context is not context for node in self.nodes):
+            raise _NoLane("a derivative of another network")
+        tracked = []
+        for entry in network.tracked_state_list:
+            if entry["attributes"] is not None or entry["items"] is not None:
+                raise _NoLane("tracked attributes or items")
+            tracked.append(entry["value"])
+        self.tracked = tuple(tracked)
+        self.tracked_names = tuple(entry["name"] for entry in network.tracked_state_list)
+        self.recorder = _Holder()
+        self.memory = _Holder()
+        self.memory.time = 0.0
+        self.memory.now = 0.0
+        self.memory.dt = 0.0
+        for index, sequence in enumerate(self.events):
+            setattr(self.memory, f"guards_{index}",
+                    np.zeros(len(tuple(sequence._event_probe_inputs()))))
+        for index, source in enumerate(self.tracked):
+            value = network._safe_value(source)
+            setattr(self.recorder, f"value_{index}",
+                    np.array(value, dtype=float) if isinstance(value, np.ndarray) else float(value))
+        clock = network.time
+        # Derivatives are compiled as they are read inside a step.
+        saved = (context.trial, context.h) if context is not None else None
+        if context is not None:
+            context.trial = True
+        try:
+            self.commands = compiled.entry(_apply_commands, [self.sequences])
+            self.accept = compiled.entry(drivers.accept_step, [
+                clock, self.events, history, context, self.nodes, self.sequences,
+                self.sensors, self.tracked, self.recorder])
+            self.predict = (compiled.entry(drivers.predict_events, [self.events, self.memory])
+                            if self.events else None)
+        except CompileFailure as failure:
+            raise _NoLane(str(failure)) from None
+        finally:
+            if context is not None:
+                context.trial, context.h = saved
+        self.compiled_history = {id(state) for state in history
+                                 if layout.find(state, "_previous") is not None}
+        self.clock_slot = layout.find(clock, "_value")
+        if self.clock_slot is None:
+            raise _NoLane("the code does not read the time")
+        self.now_slot = self.dt_slot = None
+        if self.predict is not None:
+            self.now_slot = layout.find(self.memory, "now").offset
+            self.dt_slot = layout.find(self.memory, "dt").offset
+        self.h_slot = layout.find(rate_module_view(context), "h") if context is not None else None
+        self.unknown_slots = np.array([layout.find(state, "_value").offset for state in compiled.unknowns])
+        self.record_slots = [layout.find(self.recorder, f"value_{index}") for index in range(len(self.tracked))]
+        self.types = []
+        for source in self.tracked:
+            value = network._safe_value(source)
+            self.types.append(np.ndarray if isinstance(value, np.ndarray) else type(value))
+        self.step = step
+        self.controls = self._control_layout()
+        self.switches = switches
+
+    # ---- Running ------------------------------------------------------------------
+    def run(self, t_final, nominal_dt, rtol, breakpoints, summary, history):
+        """Solve plain steps from the network's time; returns how many were accepted."""
+        if not ENABLED or history.mode == "full":
+            return 0
+        context = self.rates
+        saved = (context.trial, context.h) if context is not None else None
+        if saved is not None and not saved[0] and saved[1] is not None:
+            # Inside a step, derivatives are differences over the step.
+            context.trial = True
+        taken = 0
+        try:
+            if self._ready(nominal_dt):
+                taken = self._steps(t_final, nominal_dt, rtol, breakpoints, summary, history)
+        finally:
+            if not taken and saved is not None:
+                context.trial, context.h = saved
+        return taken
+
+    def _ready(self, nominal_dt):
+        step, cache, compiled, switches = self.step, self.cache, self.compiled, self.switches
+        if cache.__dict__.get("_checked_compiled") is not compiled:
+            return False
+        if self.solver._cache() is not cache:
+            return False
+        # Commands waiting for a Sensor event need nothing here: an event ends the run.
+        # A right-hand limit only changes requests at its own event time.
+        now = float(self.network.time.value)
+        if any(event_time >= now - switches._time_resolution(now, event_time)
+               for event_time, _ in switches._right_limits.values()):
+            return False
+        if self.events:
+            history = switches._guard_history
+            if history is None or any(sequence not in history[1] for sequence in self.events):
+                return False
+        context = self.rates
+        if context is not None and (context.hold or context.linear is not None or not context.trial
+                                    or context.h is None):
+            return False
+        if step._accepted_step_x is None or step._accepted_residual_count is None:
+            return False
+        model = step._engine_jacobian
+        if model is not None and not abs(nominal_dt - model.dt) <= 0.3 * model.dt:
+            return False
+        return all(c.guards_hold(True) for c in compiled.entry_contexts)
+
+    def _steps(self, t_final, nominal_dt, rtol, breakpoints, summary, history):
+        switches = self.switches
+        from fullflow.Engine.newton import JacobianModel, NewtonFailure, newton_solve
+
+        solver, step, cache, compiled, network = self.solver, self.step, self.cache, self.compiled, self.network
+        buffers = compiled.buffers
+        values = buffers["values"]
+        t = float(network.time.value)
+        if not compiled.load(nominal_dt, every=False) or compiled.layout.soft_failed:
+            return 0
+        context = self.rates
+        if context is not None and self.h_slot is not None:
+            values[self.h_slot.offset] = context.h
+        if self.events:
+            memory = self.memory
+            last_time, guards = switches._guard_history
+            memory.time = last_time
+            values[compiled.layout.find(memory, "time").offset] = last_time
+            for index, sequence in enumerate(self.events):
+                slot = compiled.layout.find(memory, f"guards_{index}")
+                values[slot.offset:slot.offset + slot.size] = guards[sequence]
+        key = (id(cache), getattr(cache, "version", None),
+               tuple(id(state) for state in cache.iteration_variables), compiled.rows)
+        mask = np.ones(compiled.rows, dtype=bool)
+        for i, item in enumerate(cache.transient_items):
+            mask[i] = bool(item.force_steady)
+        lower, upper = cache.lower_bound_array(), cache.upper_bound_array()
+        controls = self.controls
+        previous_x = step._previous_step_x
+        accepted_x = step._accepted_step_x
+        accepted_dt = step._accepted_step_dt
+        accepted_time = step._accepted_step_time
+        accepted_controls = step._accepted_control_values
+        older = step._older_step
+        model = step._engine_jacobian
+        scale_step = getattr(step, "_engine_scale_step", None)
+        work = step.work_statistics
+        engine = step.engine_statistics
+        steps = []
+        saved = None
+        stop_tolerance = None
+        while True:
+            # The step the general loop would take, if it is plain.
+            current = t
+            target = min(current + nominal_dt, t_final)
+            tolerance = 1.0e-12 * max(1.0, abs(current), abs(target))
+            for point in breakpoints:
+                if point <= current + tolerance:
+                    continue
+                if point <= target + tolerance:
+                    target = None
+                break
+            if target is None:
+                break
+            dt_step = target - current
+            t_new = min(current + dt_step, t_final)
+            tolerance = 1.0e-12 * max(1.0, abs(current), abs(t_final))
+            if t_final - t_new <= tolerance or t_new >= t_final:
+                break
+            dt = t_new - current
+            if any(start > current + switches._time_resolution(start, current)
+                   and abs(start - t_new) <= switches._time_resolution(start, t_new)
+                   for _, start in switches._starts):
+                break
+            saved = (values.copy(), buffers["previous"].copy(), buffers["second"].copy())
+            values[self.clock_slot.offset] = t_new
+            buffers["scalars"][0] = dt
+            if self.h_slot is not None:
+                values[self.h_slot.offset] = dt
+            if self.predict is not None:
+                values[self.now_slot] = current
+                values[self.dt_slot] = dt_step
+                if not compiled.call_entry(self.predict):
+                    self._restore(saved)
+                    break
+            if not compiled.call_entry(self.commands):
+                self._restore(saved)
+                break
+            x0 = values[self.unknown_slots]
+            current_controls = self._control_values(controls, values)
+            guess = self._predict(x0, current, dt, previous_x, accepted_x, accepted_dt, accepted_time,
+                                  accepted_controls, current_controls, older, lower, upper)
+            start = x0 if guess is None else guess
+            calls = [0]
+            builds_here = [0]
+            model_before = _copy_model(model)
+            scale_before = scale_step
+
+            def fun(x):
+                calls[0] += 1
+                residual = compiled.residual(x)
+                if residual is None:
+                    raise NewtonFailure("a point needs Python")
+                work["residual_calls"] += 1
+                return residual
+
+            def model_getter(x, r, force):
+                nonlocal model, scale_step
+                if not force and model is not None and model.key == key:
+                    if abs(dt - model.dt) <= 0.3 * model.dt:
+                        return model, False
+                    raise NewtonFailure("the step size moved")
+                result = compiled.jacobian(x)
+                if result is None:
+                    raise NewtonFailure("a point needs Python")
+                engine["compiled_jacobians"] += 1
+                work["newton_jacobian_builds"] += 1
+                row_scale = model.row_scale if model is not None and scale_step == (t_new, key) else None
+                import warnings
+                with np.errstate(all="ignore"), warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    built = JacobianModel.from_jacobian(result[1], x, mask, dt, key, row_scale)
+                built.raw = result[1]
+                built.mask = mask
+                model = built
+                scale_step = (t_new, key)
+                builds_here[0] += 1
+                return model, True
+
+            began = time.perf_counter()
+            counts = (work["residual_calls"], work["newton_jacobian_builds"], engine["compiled_jacobians"])
+            try:
+                x, r, iterations, builds = newton_solve(
+                    fun, start, rtol=rtol, lower=lower, upper=upper, model_getter=model_getter,
+                    rebuild_cost=compiled.jacobian_cost)
+            except NewtonFailure:
+                work["residual_calls"], work["newton_jacobian_builds"], engine["compiled_jacobians"] = counts
+                model, scale_step = model_before, scale_before
+                self._restore(saved)
+                break
+            if not compiled.call_entry(self.accept):
+                work["residual_calls"], work["newton_jacobian_builds"], engine["compiled_jacobians"] = counts
+                model, scale_step = model_before, scale_before
+                self._restore(saved)
+                break
+            elapsed = time.perf_counter() - began
+            work["implicit_step_calls"] += 1
+            work["newton_attempts"] += 1
+            row = [values[slot.offset:slot.offset + slot.size].reshape(slot.shape).copy() if slot.shape
+                   else float(values[slot.offset]) for slot in self.record_slots]
+            steps.append((t_new, dt, start, x.copy(), r, calls[0], builds, iterations, model.row_scale, elapsed, row))
+            consistent = (previous_x is not None and accepted_x is not None and accepted_dt is not None
+                          and accepted_x.shape == x0.shape and np.array_equal(accepted_x, x0))
+            older = (previous_x, accepted_dt) if consistent else None
+            previous_x = x0.copy()
+            accepted_x = values[self.unknown_slots].copy()
+            accepted_time = t_new
+            accepted_dt = dt
+            # Controls as the accepted step leaves them, after held commands are committed.
+            committed = self._control_values(controls, values)
+            if accepted_controls is not None and step._controls_changed(accepted_controls, committed):
+                step._one_sided_recovery_steps = 16
+            elif step._one_sided_recovery_steps:
+                step._one_sided_recovery_steps -= 1
+            accepted_controls = committed
+            t = t_new
+        if not steps:
+            return 0
+        self._finish(steps, model, scale_step, previous_x, accepted_x, accepted_dt, accepted_time,
+                     accepted_controls, older, summary, history)
+        return len(steps)
+
+    def _restore(self, saved):
+        buffers = self.compiled.buffers
+        buffers["values"][:] = saved[0]
+        buffers["previous"][:] = saved[1]
+        buffers["second"][:] = saved[2]
+
+    # ---- Prediction, as the general step makes it --------------------------------------
+    def _predict(self, x0, old_time, dt, prior, last, old_dt, last_time, accepted_controls,
+                 current_controls, older, lower, upper):
+        step = self.step
+        if prior is None or last is None or old_dt is None or last_time is None:
+            return None
+        if old_dt <= 0.0 or dt <= 0.0 or dt > 2.0 * old_dt:
+            return None
+        if abs(last_time - old_time) > 1e-12 * max(1.0, abs(old_time)):
+            return None
+        if accepted_controls is None or step._controls_changed(accepted_controls, current_controls):
+            return None
+        if prior.shape != x0.shape or last.shape != x0.shape or not np.array_equal(last, x0):
+            return None
+        guess = x0 + (dt / old_dt) * (x0 - prior)
+        if not np.all(np.isfinite(guess)) or np.array_equal(guess, x0):
+            return None
+        change = np.abs(guess - x0) / np.maximum(np.maximum(np.abs(x0), np.abs(prior)), 1.0)
+        if float(np.max(change)) > 2.0:
+            return None
+        if np.any(guess < lower) or np.any(guess > upper):
+            return None
+        linear = guess
+        if older is None or older[0] is None or older[0].shape != x0.shape:
+            return linear
+        oldest, h2 = older
+        h1 = old_dt
+        if not (h1 > 0.0 and h2 > 0.0):
+            return linear
+        d1 = (x0 - prior) / h1
+        d0 = (prior - oldest) / h2
+        guess = x0 + dt * d1 + dt * (dt + h1) * (d1 - d0) / (h1 + h2)
+        if not np.all(np.isfinite(guess)):
+            return linear
+        change = np.abs(guess - x0) / np.maximum(np.abs(x0), 1.0)
+        if float(np.max(change)) > 2.0 or np.any(guess < lower) or np.any(guess > upper):
+            return linear
+        return guess
+
+    def _control_layout(self):
+        """(id, flag, slot offset) for each control value the general step compares."""
+        step, cache, layout = self.step, self.cache, self.compiled.layout
+        step._control_values(cache)
+        found = []
+        for component, primary in step._control_sources:
+            if primary:
+                if not getattr(component, "_has_primary_sequence", False):
+                    continue
+                target = getattr(component, "target", None)
+                if target is None:
+                    continue
+                flag = 'sampled' if getattr(component, '_sample_enabled', False) else True
+            else:
+                for entry in component.command_entries:
+                    slot = layout.find(entry.target, "_value")
+                    if slot is None:
+                        raise _NoLane("a command target the code does not hold")
+                    found.append((id(entry.target), bool(entry.is_active), slot.offset))
+                continue
+            slot = layout.find(target, "_value")
+            if slot is None:
+                raise _NoLane("a Sequence target the code does not hold")
+            found.append((id(target), flag, slot.offset))
+        return found
+
+    @staticmethod
+    def _control_values(layout, values):
+        return tuple((key, flag, float(values[offset])) for key, flag, offset in layout)
+
+    # ---- Bringing Python up to date ----------------------------------------------------
+    def _finish(self, steps, model, scale_step, previous_x, accepted_x, accepted_dt, accepted_time,
+                accepted_controls, older, summary, history):
+        from fullflow.Engine.newton import JacobianModel  # noqa: F401
+        from fullflow.Solvers.transient.operations import StepDiagnostics
+        from fullflow.Solvers.equation_scaling import EquationScaling
+
+        solver, step, cache, compiled, network = self.solver, self.step, self.cache, self.compiled, self.network
+        compiled.layout.scatter(compiled.buffers)
+        network.time.value = steps[-1][0]
+        count = len(steps)
+        # History of States the code does not hold: their values did not change.
+        for state in self.history_states:
+            if id(state) not in self.compiled_history:
+                for _ in range(min(count, 2)):
+                    state.store_previous()
+        # Components and rates hold the last step size, as after a general step.
+        cache.set_transient_context(dt=steps[-1][1])
+        if self.rates is not None:
+            self.rates.trial = False
+        # Commands: the Python bookkeeping of the last accepted point.
+        last_time = steps[-1][0]
+        for sequence in self.sequences:
+            for entry in sequence._command_entries:
+                sequence._apply_command(entry, last_time)
+                entry.commit()
+        if self.events:
+            memory = self.memory
+            layout = compiled.layout
+            values = compiled.buffers["values"]
+            guards = {}
+            for index, sequence in enumerate(self.events):
+                slot = layout.find(memory, f"guards_{index}")
+                guards[sequence] = tuple(float(v) for v in values[slot.offset:slot.offset + slot.size])
+            self.switches._guard_history = (memory.time, guards)
+        step._previous_step_x = previous_x
+        step._accepted_step_x = accepted_x
+        step._accepted_step_time = accepted_time
+        step._accepted_step_dt = accepted_dt
+        step._accepted_step_ids = tuple(id(state) for state in cache.iteration_variables)
+        step._accepted_step_version = getattr(cache, "version", None)
+        step._accepted_residual_count = compiled.rows
+        step._accepted_control_values = accepted_controls
+        step._older_step = older
+        step._accepted_equation_scales = np.array(steps[-1][8], dtype=float, copy=True)
+        step._clear_newton_jacobian()
+        step._engine_jacobian = model
+        step._engine_scale_step = scale_step
+        cache._checked_compiled = compiled
+        from fullflow.Engine.runtime import _read_all_states
+        _read_all_states(cache)
+        names = self.tracked_names
+        owner = network.name
+        types = self.types
+        full = history.mode == "full"
+        for index, (t_new, dt, start, x, r, nfev, builds, iterations, row_scale, elapsed, row) in enumerate(steps):
+            scaling = EquationScaling(np.ones(len(r), dtype=bool), row_scale)
+            scaled = scaling.residual(r)
+            last = index == count - 1
+            if full or last:
+                sol = OptimizeResult(
+                    x=x, fun=scaled, success=True, status=1, message="Newton converged.",
+                    nfev=nfev, njev=builds, nit=iterations, cost=0.5 * float(np.dot(scaled, scaled)),
+                    optimality=0.0, active_mask=np.zeros(len(x), dtype=int))
+                diagnostics = StepDiagnostics(time=t_new, dt=dt, x0=start, sol=sol, residual=r,
+                                              elapsed_time=elapsed)
+                diagnostics.scaled_residual = scaled.copy()
+            else:
+                diagnostics = _Light(t_new, dt, r, nfev, builds, 0.5 * float(np.dot(scaled, scaled)))
+            summary.append(diagnostics)
+            if full:
+                solver.step_diagnostics.append(diagnostics)
+            elif last:
+                solver.step_diagnostics[:] = [diagnostics]
+            records = []
+            for name, kind, value in zip(names, types, row):
+                if kind is np.ndarray:
+                    value = np.array(value, dtype=float)
+                elif kind is not float:
+                    value = kind(value)
+                records.append({"component_name": owner, "component_type": "TrackedState",
+                                "attribute": name, "value": value})
+            history.append_records(records, t_new)
+        return count
+
+
+class _Light:
+    """What the step summary reads from one accepted step."""
+
+    __slots__ = ("time", "dt", "residual", "retries", "sol")
+
+    def __init__(self, time_value, dt, residual, nfev, njev, cost):
+        self.time = time_value
+        self.dt = dt
+        self.residual = residual
+        self.retries = 0
+        self.sol = _LightSolution(nfev, njev, cost)
+
+    @property
+    def max_residual(self):
+        return float(np.max(np.abs(self.residual))) if len(self.residual) else 0.0
+
+
+class _LightSolution:
+    __slots__ = ("nfev", "njev", "cost")
+
+    def __init__(self, nfev, njev, cost):
+        self.nfev, self.njev, self.cost = nfev, njev, cost
+
+
+def _apply_commands(sequences):
+    """``RuntimeCache.apply_sequence_commands`` for compiled Sequences."""
+    from fullflow.Engine.compiler import drivers
+
+    for sequence in sequences:
+        drivers.sequence(sequence)
+
+
+def _copy_model(model):
+    if model is None:
+        return None
+    copied = copy.copy(model)
+    if model.updates is None:
+        copied.matrix = model.matrix.copy()
+        copied.lu = (model.lu[0].copy(), model.lu[1].copy())
+    else:
+        copied.updates = list(model.updates)
+    return copied
+
+
+def rate_module_view(context):
+    from fullflow.Engine.compiler.rates import rate_view
+
+    return rate_view(context)

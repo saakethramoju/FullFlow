@@ -34,6 +34,15 @@ class TransientHistory:
         if self.mode == "full":
             self.track_records.extend(row for row in rows if row["component_type"] == "TrackedState")
 
+    def append_records(self, records, time_value: float) -> None:
+        """Tracked records made elsewhere, for the modes that keep only tracked values."""
+        time_value = float(time_value)
+        if self.mode == "summary":
+            self.summary.add(records, time_value)
+            return
+        self.output_times.append(time_value)
+        self.records.add_records(records, time_value)
+
     def capture_final(self, network, cache, issue=None):
         """Retain one final checkpoint for lightweight history modes."""
         if self.mode != "full":

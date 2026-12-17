@@ -634,8 +634,21 @@ class Emitter:
     def python_min(self, a, c):
         return self.select(self.compare("<", c, a).value, c, a)
 
+    def _integer_extreme(self, a, c, op):
+        """max or min of two integers (or booleans), keeping the integer kind."""
+        b = self.builder
+        if a.kind == "b" and c.kind == "b":
+            value = b.or_(a.value, c.value) if op == ">=" else b.and_(a.value, c.value)
+            return Scalar("b", value, numpy=True)
+        a, c = self.as_int(a), self.as_int(c)
+        result = self.select(b.icmp_signed(op, a.value, c.value), a, c)
+        result.numpy = True
+        return result
+
     def numpy_maximum(self, a, c):
         """``np.maximum``: NaN wins."""
+        if a.kind != "f" and c.kind != "f":
+            return self._integer_extreme(a, c, ">=")
         b = self.builder
         a, c, _ = self.floats(a, c)
         isnan = b.fcmp_unordered("uno", a.value, a.value)
@@ -645,6 +658,8 @@ class Emitter:
         return result
 
     def numpy_minimum(self, a, c):
+        if a.kind != "f" and c.kind != "f":
+            return self._integer_extreme(a, c, "<=")
         b = self.builder
         a, c, _ = self.floats(a, c)
         isnan = b.fcmp_unordered("uno", a.value, a.value)

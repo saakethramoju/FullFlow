@@ -5,7 +5,7 @@ import math
 import numpy as np
 import pytest
 
-from fullflow import Component, Map, Network, Sequence, State
+from fullflow import Component, Map, Network, Sequence, State, Transient
 
 from compiled_check import compare
 
@@ -416,3 +416,44 @@ def test_dependency_in_an_untaken_branch_is_found():
             runtime.COMPILED = True
     # The Python run finds the dependency only when the branch is taken, and solves that step again.
     assert results[0] == pytest.approx(results[1], rel=1e-8)
+
+
+class Warned(Component):
+    """A tank that keeps a note, in a Python object, when its level runs high."""
+
+    def __init__(self, name, network, level, level_dot=None):
+        self.notes = []
+        self.setup()
+
+    def evaluate_states(self):
+        if self.level.value > 0.75:
+            self.notes.append(f"high at {self.level.value:.3f}")
+        self.level_dot.value = 1.0 - 0.5 * self.level.value
+
+    @property
+    def dynamics(self):
+        return [(self.level, self.level_dot)]
+
+
+def test_branch_that_cannot_compile_returns_to_python():
+    def run(compiled):
+        from fullflow.Engine import runtime
+        network = Network("Warned Tank")
+        tank = Warned("Tank", network, level=State(0.5))
+        saved = runtime.COMPILED
+        runtime.COMPILED = compiled
+        try:
+            solver = Transient(network)
+            result = solver.solve(dt=0.1, t_final=1.0)
+        finally:
+            runtime.COMPILED = saved
+        return result["components"]["Tank"]["level_dot"]["final"], tank, solver
+
+    python, _, _ = run(False)
+    value, tank, solver = run(True)
+    entry = solver._cache().__dict__.get("_compiled_transient")
+    assert entry is not None and entry[1] is not None
+    assert entry[1].python_steps == {}
+    assert entry[1].python_branches
+    assert tank.notes
+    assert value == pytest.approx(python, rel=1e-12)

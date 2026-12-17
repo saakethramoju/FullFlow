@@ -64,6 +64,10 @@ class Layout:
         self.writes = {}         # key -> how many stores the code has made to it so far
         self.step_log = None     # keys stored to by the step being compiled
         self.views = {}          # (id(owner), name) -> OptionalNumber
+        # Slots only extra entries use: one that no longer fits does not stop
+        # the residual, it only marks those entries unusable.
+        self.soft = set()
+        self.soft_failed = False
 
     def slot(self, owner, name, kind, shape):
         key = (id(owner), name)
@@ -95,21 +99,26 @@ class Layout:
 
     def gather(self, buffers):
         """Copy current Python values into the buffers; False if a type changed."""
-        for slot in self.slots.values():
+        self.soft_failed = False
+        soft = self.soft
+        for key, slot in self.slots.items():
             try:
                 value = getattr(slot.owner, slot.name)
             except (AttributeError, TypeError, ValueError):
-                return False
+                value = None
             target = buffers[slot.buffer]
             if slot.shape:
-                if not isinstance(value, np.ndarray) or value.shape != slot.shape:
-                    return False
-                target[slot.offset:slot.offset + slot.size] = value.ravel()
+                if isinstance(value, np.ndarray) and value.shape == slot.shape:
+                    target[slot.offset:slot.offset + slot.size] = value.ravel()
+                    continue
             else:
                 found = value_kind(value)
-                if found is None or found[0] != slot.kind or found[1]:
-                    return False
-                target[slot.offset] = value
+                if found is not None and found[0] == slot.kind and not found[1]:
+                    target[slot.offset] = value
+                    continue
+            if key not in soft:
+                return False
+            self.soft_failed = True
         return True
 
     def gather_slots(self, buffers, slots):
@@ -205,6 +214,8 @@ class Context:
         self._changing = None           # guards checked at every step
         self.read_log = None            # keys the step being compiled reads before storing to them
         self.known_reads = set()        # attributes read as fixed values
+        # Float and bool attributes that ``runtime_numbers(owner, name)`` names are read when the code runs.
+        self.runtime_numbers = None
         self.code = None
 
     # ---- Reader hooks ------------------------------------------------------------
@@ -312,6 +323,9 @@ class Context:
             except AttributeError:
                 value = _MISSING
             if value is not _MISSING:
+                if (self.runtime_numbers is not None and type(value) in (bool, float, np.float64, np.bool_)
+                        and self.runtime_numbers(owner, name)):
+                    return self.attribute_slot(reader, owner, name)
                 if not isinstance(owner, (LocalList, LocalDict)):
                     self._guard(owner, name, value)
                     self.known_reads.add((id(owner), name))
@@ -453,11 +467,11 @@ class Context:
             code.store(target, 0, scalar)
         self.layout.write(slot)
 
-    def attribute_slot(self, reader, owner, name):
+    def attribute_slot(self, reader, owner, name, arrays=False):
         slot = self.layout.find(owner, name)
         if slot is None:
             found = value_kind(getattr(owner, name))
-            if found is None or found[1]:
+            if found is None or (found[1] and not arrays):
                 raise Unsupported(f"attribute {name} is not a number")
             slot = self.layout.slot(owner, name, *found)
         return self.load_slot(reader, slot)

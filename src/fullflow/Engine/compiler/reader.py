@@ -177,6 +177,11 @@ class Reader:
         self.context = context      # knows States, components and slots
         self.library = library      # handlers for builtins, math and NumPy
         self.depth = 0
+        # When set, a branch taken at runtime that cannot be compiled returns to
+        # Python instead; each such branch is listed here.
+        self.python_branches = None
+        # Boolean masks of the masked assignment being read.
+        self.masks = ()
 
     # ---- Calls ---------------------------------------------------------------------
     def call(self, function, args, kwargs=None):
@@ -313,9 +318,40 @@ class Reader:
         pass
 
     def s_Assign(self, node, frame):
+        if len(node.targets) == 1 and isinstance(node.targets[0], ast.Subscript):
+            target = node.targets[0]
+            if not isinstance(target.slice, (ast.Slice, ast.Tuple)):
+                mask = self.index_expression(target.slice, frame)
+                if isinstance(mask, Array) and mask.dtype == "b":
+                    self.masked_assign(target, mask, node.value, frame)
+                    return
         value = self.expression(node.value, frame)
         for target in node.targets:
             self.assign(target, value, frame)
+
+    def masked_assign(self, target, mask, value_node, frame):
+        """``out[mask] = f(z[mask], ...)``: ``f`` of whole arrays, kept where ``mask`` holds.
+
+        Every runtime mask in the value must be ``mask`` itself, so the value
+        is element by element in the masked arrays.
+        """
+        owner = self.expression(target.value, frame)
+        if np.shape(owner) != mask.shape or not isinstance(owner, (Array, np.ndarray)):
+            raise Unsupported("boolean mask of another shape")
+        if not isinstance(owner, Array) and not isinstance(target.value, ast.Name):
+            raise Unsupported("masked assignment into a fixed array")
+        saved = self.masks
+        self.masks = (mask,)
+        try:
+            value = self.expression(value_node, frame)
+        finally:
+            self.masks = saved
+        merged = self.library.np_where(self, [mask, value, owner], {})
+        if isinstance(owner, Array):
+            self.library.setitem(self, owner, Ellipsis, merged)
+        else:
+            # A local array of fixed values becomes the runtime result.
+            frame.names[target.value.id] = merged
 
     def s_AnnAssign(self, node, frame):
         if node.value is not None:
@@ -499,11 +535,21 @@ class Reader:
             branch = Frame(frame.function, names, frame.globals, frame.closure)
             branch.returns, branch.loops = frame.returns, frame.loops
             self.context.enter_branch(test)
+            marks = None
+            if self.python_branches is not None:
+                marks = self.code.mark(), self.context.mark()
             try:
                 self.statements(body, branch)
                 paths.append((self.code.position(), names))
             except Exit:
                 pass
+            except Unsupported as error:
+                if marks is None or isinstance(error, NeedsUnroll):
+                    raise
+                self.code.reset(marks[0])
+                self.context.reset(marks[1])
+                self.code.fail_now("python")
+                self.python_branches.append(error)
             finally:
                 self.context.leave_branch()
         if not paths:
@@ -845,6 +891,12 @@ class Reader:
     def e_Subscript(self, node, frame):
         owner = self.expression(node.value, frame)
         index = self.index_expression(node.slice, frame)
+        if isinstance(index, Array) and index.dtype == "b":
+            if not any(index is mask for mask in self.masks):
+                raise Unsupported("indexing with a runtime mask")
+            if not isinstance(owner, (Array, np.ndarray)) or np.shape(owner) != index.shape:
+                raise Unsupported("boolean mask of another shape")
+            return owner
         return self.library.getitem(self, owner, index)
 
     def index_expression(self, node, frame):

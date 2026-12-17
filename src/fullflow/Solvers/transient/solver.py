@@ -358,11 +358,36 @@ class Transient:
             group_path=path, metadata=self._run_metadata, result=self._last_result,
         )
 
+    def _plain_steps(self, switches):
+        """What solves runs of plain steps on the compiled code, or None."""
+        from fullflow.Solvers.transient.lane import Lane, _NoLane
+
+        cache = self._cache()
+        entry = cache.__dict__.get("_compiled_transient")
+        compiled = entry[1] if entry is not None else None
+        if compiled is None or compiled.python_steps or compiled.load_steps or not compiled.schedule_holds:
+            return None
+        found = cache.__dict__.get("_plain_steps")
+        if found is not None and found[0] is compiled:
+            lane = found[1]
+        else:
+            try:
+                lane = Lane(self, cache, compiled, switches)
+            except _NoLane as reason:
+                lane = None
+                cache._plain_steps_reason = str(reason)
+            cache._plain_steps = (compiled, lane)
+        if lane is not None:
+            lane.switches = switches
+        return lane
+
     def _solve_once(self, *args, **kwargs):
         from fullflow.Solvers import rates
         from fullflow.Engine.runtime import check_compiled_again
 
-        check_compiled_again(self._cache())
+        # Building the cache here would read rates before the run prepares them.
+        if self._runtime_cache is not None:
+            check_compiled_again(self._runtime_cache)
         try:
             return self._advance(*args, **kwargs)
         finally:
@@ -515,6 +540,18 @@ class Transient:
                     if verbose:
                         self.printer.print_sequence_abort(abort_record)
                 break
+
+            if (unfinished_endpoint is None and not sampled and pending_abort_time is None
+                    and not statistics and summary_stats.steps >= 2):
+                lane = self._plain_steps(switches)
+                if lane is not None:
+                    began = time.perf_counter()
+                    taken = lane.run(t_final, transient_settings.dt, least_squares_settings.rtol,
+                                     sequence_breakpoints, summary_stats, self.history)
+                    if taken:
+                        step_seconds += time.perf_counter() - began
+                        self._linearization_issue = None
+                        continue
 
             step_final = t_final
             if pending_abort_time is not None:

@@ -36,7 +36,14 @@ def transient_residual(cache, steps, unknowns, values, dt, out):
 
 
 def rows(cache, dt):
-    return cache.collect_residuals(dt)
+    # A consistency solve runs the same code with dt = 0 and reads other rows.
+    return cache.collect_residuals(dt if dt > 0.0 else 1.0)
+
+
+def consistency_rows(cache, inputs, indices, references):
+    """Rows of a consistency solve; integrated States are held at ``inputs.references``."""
+    values = numbers(inputs, "references") if references else None
+    return cache.collect_consistency_residuals(values, indices)
 
 
 def lookup(component):
@@ -62,6 +69,11 @@ def map_outputs(component, corners):
 
 def number(owner, name):
     """``getattr(owner, name)`` as a number read when the code runs."""
+    return getattr(owner, name)
+
+
+def numbers(owner, name):
+    """``getattr(owner, name)``, a numeric array read when the code runs."""
     return getattr(owner, name)
 
 
@@ -119,6 +131,15 @@ def feedback_input(component, variable, event_command):
 
 
 def sequence_command(component, entry, time_value, boundary):
+    found, value = command_value(component, entry, time_value, boundary)
+    if found == 1:
+        entry.target.value = value
+    elif found == 2:
+        missing_command(component, entry, time_value)
+
+
+def command_value(component, entry, time_value, boundary):
+    """(1, value) for a command, (2, nan) when it has no value here, (0, nan) when inactive."""
     activation = optional(entry, "activation_time")
     active = number(entry, "is_active")
     if boundary == boundary and component._same_command_time(time_value, boundary):
@@ -126,25 +147,23 @@ def sequence_command(component, entry, time_value, boundary):
             x, _ = component._trace_arrays_for(entry.trace, component.name)
             start = max(activation, activation + float(x[0]))
             if component._same_command_time(start, boundary):
-                return
+                return 0, math.nan
     if entry.condition_terms:
         if not (active and activation == activation):
-            return
+            return 0, math.nan
     else:
         if activation != activation:
             activation = 0.0
         if not (active or time_value >= activation
                 or component._same_command_time(time_value, activation)):
-            return
+            return 0, math.nan
     raw_value = component._sample_command_trace(entry.trace, time_value - activation)
     if component._is_missing(raw_value):
-        missing_command(component, entry, time_value)
-        return
+        return 2, math.nan
     value = component._converted_command_value(entry, raw_value)
     if component._is_missing(value):
-        missing_command(component, entry, time_value)
-        return
-    entry.target.value = value
+        return 2, math.nan
+    return 1, value
 
 
 def missing_command(component, entry, time_value):
@@ -212,3 +231,106 @@ def cyclic(block):
         old = new
     raise FullFlowConfigurationError("Transient derived states did not settle in cyclic components: "
                                      + ", ".join(block.names))
+
+
+class EventRequested(Exception):
+    """An accepted point asks for a discrete change that Python must locate."""
+
+
+def accept_step(clock, events, states, rates, nodes, sequences, sensors, tracked, recorder):
+    """What the solver does to the network after it accepts a plain step.
+
+    Event checks, State and derivative histories, command checks, Sensor
+    conditions and tracked values, in the order the solver runs them. A
+    change that Python must handle ends the call with a status.
+    """
+    time_value = clock.value
+    for sequence in events:
+        event_holds(sequence, time_value)
+    for state in states:
+        shift_history(state)
+    for node in nodes:
+        accept_rate(rates, node)
+    end_trial(rates)
+    for sequence in sequences:
+        commit_held(sequence, time_value)
+    for sequence in sequences:
+        commands_present(sequence, time_value)
+    for sensor in sensors:
+        sensor.check_conditions(time_value)
+    for index, source in enumerate(tracked):
+        record(recorder, index, source)
+
+
+def event_holds(sequence, time_value):
+    """Stop when an event Sequence asks for a new command at this point."""
+    requested = sequence._event_request_from_inputs(time_value, sequence._event_probe_inputs())
+    if not math.isclose(float(requested), optional(sequence, "_event_command"), rel_tol=1e-12, abs_tol=1e-12):
+        raise EventRequested(sequence.name)
+
+
+def shift_history(state):
+    """``State.store_previous`` for a State with a number or numeric array."""
+    state.store_previous()
+
+
+def accept_rate(context, node):
+    """``RateContext.accept`` for one derivative: its rate at this point, then its new history."""
+    from fullflow.Solvers.rates import _current
+
+    context.known[id(node)] = node()
+    context.history[id(node)] = _current(node.source)
+
+
+def end_trial(context):
+    """``RateContext.accept`` ends the step: rates are read from what it stored."""
+    if context is not None:
+        context.trial = False
+
+
+def commit_held(sequence, time_value):
+    """``Sequence.commit_commands`` for a command held through each step."""
+    if number(sequence, "_step_held"):
+        sequence.target.value = float(sequenced_value(sequence, time_value, math.nan))
+        shift_history(sequence.target)
+
+
+def commands_present(sequence, time_value):
+    """Stop when an active command has no value here, which holds the last one in Python."""
+    boundary = optional(sequence, "_command_left_boundary")
+    for entry in sequence._command_entries:
+        found, _ = command_value(sequence, entry, time_value, boundary)
+        if found == 2:
+            raise EventRequested(sequence.name)
+
+
+def record(recorder, index, source):
+    """Keep the value of one tracked quantity at this point."""
+    setattr(recorder, f"value_{index}", source.value)
+
+
+def predict_events(sequences, memory):
+    """``SequenceSwitches.limit_timestep`` for a plain step: stop where it would shorten the step.
+
+    ``memory`` holds the guard inputs and time of the last accepted step, and
+    the time and size of the step to come.
+    """
+    time_value = number(memory, "now")
+    dt = number(memory, "dt")
+    elapsed = time_value - number(memory, "time")
+    for index, sequence in enumerate(sequences):
+        values = [float(value) for value in sequence._event_probe_inputs()]
+        old = numbers(memory, f"guards_{index}")
+        for value in values:
+            if not math.isfinite(value):
+                raise EventRequested(sequence.name)
+        end = [x + (x - y) * dt / elapsed for x, y in zip(values, old)]
+        for value in end:
+            if not math.isfinite(value):
+                raise EventRequested(sequence.name)
+        command = optional(sequence, "_event_command")
+        requested = sequence._event_request_from_inputs(time_value + dt, end)
+        if not math.isclose(float(requested), command, rel_tol=1e-12, abs_tol=1e-12):
+            raise EventRequested(sequence.name)
+        setattr(memory, f"guards_{index}", np.array(values))
+    memory.time = time_value

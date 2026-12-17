@@ -21,7 +21,8 @@ LANES = 8
 
 _STEP_TYPE = ctypes.CFUNCTYPE(ctypes.c_int32, ctypes.c_int64, ctypes.c_void_p)
 
-_BUFFERS = ("values", "values_t", "previous", "second", "x", "x_t", "out", "out_t", "scalars")
+_BUFFERS = ("values", "values_t", "previous", "second", "x", "x_t", "out", "out_t", "scalars",
+            "held_out")
 
 
 class CompileFailure(Exception):
@@ -68,8 +69,29 @@ def _steps(program):
     return tuple(steps)
 
 
+def _changed_by_events(owner, name):
+    """Attributes the solver changes at Sensor and Sequence events."""
+    from fullflow.System.Components.Sensor import SensorCondition
+    from fullflow.System.Components.Sequence import Sequence
+
+    if isinstance(owner, SensorCondition):
+        return True
+    return isinstance(owner, Sequence) and name in ("_event_command", "_step_held")
+
+
+class ConsistencyInputs:
+    """Values a consistency solve holds integrated States at."""
+
+    _holds_no_states = True
+
+    def __init__(self, count):
+        self.references = np.zeros(count)
+
+
 class Function:
     """One compiled function of the shared buffers."""
+
+    _holds_no_states = True
 
     def __init__(self, library, name, keep):
         self.library = library
@@ -97,6 +119,8 @@ class CompiledTransient:
                     self.component_drivers[id(component)] = driver
         self.layout = Layout()
         self.python_steps = {}      # step index -> reason it runs in Python
+        self.python_branches = []   # why branches that return to Python when taken could not compile
+        self.entry_contexts = []    # assumptions of extra entries, checked by their users
         self.python_io = {}         # step index -> (read slot keys, written slots)
         self.step_writes = {}       # step index -> slot keys it writes
         self.step_io = {}           # step index -> (keys read before written, keys written)
@@ -105,6 +129,14 @@ class CompiledTransient:
         self._tangent_mode = False
         self._local = {}
         self._callback = _STEP_TYPE(self._run_python_step)
+        # Consistency rows: integrated States held at references, as ConsistencySolver solves them.
+        items = cache.transient_items
+        fixed = {id(item.variable) for item in items if not item.force_steady and item.variable is item.state}
+        self.consistency_indices = tuple(i for i, item in enumerate(items)
+                                         if id(item.variable) not in fixed or item.force_steady)
+        self.consistency_inputs = ConsistencyInputs(len(items))
+        self.consistency_rows = None
+        self.consistency_reason = None
         self.lanes = max(1, min(LANES, len(self.unknowns)))
         # A Jacobian costs about one evaluation per chunk of directions, each a few times a plain one.
         self.jacobian_cost = 2 * -(-len(self.unknowns) // self.lanes)
@@ -134,7 +166,8 @@ class CompiledTransient:
         self._allocate()
 
     # ---- Building ------------------------------------------------------------------
-    def _build(self, width, tangent_slots=None):
+    def _start(self, width, tangent_slots=None):
+        """A new module with one function of the buffers, and what reads code into it."""
         from llvmlite import ir
 
         module = jit.new_module("fullflow")
@@ -156,8 +189,61 @@ class CompiledTransient:
         library = Library(context)
         library.component_drivers = self.component_drivers
         reader = Reader(code, context, library)
+        reader.python_branches = self.python_branches
         code.reader = reader
         code.context_hooks = (context.mark, context.reset)
+        return module, function, code, context, library, reader, pointers
+
+    def _finish(self, module, code, context):
+        code.finish()
+        library_code = jit.Library(module)
+        for index, data in enumerate(context.constants):
+            library_code.set_pointer(f"constant_{index}", data.ctypes.data)
+        if self.python_steps:
+            library_code.set_pointer("python_step", ctypes.cast(self._callback, ctypes.c_void_p).value)
+        return Function(library_code, "run", context.constants)
+
+    def entry(self, function, arguments):
+        """``function(*arguments)`` compiled over the same buffers, run by ``call_entry``.
+
+        The code may add slots; the buffers grow to hold them.
+        """
+        # What events change is read when the code runs, so the code still fits after
+        # an event; code that needs it fixed reads it fixed.
+        runtime_numbers = _changed_by_events
+        attempt = 0
+        while attempt < 2:
+            module, llvm_function, code, context, library, reader, pointers = self._start(0)
+            context.runtime_numbers = runtime_numbers
+            before = set(self.layout.slots)
+            dt = code.load(Array("f", (1,), pointers["scalars"]), 0)
+            dt.numpy = False
+            try:
+                reader.call(function, list(arguments))
+                compiled = self._finish(module, code, context)
+            except Unsupported as error:
+                if runtime_numbers is not None:
+                    runtime_numbers = None
+                    continue
+                raise CompileFailure(describe(error)) from None
+            finally:
+                # Slots made on the way stay in the layout, also when compiling stopped.
+                self.layout.soft |= set(self.layout.slots) - before
+                self._allocate()
+            # An attribute read as fixed before the code was seen to change it: read it again.
+            if not context.known_reads & self.layout.written:
+                break
+            attempt += 1
+        self.entry_contexts.append(context)
+        return compiled
+
+    def call_entry(self, entry):
+        """Run a compiled entry; False when it stopped with a status."""
+        return entry.call(self.address) == 0
+
+    def _build(self, width, tangent_slots=None):
+        module, function, code, context, library, reader, pointers = self._start(width, tangent_slots)
+        tangents = width > 0
         n = len(self.unknowns)
         x = Array("f", (n,), pointers["x"], pointers["x_t"] if tangents else None)
         dt = code.load(Array("f", (1,), pointers["scalars"]), 0)
@@ -200,15 +286,32 @@ class CompiledTransient:
                 raise Unsupported("the number of residual rows changed")
             out = Array("f", (self.rows,), pointers["out"], pointers["out_t"] if tangents else None)
             library.setitem(reader, out, Ellipsis, rows)
+            if not width:
+                self._consistency(code, context, library, reader, pointers)
         except Unsupported as error:
             raise CompileFailure(describe(error)) from None
-        code.finish()
-        library_code = jit.Library(module)
-        for index, data in enumerate(context.constants):
-            library_code.set_pointer(f"constant_{index}", data.ctypes.data)
-        if self.python_steps:
-            library_code.set_pointer("python_step", ctypes.cast(self._callback, ctypes.c_void_p).value)
-        return Function(library_code, "run", context.constants), context
+        return self._finish(module, code, context), context
+
+    def _consistency(self, code, context, library, reader, pointers):
+        """Also write the consistency rows; without them consistency solves evaluate in Python."""
+        mark, context_mark = code.mark(), context.mark()
+        items = self.cache.transient_items
+        references = any(not items[i].force_steady for i in self.consistency_indices)
+        try:
+            rows = library.operand(reader, reader.call(drivers.consistency_rows, [
+                self.cache, self.consistency_inputs, self.consistency_indices, references]))
+            if not isinstance(rows, Array) or len(rows.shape) != 1:
+                raise Unsupported("consistency rows are not one array")
+            if self.consistency_rows not in (None, rows.shape[0]):
+                raise Unsupported("the number of consistency rows changed")
+            library.setitem(reader, Array("f", rows.shape, pointers["held_out"]), Ellipsis, rows)
+            self.consistency_rows = rows.shape[0]
+            self.consistency_reason = None
+        except Unsupported as error:
+            code.reset(mark)
+            context.reset(context_mark)
+            self.consistency_rows = None
+            self.consistency_reason = describe(error)
 
     def _fixed_states(self):
         """Ids of States that no component, the solver or the clock changes while solving."""
@@ -351,6 +454,7 @@ class CompiledTransient:
     def _allocate(self):
         sizes = self.layout.sizes
         n, m, k = len(self.unknowns), self.rows, self.lanes
+        old = getattr(self, "buffers", None)
         self.buffers = {
             "values": np.zeros(max(sizes["values"], 1)),
             "values_t": np.zeros(max(sizes["values"], 1) * k),
@@ -361,7 +465,12 @@ class CompiledTransient:
             "out": np.zeros(max(m, 1)),
             "out_t": np.zeros(max(m, 1) * k),
             "scalars": np.zeros(4),
+            "held_out": np.zeros(max(self.consistency_rows or 0, 1)),
         }
+        if old is not None:
+            # Slots added later go at the end; what the buffers held stays in place.
+            for name, data in old.items():
+                self.buffers[name][:len(data)] = data
         self.pointers = (ctypes.c_void_p * len(_BUFFERS))(
             *(self.buffers[name].ctypes.data for name in _BUFFERS))
         self.address = ctypes.addressof(self.pointers)
@@ -478,6 +587,17 @@ class CompiledTransient:
         if self.plain.call(self.address):
             return None
         return self.buffers["out"][:self.rows].copy()
+
+    def held_residual(self, x):
+        """Consistency rows at ``x``, or None when Python must evaluate this point.
+
+        ``load`` must have read the point with dt = 0, and ``consistency_inputs``
+        must hold the references.
+        """
+        self.buffers["x"][:len(x)] = x
+        if self.consistency_rows is None or self.plain.call(self.address):
+            return None
+        return self.buffers["held_out"][:self.consistency_rows].copy()
 
     def jacobian(self, x):
         """(rows, d rows / d x) at ``x``, or None."""

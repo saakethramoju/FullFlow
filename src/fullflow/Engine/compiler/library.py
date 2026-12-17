@@ -20,6 +20,7 @@ import numpy as np
 from llvmlite import ir
 
 from .emit import D, I1, I64, Array, Scalar, Unsupported
+from .context import value_kind
 from .reader import OPAQUE, LocalDict, LocalList, Unbound, contains_runtime, runtime
 
 
@@ -126,6 +127,7 @@ class Library:
         self.handlers = {}
         self.component_drivers = {}     # id(component) -> (function, arguments) run for evaluate_states
         self._saved_tangents = {}       # (id(code), id(block)) -> derivatives after the last pass
+        self.accepted_rates = False     # derivatives read what an accepted step stored
         self._register()
 
     # ---- Dispatch ------------------------------------------------------------
@@ -312,7 +314,13 @@ class Library:
         h[RateContext.rate] = self.state_rate
         from . import drivers
         h[drivers.number] = lambda r, a, k: self.context.attribute_slot(r, a[0], a[1])
+        h[drivers.numbers] = lambda r, a, k: self.context.attribute_slot(r, a[0], a[1], arrays=True)
         h[drivers.optional] = lambda r, a, k: self.context.optional_slot(r, a[0], a[1])
+        h[setattr] = lambda r, a, k: self.builtin_setattr(r, a)
+        h[drivers.shift_history] = self.shift_history
+        h[drivers.accept_rate] = self.accept_rate
+        h[drivers.end_trial] = self.end_trial
+        h[drivers.record] = self.record
         h[drivers.start_derivatives] = self.start_derivatives
         h[drivers.derivative_change] = self.derivative_change
         h[drivers.passes] = lambda r, a, k: _RuntimeRange(
@@ -326,8 +334,9 @@ class Library:
         context, node = args
         view = rate_view(context)
         key = id(node)
-        case = getattr(view, f"case_{key}")
-        self.context._guard(view, f"case_{key}", case)
+        name = f"{'accepted' if self.accepted_rates else 'case'}_{key}"
+        case = getattr(view, name)
+        self.context._guard(view, name, case)
         if case[0] == "value":
             return case[1]
         source = node.source
@@ -337,12 +346,19 @@ class Library:
             item = context.direct[id(source)]
             return reader.call(module._numeric, [reader.call(context.cache._derivative_value, [item])])
         if case[0] == "held":
-            return self.context.attribute_slot(reader, view, f"known_{key}")
-        if case[0] == "difference":
+            return self.context.attribute_slot(reader, view, f"known_{key}", arrays=True)
+        if case[0] == "runtime":
+            mode = self.context.attribute_slot(reader, view, f"mode_{key}")
+            known = self.context.attribute_slot(reader, view, f"known_{key}", arrays=True)
             current = reader.call(module._current, [source])
-            history = self.context.attribute_slot(reader, view, f"history_{key}")
+            history = self.context.attribute_slot(reader, view, f"history_{key}", arrays=True)
             step = self.context.attribute_slot(reader, view, "h")
-            return reader.binary(ast.Div, reader.binary(ast.Sub, current, history), step)
+            # Without the division check of Python floats: the difference may go unused.
+            difference = reader.call(np.divide, [reader.binary(ast.Sub, current, history), step])
+            if np.shape(known) != np.shape(difference):
+                raise Unsupported("a stored rate of another shape")
+            stored = reader.compare(ast.NotEq, mode, 0.0)
+            return self.np_where(reader, [stored, known, difference], {})
         raise Unsupported(f"a derivative read in {case[0]}")
 
     def _known_only(self, name, function, args):
@@ -1175,6 +1191,13 @@ class Library:
 
     def array_index(self, reader, array, index):
         code = reader.code
+        if isinstance(index, Array) and index.dtype == "i" and len(array.shape) == 1 and index.size <= 16:
+            # Gathering a few elements at runtime positions, one at a time.
+            items = [self.array_index(reader, array, code.as_int(code.load(index, i))) for i in range(index.size)]
+            gathered = code.new_array(array.dtype, index.shape, tangent=array.tangent is not None)
+            for i, item in enumerate(items):
+                code.store(gathered, i, item)
+            return gathered
         known, offsets = self._index_parts(reader, array, index)
         positions = np.arange(array.size, dtype=np.int64).reshape(array.shape)
         selected = positions[known if len(known) != 1 else known[0]]
@@ -1612,6 +1635,94 @@ class Library:
             except AttributeError:
                 return args[2]
         return reader.attribute(owner, name)
+
+    def builtin_setattr(self, reader, args):
+        owner, name, value = args
+        if runtime(name):
+            raise Unsupported("runtime attribute name")
+        reader.set_attribute(owner, name, value)
+
+    def _history_slot(self, reader, state, name, found):
+        """The slot for ``state.<name>``, a history value of the kind ``found``."""
+        layout = self.context.layout
+        slot = layout.find(state, name)
+        if slot is None:
+            if value_kind(getattr(state, name)) != found:
+                raise Unsupported("a State history that is not a number like its value")
+            slot = layout.slot(state, name, *found)
+        if (slot.kind, slot.shape) != found:
+            raise Unsupported("a State history changes type")
+        return slot
+
+    def _slot_array(self, reader, slot):
+        pointer, _ = self.context.buffers[slot.buffer]
+        b = reader.code.builder
+        where = b.gep(pointer, [I64(slot.offset)]) if slot.offset else pointer
+        return Array(slot.kind, slot.shape, where)
+
+    def shift_history(self, reader, args, kwargs):
+        """``State.store_previous`` into the history slots; States without a number are left to Python."""
+        state = args[0]
+        assigned = reader.attribute(state, "is_assigned")
+        if runtime(assigned):
+            raise Unsupported("whether a State has a value is known only at runtime")
+        if not assigned:
+            return None
+        value = reader.attribute(state, "value")
+        if runtime(value):
+            found = (value.dtype, value.shape) if isinstance(value, Array) else (value.kind, ())
+        else:
+            found = value_kind(value)
+            if found is None:
+                return None
+            value = self.constant_array(reader, np.asarray(value)) if found[1] else self.scalar_constant(reader, value)
+        previous = self._history_slot(reader, state, "_previous", found)
+        second = self._history_slot(reader, state, "_second_previous", found)
+        code = reader.code
+        target, source = self._slot_array(reader, second), self._slot_array(reader, previous)
+        if target.size > 4:
+            code.copy_into(target, source)
+        else:
+            for i in range(target.size):
+                code.store(target, i, code.load(source, i))
+        if isinstance(value, Array):
+            if value.size > 4 and value.pointer is not source.pointer:
+                code.copy_into(source, value)
+            else:
+                for i in range(source.size):
+                    code.store(source, i, code.load(value, i))
+        else:
+            code.store(source, 0, value)
+        self.context.layout.write(previous)
+        self.context.layout.write(second)
+        return None
+
+    def end_trial(self, reader, args, kwargs):
+        """From here on, derivatives read the rates stored at the accepted point."""
+        self.accepted_rates = True
+        return None
+
+    def accept_rate(self, reader, args, kwargs):
+        """``RateContext.accept`` for one node: its rate here, then its history."""
+        from .rates import rate_view
+        from fullflow.Solvers import rates as module
+
+        context, node = args
+        rate = self.state_rate(reader, [context, node], {})
+        view = rate_view(context)
+        key = id(node)
+        # Slots of the view; its __setattr__ writes them back into the context.
+        self.context.set_attribute(reader, view, f"known_{key}", rate, direct=True)
+        self.context.set_attribute(reader, view, f"history_{key}",
+                                   reader.call(module._current, [node.source]), direct=True)
+        return None
+
+    def record(self, reader, args, kwargs):
+        """One tracked value into its slot on the recorder."""
+        recorder, index, source = args
+        value = reader.attribute(source, "value") if hasattr(source, "value") else source
+        reader.set_attribute(recorder, f"value_{index}", value)
+        return None
 
     def builtin_hasattr(self, reader, args, kwargs):
         try:

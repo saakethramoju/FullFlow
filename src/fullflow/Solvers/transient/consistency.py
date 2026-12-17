@@ -31,6 +31,8 @@ class ConsistencySolver:
         self.engine_solves = 0
         self.engine_fallbacks = 0
         self._engine_pattern = None
+        self._held_point = None
+        self.compiled_rows = 0
 
     @staticmethod
     def references(cache):
@@ -46,7 +48,7 @@ class ConsistencySolver:
             self.reconciliation_seconds += time.perf_counter() - started
 
     def _engine_solve(self, cache, residual, current, remaining, mask, indices, variables,
-                      settings, state_settings):
+                      settings, state_settings, references):
         """Newton on the consistency rows with colored Jacobians; None leaves the solve to SciPy.
 
         A failed solve is retraced at the points it reached and retried when the
@@ -67,10 +69,16 @@ class ConsistencySolver:
         attempts = 3
         for attempt in range(attempts):
             points = []
+            held = None
 
             def traced(values):
-                result = residual(values)
-                full = cache.iteration_value_array()
+                result = None if held is None else held(values)
+                if result is None:
+                    result = residual(values)
+                    full = cache.iteration_value_array()
+                else:
+                    self.reconciliation_residual_calls += 1
+                    full = self._held_point
                 if len(points) < 2:
                     points.append(full)
                 else:
@@ -79,6 +87,8 @@ class ConsistencySolver:
 
             try:
                 program = evaluation_program(cache, state_settings.max_passes, state_settings.tolerance)
+                held = self._compiled_rows(cache, program, references, indices, variables, current,
+                                           residual(current) if attempt else remaining)
                 key = (id(cache), cache.version, program, tuple(id(s) for s in variables),
                        tuple(indices), m)
                 saved = self._engine_pattern
@@ -112,6 +122,8 @@ class ConsistencySolver:
                     lower=lower, upper=upper, r_start=start, max_iterations=20,
                     rebuild_cost=len(colored.colors),
                 )
+                # The accepted point is evaluated in Python, which sets every State.
+                held = None
                 r = traced(x)
                 verify_evaluation(cache)
             except ScheduleChanged:
@@ -133,6 +145,55 @@ class ConsistencySolver:
             return None
         self.engine_solves += 1
         return x, r, EquationScaling(np.ones(m, dtype=bool), last[0].row_scale)
+
+    def _compiled_rows(self, cache, program, references, indices, variables, current, remaining):
+        """Consistency rows from the compiled code, or None when Python evaluates them.
+
+        The States must hold the point ``current``, just evaluated in Python
+        with the result ``remaining``; the compiled rows must agree there.
+        """
+        from fullflow.Engine import runtime
+
+        if not (runtime.SCHEDULED and runtime.COMPILED) or cache.__dict__.get("_engine_suspended"):
+            return None
+        from fullflow.Engine.compiler import jit
+
+        if not jit.available():
+            return None
+        # Only code the steps have built: before the first step some inputs have no value yet.
+        entry = cache.__dict__.get("_compiled_transient")
+        compiled = entry[1] if entry is not None and entry[0] is program else None
+        if (compiled is None or compiled.consistency_rows != len(remaining)
+                or compiled.consistency_indices != tuple(indices)
+                or not (compiled.schedule_holds or compiled.python_steps)):
+            return None
+        compiled.consistency_inputs.references[:] = [
+            np.nan if value is None else value for value in references]
+        checked = cache.__dict__.get("_checked_compiled") is compiled
+        if not compiled.load(0.0, every=not checked):
+            return None
+        place = {id(state): j for j, state in enumerate(compiled.unknowns)}
+        if any(id(state) not in place for state in variables):
+            return None
+        base = np.asarray([float(state.value) for state in compiled.unknowns])
+        columns = np.asarray([place[id(state)] for state in variables], dtype=int)
+
+        def held(values):
+            x = base.copy()
+            x[columns] = values
+            rows = compiled.held_residual(x)
+            if rows is not None:
+                self._held_point = x
+            return rows
+
+        rows = held(current)
+        if rows is None:
+            return None
+        scale = max(1.0, float(np.max(np.abs(remaining), initial=0.0)))
+        if not np.max(np.abs(rows - remaining), initial=0.0) <= 1e-10 * scale:
+            return None
+        self.compiled_rows += 1
+        return held
 
     def _solve_at_time(self, cache, t, settings, state_settings, references):
         """Resolve a mode change while preserving integrated quantities."""
@@ -181,7 +242,7 @@ class ConsistencySolver:
         if (variables and engine_enabled()
                 and np.max(np.abs(remaining), initial=0.0) > settings.rtol):
             solved = self._engine_solve(cache, residual, current, remaining, mask,
-                                        indices, variables, settings, state_settings)
+                                        indices, variables, settings, state_settings, references)
             if solved is None:
                 suspend(cache)
                 remaining = residual(current)
