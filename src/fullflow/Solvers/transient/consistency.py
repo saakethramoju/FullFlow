@@ -54,18 +54,14 @@ class ConsistencySolver:
         A failed solve is retraced at the points it reached and retried when the
         schedule missed a dependency; a converged point must pass ``verify_evaluation``.
         """
-        from fullflow.Engine.newton import (
-            ColoredJacobian, JacobianModel, NewtonFailure, newton_solve,
-        )
+        from fullflow.Engine.newton import JacobianModel, NewtonFailure, newton_solve
         from fullflow.Engine.runtime import (
             ScheduleChanged, evaluation_program, retrace, verify_evaluation,
         )
-        from fullflow.Engine.structure import jacobian_structure
 
         n, m = len(current), len(remaining)
         lower = np.asarray([float(s.lower_bound) for s in variables])
         upper = np.asarray([float(s.upper_bound) for s in variables])
-        position = {id(state): j for j, state in enumerate(cache.iteration_variables)}
         attempts = 3
         for attempt in range(attempts):
             points = []
@@ -89,23 +85,7 @@ class ConsistencySolver:
                 program = evaluation_program(cache, state_settings.max_passes, state_settings.tolerance)
                 held = self._compiled_rows(cache, program, references, indices, variables, current,
                                            residual(current) if attempt else remaining)
-                key = (id(cache), cache.version, program, tuple(id(s) for s in variables),
-                       tuple(indices), m)
-                saved = self._engine_pattern
-                if saved is None or saved[0] != key:
-                    item_count = len(cache.transient_items)
-                    full_rows = item_count + m - len(indices)
-                    snapshot = cache.snapshot_mutable_states()
-                    try:
-                        pattern = jacobian_structure(cache, program, full_rows)
-                    finally:
-                        cache.restore_mutable_states(snapshot)
-                    if pattern is not None:
-                        rows = list(indices) + list(range(item_count, full_rows))
-                        columns = [position[id(state)] for state in variables]
-                        pattern = pattern[np.ix_(rows, columns)]
-                    saved = self._engine_pattern = (key, ColoredJacobian(pattern, n, m))
-                colored = saved[1]
+                colored = self._colored(cache, program, indices, variables, n, m)
                 last = [None]
 
                 def model_getter(x, r, force):
@@ -145,6 +125,114 @@ class ConsistencySolver:
             return None
         self.engine_solves += 1
         return x, r, EquationScaling(np.ones(m, dtype=bool), last[0].row_scale)
+
+    def _colored(self, cache, program, indices, variables, n, m):
+        """The colored Jacobian of the consistency rows, kept while the layout holds."""
+        from fullflow.Engine.newton import ColoredJacobian
+        from fullflow.Engine.structure import jacobian_structure
+
+        key = (id(cache), cache.version, program, tuple(id(s) for s in variables), tuple(indices), m)
+        saved = self._engine_pattern
+        if saved is None or saved[0] != key:
+            item_count = len(cache.transient_items)
+            full_rows = item_count + m - len(indices)
+            snapshot = cache.snapshot_mutable_states()
+            try:
+                pattern = jacobian_structure(cache, program, full_rows)
+            finally:
+                cache.restore_mutable_states(snapshot)
+            if pattern is not None:
+                position = {id(state): j for j, state in enumerate(cache.iteration_variables)}
+                rows = list(indices) + list(range(item_count, full_rows))
+                columns = [position[id(state)] for state in variables]
+                pattern = pattern[np.ix_(rows, columns)]
+            saved = self._engine_pattern = (key, ColoredJacobian(pattern, n, m))
+        return saved[1]
+
+    def _buffer_solve(self, cache, t, settings, state_settings, references, fixed_values,
+                      variables, indices, mask, rows):
+        """The whole solve in the compiled buffers, or None; the States hold the result.
+
+        Used once every assumption of the compiled code was checked in this solve,
+        so no Python evaluation is needed to confirm the point, as for a plain step.
+        None leaves the States for the Python solve to set.
+        """
+        from fullflow.Engine import runtime
+        from fullflow.Engine.newton import JacobianModel, NewtonFailure, newton_solve
+
+        if (not variables or not (runtime.SCHEDULED and runtime.COMPILED)
+                or cache.__dict__.get("_engine_suspended")):
+            return None
+        entry = cache.__dict__.get("_compiled_transient")
+        compiled = entry[1] if entry is not None else None
+        if (compiled is None or cache.__dict__.get("_checked_compiled") is not compiled
+                or compiled.python_steps or compiled.load_steps or not compiled.schedule_holds
+                or compiled.consistency_rows != rows or compiled.consistency_indices != tuple(indices)
+                or entry[0] is not runtime.evaluation_program(
+                    cache, state_settings.max_passes, state_settings.tolerance)):
+            return None
+        place = {id(state): j for j, state in enumerate(compiled.unknowns)}
+        if any(id(state) not in place for state in variables):
+            return None
+        for state, value in fixed_values:
+            state.value = value
+        cache.apply_sequence_commands(t)
+        compiled.consistency_inputs.references[:] = [
+            np.nan if value is None else value for value in references]
+        if not compiled.load(0.0, every=False):
+            return None
+        base = np.asarray([float(state.value) for state in compiled.unknowns])
+        columns = np.asarray([place[id(state)] for state in variables], dtype=int)
+
+        def held(values):
+            x = base.copy()
+            x[columns] = values
+            found = compiled.held_residual(x)
+            if found is None:
+                raise NewtonFailure("a point needs Python")
+            self.reconciliation_residual_calls += 1
+            if self.progress is not None:
+                self.progress(self.reconciliation_residual_calls, t, found)
+            return found
+
+        current = base[columns]
+        try:
+            remaining = held(current)
+            if not np.all(np.isfinite(remaining)):
+                return None
+            scales = EquationScaling(mask)
+            if np.max(np.abs(remaining), initial=0.0) > settings.rtol:
+                program = entry[0]
+                colored = self._colored(cache, program, indices, variables, len(current), rows)
+                lower = np.asarray([float(s.lower_bound) for s in variables])
+                upper = np.asarray([float(s.upper_bound) for s in variables])
+                last = [None]
+
+                def model_getter(x, r, force):
+                    matrix = colored.build(held, x, r, lower, upper)
+                    row_scale = None if last[0] is None else last[0].row_scale
+                    model = JacobianModel.from_jacobian(matrix, x, mask, 0.0, None, row_scale)
+                    last[0] = model
+                    return model, True
+
+                current, _, _, _ = newton_solve(
+                    held, current, model_getter=model_getter, rtol=settings.rtol,
+                    lower=lower, upper=upper, r_start=remaining, max_iterations=20,
+                    rebuild_cost=len(colored.colors),
+                )
+                # Leave the buffers at the solution, not the last trial point.
+                remaining = held(current)
+                scales = EquationScaling(np.ones(rows, dtype=bool), last[0].row_scale)
+        except (NewtonFailure, FullFlowError, ValueError, FloatingPointError, OverflowError,
+                np.linalg.LinAlgError):
+            return None
+        if not compiled.store():
+            return None
+        cache._schedule_proven = True
+        runtime.verify_evaluation(cache)
+        self.engine_solves += 1
+        self.compiled_rows += 1
+        return current, remaining, scales
 
     def _compiled_rows(self, cache, program, references, indices, variables, current, remaining):
         """Consistency rows from the compiled code, or None when Python evaluates them.
@@ -233,13 +321,21 @@ class ConsistencySolver:
                 self.progress(self.reconciliation_residual_calls, t, r)
             return r
 
-        current = np.asarray([float(s.value) for s in variables])
-        remaining = residual(current)
-        if not np.all(np.isfinite(remaining)):
-            raise TransientStepError(f'Nonfinite consistency residual during consistency solve t={t:.9g}.')
-        scales = EquationScaling(mask)
         solved = None
-        if (variables and engine_enabled()
+        if engine_enabled():
+            solved = self._buffer_solve(cache, t, settings, state_settings, references, fixed_values,
+                                        variables, indices, mask, len(labels))
+        if solved is not None:
+            current, remaining, scales = solved
+            solved = True
+        else:
+            current = np.asarray([float(s.value) for s in variables])
+            remaining = residual(current)
+            if not np.all(np.isfinite(remaining)):
+                raise TransientStepError(
+                    f'Nonfinite consistency residual during consistency solve t={t:.9g}.')
+            scales = EquationScaling(mask)
+        if (solved is None and variables and engine_enabled()
                 and np.max(np.abs(remaining), initial=0.0) > settings.rtol):
             solved = self._engine_solve(cache, residual, current, remaining, mask,
                                         indices, variables, settings, state_settings, references)
