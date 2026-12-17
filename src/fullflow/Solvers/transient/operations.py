@@ -1337,8 +1337,8 @@ class TransientStepSolve:
                 )
                 if self._last_debug_error is not None:
                     raise NewtonFailure("accepted point came from an invalid evaluation")
-                if self._compiled_last:
-                    self._active_compiled.store()
+                if self._compiled_last and not self._active_compiled.store():
+                    raise NewtonFailure("a value compiled as fixed changed during the step")
             except NewtonFailure as failure:
                 self.last_newton_failure = str(failure)
                 self.engine_statistics["fallbacks"] += 1

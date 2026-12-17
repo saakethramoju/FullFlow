@@ -35,11 +35,16 @@ def compiled_program(cache, max_passes: int, tolerance: float, dt: float):
     compiled = compiled_transient(cache, program)
     if compiled is None or compiled.load(dt):
         return compiled
-    # A value the code was compiled for has changed; compile again a few times at most.
-    rebuilds = cache.__dict__.get("_compiled_rebuilds", 0)
-    if rebuilds >= 4:
-        return None
-    cache._compiled_rebuilds = rebuilds + 1
+    # A value the code was compiled for has changed. States that change are read
+    # as values from now on; other changes compile again a few times at most.
+    changed = compiled.changed_states()
+    if changed:
+        cache.__dict__.setdefault("_varying_states", set()).update(changed)
+    else:
+        rebuilds = cache.__dict__.get("_compiled_rebuilds", 0)
+        if rebuilds >= 4:
+            return None
+        cache._compiled_rebuilds = rebuilds + 1
     cache.__dict__.pop("_compiled_transient", None)
     compiled = compiled_transient(cache, program)
     return compiled if compiled is not None and compiled.load(dt) else None

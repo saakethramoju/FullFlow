@@ -6,8 +6,11 @@ what one compiled call does, using the same methods the Python solver uses.
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
+from fullflow.Exceptions import FullFlowConfigurationError
 from fullflow.System.State import is_state_like
 
 
@@ -172,3 +175,40 @@ def interpolate_grid(component, interpolator, point, corners):
                 weight = weight * (1.0 - fraction)
         value = value + table[index] * weight
     return value
+
+
+def passes(count):
+    """``range(count)``, kept as a loop in compiled code."""
+    return range(count)
+
+
+def start_derivatives(block):
+    """Compiled with derivatives: the block's outputs start with none."""
+
+
+def derivative_change(block):
+    """Compiled with derivatives: how much the outputs' derivatives changed in the last pass.
+
+    At a settled point the values stop changing after one pass, before the
+    derivatives have gone around the loop, so both must settle.
+    """
+    return 0.0
+
+
+def cyclic(block):
+    """``CyclicBlock.__call__``, with one copy of its passes in compiled code."""
+    from fullflow.Engine.program import _change, _settle_value
+
+    old = [_settle_value(state) for state in block.writes]
+    start_derivatives(block)
+    change = math.inf
+    for _ in passes(block.max_passes):
+        for call in block.calls:
+            call()
+        new = [_settle_value(state) for state in block.writes]
+        change = max(max((_change(a, b) for a, b in zip(old, new)), default=0.0), derivative_change(block))
+        if change < block.tolerance:
+            return
+        old = new
+    raise FullFlowConfigurationError("Transient derived states did not settle in cyclic components: "
+                                     + ", ".join(block.names))

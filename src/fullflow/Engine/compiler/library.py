@@ -28,6 +28,13 @@ _PLAIN = (type(None), bool, int, float, complex, str, bytes, np.generic, np.ndar
           type(Ellipsis))
 
 
+# NumPy functions that write into an argument.
+_CHANGES_ARGUMENTS = frozenset(
+    function for function in (getattr(np, name, None) for name in (
+        "copyto", "put", "place", "putmask", "fill_diagonal", "put_along_axis"))
+    if function is not None)
+
+
 def plain(value, depth=0):
     """True when Python can work on ``value`` without reading any State."""
     if isinstance(value, _PLAIN):
@@ -117,6 +124,8 @@ class Library:
     def __init__(self, context):
         self.context = context
         self.handlers = {}
+        self.component_drivers = {}     # id(component) -> (function, arguments) run for evaluate_states
+        self._saved_tangents = {}       # (id(code), id(block)) -> derivatives after the last pass
         self._register()
 
     # ---- Dispatch ------------------------------------------------------------
@@ -125,6 +134,20 @@ class Library:
             return self.handlers.get(function)
         except TypeError:
             return None
+
+    def known_result(self, function, args, kwargs):
+        """``function(*args)`` computed now, for NumPy and math functions of known values.
+
+        NotImplemented when the call needs runtime values or may change an argument.
+        """
+        module = getattr(function, "__module__", None) or ""
+        if not (module == "math" or module == "numpy" or module.startswith("numpy.")):
+            return NotImplemented
+        if function in _CHANGES_ARGUMENTS or "out" in kwargs:
+            return NotImplemented
+        if not (plain(list(args)) and plain(kwargs)):
+            return NotImplemented
+        return function(*args, **kwargs)
 
     def _register(self):
         h = self.handlers
@@ -219,6 +242,8 @@ class Library:
         h[np.reshape] = lambda r, a, k: self.reshape(r, self.as_array(r, a[0]), a[1] if len(a) > 1 else k["newshape"])
         h[np.ravel] = lambda r, a, k: self.ravel(r, a[0])
         h[np.concatenate] = self.np_concatenate
+        h[np.split] = lambda r, a, k: self.np_split(r, a, k, equal=True)
+        h[np.array_split] = lambda r, a, k: self.np_split(r, a, k, equal=False)
         h[np.hstack] = self.np_hstack
         h[np.vstack] = self.np_vstack
         h[np.stack] = self.np_stack
@@ -288,6 +313,10 @@ class Library:
         from . import drivers
         h[drivers.number] = lambda r, a, k: self.context.attribute_slot(r, a[0], a[1])
         h[drivers.optional] = lambda r, a, k: self.context.optional_slot(r, a[0], a[1])
+        h[drivers.start_derivatives] = self.start_derivatives
+        h[drivers.derivative_change] = self.derivative_change
+        h[drivers.passes] = lambda r, a, k: _RuntimeRange(
+            0, r.code.as_int(self.scalar_constant(r, self._known_int(r, a[0]))), 1)
 
     def state_rate(self, reader, args, kwargs):
         """``quantity.derivative`` in a transient step, with its history and step as runtime values."""
@@ -1051,6 +1080,8 @@ class Library:
         code = reader.code
         if isinstance(owner, Unbound):
             raise Unsupported(f"name {owner.name} is {owner.reason}")
+        if owner is np.r_ and contains_runtime(index):
+            return self.concatenate_r(reader, index)
         if not runtime(owner):
             if not contains_runtime(index) and (plain(owner) or isinstance(owner, (list, tuple, dict))) \
                     and plain(index):
@@ -1310,6 +1341,71 @@ class Library:
         if function is not None:
             raise Unsupported("iteration through __getitem__")
         raise TypeError(f"'{type(value).__name__}' object is not iterable")
+
+    # ---- Cyclic blocks ------------------------------------------------------------------
+    def _block_tangents(self, reader, block):
+        """(tangent pointer, count) for each output of ``block`` that carries derivatives."""
+        context = self.context
+        pointer, tangents = context.buffers["values"]
+        width = reader.code.width
+        found = []
+        states = []
+        for state in block.writes:
+            members = getattr(state, "_members", None)
+            states.extend(members.flat if members is not None else (state,))
+        for state in states:
+            slot = context.layout.find(state, "_value")
+            if slot is None or slot.kind != "f" or tangents is None or not context._has_tangent(slot):
+                continue
+            count = (math.prod(slot.shape) if slot.shape else 1) * width
+            where = reader.code.builder.gep(tangents, [I64(slot.offset * width)]) if slot.offset else tangents
+            found.append((where, count))
+        return found
+
+    def start_derivatives(self, reader, args, kwargs):
+        code = reader.code
+        if not code.width:
+            return None
+        parts = self._block_tangents(reader, args[0])
+        total = sum(count for _, count in parts)
+        saved = code.doubles(total)
+        self._saved_tangents[(id(code), id(args[0]))] = saved
+        code.memset_zero(saved, total)
+        for where, count in parts:
+            code.memset_zero(where, count)
+        return None
+
+    def derivative_change(self, reader, args, kwargs):
+        code = reader.code
+        if not code.width:
+            return 0.0
+        saved = self._saved_tangents.get((id(code), id(args[0])))
+        if saved is None:
+            raise Unsupported("derivatives of a cyclic block")
+        b = code.builder
+        largest = code.alloca(D)
+        b.store(D(0.0), largest)
+        offset = 0
+        for where, count in self._block_tangents(reader, args[0]):
+            start = offset
+
+            def body(index, where=where, start=start):
+                new = b.load(b.gep(where, [index if isinstance(index, ir.Value) else I64(index)]))
+                at = b.gep(saved, [b.add(index, I64(start)) if isinstance(index, ir.Value) else I64(index + start)])
+                old = b.load(at)
+                b.store(new, at)
+                size = b.call(code.intrinsic("llvm.fabs", [D]), [new])
+                size = b.select(b.fcmp_ordered(">", size, D(1.0)), size, D(1.0))
+                difference = b.call(code.intrinsic("llvm.fabs", [D]), [b.fsub(new, old)])
+                # NaN counts as unsettled.
+                ratio = b.fdiv(difference, size)
+                current = b.load(largest)
+                bigger = b.fcmp_unordered("uge", ratio, current)
+                b.store(b.select(bigger, ratio, current), largest)
+
+            code.count_loop(count, body)
+            offset += count
+        return Scalar("f", b.load(largest), None)
 
     def runtime_range(self, value):
         """(start, stop, step, element) for loops kept at runtime, or None."""
@@ -1765,6 +1861,35 @@ class Library:
         axis = args[1] if len(args) > 1 else kwargs.get("axis", 0)
         return self._join(reader, reader.iterate(args[0]), axis)
 
+    def np_split(self, reader, args, kwargs, equal):
+        sections = args[1] if len(args) > 1 else kwargs.get("indices_or_sections")
+        axis = args[2] if len(args) > 2 else kwargs.get("axis", 0)
+        if contains_runtime(sections) or contains_runtime(axis):
+            raise Unsupported("split at runtime positions")
+        array = self.as_array(reader, args[0])
+        axis = axis + array.ndim if axis < 0 else axis
+        # Where NumPy cuts, found on a stand-in of the same length.
+        positions = np.arange(array.shape[axis])
+        pieces = (np.split if equal else np.array_split)(positions, sections)
+        result = []
+        for piece in pieces:
+            start = int(piece[0]) if len(piece) else 0
+            index = (slice(None),) * axis + (slice(start, start + len(piece)),)
+            result.append(self.getitem(reader, array, index))
+        return LocalList(result)
+
+    def concatenate_r(self, reader, index):
+        """``np.r_[a, b, ...]`` for numbers and arrays."""
+        items = index if isinstance(index, tuple) else (index,)
+        if any(isinstance(item, (slice, str)) for item in items):
+            raise Unsupported("np.r_ with ranges or options")
+        arrays = []
+        for item in items:
+            array = self.as_array(reader, item)
+            arrays.append(Array(array.dtype, (1,), array.pointer, array.tangent, array.readonly)
+                          if array.ndim == 0 else array)
+        return self._join(reader, arrays, 0)
+
     def np_hstack(self, reader, args, kwargs):
         arrays = [self.as_array(reader, a) for a in reader.iterate(args[0])]
         arrays = [Array(a.dtype, (1,), a.pointer, a.tangent, a.readonly) if a.ndim == 0 else a for a in arrays]
@@ -1836,7 +1961,17 @@ class Library:
 
     def reduce(self, reader, name, array, axis=None, **kwargs):
         code = reader.code
-        if kwargs.get("keepdims") or kwargs.get("out") is not None or kwargs.get("initial") is not None \
+        initial = kwargs.pop("initial", None)
+        if initial is not None and name in ("max", "min") and not contains_runtime(initial):
+            # The extreme of the starting value and the elements.
+            if array.size == 0 and axis is None:
+                return self.scalar_constant(reader, np.float64(initial))
+            if array.size:
+                result = self.reduce(reader, name, array, axis, **kwargs)
+                pick = code.numpy_maximum if name == "max" else code.numpy_minimum
+                start = self._np(code.as_float(self.scalar_constant(reader, float(initial))))
+                return self.elementwise(reader, lambda c, x: pick(start, self._np(c.as_float(x))), [result])
+        if kwargs.get("keepdims") or kwargs.get("out") is not None or initial is not None \
                 or kwargs.get("where") is not None or kwargs.get("dtype") is not None:
             raise Unsupported(f"{name} with options")
         if isinstance(axis, tuple):
@@ -2074,8 +2209,17 @@ class Library:
         if a.shape != c.shape:
             return False
         if equal_nan:
-            raise Unsupported("array_equal with equal_nan at runtime")
-        same = self.compare_values(reader, operator.eq, a, c)
+            def same_or_nan(code, x, y):
+                if x.kind != "f" and y.kind != "f":
+                    return code.compare("==", x, y)
+                x, y = code.as_float(x), code.as_float(y)
+                b = code.builder
+                equal = b.fcmp_ordered("oeq", x.value, y.value)
+                both = b.and_(b.fcmp_unordered("uno", x.value, x.value), b.fcmp_unordered("uno", y.value, y.value))
+                return Scalar("b", b.or_(equal, both))
+            same = self.elementwise(reader, same_or_nan, [a, c], dtype="b")
+        else:
+            same = self.compare_values(reader, operator.eq, a, c)
         if isinstance(same, Scalar):
             return Scalar("b", same.value)
         return Scalar("b", self.reduce(reader, "all", same).value)

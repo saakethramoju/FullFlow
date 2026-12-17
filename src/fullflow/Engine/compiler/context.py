@@ -59,6 +59,8 @@ class Layout:
         self.owners = {}         # id(owner) -> owner, kept alive
         self.sizes = {"values": 0, "previous": 0, "second": 0}
         self.written = set()     # slot keys stored by compiled code
+        self.slot_log = []       # slot keys in the order they were made
+        self.written_log = []    # keys in the order they joined ``written``
         self.views = {}          # (id(owner), name) -> OptionalNumber
 
     def slot(self, owner, name, kind, shape):
@@ -70,8 +72,15 @@ class Layout:
         slot = Slot(buffer, self.sizes[buffer], kind, shape, owner, name)
         self.sizes[buffer] += slot.size
         self.slots[key] = slot
+        self.slot_log.append(key)
         self.owners[id(owner)] = owner
         return slot
+
+    def write(self, slot):
+        key = (id(slot.owner), slot.name)
+        if key not in self.written:
+            self.written.add(key)
+            self.written_log.append(key)
 
     def find(self, owner, name):
         return self.slots.get((id(owner), name))
@@ -164,6 +173,10 @@ def _same(a, b):
         return a == b
     if isinstance(a, tuple):
         return len(a) == len(b) and all(_same(x, y) for x, y in zip(a, b))
+    if isinstance(a, np.ndarray):
+        # An array counts by its contents: the code holds its own reading of them.
+        return (a.shape == b.shape and a.dtype == b.dtype and not a.dtype.hasobject
+                and bool(np.array_equal(a, b, equal_nan=a.dtype.kind in "fc")))
     return False
 
 
@@ -182,6 +195,7 @@ class Context:
         self.branch_depth = 0
         self.constants = []             # arrays whose data the code reads
         self.tangent_slots = None       # slot keys that may carry a tangent; None means all
+        self.fixed = set()              # ids of States read as known values
         self.known_reads = set()        # attributes read as fixed values
         self.code = None
 
@@ -190,14 +204,19 @@ class Context:
         self.node = node
 
     def mark(self):
-        return dict(self.known_values), self.branch_depth, set(self.layout.slots), set(self.layout.written)
+        layout = self.layout
+        return dict(self.known_values), self.branch_depth, len(layout.slot_log), len(layout.written_log)
 
     def reset(self, mark):
         known, depth, slots, written = mark
+        layout = self.layout
         # Slots made by discarded code are forgotten; their space stays unused.
-        for key in set(self.layout.slots) - slots:
-            del self.layout.slots[key]
-        self.layout.written = written
+        for key in layout.slot_log[slots:]:
+            layout.slots.pop(key, None)
+        del layout.slot_log[slots:]
+        for key in layout.written_log[written:]:
+            layout.written.discard(key)
+        del layout.written_log[written:]
         self.known_values = dict(known)
         self.branch_depth = depth
         self.generation += 1
@@ -345,6 +364,11 @@ class Context:
     def state_slot(self, reader, state, name):
         layout = self.layout
         slot = layout.find(state, name)
+        if slot is None and name == "_value" and id(state) in self.fixed:
+            # Nothing changes this State while solving: its value is part of the code.
+            value = state._value
+            self._guard(state, name, value)
+            return value
         if slot is None:
             value = getattr(state, name)
             found = value_kind(value)
@@ -415,7 +439,7 @@ class Context:
             target = Array(slot.kind, (), where, t)
             scalar = value if runtime(value) else reader.library.scalar_constant(reader, value)
             code.store(target, 0, scalar)
-        self.layout.written.add((id(slot.owner), slot.name))
+        self.layout.write(slot)
         self.generation += 1
 
     def attribute_slot(self, reader, owner, name):
@@ -443,15 +467,14 @@ class Context:
     def derived_value(self, reader, state):
         """The value of a derived State, computed once while nothing it reads changes."""
         code = reader.code
-        block = code.position()
         entry = self.memo.get(id(state))
         if entry is not None:
-            generation, memo_block, length, value = entry
-            if generation == self.generation and memo_block is block and len(block.instructions) >= length:
+            generation, moves, value = entry
+            # No store and no change of block since: the value still holds and dominates here.
+            if generation == self.generation and moves == code.builder.moves:
                 return value
         value = self.lookup(reader, state, "value")
-        block = code.position()
-        self.memo[id(state)] = (self.generation, block, len(block.instructions), value)
+        self.memo[id(state)] = (self.generation, code.builder.moves, value)
         return value
 
     # ---- Arrays --------------------------------------------------------------------------
@@ -469,9 +492,8 @@ class Context:
         kind = value.dtype.kind
         if kind not in "biuf":
             raise Unsupported(f"array of {value.dtype}")
-        data = np.ascontiguousarray(value, dtype=float)
-        if data is not value:
-            data = data.copy()
+        # The code keeps its own copy: the original may change while it runs.
+        data = np.array(value, dtype=float, order="C", copy=True)
         data.setflags(write=False)
         code = reader.code
         index = len(self.constants)
@@ -528,10 +550,27 @@ def check(guard):
     return _same(current, guard.value)
 
 
-def _shallow(value):
-    if isinstance(value, dict):
-        return tuple((id(k), id(v)) for k, v in value.items())
-    return tuple(id(v) for v in value)
+def _shallow(value, depth=0):
+    """A key for a container's contents: numbers by value, other objects by identity.
+
+    Checkpoint restores put back equal copies of lists and tuples, which must
+    still count as unchanged.
+    """
+    kind = type(value)
+    if kind is float:
+        return value.hex()
+    if kind in (int, str, bool, bytes, type(None)):
+        return (kind, value)
+    if depth < 8:
+        if kind is list or kind is tuple:
+            return (kind, tuple(_shallow(item, depth + 1) for item in value))
+        if kind is dict:
+            return (kind, tuple((_shallow(k, depth + 1), _shallow(v, depth + 1)) for k, v in value.items()))
+        if kind is np.ndarray:
+            return _digest(value)
+        if isinstance(value, np.generic):
+            return (kind, value.tobytes())
+    return id(value)
 
 
 class _Missing:

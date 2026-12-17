@@ -181,6 +181,9 @@ class Reader:
     # ---- Calls ---------------------------------------------------------------------
     def call(self, function, args, kwargs=None):
         kwargs = kwargs or {}
+        known = self.library.known_result(function, args, kwargs)
+        if known is not NotImplemented:
+            return known
         handler = self.library.handler(function)
         if handler is not None:
             return handler(self, args, kwargs)
@@ -190,6 +193,10 @@ class Reader:
             if result is not NotImplemented:
                 return result
         if isinstance(function, types.MethodType):
+            if function.__name__ == "evaluate_states" and not args and not kwargs:
+                driver = self.library.component_drivers.get(id(function.__self__))
+                if driver is not None:
+                    return self.call(driver[0], list(driver[1]))
             return self.call(function.__func__, [function.__self__] + list(args), kwargs)
         if isinstance(function, types.FunctionType):
             return self.inline(function, args, kwargs)
@@ -205,7 +212,7 @@ class Reader:
         raise Unsupported(f"call of {getattr(function, '__name__', function)!r}")
 
     def inline(self, function, args, kwargs):
-        if self.depth > 40:
+        if self.depth > 400:
             raise Unsupported("recursion")
         tree = function_tree(function)
         names = self.bind(function, tree.args, list(args), dict(kwargs))

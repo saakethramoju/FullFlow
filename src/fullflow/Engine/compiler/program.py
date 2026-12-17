@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import itertools
+import sys
 import time
 
 import numpy as np
@@ -27,35 +28,43 @@ class CompileFailure(Exception):
     """The network cannot be compiled; the reason names the place."""
 
 
-def _steps(program):
-    """(call, reassign) for each block of an ``EvaluationProgram``."""
-    if program.unknown_writers:
-        raise CompileFailure("a component writes a solver unknown")
+def _driver(component):
+    """(function, arguments) that compiled code runs for a Lookup, Map or Sequence, else None.
+
+    Lookup and Map keep caches of their last result, and Sequence keeps its
+    command history; the compiled versions recompute and leave the history to Python.
+    """
     from fullflow.System.Components.Lookup import Lookup
     from fullflow.System.Components.Maps import Map
     from fullflow.System.Components.Sequence import Sequence
 
+    kind = type(component)
+    if isinstance(component, Lookup) and kind.evaluate_states is Lookup.evaluate_states:
+        return drivers.lookup, (component,)
+    if isinstance(component, Map) and kind.evaluate_states is Map.evaluate_states:
+        corners = tuple(itertools.product((0, 1), repeat=len(component.input_names)))
+        return drivers.map_outputs, (component, corners)
+    if isinstance(component, Sequence) and all(
+            getattr(kind, name) is getattr(Sequence, name)
+            for name in ("evaluate_states", "apply_commands", "_apply_command")):
+        return drivers.sequence, (component,)
+    return None
+
+
+def _steps(program):
+    """(Python call, compiled call, arguments) for each block of an ``EvaluationProgram``."""
+    if program.unknown_writers:
+        raise CompileFailure("a component writes a solver unknown")
     steps = []
     for number, block in enumerate(program.blocks):
         if block.cyclic:
             call = program._namespace[f"b{number}"]
-            steps.append((call, call, ()))
+            steps.append((call, drivers.cyclic, (call,)))
             continue
         component = block.components[0]
         python = component.evaluate_states
-        # Lookup and Map keep caches of their last result; compiled code recomputes instead.
-        if isinstance(component, Lookup) and type(component).evaluate_states is Lookup.evaluate_states:
-            steps.append((python, drivers.lookup, (component,)))
-        elif isinstance(component, Map) and type(component).evaluate_states is Map.evaluate_states:
-            dimensions = len(component.input_names)
-            corners = tuple(itertools.product((0, 1), repeat=dimensions))
-            steps.append((python, drivers.map_outputs, (component, corners)))
-        elif isinstance(component, Sequence) and all(
-                getattr(type(component), name) is getattr(Sequence, name)
-                for name in ("evaluate_states", "apply_commands", "_apply_command")):
-            steps.append((python, drivers.sequence, (component,)))
-        else:
-            steps.append((python, python, ()))
+        driver = _driver(component)
+        steps.append((python, python, ()) if driver is None else (python,) + driver)
     return tuple(steps)
 
 
@@ -80,6 +89,12 @@ class CompiledTransient:
         self.unknowns = tuple(program.unknowns)
         self.rows = None
         self.steps = _steps(program)
+        self.component_drivers = {}
+        for block in program.blocks:
+            for component in block.components:
+                driver = _driver(component)
+                if driver is not None:
+                    self.component_drivers[id(component)] = driver
         self.layout = Layout()
         self.python_steps = {}      # step index -> reason it runs in Python
         self.python_io = {}         # step index -> (read slot keys, written slots)
@@ -93,8 +108,11 @@ class CompiledTransient:
         # A Jacobian costs about one evaluation per chunk of directions, each a few times a plain one.
         self.jacobian_cost = 2 * -(-len(self.unknowns) // self.lanes)
         started = time.perf_counter()
+        self.fixed = self._fixed_states()
         self.plain, plain_context = self._build(0)
-        rebuild = bool(plain_context.known_reads & self.layout.written)
+        written = {key[0] for key in self.layout.written if key[1] == "_value"}
+        rebuild = bool(plain_context.known_reads & self.layout.written) or bool(self.fixed & written)
+        self.fixed -= written
         self.load_steps = self._fixed_python_steps()
         if rebuild or self.load_steps:
             # An attribute was read as fixed before the code was seen to change it,
@@ -106,6 +124,11 @@ class CompiledTransient:
         self.derivative, derivative_context = self._build(self.lanes, tangent_slots)
         self.compile_seconds = time.perf_counter() - started
         self.contexts = (plain_context, derivative_context)
+        self.compiled_sequence_steps = tuple(
+            index for index in range(len(self.steps))
+            if index not in self.python_steps and index not in self.load_steps
+            and any(self.component_drivers.get(id(component), (None,))[0] is drivers.sequence
+                    for component in self._step_components(index)))
         self._allocate()
 
     # ---- Building ------------------------------------------------------------------
@@ -127,7 +150,9 @@ class CompiledTransient:
             "second": (pointers["second"], None),
         })
         context.tangent_slots = tangent_slots
+        context.fixed = self.fixed
         library = Library(context)
+        library.component_drivers = self.component_drivers
         reader = Reader(code, context, library)
         code.reader = reader
         code.context_hooks = (context.mark, context.reset)
@@ -177,6 +202,21 @@ class CompiledTransient:
         if self.python_steps:
             library_code.set_pointer("python_step", ctypes.cast(self._callback, ctypes.c_void_p).value)
         return Function(library_code, "run", context.constants), context
+
+    def _fixed_states(self):
+        """Ids of States that no component, the solver or the clock changes while solving."""
+        from fullflow.System.State import State
+
+        trace = self.program.trace
+        written = {id(item) for items in trace.writes.values() for item in items}
+        changing = written | {id(state) for state in self.unknowns}
+        changing |= self.cache.__dict__.get("_varying_states", set())
+        network = getattr(self.cache, "network", None)
+        clock = getattr(network, "time", None)
+        if clock is not None:
+            changing.add(id(clock))
+        return {id(item) for items in trace.reads.values() for item in items
+                if type(item) is State and item._expr is None and id(item) not in changing}
 
     def _fixed_python_steps(self):
         """Python steps that read nothing Newton changes, in schedule order."""
@@ -239,7 +279,7 @@ class CompiledTransient:
             if found is None:
                 continue
             slot = self.layout.slot(owner, name, *found)
-            self.layout.written.add((id(owner), name))
+            self.layout.write(slot)
             write_slots.append(slot)
         self.python_io[index] = (tuple(read_keys), tuple(write_slots))
 
@@ -406,14 +446,32 @@ class CompiledTransient:
                 rows = buffers["out"][:m].copy()
         return rows, jacobian
 
+    def changed_states(self):
+        """Ids of States compiled as known values that no longer have those values."""
+        from fullflow.System.State import State
+        from .context import check
+
+        return {id(guard.owner) for context in self.contexts for guard in context.guards.values()
+                if isinstance(guard.owner, State) and guard.name == "_value" and not check(guard)}
+
     def store(self):
-        """Write the values of the last evaluation back into the States."""
+        """Write the values of the last evaluation back into the States.
+
+        False when a value compiled as fixed changed during the step; the
+        step must then be solved again in Python.
+        """
+        changed = self.changed_states()
+        if changed:
+            self.cache.__dict__.setdefault("_varying_states", set()).update(changed)
+            return False
         self.layout.scatter(self.buffers)
         # Compiled Sequences leave their bookkeeping to one Python evaluation here.
-        for index, (python, call, _) in enumerate(self.steps):
-            if call is drivers.sequence and index not in self.python_steps \
-                    and index not in self.load_steps:
-                python()
+        for index in self.compiled_sequence_steps:
+            for component in self._step_components(index):
+                driver = self.component_drivers.get(id(component))
+                if driver is not None and driver[0] is drivers.sequence:
+                    component.evaluate_states()
+        return True
 
 
 def describe(error):
@@ -432,6 +490,9 @@ def compiled_transient(cache, program):
     entry = cache.__dict__.get("_compiled_transient")
     if entry is not None and entry[0] is program:
         return entry[1]
+    # Long chains of derived States are read by nested calls.
+    limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(max(limit, 30000))
     try:
         compiled = CompiledTransient(cache, program)
         reason = None
@@ -442,6 +503,8 @@ def compiled_transient(cache, program):
         # Compiling must never stop a solve: Python evaluates instead.
         compiled = None
         reason = f"{type(error).__name__}: {error}"
+    finally:
+        sys.setrecursionlimit(limit)
     cache._compiled_transient = (program, compiled)
     cache._compiled_reason = reason
     return compiled

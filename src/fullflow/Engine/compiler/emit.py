@@ -77,6 +77,28 @@ ERRORS = {
 }
 
 
+class _Builder(ir.IRBuilder):
+    """Counts moves between blocks, so a value computed earlier is known to dominate."""
+
+    moves = 0
+
+    def position_at_end(self, block):
+        self.moves += 1
+        super().position_at_end(block)
+
+    def position_at_start(self, block):
+        self.moves += 1
+        super().position_at_start(block)
+
+    def position_before(self, instr):
+        self.moves += 1
+        super().position_before(instr)
+
+    def position_after(self, instr):
+        self.moves += 1
+        super().position_after(instr)
+
+
 class Emitter:
     """Builds code into one function, with an exit block for errors."""
 
@@ -87,7 +109,7 @@ class Emitter:
         self.vector = ir.VectorType(D, width) if width else None
         self.entry = function.append_basic_block("entry")
         self.body = function.append_basic_block("body")
-        self.builder = ir.IRBuilder(self.body)
+        self.builder = _Builder(self.body)
         self.error_block = function.append_basic_block("error")
         with self.builder.goto_block(self.entry):
             self.error_status = self.builder.alloca(I32)
@@ -134,11 +156,14 @@ class Emitter:
             return
         go = self.block("fail")
         stay = self.block("ok")
+        moves = self.builder.moves
         self.builder.cbranch(condition, go, stay)
         with self.builder.goto_block(go):
             self.builder.store(I32(ERRORS[kind]), self.error_status)
             self.builder.branch(self.error_block)
         self.builder.position_at_end(stay)
+        # Code after an error exit is still dominated by the code before it.
+        self.builder.moves = moves
 
     def fail_now(self, kind="error"):
         self.fail(I1(1), kind)
@@ -215,7 +240,11 @@ class Emitter:
         """tangent * factor, with None meaning zero."""
         if t is None:
             return None
-        return self.builder.fmul(t, self.splat(factor))
+        b = self.builder
+        product = b.fmul(t, self.splat(factor))
+        # No change in, no change out, even where the slope is infinite (sqrt at 0).
+        zero = self.zero_tangent()
+        return b.select(b.fcmp_ordered("oeq", t, zero), zero, product)
 
     def _add_t(self, a, c):
         if a is None:

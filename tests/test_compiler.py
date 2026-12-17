@@ -128,3 +128,151 @@ def test_functions_match_python(function, inputs, shape):
         status, result = call(*numbers)
         assert status == 0
         np.testing.assert_array_equal(result, np.asarray(function(*numbers), dtype=float))
+
+
+def test_changed_parameter_is_used():
+    from fullflow import Transient
+    from models import decay
+
+    network, x = decay(x0=1.0, rate=2.0)
+    rate = network.component_list[0].rate
+    solver = Transient(network)
+    solver.solve(dt=0.1, t_final=0.3)
+    first = x.value
+    rate.value = 4.0
+    solver.solve(dt=0.1, t_final=0.6)
+    # Backward Euler: each step divides by (1 + rate * dt).
+    assert first == pytest.approx(1.0 / 1.2 ** 3, rel=1e-8)
+    assert x.value == pytest.approx(first / 1.4 ** 3, rel=1e-8)
+
+
+def stacked_solve(x, y):
+    first = np.array([x, y, 1.0])
+    second = np.array([2.0, x * y, -1.0])
+    matrix = np.array([[4.0, x, 0.0, 0.0, 0.0, 1.0], [x, 5.0, 1.0, 0.0, 0.0, 0.0],
+                       [0.0, 1.0, 6.0, y, 0.0, 0.0], [0.0, 0.0, y, 7.0, 1.0, 0.0],
+                       [0.0, 0.0, 0.0, 1.0, 8.0, x], [1.0, 0.0, 0.0, 0.0, x, 9.0]])
+    v, w = np.split(np.linalg.solve(matrix, np.r_[first - second, 3.0 * first]), 2)
+    return np.concatenate([w, v])
+
+
+def test_split_and_r_match_python():
+    from function_check import compiled
+
+    call = compiled(stacked_solve, 2, (6,))
+    for numbers in [(0.5, -1.5), (2.0, 0.25)]:
+        status, result = call(*numbers)
+        assert status == 0
+        np.testing.assert_allclose(result, stacked_solve(*numbers), rtol=1e-14, atol=1e-15)
+
+
+def same_with_nan(x, y):
+    a = np.array([x, np.nan, 2.0])
+    b = np.array([y, np.nan, 2.0])
+    return 1.0 if np.array_equal(a, b, equal_nan=True) else 0.0
+
+
+def test_array_equal_with_nan():
+    from function_check import compiled
+
+    call = compiled(same_with_nan, 2)
+    for numbers in [(1.0, 1.0), (1.0, 2.0), (np.nan, np.nan), (np.nan, 1.0)]:
+        assert call(*numbers) == (0, same_with_nan(*numbers))
+
+
+def largest_change(x, y):
+    previous = np.array([x, 1.0, y])
+    current = np.array([y, 1.0 + x, 2.0])
+    with np.errstate(invalid="ignore", divide="ignore"):
+        delta = np.abs(current - previous) / np.maximum(np.abs(current), 1.0)
+    return float(np.max(np.where(np.isfinite(delta), delta, np.inf), initial=0.0))
+
+
+def test_max_with_initial():
+    from function_check import compiled
+
+    call = compiled(largest_change, 2)
+    for numbers in [(1.0, 1.0), (0.5, -2.0), (np.inf, 1.0)]:
+        assert call(*numbers) == (0, largest_change(*numbers))
+
+
+class Air(Component):
+    """Sets a speed from the level, and a drag from a factor another component sets."""
+
+    def __init__(self, name, network, level, factor, speed=None, drag=None):
+        self.setup()
+
+    def evaluate_states(self):
+        self.speed.value = 2.0 * self.level.value + 0.1
+        self.drag.value = self.factor.value * self.speed.value ** 2
+
+
+class Table(Component):
+    """A factor that depends on the speed."""
+
+    def __init__(self, name, network, speed, factor=None):
+        self.setup()
+
+    def evaluate_states(self):
+        self.factor.value = 0.3 + 0.05 * math.sin(self.speed.value)
+
+
+class Falling(Component):
+    def __init__(self, name, network, level, drag, level_dot=None):
+        self.setup()
+
+    def evaluate_states(self):
+        self.level_dot.value = -self.drag.value - 0.2 * self.level.value
+
+    @property
+    def dynamics(self):
+        return [(self.level, self.level_dot)]
+
+
+def test_components_that_read_each_other_compile():
+    network = Network("Mutual Reads")
+    level = State(1.0)
+    air = Air("Air", network, level=level, factor=State(0.3))
+    table = Table("Table", network, speed=air.speed, factor=air.factor)
+    Falling("Falling", network, level=level, drag=air.drag)
+    found = compare(network, dt=0.05, t_final=0.2)
+    assert found["python"] == {}
+    assert found["residual"] <= 1e-15
+    assert found["jacobian"] <= 1e-6
+
+
+class Mixture(Component):
+    """A rate built from a list of (state, factor, extra) entries."""
+
+    def __init__(self, name, network, level, parts, level_dot=None):
+        self.setup()
+
+    def evaluate_states(self):
+        total = 0.0
+        for state, factor, extra in self.parts:
+            total += state.value * factor + (extra.value if isinstance(extra, State) else extra)
+        self.level_dot.value = total - 0.5 * self.level.value
+
+    @property
+    def dynamics(self):
+        return [(self.level, self.level_dot)]
+
+
+def test_equal_copy_of_a_list_keeps_the_compiled_code():
+    from fullflow import Transient
+    from fullflow.Solvers.linearization.checkpoints import OperatingCheckpoint
+
+    network = Network("Copied List")
+    level = State(1.0)
+    other = State(2.0)
+    mixture = Mixture("Mixture", network, level=level, parts=[(level, 0.3, 0.0), (other, 0.1, level)])
+    solver = Transient(network)
+    solver.solve(dt=0.05, t_final=0.1)
+    cache = solver._cache()
+    compiled = cache._compiled_transient[1]
+    assert compiled is not None
+    # Restoring a checkpoint, as events do, puts back equal copies of lists and tuples.
+    OperatingCheckpoint(network, cache, capture_signature=False).restore()
+    assert compiled.load(0.05)
+    mixture.parts.value = [(level, 0.3, 0.0), (other, 0.2, level)]
+    assert not compiled.load(0.05)
