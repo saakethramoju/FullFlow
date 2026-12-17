@@ -141,6 +141,17 @@ class Frame:
         self.loops = []        # stack of LoopTarget
 
 
+def _holds(value, array, depth=0):
+    """Whether ``value`` is ``array`` or a local container holding it."""
+    if value is array:
+        return True
+    if depth < 4 and isinstance(value, (list, tuple, LocalList)):
+        return any(_holds(item, array, depth + 1) for item in value)
+    if depth < 4 and isinstance(value, (dict, LocalDict)):
+        return any(_holds(item, array, depth + 1) for item in value.values())
+    return False
+
+
 class LoopTarget:
     def __init__(self):
         self.breaks = []       # (position, names)
@@ -178,6 +189,8 @@ class Reader:
         self.context = context      # knows States, components and slots
         self.library = library      # handlers for builtins, math and NumPy
         self.depth = 0
+        self.frames = []
+        self.merging = 0               # unrolled loops open, whose paths are joined later
         # When set, a branch taken at runtime that cannot be compiled returns to
         # Python instead; each such branch is listed here.
         self.python_branches = None
@@ -232,6 +245,7 @@ class Reader:
                 self.context.guard_closure(cell, closure[name])
         frame = Frame(function, names, function.__globals__, closure)
         self.depth += 1
+        self.frames.append(frame)
         try:
             if isinstance(tree, ast.Lambda):
                 return self.expression(tree.body, frame)
@@ -247,6 +261,7 @@ class Reader:
                 error.where = (function, getattr(node, "lineno", None))
             raise
         finally:
+            self.frames.pop()
             self.depth -= 1
 
     def bind(self, function, arguments, args, kwargs):
@@ -339,8 +354,7 @@ class Reader:
         owner = self.expression(target.value, frame)
         if np.shape(owner) != mask.shape or not isinstance(owner, (Array, np.ndarray)):
             raise Unsupported("boolean mask of another shape")
-        if not isinstance(owner, Array) and not isinstance(target.value, ast.Name):
-            raise Unsupported("masked assignment into a fixed array")
+        names = [] if isinstance(owner, Array) else self.own_array(target.value, owner, frame)
         saved = self.masks
         self.masks = (mask,)
         try:
@@ -352,7 +366,8 @@ class Reader:
             self.library.setitem(self, owner, Ellipsis, merged)
         else:
             # A local array of fixed values becomes the runtime result.
-            frame.names[target.value.id] = merged
+            for name in names:
+                frame.names[name] = merged
 
     def s_AnnAssign(self, node, frame):
         if node.value is not None:
@@ -371,6 +386,13 @@ class Reader:
             if isinstance(current, LocalList) and op is ast.Add:
                 current.extend(self.iterate(self.expression(node.value, frame)))
                 return
+            if isinstance(current, np.ndarray):
+                # NumPy changes the array in place: only an array no one else holds can be replaced.
+                names = self.own_array(target, current, frame)
+                result = self.binary(op, current, self.expression(node.value, frame))
+                for name in names:
+                    frame.names[name] = result
+                return
             self.assign(target, self.binary(op, current, self.expression(node.value, frame)), frame)
             return
         if isinstance(target, ast.Attribute):
@@ -383,7 +405,7 @@ class Reader:
             self.set_attribute(owner, target.attr, value)
             return
         if isinstance(target, ast.Subscript):
-            owner = self.expression(target.value, frame)
+            owner = self.writable(target.value, self.expression(target.value, frame), frame)
             index = self.index_expression(target.slice, frame)
             current = self.library.getitem(self, owner, index)
             self.library.setitem(self, owner, index, self.binary(op, current, self.expression(node.value, frame)))
@@ -415,13 +437,39 @@ class Reader:
         elif isinstance(target, ast.Attribute):
             self.set_attribute(self.expression(target.value, frame), target.attr, value)
         elif isinstance(target, ast.Subscript):
-            owner = self.expression(target.value, frame)
+            owner = self.writable(target.value, self.expression(target.value, frame), frame)
             index = self.index_expression(target.slice, frame)
             self.library.setitem(self, owner, index, value)
         elif isinstance(target, ast.Starred):
             raise Unsupported("starred assignment")
         else:
             raise Unsupported(f"assignment to {type(target).__name__}")
+
+    def own_array(self, node, array, frame):
+        """Names in this frame bound to ``array``, which the code made and nothing else holds; else Unsupported."""
+        if not isinstance(node, ast.Name) or not self.library.is_fresh(array):
+            raise Unsupported("changing an array the model holds")
+        # The innermost call is this one: loops read its body in copies of its names.
+        for other in self.frames[:-1]:
+            if any(_holds(value, array) for value in other.names.values()):
+                raise Unsupported("changing an array that is also held elsewhere")
+        if any(value is not array and _holds(value, array) for value in frame.names.values()):
+            raise Unsupported("changing an array that is also held elsewhere")
+        names = [name for name, value in frame.names.items() if value is array]
+        if len(names) > 1 and (frame is not self.frames[-1] or self.merging):
+            # Paths are joined name by name, which would part the two names.
+            raise Unsupported("changing an array with two names inside a branch or loop")
+        return names
+
+    def writable(self, node, owner, frame):
+        """A fixed array the code made becomes a runtime array before an element is written."""
+        if not isinstance(owner, np.ndarray) or not isinstance(node, ast.Name) or not self.library.is_fresh(owner):
+            return owner
+        names = self.own_array(node, owner, frame)
+        result = self.library.runtime_copy(self, owner)
+        for name in names:
+            frame.names[name] = result
+        return result
 
     def s_Return(self, node, frame):
         value = None if node.value is None else self.expression(node.value, frame)
@@ -592,6 +640,7 @@ class Reader:
         target = LoopTarget()
         frame.loops.append(target)
         exits = []
+        self.merging += 1
         try:
             for item in items:
                 self.assign(node.target, item, frame)
@@ -614,6 +663,7 @@ class Reader:
                     pass
             exits.extend(target.breaks)
         finally:
+            self.merging -= 1
             frame.loops.pop()
         if not exits:
             raise Exit
@@ -667,6 +717,7 @@ class Reader:
                 return
             frame.loops.append(target)
             target.continues = []
+            self.merging += 1
             try:
                 try:
                     self.statements(node.body, frame)
@@ -674,6 +725,7 @@ class Reader:
                 except Exit:
                     paths = []
             finally:
+                self.merging -= 1
                 frame.loops.pop()
             paths += target.continues
             if target.breaks:

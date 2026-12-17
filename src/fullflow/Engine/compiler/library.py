@@ -129,7 +129,26 @@ class Library:
         self.component_drivers = {}     # id(component) -> (function, arguments) run for evaluate_states
         self._saved_tangents = {}       # (id(code), id(block)) -> derivatives after the last pass
         self.accepted_rates = False     # derivatives read what an accepted step stored
+        self.fresh = {}                 # id -> fixed arrays the code made itself, which nothing else holds
         self._register()
+
+    def mark_fresh(self, result, *sources):
+        """Note ``result`` as a new array when it is not one of ``sources`` and owns its data."""
+        if isinstance(result, np.ndarray) and result.base is None and not any(result is x for x in sources):
+            self.fresh[id(result)] = result
+        return result
+
+    def is_fresh(self, array):
+        return self.fresh.get(id(array)) is array
+
+    def runtime_copy(self, reader, array):
+        """A runtime array starting with the values of a fixed one."""
+        if array.dtype.kind not in "biuf":
+            raise Unsupported(f"array of {array.dtype}")
+        code = reader.code
+        result = code.new_array({"b": "b", "i": "i", "u": "i", "f": "f"}[array.dtype.kind], array.shape)
+        code.copy_into(result, self.constant_array(reader, array))
+        return result
 
     # ---- Dispatch ------------------------------------------------------------
     def handler(self, function):
@@ -150,7 +169,7 @@ class Library:
             return NotImplemented
         if not (plain(list(args)) and plain(kwargs)):
             return NotImplemented
-        return function(*args, **kwargs)
+        return self.mark_fresh(function(*args, **kwargs), *args, *kwargs.values())
 
     def _register(self):
         h = self.handlers
@@ -728,7 +747,7 @@ class Library:
     # ---- Operators ---------------------------------------------------------------
     def known_binary(self, reader, function, left, right):
         if plain(left) and plain(right):
-            return function(left, right)
+            return self.mark_fresh(function(left, right), left, right)
         if isinstance(left, (list, tuple)) or isinstance(right, (list, tuple)):
             return self.binary(reader, _OPERATOR_AST[function], left, right)
         return self.dispatch_binary(reader, _OPERATOR_AST[function], left, right)
@@ -943,6 +962,10 @@ class Library:
         if not plain(list(args)) or not plain(dict(kwargs)):
             raise Unsupported(f"call of {getattr(function, '__name__', function)!r} with objects")
         result = function(*args, **kwargs)
+        owner = getattr(function, "__self__", None)
+        if isinstance(owner, np.ndarray):
+            # Array methods such as copy make arrays nothing else holds.
+            return self.mark_fresh(result, owner, *args, *kwargs.values())
         return result
 
     def construct(self, reader, cls, args, kwargs):

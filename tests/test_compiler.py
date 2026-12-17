@@ -595,3 +595,93 @@ def test_long_array_operations_compile(operation):
     # Long dot products add pairwise where NumPy uses BLAS: the same up to round-off.
     assert found["residual"] <= (1e-14 if operation in ("dot", "matmul", "norm") else 0.0)
     assert found["jacobian"] <= 1e-5
+
+
+class FilledCells(Component):
+    """Fills arrays it makes itself, element by element and in place."""
+
+    count = 6
+
+    def __init__(self, name, network, level, rate=None):
+        self.setup()
+
+    def evaluate_states(self):
+        cells = np.zeros(self.count)
+        for i in range(self.count):
+            cells[i] = self.level.value * (i % 7) + 1.0
+        alias = cells
+        cells[0] = 2.0
+        weights = np.ones(self.count)
+        weights *= 0.5
+        weights[1:3] += self.level.value
+        self.rate.value = 1.0 - float(np.sum(alias * weights)) / (2.0 * self.count)
+
+    @property
+    def dynamics(self):
+        return [(self.level, self.rate)]
+
+
+class ManyCells(FilledCells):
+    count = 20000
+
+
+@pytest.mark.parametrize("kind", [FilledCells, ManyCells])
+def test_writes_into_local_arrays_compile(kind):
+    network = Network("Cells")
+    kind("Cells", network, level=State(0.0), rate=State(0.0))
+    found = compare(network, dt=0.1, t_final=0.3)
+    assert found["python"] == {}
+    assert found["residual"] == 0.0
+    assert found["jacobian"] <= 1e-6
+
+
+class Shared(Component):
+    """Changes an array the component holds, which must stay visible between evaluations."""
+
+    def __init__(self, name, network, level, rate=None):
+        self.setup()
+        self.history = np.zeros(3)
+
+    def evaluate_states(self):
+        history = self.history
+        history += 1.0
+        self.rate.value = -self.level.value + 0.0 * history[0]
+
+    @property
+    def dynamics(self):
+        return [(self.level, self.rate)]
+
+
+def test_changing_a_held_array_stays_in_python():
+    network = Network("Shared")
+    Shared("Shared", network, level=State(1.0), rate=State(0.0))
+    found = compare(network, dt=0.1, t_final=0.3)
+    assert list(found["python"].values()) == ["Shared.evaluate_states (test_compiler.py, line %d): changing an array the model holds"
+                                              % (Shared.evaluate_states.__code__.co_firstlineno + 2)]
+
+
+class TwoNames(Component):
+    """Writes in a loop into an array known by two names."""
+
+    def __init__(self, name, network, level, rate=None):
+        self.setup()
+
+    def evaluate_states(self):
+        cells = np.zeros(100)
+        alias = cells
+        for i in range(100):
+            cells[i] = self.level.value * i
+        self.rate.value = -float(np.sum(alias)) * 1e-3
+
+    @property
+    def dynamics(self):
+        return [(self.level, self.rate)]
+
+
+def test_two_names_for_an_array_written_in_a_loop_stay_in_python():
+    network = Network("TwoNames")
+    TwoNames("TwoNames", network, level=State(1.0), rate=State(0.0))
+    found = compare(network, dt=0.1, t_final=0.3)
+    assert [reason.split(": ")[-1] for reason in found["python"].values()] == \
+        ["changing an array with two names inside a branch or loop"]
+    assert found["residual"] == 0.0
