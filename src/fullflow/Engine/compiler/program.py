@@ -14,7 +14,7 @@ from .context import Context, Layout
 from .emit import DP, I32, I64, Array, Emitter, Scalar, Unsupported
 from .library import Library
 from .reader import Reader
-from . import drivers
+from . import dependence, drivers
 
 # Directions differentiated together in one call.
 LANES = 8
@@ -22,7 +22,7 @@ LANES = 8
 _STEP_TYPE = ctypes.CFUNCTYPE(ctypes.c_int32, ctypes.c_int64, ctypes.c_void_p)
 
 _BUFFERS = ("values", "values_t", "previous", "second", "x", "x_t", "out", "out_t", "scalars",
-            "held_out")
+            "held_out", "keep_values", "keep_previous", "keep_second")
 
 
 class CompileFailure(Exception):
@@ -128,6 +128,7 @@ class CompiledTransient:
         self.load_steps = ()
         self._tangent_mode = False
         self._local = {}
+        self._orders = {}
         self._callback = _STEP_TYPE(self._run_python_step)
         # Consistency rows: integrated States held at references, as ConsistencySolver solves them.
         items = cache.transient_items
@@ -155,6 +156,7 @@ class CompiledTransient:
         tangent_slots = set(self.layout.written)
         tangent_slots.update((id(state), "_value") for state in self.unknowns)
         self.derivative, derivative_context = self._build(self.lanes, tangent_slots)
+        self.tangent_ranges = self._tangent_ranges(tangent_slots)
         self.compile_seconds = time.perf_counter() - started
         self.contexts = (plain_context, derivative_context)
         self.schedule_holds = self._schedule_holds()
@@ -164,6 +166,81 @@ class CompiledTransient:
             and any(self.component_drivers.get(id(component), (None,))[0] is drivers.sequence
                     for component in self._step_components(index)))
         self._allocate()
+
+    def _one_pass_order(self, reader, block):
+        """Member calls of a cyclic block that leave every value settled, or None.
+
+        Components can form a loop while the values they compute do not. Each
+        member is read once to find which reads each of its stores depends on;
+        when no value depends on itself, calling members in the order found
+        (some more than once) gives the settled values without passes.
+        """
+        key = id(block)
+        if key in self._orders:
+            return self._orders[key]
+        code, context, layout = reader.code, reader.context, self.layout
+        mark, context_mark = code.mark(), context.mark()
+        saved = layout.step_log, context.read_log
+        members = []
+        try:
+            for call in block.calls:
+                layout.step_log, context.read_log = set(), set()
+                context.memo.clear()
+                member_mark = code.mark()
+                reader.call(call, [])
+                reads, stores = frozenset(context.read_log), set(layout.step_log)
+                try:
+                    found = dependence.stored_dependencies(code, member_mark, reads, self._pointers,
+                                                           self._slot_finder())
+                except dependence.Opaque:
+                    found = {}
+                members.append({store: (found[store] if store in found else reads) for store in stores})
+        except Unsupported:
+            members = None
+        finally:
+            layout.step_log, context.read_log = saved
+            code.reset(mark)
+            context.reset(context_mark)
+        order = None
+        if members is not None:
+            order = dependence.one_pass_schedule(members)
+            if order is not None:
+                # Members that store nothing still run once, on the settled values.
+                order += tuple(index for index in range(len(members)) if index not in order)
+        self._orders[key] = order
+        return order
+
+    def _slot_finder(self):
+        """offset -> key of the values slot holding it."""
+        import bisect
+
+        spans = sorted((slot.offset, slot.offset + slot.size, key) for key, slot in self.layout.slots.items()
+                       if slot.buffer == "values")
+        starts = [span[0] for span in spans]
+
+        def find(offset):
+            index = bisect.bisect_right(starts, offset) - 1
+            if index < 0 or offset >= spans[index][1]:
+                raise dependence.Opaque("an address outside every slot")
+            return spans[index][2]
+        return find
+
+    def stored_ranges(self, buffer):
+        """(start, stop) runs of ``buffer`` that compiled code stores to."""
+        return self._tangent_ranges(self.layout.written, buffer)
+
+    def _tangent_ranges(self, keys, buffer="values"):
+        """(start, stop) runs of ``buffer`` holding the slots ``keys``."""
+        spans = sorted((slot.offset, slot.offset + slot.size) for slot in
+                       (self.layout.slots.get(key) for key in keys)
+                       if slot is not None and slot.buffer == buffer)
+        ranges = []
+        for start, stop in spans:
+            if ranges and start <= ranges[-1][1]:
+                ranges[-1][1] = max(ranges[-1][1], stop)
+            else:
+                ranges.append([start, stop])
+        return tuple((start, stop) for start, stop in ranges)
 
     # ---- Building ------------------------------------------------------------------
     def _start(self, width, tangent_slots=None):
@@ -188,6 +265,7 @@ class CompiledTransient:
         context.fixed = self.fixed
         library = Library(context)
         library.component_drivers = self.component_drivers
+        library.pointers = pointers
         reader = Reader(code, context, library)
         reader.python_branches = self.python_branches
         code.reader = reader
@@ -243,6 +321,7 @@ class CompiledTransient:
 
     def _build(self, width, tangent_slots=None):
         module, function, code, context, library, reader, pointers = self._start(width, tangent_slots)
+        self._pointers = pointers
         tangents = width > 0
         n = len(self.unknowns)
         x = Array("f", (n,), pointers["x"], pointers["x_t"] if tangents else None)
@@ -262,7 +341,12 @@ class CompiledTransient:
                     mark = code.mark()
                     context_mark = context.mark()
                     try:
-                        reader.call(call, list(arguments))
+                        order = self._one_pass_order(reader, arguments[0]) if call is drivers.cyclic else None
+                        if order is None:
+                            reader.call(call, list(arguments))
+                        else:
+                            for member in order:
+                                reader.call(arguments[0].calls[member], [])
                     except Unsupported as error:
                         code.reset(mark)
                         context.reset(context_mark)
@@ -466,6 +550,10 @@ class CompiledTransient:
             "out_t": np.zeros(max(m, 1) * k),
             "scalars": np.zeros(4),
             "held_out": np.zeros(max(self.consistency_rows or 0, 1)),
+            # What a compiled step loop restores when a step fails.
+            "keep_values": np.zeros(max(sizes["values"], 1)),
+            "keep_previous": np.zeros(max(sizes["previous"], 1)),
+            "keep_second": np.zeros(max(sizes["second"], 1)),
         }
         if old is not None:
             # Slots added later go at the end; what the buffers held stays in place.
@@ -612,7 +700,12 @@ class CompiledTransient:
             seeds[:] = 0.0
             for j in range(start, stop):
                 seeds[j * k + (j - start)] = 1.0
-            buffers["values_t"][:] = 0.0
+            tangents = buffers["values_t"]
+            if self.python_steps:
+                tangents[:] = 0.0
+            else:
+                for first, last in self.tangent_ranges:
+                    tangents[first * k:last * k] = 0.0
             self._tangent_mode = True
             try:
                 status = self.derivative.call(self.address)
@@ -688,3 +781,4 @@ def compiled_transient(cache, program):
     cache._compiled_transient = (program, compiled)
     cache._compiled_reason = reason
     return compiled
+

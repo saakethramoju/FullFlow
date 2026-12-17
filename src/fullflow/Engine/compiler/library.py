@@ -11,6 +11,7 @@ from __future__ import annotations
 import ast
 import bisect
 import builtins
+import ctypes
 import math
 import numbers
 import operator
@@ -19,7 +20,7 @@ import types
 import numpy as np
 from llvmlite import ir
 
-from .emit import D, I1, I64, Array, Scalar, Unsupported
+from .emit import D, DP, I1, I64, Array, Scalar, Unsupported
 from .context import value_kind
 from .reader import OPAQUE, LocalDict, LocalList, Unbound, contains_runtime, runtime
 
@@ -323,6 +324,11 @@ class Library:
         h[drivers.record] = self.record
         h[drivers.start_derivatives] = self.start_derivatives
         h[drivers.derivative_change] = self.derivative_change
+        h[drivers.buffer] = self.whole_buffer
+        h[drivers.call] = self.compiled_call
+        h[drivers.lu_factor] = self.lu_factor
+        h[drivers.lu_solve] = self.lu_solve
+        h[drivers.zeros] = self.new_zeros
         h[drivers.passes] = lambda r, a, k: _RuntimeRange(
             0, r.code.as_int(self.scalar_constant(r, self._known_int(r, a[0]))), 1)
 
@@ -1724,6 +1730,92 @@ class Library:
         reader.set_attribute(recorder, f"value_{index}", value)
         return None
 
+    # ---- Compiled step loops ---------------------------------------------------------
+    def whole_buffer(self, reader, args, kwargs):
+        name, size = args
+        return Array("f", (int(size),), self.pointers[name])
+
+    def compiled_call(self, reader, args, kwargs):
+        """A call of another compiled function with this one's buffers."""
+        (function,) = args
+        b = reader.code.builder
+        kind = ir.FunctionType(ir.IntType(32), [DP.as_pointer()])
+        address = ctypes.cast(function.call, ctypes.c_void_p).value
+        status = b.call(b.inttoptr(I64(address), kind.as_pointer()), [reader.code.function.args[0]])
+        return Scalar("i", b.sext(status, I64))
+
+    def new_zeros(self, reader, args, kwargs):
+        shape = args[0]
+        shape = (int(shape),) if isinstance(shape, (int, np.integer)) else tuple(int(n) for n in shape)
+        array = reader.code.new_array("f", shape, tangent=False)
+        reader.code.memset_zero(array.pointer, array.size)
+        return array
+
+    def _lapack_square(self, matrix):
+        if not isinstance(matrix, Array) or len(matrix.shape) != 2 or matrix.shape[0] != matrix.shape[1]:
+            raise Unsupported("LU of a matrix that is not a runtime square array")
+        if matrix.readonly or matrix.tangent is not None:
+            raise Unsupported("LU of a view or of values with derivatives")
+        return matrix.shape[0]
+
+    def _integers(self, code, values):
+        i32 = ir.IntType(32)
+        cells = []
+        for value in values:
+            cell = code.alloca(i32)
+            code.builder.store(i32(value), cell)
+            cells.append(cell)
+        return cells
+
+    def lu_factor(self, reader, args, kwargs):
+        matrix, pivots = args
+        n = self._lapack_square(matrix)
+        code = reader.code
+        b = code.builder
+        i32 = ir.IntType(32)
+        pointer = i32.as_pointer()
+        size, = self._integers(code, [n])
+        ipiv = code.alloca(i32, max(n, 1))
+        info = code.alloca(i32)
+        kind = ir.FunctionType(ir.VoidType(), [pointer, pointer, DP, pointer, pointer, pointer])
+        b.call(b.inttoptr(I64(_lapack("dgetrf")), kind.as_pointer()),
+               [size, size, matrix.pointer, size, ipiv, info])
+
+        def store(i):
+            index = I64(i) if isinstance(i, int) else i
+            value = b.sitofp(b.sub(b.load(b.gep(ipiv, [index])), i32(1)), D)
+            b.store(value, b.gep(pivots.pointer, [index]))
+
+        code.count_loop(n, store)
+        return Scalar("i", b.sext(b.load(info), I64))
+
+    def lu_solve(self, reader, args, kwargs):
+        factors, pivots, rhs = args
+        n = self._lapack_square(factors)
+        if not isinstance(rhs, Array) or rhs.shape != (n,) or rhs.readonly or rhs.tangent is not None:
+            raise Unsupported("LU solve of a vector that is not a runtime array")
+        code = reader.code
+        b = code.builder
+        i32 = ir.IntType(32)
+        pointer = i32.as_pointer()
+        size, one = self._integers(code, [n, 1])
+        ipiv = code.alloca(i32, max(n, 1))
+        info = code.alloca(i32)
+
+        def load(i):
+            index = I64(i) if isinstance(i, int) else i
+            value = b.add(b.fptosi(b.load(b.gep(pivots.pointer, [index])), i32), i32(1))
+            b.store(value, b.gep(ipiv, [index]))
+
+        code.count_loop(n, load)
+        trans = code.alloca(ir.IntType(8))
+        b.store(ir.IntType(8)(ord("N")), trans)
+        kind = ir.FunctionType(ir.VoidType(), [ir.IntType(8).as_pointer(), pointer, pointer, DP, pointer,
+                                               pointer, DP, pointer, pointer])
+        b.call(b.inttoptr(I64(_lapack("dgetrs")), kind.as_pointer()),
+               [trans, size, one, factors.pointer, size, ipiv, rhs.pointer, size, info])
+        return Scalar("i", b.sext(b.load(info), I64))
+
     def builtin_hasattr(self, reader, args, kwargs):
         try:
             reader.attribute(args[0], args[1])
@@ -2819,3 +2911,22 @@ def _divide(builder, index, size):
     if size == 1:
         return index, 0
     return builder.udiv(index, I64(size)), builder.urem(index, I64(size))
+
+
+_LAPACK = {}
+
+
+def _lapack(name):
+    """Address of SciPy's LAPACK routine ``name``, the one ``scipy.linalg`` calls."""
+    address = _LAPACK.get(name)
+    if address is None:
+        from scipy.linalg import cython_lapack
+
+        capsule = cython_lapack.__pyx_capi__[name]
+        api = ctypes.pythonapi
+        api.PyCapsule_GetName.restype = ctypes.c_char_p
+        api.PyCapsule_GetName.argtypes = [ctypes.py_object]
+        api.PyCapsule_GetPointer.restype = ctypes.c_void_p
+        api.PyCapsule_GetPointer.argtypes = [ctypes.py_object, ctypes.c_char_p]
+        address = _LAPACK[name] = api.PyCapsule_GetPointer(capsule, api.PyCapsule_GetName(capsule))
+    return address

@@ -29,6 +29,7 @@ def compare(network, dt, t_final, points=3):
             compiled = compiled_transient(cache, program)
             assert compiled is not None, cache._compiled_reason
             found["python"] = dict(compiled.python_steps)
+            found["orders"] = dict(compiled._orders)
             assert compiled.load(solver._active_dt)
             rows = compiled.residual(np.array(start))
             scale = np.maximum(np.abs(python), 1.0)

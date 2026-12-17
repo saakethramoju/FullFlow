@@ -48,23 +48,28 @@ def build(event):
     return network
 
 
+@pytest.mark.parametrize("stepper", [False, True])
 @pytest.mark.parametrize("event", [False, True])
-def test_lane_matches_general_steps(event, monkeypatch):
+def test_lane_matches_general_steps(event, stepper, monkeypatch):
     taken = []
+    compiled = []
     run = lane.Lane.run
 
     def counted(self, *args, **kwargs):
         steps = run(self, *args, **kwargs)
         taken.append(steps)
+        compiled.append(self.stepper is not None)
         return steps
 
     monkeypatch.setattr(lane.Lane, "run", counted)
+    monkeypatch.setattr(lane, "STEPPER", stepper)
     results = {}
     for enabled in (False, True):
         monkeypatch.setattr(lane, "ENABLED", enabled)
         network = build(event)
         results[enabled] = Transient(network).solve(dt=0.05, t_final=2.0, history="tracked")
     assert sum(taken) > 10
+    assert all(compiled) == stepper and any(compiled) == stepper
     a, b = results
     assert np.array_equal(results[a]["time"], results[b]["time"])
     for name, entry in results[False]["tracked"].items():

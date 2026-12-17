@@ -9,6 +9,7 @@ ends the run before that step, and the general step solves it.
 from __future__ import annotations
 
 import copy
+import math
 import time
 
 import numpy as np
@@ -19,6 +20,8 @@ from fullflow.System.State import State, is_state_like
 
 # Runs of plain steps use the compiled buffers; False solves every step in the general way.
 ENABLED = True
+# The step loop of those runs is compiled too; False keeps it in Python.
+STEPPER = True
 
 
 class _Holder:
@@ -122,6 +125,81 @@ class Lane:
         self.step = step
         self.controls = self._control_layout()
         self.switches = switches
+        self.stepper = None
+        self.stepper_reason = None
+        if STEPPER:
+            try:
+                self._build_stepper()
+            except (_NoLane, CompileFailure) as failure:
+                self.stepper_reason = str(failure)
+
+    def _build_stepper(self):
+        """The whole step loop as compiled code, for square systems with dense matrices."""
+        from fullflow.Engine.compiler.context import value_kind
+        from fullflow.Engine.newton import DENSE_LIMIT
+        from . import stepping
+
+        compiled, layout = self.compiled, self.compiled.layout
+        n, m = len(compiled.unknowns), compiled.rows
+        if n != m or n == 0 or n > DENSE_LIMIT:
+            raise _NoLane("the step matrix is not square and dense")
+        if compiled.python_steps or compiled.load_steps:
+            raise _NoLane("components that run in Python")
+        records = [offset for slot in self.record_slots for offset in range(slot.offset, slot.offset + slot.size)]
+        capacity = 64
+        columns = 5 + 2 * m + len(records)
+        controls = max(len(self.controls), 1)
+        work = _Holder()
+        arrays = {
+            "inputs": np.zeros(7), "flags": np.zeros(7), "stops": np.full(4, np.inf),
+            "starts": np.full(8, np.inf), "lower": np.zeros(n), "upper": np.zeros(n), "mask": np.zeros(m),
+            "model": np.zeros(4), "matrix": np.zeros((n, n)), "lu": np.zeros((n, n)), "raw": np.zeros((m, n)),
+            "piv": np.zeros(n), "column": np.zeros(n), "row": np.zeros(m), "prior": np.zeros(n),
+            "last": np.zeros(n), "oldest": np.zeros(n), "controls": np.zeros(controls),
+            "outputs": np.zeros(4), "start": np.zeros(n), "x": np.zeros(n),
+            "table": np.zeros((capacity, columns)),
+        }
+        for name, value in arrays.items():
+            setattr(work, name, value)
+            layout.slot(work, name, *value_kind(value))
+        compiled._allocate()
+        plan = stepping.Plan()
+        plan.n, plan.m, plan.lanes = n, m, compiled.lanes
+        plan.chunks = tuple(range(0, n, compiled.lanes))
+        plan.values_size = layout.sizes["values"]
+        plan.tangent_starts = np.array([start for start, _ in compiled.tangent_ranges], dtype=np.int64)
+        plan.tangent_stops = np.array([stop for _, stop in compiled.tangent_ranges], dtype=np.int64)
+        plan.tangent_count = len(compiled.tangent_ranges)
+        plan.previous_size = layout.sizes["previous"]
+        plan.second_size = layout.sizes["second"]
+        plan.plain, plan.derivative = compiled.plain, compiled.derivative
+        plan.commands, plan.accept, plan.predict = self.commands, self.accept, self.predict
+        plan.has_predict = self.predict is not None
+        plan.clock = self.clock_slot.offset
+        plan.h = self.h_slot.offset if self.h_slot is not None else -1
+        plan.now = self.now_slot if self.now_slot is not None else 0
+        plan.dt = self.dt_slot if self.dt_slot is not None else 0
+        plan.unknowns = np.array(self.unknown_slots, dtype=np.int64)
+        plan.control_offsets = np.array([offset for _, _, offset in self.controls], dtype=np.int64)
+        plan.sampled = tuple(flag == "sampled" for _, flag, _ in self.controls)
+        plan.records = np.array(records, dtype=np.int64)
+        plan.record_count = len(records)
+        plan.capacity, plan.columns = capacity, columns
+        plan.stop_count, plan.start_count = 4, 8
+        plan.max_iterations = 12
+        plan.rebuild_cost = float(compiled.jacobian_cost)
+        # Only what compiled code stores to is kept to undo a failed step.
+        for buffer in ("values", "previous", "second"):
+            ranges = compiled.stored_ranges(buffer)
+            setattr(plan, f"{buffer}_starts", np.array([start for start, _ in ranges], dtype=np.int64))
+            setattr(plan, f"{buffer}_stops", np.array([stop for _, stop in ranges], dtype=np.int64))
+            setattr(plan, f"{buffer}_count", len(ranges))
+        sizes = dict(layout.sizes)
+        stepper = compiled.entry(stepping.run, [plan, work])
+        if dict(layout.sizes) != sizes:
+            raise _NoLane("the step loop added slots after the buffers were sized")
+        self.plan, self.work, self.stepper = plan, work, stepper
+        self.work_slots = {name: layout.find(work, name) for name in arrays}
 
     # ---- Running ------------------------------------------------------------------
     def run(self, t_final, nominal_dt, rtol, breakpoints, summary, history):
@@ -136,7 +214,8 @@ class Lane:
         taken = 0
         try:
             if self._ready(nominal_dt):
-                taken = self._steps(t_final, nominal_dt, rtol, breakpoints, summary, history)
+                steps = self._compiled_steps if self.stepper is not None else self._steps
+                taken = steps(t_final, nominal_dt, rtol, breakpoints, summary, history)
         finally:
             if not taken and saved is not None:
                 context.trial, context.h = saved
@@ -330,6 +409,158 @@ class Lane:
         self._finish(steps, model, scale_step, previous_x, accepted_x, accepted_dt, accepted_time,
                      accepted_controls, older, summary, history)
         return len(steps)
+
+    def _compiled_steps(self, t_final, nominal_dt, rtol, breakpoints, summary, history):
+        """``_steps`` with the step loop in compiled code."""
+        from fullflow.Engine.newton import JacobianModel
+        from . import stepping
+
+        switches, step, cache, compiled = self.switches, self.step, self.cache, self.compiled
+        layout, buffers = compiled.layout, compiled.buffers
+        values = buffers["values"]
+        n, m = len(compiled.unknowns), compiled.rows
+        t = float(self.network.time.value)
+        if not compiled.load(nominal_dt, every=False) or layout.soft_failed:
+            return 0
+        context = self.rates
+        if context is not None and self.h_slot is not None:
+            values[self.h_slot.offset] = context.h
+        if self.events:
+            memory = self.memory
+            last_time, guards = switches._guard_history
+            memory.time = last_time
+            values[layout.find(memory, "time").offset] = last_time
+            for index, sequence in enumerate(self.events):
+                slot = layout.find(memory, f"guards_{index}")
+                values[slot.offset:slot.offset + slot.size] = guards[sequence]
+        key = (id(cache), getattr(cache, "version", None),
+               tuple(id(state) for state in cache.iteration_variables), compiled.rows)
+        slots = self.work_slots
+
+        def put(name, value):
+            slot = slots[name]
+            values[slot.offset:slot.offset + slot.size] = np.ravel(np.asarray(value, dtype=float))
+
+        def get(name):
+            slot = slots[name]
+            return values[slot.offset:slot.offset + slot.size].reshape(slot.shape).copy()
+
+        prior, last = step._previous_step_x, step._accepted_step_x
+        old_dt, last_time = step._accepted_step_dt, step._accepted_step_time
+        older = step._older_step
+        controls = step._accepted_control_values
+        layout_keys = tuple((key_, flag) for key_, flag, _ in self.controls)
+        if controls is None:
+            control_state, control_values = 0.0, np.zeros(max(len(self.controls), 1))
+        elif tuple(item[:2] for item in controls) == layout_keys:
+            control_state = 1.0
+            control_values = np.array([item[2] for item in controls] or [0.0], dtype=float)
+        else:
+            control_state, control_values = 2.0, np.zeros(max(len(self.controls), 1))
+        fits = lambda array: array is not None and np.shape(array) == (n,)
+        has_older = older is not None and fits(older[0]) and older[1] is not None
+        flags = np.zeros(7)
+        flags[stepping.HAS_PRIOR] = fits(prior)
+        flags[stepping.HAS_LAST] = fits(last)
+        flags[stepping.HAS_LAST_DT] = old_dt is not None
+        flags[stepping.HAS_LAST_TIME] = last_time is not None
+        flags[stepping.CONTROLS] = control_state
+        flags[stepping.HAS_OLDER] = has_older
+        flags[stepping.RECOVERY] = step._one_sided_recovery_steps
+        put("inputs", [t, t_final, nominal_dt, rtol, old_dt if old_dt is not None else 0.0,
+                       last_time if last_time is not None else 0.0, older[1] if has_older else 0.0])
+        put("flags", flags)
+        tolerance = 1.0e-12 * max(1.0, abs(t))
+        ahead = [float(p) for p in breakpoints if p > t - tolerance][:4]
+        put("stops", ahead + [np.inf] * (4 - len(ahead)))
+        begins = sorted(float(begin) for _, begin in switches._starts if begin > t - tolerance)[:8]
+        put("starts", begins + [np.inf] * (8 - len(begins)))
+        put("lower", cache.lower_bound_array())
+        put("upper", cache.upper_bound_array())
+        put("mask", [bool(item.force_steady) for item in cache.transient_items][:m]
+            + [True] * max(0, m - len(cache.transient_items)))
+        model = step._engine_jacobian
+        scale_step = getattr(step, "_engine_scale_step", None)
+        usable = (model is not None and model.key == key and model.updates is None
+                  and np.shape(model.matrix) == (n, n))
+        state = np.zeros(4)
+        state[stepping.SCALE_TIME] = (scale_step[0] if scale_step is not None and scale_step[1] == key
+                                      else np.nan)
+        if usable:
+            state[stepping.HAS], state[stepping.DT], state[stepping.AGE] = 1.0, model.dt, model.age
+            put("matrix", model.matrix)
+            put("lu", np.asarray(model.lu[0]).T)
+            put("piv", model.lu[1])
+            put("column", model.column_scale)
+            put("row", model.row_scale)
+            put("raw", model.raw if model.raw is not None else np.zeros((m, n)))
+        put("model", state)
+        put("prior", prior if fits(prior) else np.zeros(n))
+        put("last", last if fits(last) else np.zeros(n))
+        put("oldest", older[0] if has_older else np.zeros(n))
+        put("controls", control_values)
+
+        keep = (values.copy(), buffers["previous"].copy(), buffers["second"].copy())
+        rows = []
+        residuals = builds = 0
+        began = time.perf_counter()
+        while True:
+            if not compiled.call_entry(self.stepper):
+                # The loop itself stopped with an error: Python solves these steps.
+                self._restore(keep)
+                return 0
+            outputs = get("outputs")
+            count, reason = int(outputs[0]), int(outputs[1])
+            residuals += int(outputs[2])
+            builds += int(outputs[3])
+            if count:
+                rows.append(get("table")[:count])
+            if reason != stepping.FULL:
+                break
+        if not rows:
+            return 0
+        elapsed = (time.perf_counter() - began) / sum(len(part) for part in rows)
+        table = np.concatenate(rows)
+        work, engine = step.work_statistics, step.engine_statistics
+        work["residual_calls"] += residuals
+        work["newton_jacobian_builds"] += builds
+        engine["compiled_jacobians"] += builds
+        work["implicit_step_calls"] += len(table)
+        work["newton_attempts"] += len(table)
+        steps = []
+        for index, line in enumerate(table):
+            record, place = [], 5 + 2 * m
+            for slot in self.record_slots:
+                part = line[place:place + slot.size]
+                record.append(part.reshape(slot.shape).copy() if slot.shape else float(part[0]))
+                place += slot.size
+            final = index == len(table) - 1
+            steps.append((float(line[0]), float(line[1]), get("start") if final else None,
+                          get("x") if final else None, line[5:5 + m].copy(), int(line[2]), int(line[3]),
+                          int(line[4]), line[5 + m:5 + 2 * m].copy(), elapsed, record))
+        state = get("model")
+        if state[stepping.HAS]:
+            model = object.__new__(JacobianModel)
+            model.lu = (np.asfortranarray(get("lu").T), get("piv").astype(np.int32))
+            model.matrix = get("matrix")
+            model.column_scale = get("column")
+            model.row_scale = get("row")
+            model.dt = float(state[stepping.DT])
+            model.key = key
+            model.age = int(state[stepping.AGE])
+            model.updates = None
+            model.raw = get("raw")
+            model.mask = get("mask").astype(bool)
+            if math.isfinite(state[stepping.SCALE_TIME]):
+                scale_step = (float(state[stepping.SCALE_TIME]), key)
+        flags = get("flags")
+        inputs = get("inputs")
+        step._one_sided_recovery_steps = int(flags[stepping.RECOVERY])
+        accepted_controls = tuple((key_, flag, float(value)) for (key_, flag, _), value
+                                  in zip(self.controls, get("controls")))
+        older = (get("oldest"), float(inputs[6])) if flags[stepping.HAS_OLDER] else None
+        return self._finish(steps, model, scale_step, get("prior"), get("last"), float(inputs[4]),
+                            float(inputs[5]), accepted_controls, older, summary, history)
 
     def _restore(self, saved):
         buffers = self.compiled.buffers

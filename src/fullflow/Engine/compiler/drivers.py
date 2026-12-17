@@ -334,3 +334,31 @@ def predict_events(sequences, memory):
             raise EventRequested(sequence.name)
         setattr(memory, f"guards_{index}", np.array(values))
     memory.time = time_value
+
+
+# ---- Compiled step loops ------------------------------------------------------------
+# The reader compiles these; Python never calls them.
+
+def buffer(name, size):
+    """The first ``size`` numbers of the compiled program's buffer ``name``."""
+    raise NotImplementedError("read by the compiler only")
+
+
+def call(function):
+    """Run another compiled function of the same buffers; its status, 0 when it finished."""
+    raise NotImplementedError("read by the compiler only")
+
+
+def lu_factor(matrix, pivots):
+    """LAPACK ``dgetrf`` in place on ``matrix``, stored by columns; 0-based pivots into ``pivots``."""
+    raise NotImplementedError("read by the compiler only")
+
+
+def lu_solve(factors, pivots, rhs):
+    """LAPACK ``dgetrs`` in place on ``rhs`` with factors from ``lu_factor``."""
+    raise NotImplementedError("read by the compiler only")
+
+
+def zeros(shape):
+    """New storage of zeros that the code fills in."""
+    raise NotImplementedError("read by the compiler only")

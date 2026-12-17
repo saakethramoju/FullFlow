@@ -11,6 +11,7 @@ stay branches and loops.
 from __future__ import annotations
 
 import ast
+import itertools
 import builtins
 import inspect
 import linecache
@@ -165,6 +166,7 @@ _COMPARE_LLVM = {ast.Lt: "<", ast.LtE: "<=", ast.Gt: ">", ast.GtE: ">=", ast.Eq:
 
 # Runtime loops are unrolled when they run this many times or fewer.
 UNROLL_LOOPS = 8
+_COUNTERS = itertools.count()
 # Loops that must be unrolled may run at most this many times.
 MAX_UNROLL = 512
 
@@ -630,20 +632,22 @@ class Reader:
         if not isinstance(node.target, ast.Name) and element is None:
             raise Unsupported("loop target")
 
+        # Each loop has its own counter, so a loop inside it keeps the outer one.
+        counter = f"\0i{next(_COUNTERS)}"
         def condition(names):
             return self.code.compare("<" if (known and step > 0) or not known else ">",
-                                     names["\0i"], self.as_scalar(stop))
+                                     names[counter], self.as_scalar(stop))
 
         def body(names, loop_frame):
-            index = names["\0i"]
+            index = names[counter]
             self.assign(node.target, element(self, index), loop_frame)
             self.statements(node.body, loop_frame)
 
         def advance(names):
-            names["\0i"] = self.code.add(names["\0i"], self.as_scalar(step))
+            names[counter] = self.code.add(names[counter], self.as_scalar(step))
 
         try:
-            self.runtime_loop(node, frame, {"\0i": self.as_scalar(start)}, condition, body, advance)
+            self.runtime_loop(node, frame, {counter: self.as_scalar(start)}, condition, body, advance)
         except NeedsUnroll:
             if not known:
                 raise Unsupported("loop needs known indices")

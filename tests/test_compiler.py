@@ -457,3 +457,40 @@ def test_branch_that_cannot_compile_returns_to_python():
     assert entry[1].python_branches
     assert tank.notes
     assert value == pytest.approx(python, rel=1e-12)
+
+
+class Body(Component):
+    """Passes its speed on and takes the drag back: a loop of components, not of values."""
+
+    def __init__(self, name, network, speed, drag, speed_out=None, acceleration=None):
+        self.setup()
+
+    def evaluate_states(self):
+        self.speed_out.value = self.speed.value
+        self.acceleration.value = 9.8 - self.drag.value / 2.0
+
+    @property
+    def dynamics(self):
+        return [(self.speed, self.acceleration)]
+
+
+class Drag(Component):
+    def __init__(self, name, network, speed, drag=None):
+        self.setup()
+
+    def evaluate_states(self):
+        v = self.speed.value
+        self.drag.value = 0.3 * v * abs(v) if v > 0.0 else 0.0
+
+
+def test_loop_of_components_without_a_loop_of_values_runs_once():
+    network = Network("Falling Body")
+    speed, drag = State(1.0), State(0.0)
+    body = Body("Body", network, speed=speed, drag=drag)
+    Drag("Drag", network, speed=body.speed_out, drag=drag)
+    found = compare(network, dt=0.05, t_final=0.3)
+    assert found["python"] == {}
+    assert found["residual"] <= 1e-15
+    assert found["jacobian"] <= 1e-6
+    # The block runs as Body, Drag, Body instead of passes until it settles.
+    assert list(found["orders"].values()) == [(0, 1, 0)]
