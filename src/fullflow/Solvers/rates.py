@@ -466,7 +466,12 @@ class RateContext:
         h0 = self.nominal_dt * (PROBE_FRACTION if order == 1 else 1.0)
         bases = {id(base): base for base in group.values()}
         samples = {key: [_numeric(_current(base))] for key, base in bases.items()}
-        for k in range(1, points + 1):
+        found = _buffer_samples(solver, bases, order, t0, h0, points, settings)
+        if found is not None:
+            for sample in found:
+                for key, value in zip(bases, sample):
+                    samples[key].append(value)
+        for k in range(1, points + 1 if found is None else 1):
             sample = {key: 0.0 for key in bases}
             for count, weight in zip(substeps, combine):
                 sub = k * h0 / count
@@ -496,6 +501,17 @@ class RateContext:
                 rate = rate + weight * value
             rates[key] = rate
         return rates
+
+def _buffer_samples(solver, bases, order, t0, h0, points, settings):
+    """First-order probe samples taken on the compiled buffers, or None."""
+    if order != 1:
+        return None
+    entry = solver._cache().__dict__.get("_plain_steps")
+    lane = entry[1] if entry is not None else None
+    if lane is None:
+        return None
+    return lane.probe_samples(list(bases.values()), t0, h0, points, settings.rtol)
+
 
 class SuppliedRates:
     """Rates of changing quantities, given as values during linearization evaluations.

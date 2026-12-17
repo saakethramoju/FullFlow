@@ -177,3 +177,32 @@ def test_linearize_inside_a_compiled_run(monkeypatch):
         left, right = found["python"][time_value], found["block"][time_value]
         for key in ("A", "B", "C", "D"):
             assert np.allclose(getattr(left, key), getattr(right, key), rtol=1e-7, atol=1e-12), key
+
+
+def test_rate_probes_on_the_buffers_match_python(monkeypatch):
+    from fullflow.Solvers import rates
+
+    used = []
+    buffer_samples = rates._buffer_samples
+
+    def counted(*args):
+        found = buffer_samples(*args)
+        used.append(found is not None)
+        return found
+
+    results = {}
+    for enabled in (False, True):
+        monkeypatch.setattr(rates, "_buffer_samples", counted if enabled else lambda *args: None)
+        network = build(True)
+        solver = Transient(network)
+        solver.solve(dt=0.05, t_final=2.0, history="tracked")
+        # Going on finds the probe's compiled code already made.
+        results[enabled] = solver.solve(dt=0.05, t_final=4.0, history="tracked")
+    assert any(used)
+    a, b = results[False], results[True]
+    assert np.array_equal(a["time"], b["time"])
+    for name, entry in a["tracked"].items():
+        old = np.asarray(entry["values"], dtype=float)
+        new = np.asarray(b["tracked"][name]["values"], dtype=float)
+        scale = max(float(np.max(np.abs(old))), 1e-300)
+        assert np.max(np.abs(new - old)) <= 1e-9 * scale, name

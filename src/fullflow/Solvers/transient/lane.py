@@ -53,6 +53,8 @@ class Lane:
 
         self.solver = solver
         self._checked_entries = None
+        self._probe_entries = {}
+        self.probe_reason = None
         self.cache = cache
         self.compiled = compiled
         self.network = solver.network
@@ -111,11 +113,15 @@ class Lane:
                         or layout.find(state, "_second_previous") is not None)
         try:
             self.commands = compiled.entry(_apply_commands, [self.sequences])
+            # The assumptions of the entries a rate probe runs.
+            self.probe_contexts = [compiled.entry_contexts[-1]]
             self.accept = compiled.entry(drivers.accept_step, [
                 clock, self.events, shifted, context, self.nodes, self.sequences,
                 self.sensors, self.tracked, self.recorder])
             self.predict = (compiled.entry(drivers.predict_events, [self.events, self.memory])
                             if self.events else None)
+            if self.predict is not None:
+                self.probe_contexts.append(compiled.entry_contexts[-1])
         except CompileFailure as failure:
             raise _NoLane(str(failure)) from None
         finally:
@@ -631,6 +637,162 @@ class Lane:
         older = (get("oldest"), float(inputs[6])) if flags[stepping.HAS_OLDER] else None
         return self._finish(steps, model, scale_step, get("prior"), get("last"), float(inputs[4]),
                             float(inputs[5]), accepted_controls, older, summary, history)
+
+    # ---- Rate probes ---------------------------------------------------------------------
+    def probe_samples(self, bases, t0, h0, points, rtol):
+        """Values of ``bases`` after one uncommitted step of k * h0 from ``t0``, for k = 1..points.
+
+        The steps run in the buffers from the network's current values and leave
+        the network as it was. None when a step needs Python; nothing has changed then.
+        """
+        from fullflow.Engine.newton import NewtonFailure, newton_solve
+
+        compiled, cache, step, switches, context = self.compiled, self.cache, self.step, self.switches, self.rates
+        if not ENABLED or context is None or self.solver._cache() is not cache:
+            self.probe_reason = "engine off"
+            return None
+        if (cache.__dict__.get("_checked_compiled") is not compiled
+                or getattr(step, "_active_compiled", None) is not None):
+            self.probe_reason = "not ready"
+            return None
+        # Making the reader can grow the buffers: take them after it.
+        entry, slots = self._probe_reader(bases)
+        layout, buffers = compiled.layout, compiled.buffers
+        if slots is None:
+            self.probe_reason = "bases"
+            return None
+        end = t0 + points * h0
+        if any(t0 + switches._time_resolution(start, t0) < start
+               <= end + switches._time_resolution(start, end) for _, start in switches._starts):
+            self.probe_reason = "command start"
+            return None
+        if self.events:
+            history = switches._guard_history
+            if history is None or any(sequence not in history[1] for sequence in self.events):
+                self.probe_reason = "guard history"
+                return None
+        values = buffers["values"]
+        saved = (context.trial, context.h)
+        # As each step sets it: derivatives are differences over the step.
+        context.trial, context.h = True, h0
+        try:
+            contexts = self.probe_contexts + ([self._probe_entries[tuple(map(id, bases))][2]]
+                                              if entry is not None else [])
+            if not all(c.guards_hold(False) for c in contexts):
+                self.probe_reason = "guards"
+                return None
+            if not compiled.load(h0, every=False) or layout.soft_failed:
+                self.probe_reason = "load"
+                return None
+            if self.events:
+                last_time, guards = switches._guard_history
+                values[layout.find(self.memory, "time").offset] = last_time
+                for index, sequence in enumerate(self.events):
+                    slot = layout.find(self.memory, f"guards_{index}")
+                    values[slot.offset:slot.offset + slot.size] = guards[sequence]
+            keep = (values.copy(), buffers["previous"].copy(), buffers["second"].copy())
+            lower, upper = cache.lower_bound_array(), cache.upper_bound_array()
+            work = step.work_statistics
+            samples = []
+            for k in range(1, points + 1):
+                dt = k * h0
+                t_new = t0 + dt
+                values[self.clock_slot.offset] = t_new
+                buffers["scalars"][0] = dt
+                if self.h_slot is not None:
+                    values[self.h_slot.offset] = dt
+                if self.predict is not None:
+                    values[self.now_slot] = t0
+                    values[self.dt_slot] = dt
+                    if not compiled.call_entry(self.predict):
+                        self.probe_reason = "predict"
+                        return None
+                if not compiled.call_entry(self.commands):
+                    self.probe_reason = "commands"
+                    return None
+                x0 = values[self.unknown_slots]
+                guess = None
+                if step._accepted_residual_count is not None and not all(
+                        item.force_steady for item in cache.transient_items):
+                    guess = self._predict(x0, t0, dt, step._previous_step_x, step._accepted_step_x,
+                                          step._accepted_step_dt, step._accepted_step_time,
+                                          step._accepted_control_values,
+                                          self._control_values(self.controls, values),
+                                          step._older_step, lower, upper)
+
+                def fun(x):
+                    residual = compiled.residual(x)
+                    if residual is None:
+                        raise NewtonFailure("a point needs Python")
+                    work["residual_calls"] += 1
+                    return residual
+
+                def model_getter(x, r, force):
+                    found = step._engine_model(cache, x, r, force, dt)
+                    if step._compiled_stale:
+                        raise NewtonFailure("a matrix needs Python")
+                    return found
+
+                step._active_compiled, step._compiled_stale = compiled, False
+                step._active_time, step._active_dt = t_new, dt
+                try:
+                    newton_solve(fun, x0 if guess is None else guess, rtol=rtol, lower=lower, upper=upper,
+                                 model_getter=model_getter, rebuild_cost=compiled.jacobian_cost)
+                except NewtonFailure:
+                    self.probe_reason = "newton"
+                    return None
+                finally:
+                    step._active_compiled = None
+                    step._compiled_stale = False
+                work["implicit_step_calls"] += 1
+                work["newton_attempts"] += 1
+                if entry is not None and not compiled.call_entry(entry):
+                    self.probe_reason = "reader"
+                    return None
+                samples.append([values[slot.offset:slot.offset + slot.size].reshape(slot.shape).copy()
+                                if slot.shape else float(values[slot.offset]) for slot in slots])
+                self._restore(keep)
+            return samples
+        finally:
+            context.trial, context.h = saved
+
+    def _probe_reader(self, bases):
+        """(entry or None, slots) that give the values of ``bases`` in the buffers.
+
+        Bases the code does not hold as values are computed by an entry made
+        once for them. Slots are None when neither works.
+        """
+        compiled, layout = self.compiled, self.compiled.layout
+        slots = [layout.find(base, "_value") if type(base) is State else None for base in bases]
+        if all(slot is not None and slot.buffer == "values" and slot.kind == "f" for slot in slots):
+            return None, slots
+        key = tuple(id(base) for base in bases)
+        found = self._probe_entries.get(key)
+        if found is None:
+            from fullflow.Engine.compiler import drivers
+            from fullflow.Engine.compiler.program import CompileFailure
+
+            holder = _Holder()
+            context = self.rates
+            saved = (context.trial, context.h)
+            context.trial = True
+            try:
+                for index, base in enumerate(bases):
+                    value = self.network._safe_value(base)
+                    if not isinstance(value, (float, np.ndarray)):
+                        raise TypeError("a value that is not a number")
+                    setattr(holder, f"value_{index}",
+                            np.array(value, dtype=float) if isinstance(value, np.ndarray) else value)
+                entry = compiled.entry(drivers.record_all, [context, holder, list(bases)])
+                found = (entry, [layout.find(holder, f"value_{index}") for index in range(len(bases))],
+                         compiled.entry_contexts[-1])
+            except (CompileFailure, TypeError, ValueError):
+                found = (None, None, None)
+            finally:
+                context.trial, context.h = saved
+            # Holds the bases alive, so their ids name them.
+            self._probe_entries[key] = found + (tuple(bases),)
+        return found[0], found[1]
 
     def _restore(self, saved):
         buffers = self.compiled.buffers
