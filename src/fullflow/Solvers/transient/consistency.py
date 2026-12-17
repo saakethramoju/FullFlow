@@ -15,6 +15,10 @@ from fullflow.Solvers.jacobian import JacobianStructure
 from fullflow.Solvers.nonlinear import HAS_LEAST_SQUARES_CALLBACK, NumericalJacobian, residual_converged
 
 
+class _Formulas:
+    """Values of formula States that compiled code keeps in slots."""
+
+
 class ConsistencySolver:
     def __init__(self, solver):
         self.solver = solver
@@ -33,6 +37,8 @@ class ConsistencySolver:
         self._engine_pattern = None
         self._held_point = None
         self.compiled_rows = 0
+        self._formulas = None
+        self._formula_values = None
 
     @staticmethod
     def references(cache):
@@ -179,6 +185,7 @@ class ConsistencySolver:
         cache.apply_sequence_commands(t)
         compiled.consistency_inputs.references[:] = [
             np.nan if value is None else value for value in references]
+        formulas = self._formula_entry(cache, compiled)
         if not compiled.load(0.0, every=False):
             return None
         base = np.asarray([float(state.value) for state in compiled.unknowns])
@@ -230,9 +237,73 @@ class ConsistencySolver:
             return None
         cache._schedule_proven = True
         runtime.verify_evaluation(cache)
+        self._formula_values = self._formulas_now(cache, compiled)
         self.engine_solves += 1
         self.compiled_rows += 1
         return current, remaining, scales
+
+    def _formula_entry(self, cache, compiled):
+        """An entry giving the formula States with a history from the buffers, or None.
+
+        Made once, at the first solve that needs it; it can add slots to the buffers.
+        """
+        saved = self._formulas
+        if saved is not None and saved[0] is compiled:
+            return saved[1]
+        from fullflow.Engine.compiler import drivers
+        from fullflow.Engine.compiler.program import CompileFailure
+        from fullflow.Solvers.state_copy import output_owners
+        from fullflow.System.State import State
+
+        states, kinds = [], []
+        for state in cache._history_state_refs:
+            if type(state) is not State or state._expr is None or id(state) in output_owners(cache):
+                continue
+            try:
+                value = state.value
+            except Exception:
+                continue
+            kind = type(value)
+            if kind is float or kind is np.float64 or (
+                    kind is np.ndarray and value.dtype == np.float64 and value.size):
+                states.append(state)
+                kinds.append((kind, np.shape(value)))
+        found = None
+        if states:
+            holder = _Formulas()
+            for index, state in enumerate(states):
+                value = state.value
+                setattr(holder, f"value_{index}",
+                        value.copy() if type(value) is np.ndarray else float(value))
+            try:
+                entry = compiled.entry(drivers.record_values, [holder, states])
+            except CompileFailure:
+                entry = None
+            if entry is not None:
+                slots = [compiled.layout.find(holder, f"value_{index}") for index in range(len(states))]
+                found = (entry, states, slots, kinds, compiled.entry_contexts[-1])
+        self._formulas = (compiled, found)
+        return found
+
+    def _formulas_now(self, cache, compiled):
+        """{id(state): value} for the formula States with a history, from the buffers."""
+        saved = self._formulas
+        found = saved[1] if saved is not None and saved[0] is compiled else None
+        if found is None:
+            return None
+        entry, states, slots, kinds, context = found
+        if not context.guards_hold(False) or not compiled.call_entry(entry):
+            return None
+        values = compiled.buffers["values"]
+        found = {}
+        for state, slot, (kind, shape) in zip(states, slots, kinds):
+            if slot.size != max(1, int(np.prod(shape))):
+                return None
+            if kind is np.ndarray:
+                found[id(state)] = values[slot.offset:slot.offset + slot.size].reshape(shape).copy()
+            else:
+                found[id(state)] = kind(values[slot.offset])
+        return found
 
     def _compiled_rows(self, cache, program, references, indices, variables, current, remaining):
         """Consistency rows from the compiled code, or None when Python evaluates them.
@@ -445,7 +516,8 @@ class ConsistencySolver:
         self.max_residual = float(np.max(np.abs(remaining), initial=0.0))
         self.max_scaled_residual = float(error)
         # The right limit replaces the accepted point; it is not another step.
-        cache.replace_previous_values()
+        formulas, self._formula_values = self._formula_values, None
+        cache.replace_previous_values(formulas)
         for component in cache.component_list:
             for entry in getattr(component, '_command_entries', ()):
                 entry.commit()

@@ -886,10 +886,23 @@ class TransientRuntimeCache(RuntimeMetadata):
         if rates is not None:
             rates.accept()
 
-    def replace_previous_values(self) -> None:
-        """Replace the accepted value at the same time without shifting history."""
+    def replace_previous_values(self, formulas=None) -> None:
+        """Replace the accepted value at the same time without shifting history.
+
+        ``formulas`` may give the current values of formula States, by id.
+        """
         owners = output_owners(self)
         for state in self._history_state_refs:
+            if type(state) is State:
+                if state._expr is None:
+                    if type(state._value) is float and state._array_shape is None:
+                        state._previous = state._value
+                        continue
+                elif formulas is not None:
+                    value = formulas.get(id(state))
+                    if value is not None:
+                        state._previous = value
+                        continue
             if isinstance(state, State) and state.is_assigned:
                 value = state.value
                 if not shared_arrays.alike(state._previous, value):

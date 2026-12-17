@@ -321,6 +321,12 @@ def record_all(rates, recorder, sources):
         record(recorder, index, source)
 
 
+def record_values(recorder, sources):
+    """Keep the value of each of ``sources`` at the current point, as reading it would."""
+    for index, source in enumerate(sources):
+        record(recorder, index, source)
+
+
 def event_inputs(sequences, memory):
     """The guard inputs of each event Sequence at the current point, as ``_event_probe_inputs``."""
     for index, sequence in enumerate(sequences):
