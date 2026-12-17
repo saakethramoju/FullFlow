@@ -152,6 +152,33 @@ def slot_value(slot, line, column):
     return number if slot.kind == "f" else (bool(number) if slot.kind == "b" else int(number))
 
 
+class TrackedBlock:
+    """Tracked values of a run of compiled steps; the rows are made when they are read."""
+
+    def __init__(self, owner, names, columns, times):
+        self.times = times              # (k,) step times
+        # Each tracked value at every step: an array of floats, or a list as Python holds them.
+        self.columns = columns
+        self.rows = [{"component_name": owner, "component_type": "TrackedState", "attribute": name}
+                     for name in names]
+        self.sources = tuple(("tracked",) for _ in names)
+
+    def __len__(self):
+        return len(self.times)
+
+    def column(self, j):
+        column = self.columns[j]
+        return column.copy() if type(column) is np.ndarray else list(column)
+
+    def items(self):
+        """The rows ``SolutionRecords.add_records`` would have made, step by step."""
+        columns = [column.tolist() if type(column) is np.ndarray else column for column in self.columns]
+        return [{"component_name": row["component_name"], "component_type": row["component_type"],
+                 "attribute": row["attribute"], "value": column[i], "time": time_value}
+                for i, time_value in enumerate(self.times.tolist())
+                for row, column in zip(self.rows, columns)]
+
+
 class StepBlock:
     """Accepted steps of one run of compiled steps, but the last."""
 

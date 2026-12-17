@@ -37,6 +37,11 @@ class TransientHistory:
         self.output_times.extend(block.times.tolist())
         self.records.add_block(block)
 
+    def add_tracked(self, block) -> None:
+        """Tracked values of compiled steps, made into rows when read; not for summaries."""
+        self.output_times.extend(block.times.tolist())
+        self.records.defer(block)
+
     def append_records(self, records, time_value: float) -> None:
         """Tracked records made elsewhere, for the modes that keep only tracked values."""
         time_value = float(time_value)

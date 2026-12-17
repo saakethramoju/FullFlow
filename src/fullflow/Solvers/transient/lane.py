@@ -21,7 +21,7 @@ from fullflow.Solvers.state_copy import copy_state_value, field_names
 from fullflow.Engine import shared_arrays
 from fullflow.System.State import State, is_state_like
 
-from .blocks import StepBlock, derived_states, record_sources, slot_value
+from .blocks import StepBlock, TrackedBlock, derived_states, record_sources, slot_value
 
 
 # Runs of plain steps use the compiled buffers; False solves every step in the general way.
@@ -30,6 +30,24 @@ ENABLED = True
 STEPPER = True
 # Record every step of a full history the slow way, as a check.
 REPLAY = False
+
+
+def _sets_value(sequence, entry, time_value):
+    """True when ``Sequence._apply_command`` at ``time_value`` would set a command value; changes nothing."""
+    if sequence._command_left_boundary is not None:
+        return False
+    if entry.condition_terms:
+        active = bool(entry.is_active and entry.activation_time is not None)
+    else:
+        start = 0.0 if entry.activation_time is None else float(entry.activation_time)
+        active = bool(entry.is_active) or time_value >= start or sequence._same_command_time(time_value, start)
+    if not active:
+        return False
+    local_time = time_value - float(entry.activation_time or 0.0)
+    raw_value = sequence._sample_command_trace(entry.trace, local_time)
+    if sequence._is_missing(raw_value):
+        return False
+    return not sequence._is_missing(sequence._converted_command_value(entry, raw_value))
 
 
 class _Holder:
@@ -653,10 +671,11 @@ class Lane:
         if not ENABLED or context is None or self.solver._cache() is not cache:
             self.probe_reason = "engine off"
             return None
-        if (cache.__dict__.get("_checked_compiled") is not compiled
-                or getattr(step, "_active_compiled", None) is not None):
+        if getattr(step, "_active_compiled", None) is not None:
             self.probe_reason = "not ready"
             return None
+        # Every assumption is checked once per solve, as for a step.
+        every = cache.__dict__.get("_checked_compiled") is not compiled
         # Making the reader can grow the buffers: take them after it.
         entry, slots = self._probe_reader(bases)
         layout, buffers = compiled.layout, compiled.buffers
@@ -675,12 +694,13 @@ class Lane:
         try:
             contexts = self.probe_contexts + ([self._probe_entries[tuple(map(id, bases))][2]]
                                               if entry is not None else [])
-            if not all(c.guards_hold(False) for c in contexts):
+            if not all(c.guards_hold(every) for c in contexts):
                 self.probe_reason = "guards"
                 return None
-            if not compiled.load(h0, every=False) or layout.soft_failed:
+            if not compiled.load(h0, every=every) or layout.soft_failed:
                 self.probe_reason = "load"
                 return None
+            cache._checked_compiled = compiled
             keep = (values.copy(), buffers["previous"].copy(), buffers["second"].copy())
             lower, upper = cache.lower_bound_array(), cache.upper_bound_array()
             samples = []
@@ -953,11 +973,21 @@ class Lane:
         # Commands: the Python bookkeeping of each accepted step.
         entries = [] if full else None
         commands = [entry for sequence in self.sequences for entry in sequence._command_entries]
-        for time_value in (steps.times.tolist() if commands else ()):
-            for sequence in self.sequences:
-                for entry in sequence._command_entries:
-                    sequence._apply_command(entry, time_value)
-                    entry.commit()
+        times = steps.times.tolist() if commands else ()
+        replay = [(sequence, entry) for sequence in self.sequences for entry in sequence._command_entries]
+        if times and not full and len({id(entry.target) for entry in commands}) == len(commands):
+            # A command with its own target whose last step sets a value ends as that step leaves it.
+            last = times[-1]
+            once = [(sequence, entry) for sequence, entry in replay if _sets_value(sequence, entry, last)]
+            chosen = {id(entry) for _, entry in once}
+            replay = [item for item in replay if id(item[1]) not in chosen]
+            for sequence, entry in once:
+                sequence._apply_command(entry, last)
+                entry.commit()
+        for time_value in (times if replay else ()):
+            for sequence, entry in replay:
+                sequence._apply_command(entry, time_value)
+                entry.commit()
             if full and commands:
                 entries.append({id(entry): {name: _copy(getattr(entry, name)) for name in field_names(entry)}
                                 for entry in commands})
@@ -1004,6 +1034,10 @@ class Lane:
         tracked = [self._tracked_column(steps, index) for index in range(len(self.tracked))]
         if full:
             self._full_history(steps, history, loose, before, entries, tracked)
+        elif history.mode == "tracked":
+            columns = [np.array(column, dtype=float) if kind is float else column
+                       for column, kind in zip(tracked, types)]
+            history.add_tracked(TrackedBlock(owner, names, columns, steps.times.copy()))
         else:
             for i, time_value in enumerate(steps.times.tolist()):
                 history.append_records([{"component_name": owner, "component_type": "TrackedState",
