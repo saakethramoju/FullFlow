@@ -739,10 +739,17 @@ class CompiledTransient:
     def changed_states(self):
         """Ids of States compiled as known values that no longer have those values."""
         from fullflow.System.State import State
-        from .context import check
+        from .context import check, guards_hold, split_guards
 
-        return {id(guard.owner) for context in self.contexts for guard in context.guards.values()
-                if isinstance(guard.owner, State) and guard.name == "_value" and not check(guard)}
+        count = sum(len(context.guards) for context in self.contexts)
+        saved = self.__dict__.get("_value_guards")
+        if saved is None or saved[0] != count:
+            guards = [guard for context in self.contexts for guard in context.guards.values()
+                      if isinstance(guard.owner, State) and guard.name == "_value"]
+            saved = self._value_guards = (count, guards, split_guards(guards))
+        if guards_hold(saved[2]):
+            return set()
+        return {id(guard.owner) for guard in saved[1] if not check(guard)}
 
     def store(self):
         """Write the values of the last evaluation back into the States.

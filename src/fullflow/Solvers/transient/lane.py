@@ -18,6 +18,7 @@ from scipy.optimize import OptimizeResult
 from fullflow.Engine.compiler.context import RUNTIME_ATTRIBUTES
 from fullflow.Solvers.linearization.checkpoints import _copy
 from fullflow.Solvers.state_copy import copy_state_value, field_names
+from fullflow.Engine import shared_arrays
 from fullflow.System.State import State, is_state_like
 
 from .blocks import StepBlock, derived_states, record_sources, slot_value
@@ -51,6 +52,7 @@ class Lane:
         from fullflow.Solvers import rates as rate_module
 
         self.solver = solver
+        self._checked_entries = None
         self.cache = cache
         self.compiled = compiled
         self.network = solver.network
@@ -288,7 +290,14 @@ class Lane:
         model = step._engine_jacobian
         if model is not None and not abs(nominal_dt - model.dt) <= 0.3 * model.dt:
             return False
-        return all(c.guards_hold(True) for c in compiled.entry_contexts)
+        # While nothing but compiled code changes the model, the assumptions that
+        # only the model's own code could break need checking once per solve.
+        sharing = shared_arrays.sharing(compiled)
+        every = sharing is None or self._checked_entries != sharing
+        if not all(c.guards_hold(every) for c in compiled.entry_contexts):
+            return False
+        self._checked_entries = sharing
+        return True
 
     def _steps(self, t_final, nominal_dt, rtol, breakpoints, summary, history):
         switches = self.switches

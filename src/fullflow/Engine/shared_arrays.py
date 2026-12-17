@@ -13,7 +13,9 @@ SMALLEST = 512
 # id(value) -> (value, read-only copy of its contents). The registry holds what
 # the States held at the last check, and what was registered since.
 _registry: dict[int, tuple] = {}
-_active = {"owner": None, "states": {}}
+_active = {"owner": None, "states": {}, "fixed": set(), "epoch": 0}
+# id(guard) -> the shared value it was last found to hold
+_verified: dict[int, object] = {}
 
 
 class _SharedDict(dict):
@@ -107,7 +109,10 @@ def start(owner, states) -> None:
     if _active["owner"] is not owner:
         finish()
         _active["owner"] = owner
+        _active["epoch"] += 1
         kept = _active["states"]
+        states = tuple(states)
+        _active["fixed"] = {id(state) for state in states}
         for state in states:
             value = state._value
             if type(value) is not tuple:
@@ -135,9 +140,31 @@ def finish():
                 changed.append(state)
                 break
     _registry.clear()
+    _verified.clear()
     _active["owner"] = None
     _active["states"] = {}
+    _active["fixed"] = set()
+    _active["epoch"] += 1
     return changed
+
+
+def sharing(owner):
+    """A number for the current sharing by ``owner``, or None when it is not sharing."""
+    return _active["epoch"] if _active["owner"] is owner else None
+
+
+def _unchanged(guard, value):
+    return _frozen(value) is not None or (id(guard.owner) in _active["fixed"] and guard.name == "_value")
+
+
+def verified(guard, value) -> bool:
+    """True when ``guard`` was found to hold for ``value``, which nothing changes while sharing."""
+    return _verified.get(id(guard)) is value and _unchanged(guard, value)
+
+
+def mark_verified(guard, value) -> None:
+    if _unchanged(guard, value):
+        _verified[id(guard)] = value
 
 
 def snapshot_copy(value, copy):

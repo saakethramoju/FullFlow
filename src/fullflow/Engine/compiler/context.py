@@ -15,6 +15,7 @@ import numpy as np
 from llvmlite import ir
 
 from fullflow.System.State import State
+from fullflow.Engine import shared_arrays
 
 from .emit import D, DP, I64, Array, Scalar, Unsupported
 from .reader import LocalDict, LocalList, python_method, runtime
@@ -224,6 +225,7 @@ class Context:
         self.tangent_slots = None       # slot keys that may carry a tangent; None means all
         self.fixed = set()              # ids of States read as known values
         self._changing = None           # guards checked at every step
+        self._every = None              # (guard count, all guards split for checking)
         self.read_log = None            # keys the step being compiled reads before storing to them
         self.known_reads = set()        # attributes read as fixed values
         # Float and bool attributes that ``runtime_numbers(owner, name)`` names are read when the code runs.
@@ -587,10 +589,39 @@ class Context:
         between steps are checked; the rest are checked once per solve.
         """
         if every:
-            return all(check(guard) for guard in self.guards.values())
+            if self._every is None or self._every[0] != len(self.guards):
+                self._every = (len(self.guards), split_guards(self.guards.values()))
+            return guards_hold(self._every[1])
         if self._changing is None:
-            self._changing = [guard for guard in self.guards.values() if _changes_between_steps(guard)]
-        return all(check(guard) for guard in self._changing)
+            self._changing = split_guards(guard for guard in self.guards.values() if _changes_between_steps(guard))
+        return guards_hold(self._changing)
+
+
+def split_guards(guards):
+    """Guards on float State values, checked together, and the rest."""
+    owners, values, rest = [], [], []
+    for guard in guards:
+        value = guard.value
+        if (type(guard.owner) is State and guard.name == "_value" and guard.digest is None
+                and type(value) is float and value == value):
+            owners.append(guard.owner)
+            values.append(value)
+        else:
+            rest.append(guard)
+    return owners, values, rest
+
+
+def guards_hold(split):
+    """True while every guard of a ``split_guards`` result still holds."""
+    owners, values, rest = split
+    if owners:
+        current = [owner._value for owner in owners]
+        if current != values or not set(map(type, current)) <= _FLOAT:
+            return False
+    return all(check(guard) for guard in rest)
+
+
+_FLOAT = {float}
 
 
 def _changes_between_steps(guard):
@@ -632,9 +663,15 @@ def check(guard):
         # Containers count by their contents, not by which object holds them.
         if type(current) is not type(guard.value):
             return False
+        if shared_arrays.verified(guard, current):
+            return True
         if isinstance(current, np.ndarray):
-            return _digest(current) == guard.digest
-        return _shallow(current) == guard.digest
+            holds = _digest(current) == guard.digest
+        else:
+            holds = _shallow(current) == guard.digest
+        if holds:
+            shared_arrays.mark_verified(guard, current)
+        return holds
     return _same(current, guard.value)
 
 
