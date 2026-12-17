@@ -61,6 +61,8 @@ class Layout:
         self.written = set()     # slot keys stored by compiled code
         self.slot_log = []       # slot keys in the order they were made
         self.written_log = []    # keys in the order they joined ``written``
+        self.writes = {}         # key -> how many stores the code has made to it so far
+        self.step_log = None     # keys stored to by the step being compiled
         self.views = {}          # (id(owner), name) -> OptionalNumber
 
     def slot(self, owner, name, kind, shape):
@@ -78,6 +80,9 @@ class Layout:
 
     def write(self, slot):
         key = (id(slot.owner), slot.name)
+        self.writes[key] = self.writes.get(key, 0) + 1
+        if self.step_log is not None:
+            self.step_log.add(key)
         if key not in self.written:
             self.written.add(key)
             self.written_log.append(key)
@@ -190,12 +195,15 @@ class Context:
         self.no_runtime_errors = []
         self.node = None
         self.known_values = {}          # (id(owner), name) -> value written while compiling
-        self.memo = {}
-        self.generation = 0
+        self.memo = {}                  # id(State) -> (slots read, their store counts, arrays, block, value)
+        self.reading = []               # sets of slots read by the derived values being computed
+        self.array_writes = 0
         self.branch_depth = 0
         self.constants = []             # arrays whose data the code reads
         self.tangent_slots = None       # slot keys that may carry a tangent; None means all
         self.fixed = set()              # ids of States read as known values
+        self._changing = None           # guards checked at every step
+        self.read_log = None            # keys the step being compiled reads before storing to them
         self.known_reads = set()        # attributes read as fixed values
         self.code = None
 
@@ -219,16 +227,13 @@ class Context:
         del layout.written_log[written:]
         self.known_values = dict(known)
         self.branch_depth = depth
-        self.generation += 1
         self.memo.clear()
 
     def enter_branch(self, test):
         self.branch_depth += 1
-        self.generation += 1
 
     def leave_branch(self):
         self.branch_depth -= 1
-        self.generation += 1
 
     def is_view(self, owner, name):
         return None
@@ -381,6 +386,12 @@ class Context:
 
     def load_slot(self, reader, slot):
         code = reader.code
+        if self.reading or self.read_log is not None:
+            key = (id(slot.owner), slot.name)
+            for found in self.reading:
+                found.add(key)
+            if self.read_log is not None and key not in self.layout.step_log:
+                self.read_log.add(key)
         pointer, tangents = self.buffers[slot.buffer]
         b = code.builder
         where = b.gep(pointer, [I64(slot.offset)]) if slot.offset else pointer
@@ -440,7 +451,6 @@ class Context:
             scalar = value if runtime(value) else reader.library.scalar_constant(reader, value)
             code.store(target, 0, scalar)
         self.layout.write(slot)
-        self.generation += 1
 
     def attribute_slot(self, reader, owner, name):
         slot = self.layout.find(owner, name)
@@ -465,16 +475,36 @@ class Context:
         return self.load_slot(reader, slot)
 
     def derived_value(self, reader, state):
-        """The value of a derived State, computed once while nothing it reads changes."""
+        """The value of a derived State, computed once while nothing it reads changes.
+
+        A value is used again while none of the slots it read has been stored
+        to, no array has been changed in place, and the block that computed it
+        dominates the current one.
+        """
         code = reader.code
+        writes = self.layout.writes
         entry = self.memo.get(id(state))
         if entry is not None:
-            generation, moves, value = entry
-            # No store and no change of block since: the value still holds and dominates here.
-            if generation == self.generation and moves == code.builder.moves:
-                return value
-        value = self.lookup(reader, state, "value")
-        self.memo[id(state)] = (self.generation, code.builder.moves, value)
+            keys, counts, arrays, block, value = entry
+            if (arrays == self.array_writes and code.dominates(block)
+                    and all(writes.get(key, 0) == count for key, count in zip(keys, counts))):
+                for found in self.reading:
+                    found.update(keys)
+                if self.read_log is not None:
+                    self.read_log.update(key for key in keys if key not in self.layout.step_log)
+                # Each read of a derived State gives a new array in Python.
+                return reader.library.copy(reader, value) if isinstance(value, Array) else value
+        found = set()
+        self.reading.append(found)
+        try:
+            value = self.lookup(reader, state, "value")
+        finally:
+            self.reading.pop()
+        for outer in self.reading:
+            outer.update(found)
+        keys = tuple(found)
+        self.memo[id(state)] = (keys, tuple(writes.get(key, 0) for key in keys), self.array_writes,
+                                code.builder.block, value)
         return value
 
     # ---- Arrays --------------------------------------------------------------------------
@@ -485,7 +515,7 @@ class Context:
         return a.pointer is b.pointer
 
     def wrote_array(self, reader, array):
-        self.generation += 1
+        self.array_writes += 1
 
     def constant_array(self, reader, value):
         """A read-only array whose data stay in the NumPy array."""
@@ -523,8 +553,37 @@ class Context:
         return code.builder.bitcast(variable, I64.as_pointer())
 
     # ---- Guards ---------------------------------------------------------------------------
-    def guards_hold(self):
-        return all(check(guard) for guard in self.guards.values())
+    def guards_hold(self, every=True):
+        """True while every assumption still holds.
+
+        With ``every`` False only the assumptions the solver itself can change
+        between steps are checked; the rest are checked once per solve.
+        """
+        if every:
+            return all(check(guard) for guard in self.guards.values())
+        if self._changing is None:
+            self._changing = [guard for guard in self.guards.values() if _changes_between_steps(guard)]
+        return all(check(guard) for guard in self._changing)
+
+
+def _changes_between_steps(guard):
+    """Whether the solver may change what ``guard`` assumed between two steps of one solve.
+
+    Values of States, the rate rules, and components that act between steps
+    can change; other attributes change only when the model's own code runs
+    outside a solve, or through component writes, which are slots.
+    """
+    from fullflow.System.Component import Component
+    from .rates import RateView
+
+    owner = guard.owner
+    if isinstance(owner, (State, RateView)):
+        return True
+    if isinstance(owner, Component):
+        kind = type(owner)
+        return (kind.set_transient_context is not Component.set_transient_context
+                or any(hasattr(kind, name) for name in ("apply_commands", "commit_commands", "clear_command_pending")))
+    return False
 
 
 class _Namespace:

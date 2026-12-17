@@ -114,11 +114,27 @@ def same(x, y):
     return 1.0 if np.array_equal(np.array([x, 2.0]), np.array([y, 2.0])) else 0.0
 
 
+STATIONS = np.linspace(0.0, 3.0, 600).reshape(200, 3) ** 1.5 - 1.0
+
+
+def stations(x, y):
+    rows = STATIONS * x + y
+    direction = np.array([x, 1.0, y])
+    across = rows - np.outer(rows @ direction, direction)
+    return np.concatenate([
+        rows.sum(axis=0), rows.mean(axis=0), rows.max(axis=0), rows.min(axis=0),
+        np.cross(rows, direction).sum(axis=0), np.cross(direction, rows)[7],
+        [np.linalg.norm(across, axis=1).sum(), np.outer(rows[:, 0], direction).sum(axis=1).sum()],
+        rows.sum(axis=1)[:5],
+    ])
+
+
 @pytest.mark.parametrize("function, inputs, shape", [
     (first_root, [(2.0, 1e-9), (16.0, 1e-3), (0.0, 1.0)], ()),
     (norms, [(1.5, -2.0), (0.0, 0.0)], (3,)),
     (crosses, [(1.5, -2.0)], (6,)),
     (same, [(1.0, 1.0), (1.0, 2.0)], ()),
+    (stations, [(1.5, -2.0), (0.3, 0.7)], (25,)),
 ])
 def test_functions_match_python(function, inputs, shape):
     from function_check import compiled
@@ -276,3 +292,118 @@ def test_equal_copy_of_a_list_keeps_the_compiled_code():
     assert compiled.load(0.05)
     mixture.parts.value = [(level, 0.3, 0.0), (other, 0.2, level)]
     assert not compiled.load(0.05)
+
+
+class Reuses(Component):
+    """Reads a derived State before and after one of its inputs changes."""
+
+    def __init__(self, name, network, level, gain, product, level_dot=None):
+        self.setup()
+
+    def evaluate_states(self):
+        self.gain.value = 2.0
+        first = self.product.value
+        if self.level.value > 0.5:
+            extra = 2.0 * self.product.value
+        else:
+            extra = -self.product.value
+        again = self.product.value
+        self.gain.value = 3.0 * self.level.value
+        second = self.product.value
+        self.level_dot.value = 0.1 * (first + extra + again - second) - self.level.value
+
+    @property
+    def dynamics(self):
+        return [(self.level, self.level_dot)]
+
+
+def test_derived_value_is_read_again_after_its_input_changes():
+    network = Network("Derived Reuse")
+    level = State(1.0)
+    gain = State(1.0)
+    Reuses("Reuses", network, level=level, gain=gain, product=gain * level)
+    found = compare(network, dt=0.05, t_final=0.2)
+    assert found["python"] == {}
+    assert found["residual"] <= 1e-15
+    assert found["jacobian"] <= 1e-6
+
+
+class Stepped(Component):
+    """Decays at a rate that doubles after every accepted step."""
+
+    def __init__(self, name, network, level, level_dot=None):
+        self.rate = 1.0
+        self.setup()
+
+    def evaluate_states(self):
+        self.level_dot.value = -self.rate * self.level.value
+
+    def commit_commands(self):
+        self.rate *= 2.0
+
+    @property
+    def dynamics(self):
+        return [(self.level, self.level_dot)]
+
+
+def test_parameter_changed_between_steps_is_used():
+    from fullflow import Transient
+    import fullflow.Engine.runtime as runtime
+
+    results = []
+    for compiled in (True, False):
+        runtime.COMPILED = compiled
+        try:
+            network = Network("Stepped")
+            level = State(1.0)
+            Stepped("Stepped", network, level=level)
+            Transient(network).solve(dt=0.1, t_final=0.4)
+            results.append(level.value)
+        finally:
+            runtime.COMPILED = True
+    assert results[0] == pytest.approx(results[1], rel=1e-12)
+
+
+class Late(Component):
+    """Reads ``boost`` only once the level has fallen, so a first trace misses the dependency."""
+
+    def __init__(self, name, network, level, boost, level_dot=None):
+        self.setup()
+
+    def evaluate_states(self):
+        rate = -self.level.value
+        if self.level.value < 0.8:
+            rate += self.boost.value
+        self.level_dot.value = rate
+
+    @property
+    def dynamics(self):
+        return [(self.level, self.level_dot)]
+
+
+class Booster(Component):
+    def __init__(self, name, network, level, boost=None):
+        self.setup()
+
+    def evaluate_states(self):
+        self.boost.value = 0.3 * self.level.value ** 2
+
+
+def test_dependency_in_an_untaken_branch_is_found():
+    from fullflow import Transient
+    import fullflow.Engine.runtime as runtime
+
+    results = []
+    for compiled in (True, False):
+        runtime.COMPILED = compiled
+        try:
+            network = Network("Late Read")
+            level = State(1.0)
+            boost = State(0.0)
+            Late("Late", network, level=level, boost=boost)
+            Booster("Booster", network, level=level, boost=boost)
+            Transient(network).solve(dt=0.05, t_final=0.6)
+            results.append(level.value)
+        finally:
+            runtime.COMPILED = True
+    assert results[0] == pytest.approx(results[1], rel=1e-12)

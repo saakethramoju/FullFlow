@@ -360,7 +360,9 @@ class Transient:
 
     def _solve_once(self, *args, **kwargs):
         from fullflow.Solvers import rates
+        from fullflow.Engine.runtime import check_compiled_again
 
+        check_compiled_again(self._cache())
         try:
             return self._advance(*args, **kwargs)
         finally:

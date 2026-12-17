@@ -33,7 +33,12 @@ def compiled_program(cache, max_passes: int, tolerance: float, dt: float):
 
     program = evaluation_program(cache, max_passes, tolerance)
     compiled = compiled_transient(cache, program)
-    if compiled is None or compiled.load(dt):
+    if compiled is None:
+        return None
+    # Every assumption is checked once per solve; between steps, only those the solver can change.
+    checked = cache.__dict__.get("_checked_compiled") is compiled
+    if compiled.load(dt, every=not checked):
+        cache._checked_compiled = compiled
         return compiled
     # A value the code was compiled for has changed. States that change are read
     # as values from now on; other changes compile again a few times at most.
@@ -47,7 +52,15 @@ def compiled_program(cache, max_passes: int, tolerance: float, dt: float):
         cache._compiled_rebuilds = rebuilds + 1
     cache.__dict__.pop("_compiled_transient", None)
     compiled = compiled_transient(cache, program)
-    return compiled if compiled is not None and compiled.load(dt) else None
+    if compiled is None or not compiled.load(dt):
+        return None
+    cache._checked_compiled = compiled
+    return compiled
+
+
+def check_compiled_again(cache):
+    """Check every assumption of the compiled code at its next use, as model code may have run."""
+    cache.__dict__.pop("_checked_compiled", None)
 
 
 def evaluation_program(cache, max_passes: int, tolerance: float):
@@ -116,6 +129,9 @@ def verify_evaluation(cache) -> None:
     from .program import EvaluationProgram
 
     if not engine_enabled() or cache.__dict__.get("_engine_suspended"):
+        return
+    if cache.__dict__.pop("_schedule_proven", False):
+        _read_all_states(cache)
         return
     entry = cache.__dict__.get("_engine_evaluation")
     if entry is None:

@@ -99,6 +99,7 @@ class CompiledTransient:
         self.python_steps = {}      # step index -> reason it runs in Python
         self.python_io = {}         # step index -> (read slot keys, written slots)
         self.step_writes = {}       # step index -> slot keys it writes
+        self.step_io = {}           # step index -> (keys read before written, keys written)
         # Python steps whose inputs stay fixed while Newton iterates: run once per load.
         self.load_steps = ()
         self._tangent_mode = False
@@ -124,6 +125,7 @@ class CompiledTransient:
         self.derivative, derivative_context = self._build(self.lanes, tangent_slots)
         self.compile_seconds = time.perf_counter() - started
         self.contexts = (plain_context, derivative_context)
+        self.schedule_holds = self._schedule_holds()
         self.compiled_sequence_steps = tuple(
             index for index in range(len(self.steps))
             if index not in self.python_steps and index not in self.load_steps
@@ -166,6 +168,8 @@ class CompiledTransient:
                 if index in self.load_steps:
                     continue
                 before = set(self.layout.written)
+                if not width:
+                    self.layout.step_log, context.read_log = set(), set()
                 if index in self.python_steps:
                     self._emit_python_step(code, function, context, index)
                 else:
@@ -184,6 +188,9 @@ class CompiledTransient:
                                                for slot in self.python_io[index][1]}
                 else:
                     self.step_writes.setdefault(index, set()).update(self.layout.written - before)
+                if not width:
+                    self.step_io[index] = (context.read_log, self.layout.step_log)
+                    self.layout.step_log, context.read_log = None, None
             rows = library.operand(reader, reader.call(drivers.rows, [self.cache, dt]))
             if not isinstance(rows, Array) or len(rows.shape) != 1:
                 raise Unsupported("residual rows are not one array")
@@ -218,6 +225,24 @@ class CompiledTransient:
         return {id(item) for items in trace.reads.values() for item in items
                 if type(item) is State and item._expr is None and id(item) not in changing}
 
+    def _schedule_holds(self):
+        """True when no step reads what a later step writes, as compiled.
+
+        The compiled code includes every branch, so this holds at every point,
+        unlike a trace of the branches one evaluation took.
+        """
+        if self.python_steps or self.load_steps:
+            return False
+        later = set()
+        for index in reversed(range(len(self.steps))):
+            reads, writes = self.step_io[index]
+            if reads & later:
+                return False
+            if not self.program.blocks[index].cyclic and reads & writes:
+                return False
+            later |= writes
+        return True
+
     def _fixed_python_steps(self):
         """Python steps that read nothing Newton changes, in schedule order."""
         varying_inputs = {(id(state), "_value") for state in self.unknowns}
@@ -246,7 +271,9 @@ class CompiledTransient:
             variable.initializer = ir.Constant(kind.as_pointer(), None)
         status = b.call(b.load(variable), [I64(index), function.args[0]])
         code.fail(b.icmp_signed("!=", status, I32(0)), "python")
-        context.generation += 1
+        # Values computed before the call from what it writes must be read again.
+        for slot in self.python_io[index][1]:
+            self.layout.write(slot)
 
     def _python_slots(self, index):
         """Slots for what a Python step writes, so compiled code reads them after it."""
@@ -393,12 +420,15 @@ class CompiledTransient:
             tangents[outputs] = result
 
     # ---- Running -----------------------------------------------------------------------
-    def guards_hold(self):
-        return all(context.guards_hold() for context in self.contexts)
+    def guards_hold(self, every=True):
+        return all(context.guards_hold(every) for context in self.contexts)
 
-    def load(self, dt):
-        """Read the network's current values; False if the code no longer fits them."""
-        if not self.guards_hold():
+    def load(self, dt, every=True):
+        """Read the network's current values; False if the code no longer fits them.
+
+        ``every`` False checks only what can change between the steps of one solve.
+        """
+        if not self.guards_hold(every):
             return False
         self.buffers["scalars"][0] = dt
         if not self.layout.gather(self.buffers):

@@ -77,28 +77,6 @@ ERRORS = {
 }
 
 
-class _Builder(ir.IRBuilder):
-    """Counts moves between blocks, so a value computed earlier is known to dominate."""
-
-    moves = 0
-
-    def position_at_end(self, block):
-        self.moves += 1
-        super().position_at_end(block)
-
-    def position_at_start(self, block):
-        self.moves += 1
-        super().position_at_start(block)
-
-    def position_before(self, instr):
-        self.moves += 1
-        super().position_before(instr)
-
-    def position_after(self, instr):
-        self.moves += 1
-        super().position_after(instr)
-
-
 class Emitter:
     """Builds code into one function, with an exit block for errors."""
 
@@ -109,7 +87,8 @@ class Emitter:
         self.vector = ir.VectorType(D, width) if width else None
         self.entry = function.append_basic_block("entry")
         self.body = function.append_basic_block("body")
-        self.builder = _Builder(self.body)
+        self.builder = ir.IRBuilder(self.body)
+        self._tree = {self.body: (0, ())}
         self.error_block = function.append_basic_block("error")
         with self.builder.goto_block(self.entry):
             self.error_status = self.builder.alloca(I32)
@@ -156,17 +135,79 @@ class Emitter:
             return
         go = self.block("fail")
         stay = self.block("ok")
-        moves = self.builder.moves
+        self.dominated_by(stay, self.builder.block)
         self.builder.cbranch(condition, go, stay)
         with self.builder.goto_block(go):
             self.builder.store(I32(ERRORS[kind]), self.error_status)
             self.builder.branch(self.error_block)
         self.builder.position_at_end(stay)
-        # Code after an error exit is still dominated by the code before it.
-        self.builder.moves = moves
 
     def fail_now(self, kind="error"):
         self.fail(I1(1), kind)
+
+    # ---- Dominance ----------------------------------------------------------
+    # Each block records the block that dominates it, with jumps of 1, 2, 4, ...
+    # blocks up the tree, so the compiler can tell when a value computed
+    # earlier may be used again.
+    def dominated_by(self, block, parent):
+        """Record that ``parent`` dominates ``block``; None starts a separate tree."""
+        tree = self._tree
+        if parent is None or parent not in tree:
+            tree[block] = (0, ())
+            return
+        jumps = [parent]
+        while True:
+            above = tree[jumps[-1]][1]
+            if len(above) < len(jumps):
+                break
+            jumps.append(above[len(jumps) - 1])
+        tree[block] = (tree[parent][0] + 1, tuple(jumps))
+
+    def _lift(self, block, distance):
+        tree = self._tree
+        k = 0
+        while distance:
+            if distance & 1:
+                block = tree[block][1][k]
+            distance >>= 1
+            k += 1
+        return block
+
+    def dominates(self, block, other=None):
+        """True when ``block`` dominates ``other`` (the current block by default)."""
+        other = self.builder.block if other is None else other
+        if block is other:
+            return True
+        tree = self._tree
+        if block not in tree or other not in tree:
+            return False
+        distance = tree[other][0] - tree[block][0]
+        return distance > 0 and self._lift(other, distance) is block
+
+    def common_dominator(self, blocks):
+        """The nearest block that dominates all of ``blocks``, or None."""
+        tree = self._tree
+        found = blocks[0]
+        for block in blocks[1:]:
+            if found not in tree or block not in tree:
+                return None
+            a, b = found, block
+            da, db = tree[a][0], tree[b][0]
+            if da > db:
+                a = self._lift(a, da - db)
+            elif db > da:
+                b = self._lift(b, db - da)
+            while a is not b:
+                ups_a, ups_b = tree[a][1], tree[b][1]
+                if not ups_a:
+                    return None
+                # Take the longest jump that keeps the two apart, else one step.
+                k = len(ups_a) - 1
+                while k > 0 and ups_a[k] is ups_b[k]:
+                    k -= 1
+                a, b = ups_a[k], ups_b[k]
+            found = a
+        return found
 
     # ---- Declarations -------------------------------------------------------
     def intrinsic(self, name, types):
@@ -713,6 +754,10 @@ class Emitter:
         head = self.block("loop")
         inside = self.block("loop_body")
         after = self.block("loop_end")
+        # Only library code runs in the body, so earlier values stay usable.
+        self.dominated_by(head, b.block)
+        self.dominated_by(inside, head)
+        self.dominated_by(after, head)
         b.branch(head)
         b.position_at_end(head)
         index = b.load(counter)
@@ -739,6 +784,8 @@ class Emitter:
             condition = self.truth(condition)
         then_block = self.block("then")
         else_block = self.block("else")
+        self.dominated_by(then_block, self.builder.block)
+        self.dominated_by(else_block, self.builder.block)
         self.builder.cbranch(condition, then_block, else_block)
         return then_block, else_block
 
@@ -770,6 +817,7 @@ class Emitter:
         plans = {key: merge_plan([names.get(key, MISSING) for _, names in paths], key) for key in keys}
         target = self.block("merge")
         incoming = {key: [] for key in keys}
+        ends = []
         for block, names in paths:
             self.goto(block)
             for key in keys:
@@ -778,10 +826,12 @@ class Emitter:
                     continue
                 incoming[key].append(self.conform(plan, names.get(key, MISSING), reader))
             end = self.builder.block
+            ends.append(end)
             self.builder.branch(target)
             for key in keys:
                 if plans[key].kind not in ("same", "unbound"):
                     incoming[key][-1] = (incoming[key][-1], end)
+        self.dominated_by(target, self.common_dominator(ends))
         self.goto(target)
         result = {}
         for key in keys:
@@ -930,6 +980,8 @@ class Emitter:
             else:
                 raise Unsupported("loop variable")
         preheader = b.block
+        # Values from before the loop are read again inside it: a later pass may change them.
+        self.dominated_by(header, None)
         b.branch(header)
         self.goto(header)
         current = dict(names)

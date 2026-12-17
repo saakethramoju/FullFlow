@@ -1981,6 +1981,11 @@ class Library:
             shape = ()
         else:
             axis = axis + array.ndim if axis < 0 else axis
+            if array.shape[axis] == 0 and name in ("max", "min", "argmax", "argmin"):
+                raise ValueError(f"zero-size array to reduction operation {name}")
+            looped = self._reduce_rows(reader, name, array, axis)
+            if looped is not None:
+                return looped
             positions = np.moveaxis(np.arange(array.size).reshape(array.shape), axis, -1)
             shape = positions.shape[:-1]
             groups = list(positions.reshape(-1, positions.shape[-1]))
@@ -1994,18 +1999,92 @@ class Library:
             code.store(out, k, scalar)
         return out
 
+    @staticmethod
+    def _reduce_kind(name, dtype):
+        if name in ("all", "any"):
+            return "b"
+        if name in ("argmax", "argmin"):
+            return "i"
+        if name == "mean":
+            return "f"
+        if name in ("sum", "prod"):
+            return "f" if dtype == "f" else "i"
+        return dtype
+
+    def _reduce_rows(self, reader, name, array, axis):
+        """A reduction along ``axis`` of a long array as loops, or None to write it out."""
+        code = reader.code
+        b = code.builder
+        length = array.shape[axis]
+        shape = array.shape[:axis] + array.shape[axis + 1:]
+        count = math.prod(shape)
+        if count == 0 or length == 0:
+            return None
+        if axis == array.ndim - 1:
+            if count <= 16 or length > 16:
+                return None
+            # One short reduction per row.
+            out = code.new_array(self._reduce_kind(name, array.dtype), shape)
+
+            def row(g):
+                positions = [_offset(b, g, length, t) for t in range(length)]
+                code.store(out, g, self._reduce_group(reader, name, array, positions))
+
+            code.count_loop(count, row)
+            return out
+        if name not in ("sum", "mean", "prod", "max", "min") or array.dtype != "f" or count * length <= 16:
+            return None
+        # Along any other axis NumPy combines the rows one after another.
+        inner = math.prod(array.shape[axis + 1:])
+        out = code.new_array("f", shape)
+
+        def start(g):
+            outer, j = _divide(b, g, inner)
+            code.store(out, g, code.load(array, _add(b, _offset(b, outer, length * inner, 0), j)))
+
+        code.count_loop(count, start)
+        combine = {"sum": code.add, "mean": code.add, "prod": code.mul,
+                   "max": code.numpy_maximum, "min": code.numpy_minimum}[name]
+
+        def step(i):
+            def element(g):
+                outer, j = _divide(b, g, inner)
+                where = _add(b, _add(b, _offset(b, outer, length * inner, 0), _offset(b, i, inner, inner)), j)
+                code.store(out, g, combine(self._np(code.load(out, g)), self._np(code.load(array, where))))
+
+            code.count_loop(count, element)
+
+        code.count_loop(length - 1, step)
+        if name == "mean":
+            divisor = code.constant(float(length), numpy=True)
+            code.count_loop(count, lambda g: code.store(out, g, code.div(self._np(code.load(out, g)), divisor)))
+        return out
+
     def _reduce_group(self, reader, name, array, group):
         code = reader.code
         b = code.builder
-        contiguous = len(group) > 16 and bool(np.all(np.diff(group) == 1))
+        if isinstance(group, np.ndarray):
+            contiguous = len(group) > 16 and bool(np.all(np.diff(group) == 1))
+            strided = len(group) > 1 and not bool(np.all(np.diff(group) == 1))
+        else:
+            # Runtime positions come from rows of a C-ordered array: one contiguous run.
+            contiguous = False
+            strided = not any(isinstance(i, ir.Value) for i in group) and \
+                not all(group[k + 1] == group[k] + 1 for k in range(len(group) - 1))
         if contiguous and name in ("sum", "mean", "prod", "max", "min", "all", "any"):
             return self._reduce_loop(reader, name, array, int(group[0]), len(group))
-        items = [code.load(array, int(i)) for i in group]
+        items = [code.load(array, i if isinstance(i, ir.Value) else int(i)) for i in group]
         if name in ("sum", "mean"):
             if array.dtype == "b":
                 items = [Scalar("i", b.zext(x.value, I64), numpy=True) for x in items]
-            total = self._pairwise_sum(code, items) if items else self.scalar_constant(
-                reader, np.float64(0.0) if array.dtype == "f" else np.int64(0))
+            if strided and items:
+                # NumPy adds a strided run element after element.
+                total = items[0]
+                for x in items[1:]:
+                    total = code.add(total, x)
+            else:
+                total = self._pairwise_sum(code, items) if items else self.scalar_constant(
+                    reader, np.float64(0.0) if array.dtype == "f" else np.int64(0))
             if name == "mean":
                 total = code.div(self._np(code.as_float(total)), code.constant(float(len(items)), numpy=True))
             return self._np(total)
@@ -2174,15 +2253,19 @@ class Library:
         k2, m = c_shape
         if k != k2:
             raise ValueError("matmul: Input operand 1 has a mismatch in its core dimension")
-        if n * m * k > 4096:
+        if m * k > 4096:
             raise Unsupported("large matrix product")
         out_shape = ((n,) if a.ndim == 2 else ()) + ((m,) if c.ndim == 2 else ())
         dtype = "f" if "f" in (a.dtype, c.dtype) else "i"
         result = code.new_array(dtype, out_shape)
-        for i in range(n):
+        b = code.builder
+
+        def row(i):
             for j in range(m):
-                value = self._sum_products(reader, [(a, i * k + p, c, p * m + j) for p in range(k)])
-                code.store(result, i * m + j, value)
+                value = self._sum_products(reader, [(a, _offset(b, i, k, p), c, p * m + j) for p in range(k)])
+                code.store(result, _offset(b, i, m, j), value)
+
+        code.count_loop(n, row)
         if not out_shape:
             return code.load(result, 0)
         return result
@@ -2191,10 +2274,15 @@ class Library:
         a = self.ravel(reader, args[0])
         c = self.ravel(reader, args[1])
         code = reader.code
+        b = code.builder
         result = code.new_array("f", (a.size, c.size))
-        for i in range(a.size):
-            for j in range(c.size):
-                code.store(result, i * c.size + j, code.mul(code.load(a, i), code.load(c, j)))
+
+        def row(i):
+            x = code.load(a, i)
+            code.count_loop(c.size, lambda j: code.store(result, _add(b, _offset(b, i, c.size, 0), j),
+                                                         code.mul(x, code.load(c, j))))
+
+        code.count_loop(a.size, row)
         return result
 
     def np_array_equal(self, reader, args, kwargs):
@@ -2235,6 +2323,20 @@ class Library:
             # Stacked 3-vectors: broadcast the leading axes as NumPy does.
             lead = np.broadcast_shapes(a.shape[:-1], c.shape[:-1])
             result = code.new_array("f" if "f" in (a.dtype, c.dtype) else "i", lead + (3,))
+            rows = math.prod(lead)
+            a_rows, c_rows = a.size // 3, c.size // 3
+            if rows > 16 and a_rows in (1, rows) and c_rows in (1, rows):
+                b = code.builder
+
+                def row(r):
+                    x = [code.load(a, _offset(b, r, 3, i) if a_rows > 1 else i) for i in range(3)]
+                    y = [code.load(c, _offset(b, r, 3, i) if c_rows > 1 else i) for i in range(3)]
+                    for i in range(3):
+                        j, k = (i + 1) % 3, (i + 2) % 3
+                        code.store(result, _offset(b, r, 3, i), code.sub(code.mul(x[j], y[k]), code.mul(x[k], y[j])))
+
+                code.count_loop(rows, row)
+                return result
             ia = np.broadcast_to(np.arange(a.size).reshape(a.shape), lead + (3,)).reshape(-1, 3)
             ic = np.broadcast_to(np.arange(c.size).reshape(c.shape), lead + (3,)).reshape(-1, 3)
             for row in range(ia.shape[0]):
@@ -2528,6 +2630,9 @@ class Library:
         b.store(I64(0), low)
         b.store(I64(n), high)
         head, body, done = code.block("search"), code.block("search_step"), code.block("search_end")
+        code.dominated_by(head, b.block)
+        code.dominated_by(body, head)
+        code.dominated_by(done, head)
         b.branch(head)
         b.position_at_end(head)
         lo, hi = b.load(low), b.load(high)
@@ -2580,3 +2685,26 @@ class _RuntimeEnumerate:
 
 
 _OPERATOR_FUNCTIONS = {ast.Add: operator.add, ast.Mult: operator.mul, ast.Sub: operator.sub}
+
+
+def _offset(builder, row, stride, offset):
+    """``row * stride + offset`` for a known or runtime row."""
+    if not isinstance(row, ir.Value):
+        return row * stride + offset
+    value = builder.mul(row, I64(stride)) if stride != 1 else row
+    return builder.add(value, I64(offset)) if offset else value
+
+
+def _add(builder, a, c):
+    if not isinstance(a, ir.Value) and not isinstance(c, ir.Value):
+        return a + c
+    return builder.add(a if isinstance(a, ir.Value) else I64(a), c if isinstance(c, ir.Value) else I64(c))
+
+
+def _divide(builder, index, size):
+    """(index // size, index % size) for a known or runtime index."""
+    if not isinstance(index, ir.Value):
+        return divmod(index, size)
+    if size == 1:
+        return index, 0
+    return builder.udiv(index, I64(size)), builder.urem(index, I64(size))
