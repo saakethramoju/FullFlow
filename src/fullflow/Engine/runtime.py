@@ -198,14 +198,18 @@ def _read_all_states(cache) -> None:
     collect()
 
 
-def verify_evaluation(cache) -> None:
-    """Confirm a settled single pass at an accepted point; rebuild and raise otherwise."""
+def verify_evaluation(cache, read=True) -> None:
+    """Confirm a settled single pass at an accepted point; rebuild and raise otherwise.
+
+    ``read`` False leaves derived States unread, for a point that may be discarded.
+    """
     from .program import EvaluationProgram
 
     if not engine_enabled() or cache.__dict__.get("_engine_suspended"):
         return
     if cache.__dict__.pop("_schedule_proven", False):
-        _read_all_states(cache)
+        if read:
+            _read_all_states(cache)
         return
     entry = cache.__dict__.get("_engine_evaluation")
     if entry is None:
@@ -214,7 +218,8 @@ def verify_evaluation(cache) -> None:
     if key[0] != cache.version or key[2] != tuple(map(id, cache.iteration_variables)):
         return
     if program.verify():
-        _read_all_states(cache)
+        if read:
+            _read_all_states(cache)
         return
     snapshot = cache.snapshot_iteration_variables()
     rebuilt = EvaluationProgram(

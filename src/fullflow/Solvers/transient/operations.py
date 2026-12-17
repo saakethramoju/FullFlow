@@ -17,7 +17,8 @@ from fullflow.Exceptions import SensorDataStop, SolverSetupError, TransientStepE
 from .newton import JacobianStructure, ModifiedNewtonFailure, solve_modified_newton
 from fullflow.Solvers.equation_scaling import EquationScaling
 from fullflow.Engine.runtime import (
-    ScheduleChanged, engine_enabled, restore_states, resume, retrace, suspend, verify_evaluation,
+    ScheduleChanged, _read_all_states, engine_enabled, restore_states, resume, retrace, suspend,
+    verify_evaluation,
 )
 from fullflow.Solvers.nonlinear import HAS_LEAST_SQUARES_CALLBACK, NumericalJacobian, residual_converged
 
@@ -178,7 +179,7 @@ class TransientStepSolve:
 
     def _finish_trial(self, cache, previous_x, t_new, dt, residual_count, *, commit=True, **jacobian_options):
         """Stage a solved candidate; only accepted trials advance State history."""
-        verify_evaluation(cache)
+        verify_evaluation(cache, read=commit)
         if commit:
             cache.store_previous_values()
             cache.commit_sequence_commands()
@@ -195,6 +196,8 @@ class TransientStepSolve:
             raise RuntimeError("No successfully solved transient trial is pending.")
         cache, previous_x, t_new, dt, residual_count, options, scaling = self._pending_trial
         self._pending_trial = None
+        if engine_enabled():
+            _read_all_states(cache)
         cache.store_previous_values()
         cache.commit_sequence_commands()
         self._active_equation_scaling = scaling
