@@ -53,7 +53,9 @@ def run_one(script, destination):
     solves, saved = [], {}
     active = [False]
     # A repeat would replace the operating points that linearize() reads.
-    repeats = "linearize(" not in Path(script).read_text()
+    repeats = "linearize(" not in Path(script).read_text() and not os.environ.get("MEASURE_NO_REPEAT")
+    # Scaling every number State by (1 + MEASURE_PERTURB) shows how far round-off alone moves the results.
+    perturb = float(os.environ.get("MEASURE_PERTURB", "0"))
 
     def wrap(cls):
         original = cls.solve
@@ -68,6 +70,11 @@ def run_one(script, destination):
             network = self.network
             record = {"solver": cls.__name__, "repeat": None}
             try:
+                if perturb:
+                    from fullflow.Solvers.state_copy import NetworkStateSnapshot
+                    for state in NetworkStateSnapshot.capture(network).states:
+                        if state._expr is None and type(state._value) is float:
+                            state._value *= 1.0 + perturb
                 start = network.snapshot()
                 began = time.perf_counter()
                 result = original(self, *args, **quiet)
