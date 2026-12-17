@@ -2342,6 +2342,70 @@ class Library:
             return Scalar("i", index, numpy=True)
         raise Unsupported(f"reduction {name}")
 
+    def _long_pairwise_sum(self, code, array, start, count):
+        """NumPy's pairwise sum of a long run, as loops driven by tables of blocks and joins."""
+        leaves = []
+        joins = []
+
+        def split(first, n):
+            if n <= 128:
+                leaves.append((first, n))
+                return ("leaf", len(leaves) - 1)
+            half = n // 2
+            half -= half % 8
+            left = split(first, half)
+            right = split(first + half, n - half)
+            joins.append((left, right))
+            return ("join", len(joins) - 1)
+
+        split(start, count)
+        size = len(leaves)
+        slot = lambda node: node[1] if node[0] == "leaf" else size + node[1]
+        b = code.builder
+        blocks = self.context.index_table(code, [x for leaf in leaves for x in leaf])
+        pairs = self.context.index_table(code, [slot(x) for pair in joins for x in pair])
+        sums = code.new_array("f", (size + len(joins),))
+        partial = code.new_array("f", (8,))
+        running = code.new_array("f", (1,))
+
+        def entry(table, i):
+            return b.load(b.gep(table, [i if isinstance(i, ir.Value) else I64(i)]))
+
+        def leaf(k):
+            k = k if isinstance(k, ir.Value) else I64(k)
+            first = entry(blocks, b.mul(k, I64(2)))
+            n = entry(blocks, b.add(b.mul(k, I64(2)), I64(1)))
+            chunks = b.udiv(n, I64(8))
+            for j in range(8):
+                code.store(partial, j, code.load(array, b.add(first, I64(j))))
+
+            def chunk(c):
+                base = b.add(first, b.mul(b.add(c if isinstance(c, ir.Value) else I64(c), I64(1)), I64(8)))
+                for j in range(8):
+                    code.store(partial, j, code.add(code.load(partial, j), code.load(array, b.add(base, I64(j)))))
+
+            code.count_loop(b.sub(chunks, I64(1)), chunk)
+            r = [code.load(partial, j) for j in range(8)]
+            code.store(running, 0, code.add(code.add(code.add(r[0], r[1]), code.add(r[2], r[3])),
+                                            code.add(code.add(r[4], r[5]), code.add(r[6], r[7]))))
+            tail = b.add(first, b.mul(chunks, I64(8)))
+
+            def rest(t):
+                code.store(running, 0, code.add(code.load(running, 0), code.load(array, b.add(tail, t))))
+
+            code.count_loop(b.urem(n, I64(8)), rest)
+            code.store(sums, k, code.load(running, 0))
+
+        def join(m):
+            m = m if isinstance(m, ir.Value) else I64(m)
+            left = entry(pairs, b.mul(m, I64(2)))
+            right = entry(pairs, b.add(b.mul(m, I64(2)), I64(1)))
+            code.store(sums, b.add(m, I64(size)), code.add(code.load(sums, left), code.load(sums, right)))
+
+        code.count_loop(I64(size), leaf)
+        code.count_loop(I64(len(joins)), join)
+        return self._np(code.load(sums, size + len(joins) - 1))
+
     def _pairwise_sum(self, code, items):
         """Sum in NumPy's order: blocks of eight partial sums below 128 items."""
         n = len(items)
@@ -2377,11 +2441,14 @@ class Library:
             if name == "mean":
                 total = code.div(total, code.constant(float(count), numpy=True))
             return total
+        if name in ("sum", "mean") and array.dtype == "f":
+            total = self._long_pairwise_sum(code, array, start, count)
+            if name == "mean":
+                total = code.div(total, code.constant(float(count), numpy=True))
+            return total
         accumulator = code.new_array("f" if array.dtype == "f" or name in ("mean",) else
                                      ("b" if name in ("all", "any") else "i"), ())
         if name in ("sum", "mean"):
-            if array.dtype == "f":
-                raise Unsupported("long float sum")
             initial = self.scalar_constant(reader, np.int64(0))
         elif name == "prod":
             initial = self.scalar_constant(reader, np.float64(1.0) if array.dtype == "f" else np.int64(1))

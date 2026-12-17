@@ -22,6 +22,8 @@ DP = D.as_pointer()
 
 # Arrays with at most this many elements are expanded into straight code.
 UNROLL = 16
+# Local arrays larger than this many numbers live in static storage instead of on the stack.
+_STACK_DOUBLES = 8192
 
 
 class Unsupported(Exception):
@@ -112,6 +114,14 @@ class Emitter:
         count = max(int(count), 1)
         if self.scratch is not None and count > 64:
             return self.scratch(self, count)
+        if count > _STACK_DOUBLES:
+            # Large arrays would overflow the stack; compiled functions never call themselves.
+            storage = ir.GlobalVariable(self.module, ir.ArrayType(D, count),
+                                        name=self.module.get_unique_name("storage"))
+            storage.linkage = "internal"
+            storage.initializer = ir.Constant(ir.ArrayType(D, count), None)
+            with self.builder.goto_block(self.entry):
+                return self.builder.bitcast(storage, DP)
         with self.builder.goto_block(self.entry):
             storage = self.builder.alloca(ir.ArrayType(D, count))
             return self.builder.bitcast(storage, DP)

@@ -523,3 +523,27 @@ def test_restored_network_keeps_its_compiled_code():
     solver.solve(dt=0.1, t_final=1.0, history="tracked")
     assert solver._cache()._compiled_transient[1] is compiled
     assert cells.temperature.value[3] == pytest.approx(300.0 + 20.0 * (1.0 - 1.0 / 1.02 ** 10))
+
+
+class Spread(Component):
+    """Spreads a load over many cells in a local array, larger than the stack holds."""
+
+    def __init__(self, name, network, level, rate=None):
+        self.setup()
+
+    def evaluate_states(self):
+        cells = np.sqrt(np.arange(200000) + 1.0 + self.level.value)
+        self.rate.value = float(np.sum(cells)) / 6.0e7
+
+    @property
+    def dynamics(self):
+        return [(self.level, self.rate)]
+
+
+def test_large_local_array_compiles():
+    network = Network("Spread")
+    Spread("Spread", network, level=State(0.0), rate=State(0.0))
+    found = compare(network, dt=0.1, t_final=0.3)
+    assert found["python"] == {}
+    # The sum is added in NumPy's order, so it matches to the last bit.
+    assert found["residual"] == 0.0

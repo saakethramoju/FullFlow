@@ -356,7 +356,8 @@ def run(plan, work):
     saved_raw = drivers.zeros((m, n))
 
     counts = drivers.zeros(2)
-    table = drivers.zeros((plan.capacity, plan.columns))
+    # Steps are written straight to the caller's table, which can be large.
+    table = drivers.numbers(work, "table")
     last_start = drivers.zeros(n)
     last_x = drivers.zeros(n)
     last_row = drivers.zeros(m)
@@ -713,7 +714,3 @@ def run(plan, work):
     for j in drivers.passes(n):
         start_out[j] = last_start[j]
         x_out[j] = last_x[j]
-    table_out = drivers.numbers(work, "table")
-    for i in drivers.passes(plan.capacity):
-        for j in drivers.passes(plan.columns):
-            table_out[i, j] = table[i, j]
