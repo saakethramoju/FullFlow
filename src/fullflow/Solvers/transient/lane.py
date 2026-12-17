@@ -101,10 +101,16 @@ class Lane:
         saved = (context.trial, context.h) if context is not None else None
         if context is not None:
             context.trial = True
+        # A State nothing changes during the run, whose history the code never reads, is
+        # shifted in Python after the run: copying a large table every step changes nothing.
+        layout = compiled.layout
+        shifted = tuple(state for state in history
+                        if id(state) not in compiled.fixed or layout.find(state, "_previous") is not None
+                        or layout.find(state, "_second_previous") is not None)
         try:
             self.commands = compiled.entry(_apply_commands, [self.sequences])
             self.accept = compiled.entry(drivers.accept_step, [
-                clock, self.events, history, context, self.nodes, self.sequences,
+                clock, self.events, shifted, context, self.nodes, self.sequences,
                 self.sensors, self.tracked, self.recorder])
             self.predict = (compiled.entry(drivers.predict_events, [self.events, self.memory])
                             if self.events else None)
@@ -192,7 +198,7 @@ class Lane:
         }
         for name, value in arrays.items():
             setattr(work, name, value)
-            layout.slot(work, name, *value_kind(value))
+            layout.slot(work, name, *value_kind(value), buffer="work")
         compiled._allocate()
         plan = stepping.Plan()
         plan.n, plan.m, plan.lanes = n, m, compiled.lanes
@@ -489,13 +495,15 @@ class Lane:
                tuple(id(state) for state in cache.iteration_variables), compiled.rows)
         slots = self.work_slots
 
+        arrays = buffers["work"]
+
         def put(name, value):
             slot = slots[name]
-            values[slot.offset:slot.offset + slot.size] = np.ravel(np.asarray(value, dtype=float))
+            arrays[slot.offset:slot.offset + slot.size] = np.ravel(np.asarray(value, dtype=float))
 
         def get(name):
             slot = slots[name]
-            return values[slot.offset:slot.offset + slot.size].reshape(slot.shape).copy()
+            return arrays[slot.offset:slot.offset + slot.size].reshape(slot.shape).copy()
 
         prior, last = step._previous_step_x, step._accepted_step_x
         old_dt, last_time = step._accepted_step_dt, step._accepted_step_time

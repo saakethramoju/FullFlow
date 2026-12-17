@@ -57,7 +57,7 @@ class Layout:
     def __init__(self):
         self.slots = {}          # (id(owner), name) -> Slot
         self.owners = {}         # id(owner) -> owner, kept alive
-        self.sizes = {"values": 0, "previous": 0, "second": 0}
+        self.sizes = {"values": 0, "previous": 0, "second": 0, "work": 0}
         self.written = set()     # slot keys stored by compiled code
         self.slot_log = []       # slot keys in the order they were made
         self.written_log = []    # keys in the order they joined ``written``
@@ -69,12 +69,13 @@ class Layout:
         self.soft = set()
         self.soft_failed = False
 
-    def slot(self, owner, name, kind, shape):
+    def slot(self, owner, name, kind, shape, buffer=None):
+        """The slot of ``owner.name``; ``buffer`` "work" for arrays the solver itself fills and reads."""
         key = (id(owner), name)
         slot = self.slots.get(key)
         if slot is not None:
             return slot
-        buffer = _SLOT_ATTRIBUTES.get(name, "values")
+        buffer = buffer or _SLOT_ATTRIBUTES.get(name, "values")
         slot = Slot(buffer, self.sizes[buffer], kind, shape, owner, name)
         self.sizes[buffer] += slot.size
         self.slots[key] = slot
@@ -102,6 +103,8 @@ class Layout:
         self.soft_failed = False
         soft = self.soft
         for key, slot in self.slots.items():
+            if slot.buffer == "work":
+                continue
             try:
                 value = getattr(slot.owner, slot.name)
             except (AttributeError, TypeError, ValueError):
@@ -135,6 +138,8 @@ class Layout:
         """Write the stored values back into the Python objects."""
         for key in (self.written if keys is None else keys):
             slot = self.slots[key]
+            if slot.buffer == "work":
+                continue
             source = buffers[slot.buffer]
             if slot.shape:
                 dtype = {"f": float, "i": np.int64, "b": bool}[slot.kind]
@@ -420,7 +425,7 @@ class Context:
         tangent = None
         if code.width and tangents is not None and slot.kind == "f" and self._has_tangent(slot):
             tangent = b.gep(tangents, [I64(slot.offset * code.width)]) if slot.offset else tangents
-        array = Array(slot.kind, slot.shape, where, tangent, readonly=slot.buffer != "values")
+        array = Array(slot.kind, slot.shape, where, tangent, readonly=slot.buffer not in ("values", "work"))
         if slot.shape:
             return array
         scalar = code.load(array, 0)

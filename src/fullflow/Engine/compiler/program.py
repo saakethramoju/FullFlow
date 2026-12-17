@@ -22,7 +22,7 @@ LANES = 8
 _STEP_TYPE = ctypes.CFUNCTYPE(ctypes.c_int32, ctypes.c_int64, ctypes.c_void_p)
 
 _BUFFERS = ("values", "values_t", "previous", "second", "x", "x_t", "out", "out_t", "scalars",
-            "held_out", "keep_values", "keep_previous", "keep_second")
+            "held_out", "keep_values", "keep_previous", "keep_second", "work")
 
 
 class CompileFailure(Exception):
@@ -260,6 +260,7 @@ class CompiledTransient:
             "values": (pointers["values"], pointers["values_t"] if tangents else None),
             "previous": (pointers["previous"], None),
             "second": (pointers["second"], None),
+            "work": (pointers["work"], None),
         })
         context.tangent_slots = tangent_slots
         context.fixed = self.fixed
@@ -554,6 +555,8 @@ class CompiledTransient:
             "keep_values": np.zeros(max(sizes["values"], 1)),
             "keep_previous": np.zeros(max(sizes["previous"], 1)),
             "keep_second": np.zeros(max(sizes["second"], 1)),
+            # Arrays a compiled step loop fills and reads, never copied from Python objects.
+            "work": np.zeros(max(sizes["work"], 1)),
         }
         if old is not None:
             # Slots added later go at the end; what the buffers held stays in place.
