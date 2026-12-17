@@ -33,6 +33,15 @@ def compiled_program(cache, max_passes: int, tolerance: float, dt: float):
 
     program = evaluation_program(cache, max_passes, tolerance)
     compiled = compiled_transient(cache, program)
+    for _ in range(3):
+        if compiled is None or compiled.schedule_holds or compiled.python_steps:
+            break
+        # The compiled code reads or writes what the trace missed: order the components again.
+        missed = compiled.schedule_trace()
+        if missed is None:
+            break
+        program = _reschedule(cache, program, missed)
+        compiled = compiled_transient(cache, program)
     if compiled is None:
         return None
     # Every assumption is checked once per solve; between steps, only those the solver can change.
@@ -56,6 +65,27 @@ def compiled_program(cache, max_passes: int, tolerance: float, dt: float):
         return None
     cache._checked_compiled = compiled
     return compiled
+
+
+def _reschedule(cache, program, missed):
+    """A program whose schedule also follows the reads and writes in ``missed``."""
+    from .program import EvaluationProgram
+    from .trace import Trace
+
+    merged = Trace()
+    merged.merge(program.trace)
+    merged.merge(missed)
+    snapshot = cache.snapshot_iteration_variables()
+    rebuilt = EvaluationProgram(
+        program.components, program.unknowns, max_passes=program.max_passes,
+        tolerance=program.tolerance, restore=program.restore, prior=merged,
+    )
+    cache.restore_iteration_variables(snapshot)
+    entry = cache.__dict__.get("_engine_evaluation")
+    if entry is not None and entry[1] is program:
+        cache._engine_evaluation = (entry[0], rebuilt)
+    cache.__dict__.pop("_engine_structure", None)
+    return rebuilt
 
 
 def check_compiled_again(cache):

@@ -384,9 +384,10 @@ class Context:
             slot = layout.slot(state, name, *found)
         return self.load_slot(reader, slot)
 
-    def load_slot(self, reader, slot):
+    def load_slot(self, reader, slot, read=True):
+        """The slot as a scalar or array; ``read`` False when only its place is wanted, for a store."""
         code = reader.code
-        if self.reading or self.read_log is not None:
+        if read and (self.reading or self.read_log is not None):
             key = (id(slot.owner), slot.name)
             for found in self.reading:
                 found.add(key)
@@ -433,7 +434,7 @@ class Context:
     def store_slot(self, reader, slot, value):
         code = reader.code
         if slot.shape:
-            target = self.load_slot(reader, slot)
+            target = self.load_slot(reader, slot, read=False)
             source = value if runtime(value) else reader.library.constant_array(reader, np.asarray(value))
             if source.pointer is not target.pointer:
                 if source.size <= 16:
@@ -577,7 +578,9 @@ def _changes_between_steps(guard):
     from .rates import RateView
 
     owner = guard.owner
-    if isinstance(owner, (State, RateView)):
+    if isinstance(owner, State):
+        return guard.name == "_value"
+    if isinstance(owner, RateView):
         return True
     if isinstance(owner, Component):
         kind = type(owner)

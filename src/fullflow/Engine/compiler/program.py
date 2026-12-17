@@ -243,6 +243,36 @@ class CompiledTransient:
             later |= writes
         return True
 
+    def schedule_trace(self):
+        """The reads and writes the compiled steps showed that the trace missed, or None.
+
+        A trace sees only the branches one evaluation took; the compiled code
+        holds them all, so its reads and writes order the components for every point.
+        """
+        from fullflow.Engine.trace import Trace, _attribute
+        from fullflow.System.Component import Component
+        from fullflow.System.State import State
+
+        found = Trace()
+        traced = self.program.trace
+        for index, (reads, writes) in self.step_io.items():
+            components = self.program.blocks[index].components
+            for keys, target, known in ((reads, found.reads, traced.reads), (writes, found.writes, traced.writes)):
+                items = set()
+                for owner_id, name in keys:
+                    owner = self.layout.owners.get(owner_id)
+                    if isinstance(owner, State) and name == "_value":
+                        items.add(owner)
+                    elif isinstance(owner, Component):
+                        attribute = _attribute(owner, name)
+                        if attribute is not None:
+                            items.add(attribute)
+                for component in components:
+                    extra = items - known.get(id(component), set())
+                    if extra:
+                        target.setdefault(id(component), set()).update(extra)
+        return found if (found.reads or found.writes) else None
+
     def _fixed_python_steps(self):
         """Python steps that read nothing Newton changes, in schedule order."""
         varying_inputs = {(id(state), "_value") for state in self.unknowns}

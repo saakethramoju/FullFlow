@@ -402,8 +402,17 @@ def test_dependency_in_an_untaken_branch_is_found():
             boost = State(0.0)
             Late("Late", network, level=level, boost=boost)
             Booster("Booster", network, level=level, boost=boost)
-            Transient(network).solve(dt=0.05, t_final=0.6)
+            solver = Transient(network)
+            solver.solve(dt=0.05, t_final=0.6)
             results.append(level.value)
+            if compiled:
+                cache = solver._cache()
+                program, code = cache._compiled_transient
+                # The compiled code reads ``boost`` in the branch the first trace did not take.
+                order = [block.components[0].name for block in program.blocks]
+                assert order.index("Booster") < order.index("Late")
+                assert code.schedule_holds
         finally:
             runtime.COMPILED = True
-    assert results[0] == pytest.approx(results[1], rel=1e-12)
+    # The Python run finds the dependency only when the branch is taken, and solves that step again.
+    assert results[0] == pytest.approx(results[1], rel=1e-8)
