@@ -428,7 +428,14 @@ class RateContext:
         network = solver.network
         cache = solver._cache()
         t0 = float(network.time.value)
-        checkpoint = OperatingCheckpoint(network, cache, capture_signature=False)
+        made = []
+
+        def checkpoint():
+            # Probes on the compiled buffers leave the network alone and need none.
+            if not made:
+                made.append(OperatingCheckpoint(network, cache, capture_signature=False))
+            return made[0]
+
         saved = (dict(self.history), dict(self.known), self.h, self.trial)
         known = {}
         try:
@@ -438,7 +445,8 @@ class RateContext:
                                                t0, checkpoint, saved))
         except Exception as error:
             solver.step_solver.discard_trial()
-            checkpoint.restore()
+            if made:
+                made[0].restore()
             cache.clear_sequence_command_pending()
             self.history, self.known, self.h, self.trial = saved
             raise DerivativeError(f"Rate probe failed at t={t0:.9g}: {error}") from error
@@ -448,7 +456,7 @@ class RateContext:
         self.hold = {key: order - 1 for key, (_, order) in chains.items() if order > 1}
 
 
-    def _probe_order(self, solver, settings, state_settings, group, order, t0, checkpoint, saved):
+    def _probe_order(self, solver, settings, state_settings, group, order, t0, make_checkpoint, saved):
         """Order-``order`` rates of the bases in ``group`` from uncommitted steps.
 
         Samples at k*h for k = 0..max(2, order) are fitted by a polynomial. Each
@@ -467,7 +475,9 @@ class RateContext:
         bases = {id(base): base for base in group.values()}
         samples = {key: [_numeric(_current(base))] for key, base in bases.items()}
         found = _buffer_samples(solver, bases, order, t0, h0, points, settings)
-        if found is not None:
+        if found is None:
+            checkpoint = make_checkpoint()
+        else:
             for sample in found:
                 for key, value in zip(bases, sample):
                     samples[key].append(value)
