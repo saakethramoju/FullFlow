@@ -22,6 +22,7 @@ from .reader import LocalDict, LocalList, python_method, runtime
 
 
 _KIND = {float: "f", bool: "b", int: "i"}
+_FLOATS = frozenset((float,))
 # Attributes the solver changes between steps; they are read from slots.
 RUNTIME_ATTRIBUTES = frozenset({"_transient_dt"})
 _SLOT_ATTRIBUTES = {"_value": "values", "_previous": "previous", "_second_previous": "second"}
@@ -99,11 +100,52 @@ class Layout:
     def buffers(self):
         return {name: np.zeros(max(size, 1)) for name, size in self.sizes.items()}
 
+    def _plan(self):
+        """Slots of single floats, moved together, and the other slots, for gather and scatter."""
+        mark = (len(self.slots), len(self.written), len(self.soft))
+        plan = self.__dict__.get("_moves")
+        if plan is not None and plan[0] == mark:
+            return plan[1]
+
+        def split(keys):
+            floats, rest = {}, []
+            for key in keys:
+                slot = self.slots[key]
+                if slot.buffer == "work":
+                    continue
+                if slot.shape or slot.kind != "f":
+                    rest.append((key, slot))
+                else:
+                    # Slots only extra entries use may hold None: kept apart, they slow no others.
+                    floats.setdefault((slot.buffer, key in self.soft), []).append(slot)
+            groups = tuple((buffer, np.array([slot.offset for slot in group], dtype=np.intp),
+                            tuple((slot.owner, slot.name) for slot in group),
+                            tuple(((id(slot.owner), slot.name), slot) for slot in group))
+                           for (buffer, _), group in floats.items())
+            return groups, tuple(rest)
+
+        plan = (split(self.slots), split(self.written))
+        self._moves = (mark, plan)
+        return plan
+
     def gather(self, buffers):
         """Copy current Python values into the buffers; False if a type changed."""
         self.soft_failed = False
+        (groups, rest), _ = self._plan()
+        for buffer, offsets, pairs, items in groups:
+            try:
+                found = [getattr(owner, name) for owner, name in pairs]
+            except (AttributeError, TypeError, ValueError):
+                found = None
+            if found is not None and _FLOATS.issuperset(map(type, found)):
+                buffers[buffer][offsets] = found
+            elif not self._gather(buffers, items):
+                return False
+        return self._gather(buffers, rest)
+
+    def _gather(self, buffers, items):
         soft = self.soft
-        for key, slot in self.slots.items():
+        for key, slot in items:
             if slot.buffer == "work":
                 continue
             try:
@@ -137,7 +179,13 @@ class Layout:
 
     def scatter(self, buffers, keys=None):
         """Write the stored values back into the Python objects."""
-        for key in (self.written if keys is None else keys):
+        if keys is None:
+            _, (groups, rest) = self._plan()
+            for buffer, offsets, pairs, _ in groups:
+                for (owner, name), number in zip(pairs, buffers[buffer][offsets].tolist()):
+                    setattr(owner, name, number)
+            keys = (key for key, _ in rest)
+        for key in keys:
             slot = self.slots[key]
             if slot.buffer == "work":
                 continue
