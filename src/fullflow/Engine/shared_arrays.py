@@ -196,6 +196,25 @@ def alike(value, other) -> bool:
     return frozen is not None and _frozen(other) is frozen
 
 
+def holds(state, snapshot) -> bool:
+    """True when a fixed ``state`` already holds the contents of its ``snapshot`` triplet."""
+    if id(state) not in _active["fixed"]:
+        return False
+    for live, kept in zip((state._value, state._previous, state._second_previous), snapshot):
+        if live is kept:
+            continue
+        kind = type(kept)
+        if kind is np.ndarray:
+            frozen = kept.base
+        elif kind is _SharedDict or kind is _SharedList:
+            frozen = kept.frozen
+        else:
+            return False
+        if frozen is None or _frozen(live) is not frozen:
+            return False
+    return True
+
+
 def restore_copies(state, copy):
     """A copy function for restoring ``state`` that reuses values it already holds.
 

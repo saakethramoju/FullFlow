@@ -310,8 +310,14 @@ class NetworkStateSnapshot:
 
     def restore(self) -> None:
         """Restore the captured network and solver state."""
-        for state, (value, previous, second_previous) in self.values.items():
-            restore_state(state, value, previous, second_previous)
+        scalars = _SCALAR_TYPES
+        sharing = shared_arrays.active()
+        for state, triplet in self.values.items():
+            value, previous, second_previous = triplet
+            if type(value) in scalars and type(previous) in scalars and type(second_previous) in scalars:
+                state._value, state._previous, state._second_previous = triplet
+            elif not (sharing and shared_arrays.holds(state, triplet)):
+                restore_state(state, value, previous, second_previous)
 
 
 def array_state_change(previous, current):
