@@ -120,8 +120,6 @@ class Lane:
                 self.sensors, self.tracked, self.recorder])
             self.predict = (compiled.entry(drivers.predict_events, [self.events, self.memory])
                             if self.events else None)
-            if self.predict is not None:
-                self.probe_contexts.append(compiled.entry_contexts[-1])
         except CompileFailure as failure:
             raise _NoLane(str(failure)) from None
         finally:
@@ -666,11 +664,6 @@ class Lane:
                <= end + switches._time_resolution(start, end) for _, start in switches._starts):
             self.probe_reason = "command start"
             return None
-        if self.events:
-            history = switches._guard_history
-            if history is None or any(sequence not in history[1] for sequence in self.events):
-                self.probe_reason = "guard history"
-                return None
         values = buffers["values"]
         saved = (context.trial, context.h)
         # As each step sets it: derivatives are differences over the step.
@@ -684,12 +677,6 @@ class Lane:
             if not compiled.load(h0, every=False) or layout.soft_failed:
                 self.probe_reason = "load"
                 return None
-            if self.events:
-                last_time, guards = switches._guard_history
-                values[layout.find(self.memory, "time").offset] = last_time
-                for index, sequence in enumerate(self.events):
-                    slot = layout.find(self.memory, f"guards_{index}")
-                    values[slot.offset:slot.offset + slot.size] = guards[sequence]
             keep = (values.copy(), buffers["previous"].copy(), buffers["second"].copy())
             lower, upper = cache.lower_bound_array(), cache.upper_bound_array()
             work = step.work_statistics
@@ -701,12 +688,7 @@ class Lane:
                 buffers["scalars"][0] = dt
                 if self.h_slot is not None:
                     values[self.h_slot.offset] = dt
-                if self.predict is not None:
-                    values[self.now_slot] = t0
-                    values[self.dt_slot] = dt
-                    if not compiled.call_entry(self.predict):
-                        self.probe_reason = "predict"
-                        return None
+                # Like run_once, a probe step does not look for events.
                 if not compiled.call_entry(self.commands):
                     self.probe_reason = "commands"
                     return None
