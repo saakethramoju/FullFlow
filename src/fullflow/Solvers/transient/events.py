@@ -61,6 +61,29 @@ class SequenceSwitches:
     def _guards(self):
         return {sequence: sequence._event_probe_inputs() for sequence in self.sequences}
 
+    def _requests_from(self, time_value, guards):
+        """``_requests`` for the guard inputs ``guards`` instead of the network's."""
+        requests = []
+        for sequence in self.sequences:
+            evaluation_time = time_value
+            right_limit = self._right_limits.get(sequence)
+            if right_limit is not None:
+                event_time, probe_time = right_limit
+                if abs(time_value - event_time) <= self._time_resolution(time_value, event_time):
+                    evaluation_time = max(time_value, probe_time)
+            requested = sequence._event_request_from_inputs(evaluation_time, guards[sequence])
+            if self._changed(requested, sequence._event_command):
+                requests.append((sequence, requested))
+        return requests
+
+    def _event_trials(self, t_start, t_end, settings):
+        """Trial steps from ``t_start`` in the compiled buffers, or None."""
+        entry = self.solver._cache().__dict__.get("_plain_steps")
+        lane = entry[1] if entry is not None else None
+        if lane is None or getattr(lane, "switches", None) is not self:
+            return None
+        return lane.event_trials(t_start, t_end, settings.rtol)
+
     def _predict_time(self, left, right, t_left, t_right):
         """Estimate a switching instant using cheap pure-function evaluations."""
         fractions = []
@@ -376,6 +399,8 @@ class SequenceSwitches:
                     t_new, dt, settings, state_settings, _boundary_passes + 1,
                 )
                 return diagnostics, True, pending
+            # The same trial steps, solved in the compiled buffers while they can be.
+            trials = self._event_trials(t_start, t_new, settings)
             for iteration in range(40):
                 if high - low <= tolerance:
                     break
@@ -385,21 +410,28 @@ class SequenceSwitches:
                 )
                 if not low < candidate_time < high:
                     break
-                self._restore(original)
                 self.probes += 1
                 fraction = (candidate_time - low) / (high - low)
                 guess = low_x + fraction * (high_x - low_x)
-                self.solver.step_solver.run_once(
-                    t_new=candidate_time, dt=candidate_time-t_start,
-                    least_squares_settings=settings,
-                    state_settings=state_settings, commit=False,
-                    trial_guess=guess,
-                    event_jacobian_seed=prior_jacobian,
-                )
-                prior_jacobian = self.solver.step_solver.event_jacobian_seed()
-                guards = self._guards()
-                candidate_x = cache.iteration_value_array()
-                if self._requests(candidate_time):
+                found = trials(candidate_time, guess) if trials is not None else None
+                if found is not None:
+                    guards, candidate_x = found
+                    requested = self._requests_from(candidate_time, guards)
+                else:
+                    trials = None
+                    self._restore(original)
+                    self.solver.step_solver.run_once(
+                        t_new=candidate_time, dt=candidate_time-t_start,
+                        least_squares_settings=settings,
+                        state_settings=state_settings, commit=False,
+                        trial_guess=guess,
+                        event_jacobian_seed=prior_jacobian,
+                    )
+                    prior_jacobian = self.solver.step_solver.event_jacobian_seed()
+                    guards = self._guards()
+                    candidate_x = cache.iteration_value_array()
+                    requested = self._requests(candidate_time)
+                if requested:
                     high, high_guards, high_x = candidate_time, guards, candidate_x
                 else:
                     low, low_guards, low_x = candidate_time, guards, candidate_x

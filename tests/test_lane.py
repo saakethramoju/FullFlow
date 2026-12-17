@@ -206,3 +206,39 @@ def test_rate_probes_on_the_buffers_match_python(monkeypatch):
         new = np.asarray(b["tracked"][name]["values"], dtype=float)
         scale = max(float(np.max(np.abs(old))), 1e-300)
         assert np.max(np.abs(new - old)) <= 1e-9 * scale, name
+
+
+def test_event_trials_on_the_buffers_match_python(monkeypatch):
+    from fullflow.Solvers.transient import events
+
+    used = []
+    event_trials = events.SequenceSwitches._event_trials
+
+    def counted(self, *args):
+        trials = event_trials(self, *args)
+        if trials is None:
+            return None
+
+        def trial(*inner):
+            found = trials(*inner)
+            used.append(found is not None)
+            return found
+        return trial
+
+    results = {}
+    for enabled in (False, True):
+        monkeypatch.setattr(events.SequenceSwitches, "_event_trials",
+                            counted if enabled else lambda *args: None)
+        network = build(True)
+        solver = Transient(network)
+        solver.solve(dt=0.05, t_final=2.0, history="tracked")
+        # Going on finds the compiled code already checked.
+        results[enabled] = solver.solve(dt=0.05, t_final=4.0, history="tracked")
+    assert any(used)
+    a, b = results[False], results[True]
+    assert np.array_equal(a["time"], b["time"])
+    for name, entry in a["tracked"].items():
+        old = np.asarray(entry["values"], dtype=float)
+        new = np.asarray(b["tracked"][name]["values"], dtype=float)
+        scale = max(float(np.max(np.abs(old))), 1e-300)
+        assert np.max(np.abs(new - old)) <= 1e-9 * scale, name

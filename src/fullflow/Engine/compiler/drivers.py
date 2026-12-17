@@ -321,6 +321,13 @@ def record_all(rates, recorder, sources):
         record(recorder, index, source)
 
 
+def event_inputs(sequences, memory):
+    """The guard inputs of each event Sequence at the current point, as ``_event_probe_inputs``."""
+    for index, sequence in enumerate(sequences):
+        setattr(memory, f"inputs_{index}",
+                np.array([float(value) for value in sequence._event_probe_inputs()]))
+
+
 def predict_events(sequences, memory):
     """``SequenceSwitches.limit_timestep`` for a plain step: stop where it would shorten the step.
 
