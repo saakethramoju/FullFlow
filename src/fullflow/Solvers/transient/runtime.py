@@ -11,11 +11,13 @@ from typing import Any
 import numpy as np
 
 from fullflow.System.Component import Component
+from fullflow.Engine import shared_arrays
 from fullflow.Solvers.workspace import CompactStatePlan
 from fullflow.System.StateArray import StateArray
 from fullflow.Solvers.state_copy import (
     _SCALAR_TYPES,
     snapshot_triplet, array_state_change, copy_state_value, output_owners, snapshot_state, adopt_copy,
+    restore_state,
 )
 from fullflow.System.State import (
     State,
@@ -791,10 +793,7 @@ class TransientRuntimeCache(RuntimeMetadata):
 
             if kind == "state":
                 _, state, value, previous, second_previous = item
-                state._value, state._previous, state._second_previous = snapshot_triplet(
-                    value, previous, second_previous,
-                    copy_state_value,
-                )
+                restore_state(state, value, previous, second_previous)
                 continue
 
             _, state, value = item
@@ -893,7 +892,8 @@ class TransientRuntimeCache(RuntimeMetadata):
         for state in self._history_state_refs:
             if isinstance(state, State) and state.is_assigned:
                 value = state.value
-                state._previous = copy_state_value(value)
+                if not shared_arrays.alike(state._previous, value):
+                    state._previous = shared_arrays.history_copy(value, copy_state_value)
                 if id(state) in owners and state._previous is not value:
                     # Transient history is replaced, never changed in place.
                     adopt_copy(value, state._previous)

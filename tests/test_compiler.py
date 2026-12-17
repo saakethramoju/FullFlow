@@ -685,3 +685,63 @@ def test_two_names_for_an_array_written_in_a_loop_stay_in_python():
     assert [reason.split(": ")[-1] for reason in found["python"].values()] == \
         ["changing an array with two names inside a branch or loop"]
     assert found["residual"] == 0.0
+
+
+class Weighted(Component):
+    """A level drained through a valve, scaled by a large fixed table."""
+
+    def __init__(self, name, network, level, inflow, opening, weights, level_dot=None):
+        self.setup()
+
+    def evaluate_states(self):
+        gain = float(np.mean(self.weights.value))
+        self.level_dot.value = self.inflow.value - gain * self.opening.value * self.level.value
+
+    @property
+    def dynamics(self):
+        return [(self.level, self.level_dot)]
+
+
+def _weighted_network():
+    network = Network("Weighted")
+    level = State(1.0)
+    grid = np.linspace(-1.0, 3.0, 600)
+    flow = Map("Flow", network, inputs={"level": level},
+               axes={"level": grid}, outputs={"inflow": 0.2 + 0.1 * np.sin(grid)})
+    opening = State(0.2)
+    Sequence("Valve", network, target=opening, times=[0.0, 0.33, 0.71], values=[0.2, 1.0, 0.5])
+    weights = State(np.linspace(0.5, 1.5, 2000))
+    Weighted("Tank", network, level=level, inflow=flow.inflow, opening=opening, weights=weights)
+    return network, level, weights, flow
+
+
+def test_fixed_tables_are_shared_between_snapshots(monkeypatch):
+    from fullflow.Engine import shared_arrays
+
+    shared = []
+    snapshot_copy = shared_arrays.snapshot_copy
+
+    def counted(value, copy):
+        result = snapshot_copy(value, copy)
+        shared.append(result is not value and shared_arrays._frozen(value) is not None)
+        return result
+
+    monkeypatch.setattr(shared_arrays, "snapshot_copy", counted)
+    runs = {}
+    for smallest in (512, 10 ** 12):
+        monkeypatch.setattr(shared_arrays, "SMALLEST", smallest)
+        network, level, weights, flow = _weighted_network()
+        table = weights.value.copy()
+        result = Transient(network).solve(dt=0.05, t_final=1.0)
+        runs[smallest] = np.asarray(result["components"]["Tank"]["level"]["values"])
+        assert not shared_arrays.active()
+        # After the solve the values are the model's own again.
+        assert weights.value.flags.writeable and np.array_equal(weights.value, table)
+        assert weights.previous is not weights.value and weights.previous.flags.writeable
+        assert all(array.flags.writeable for array in flow.outputs.value.values())
+        if smallest == 512:
+            assert any(shared)
+            shared.clear()
+        else:
+            assert not any(shared)
+    assert np.array_equal(runs[512], runs[10 ** 12])

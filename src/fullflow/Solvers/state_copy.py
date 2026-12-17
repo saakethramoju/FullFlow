@@ -12,6 +12,7 @@ import numpy as np
 from fullflow.System.State import State, is_state_like
 from fullflow.System.StateArray import StateArray
 from fullflow.System.Component import Component
+from fullflow.Engine import shared_arrays
 
 
 def snapshot_triplet(value, previous, second_previous, copy_value):
@@ -187,7 +188,17 @@ def snapshot_state(state: State, owners: dict[int, Any] | None):
     if owner is not None:
         return snapshot_triplet(state._value, state._previous, state._second_previous,
                                 lambda value: _pin_or_copy(value, owner))
+    if shared_arrays.active():
+        return snapshot_triplet(state._value, state._previous, state._second_previous,
+                                lambda value: shared_arrays.snapshot_copy(value, copy_state_value))
     return snapshot_triplet(state._value, state._previous, state._second_previous, copy_state_value)
+
+
+def restore_state(state, value, previous, second_previous) -> None:
+    """Put a snapshot's value triplet back into ``state``."""
+    copy = shared_arrays.restore_copies(state, copy_state_value) if shared_arrays.active() else copy_state_value
+    state._value, state._previous, state._second_previous = snapshot_triplet(
+        value, previous, second_previous, copy)
 
 
 def copy_state_value(value: Any) -> Any:
@@ -300,9 +311,7 @@ class NetworkStateSnapshot:
     def restore(self) -> None:
         """Restore the captured network and solver state."""
         for state, (value, previous, second_previous) in self.values.items():
-            state._value, state._previous, state._second_previous = snapshot_triplet(
-                value, previous, second_previous, copy_state_value,
-            )
+            restore_state(state, value, previous, second_previous)
 
 
 def array_state_change(previous, current):

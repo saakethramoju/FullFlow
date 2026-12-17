@@ -23,6 +23,50 @@ COMPILED = True
 def compiled_program(cache, max_passes: int, tolerance: float, dt: float):
     """The compiled residual of the scheduled evaluation, loaded with the network's
     current values, or None when Python runs it."""
+    compiled = _compiled_program(cache, max_passes, tolerance, dt)
+    _share_fixed_arrays(cache, compiled)
+    return compiled
+
+
+def _share_fixed_arrays(cache, compiled):
+    """Share the arrays of fixed States while every component runs compiled.
+
+    Compiled code never changes an array the model holds, so these arrays keep
+    their contents until the solve ends. Python code may change them, so any
+    Python step, or a component with its own solver hooks, turns sharing off.
+    """
+    from . import shared_arrays
+    from fullflow.System.Component import Component
+    from fullflow.System.Components.Sequence import Sequence
+
+    if compiled is None or compiled.python_steps or compiled.load_steps:
+        stop_sharing(cache)
+        return
+    hooks = cache.__dict__.get("_solver_hooks")
+    if hooks is None or hooks[0] != cache.version:
+        hooks = cache._solver_hooks = (cache.version, any(
+            not isinstance(component, Sequence) and any(
+                getattr(type(component), name, None) is not getattr(Component, name, None)
+                for name in ("set_transient_context", "apply_commands", "commit_commands", "clear_command_pending"))
+            for component in cache.component_list))
+    if hooks[1]:
+        return
+    if shared_arrays._active["owner"] is compiled:
+        shared_arrays.start(compiled, ())
+        return
+    shared_arrays.start(compiled, compiled.unchanging(cache.all_state_refs))
+
+
+def stop_sharing(cache):
+    """Stop sharing fixed arrays. States whose arrays changed are not read as fixed again."""
+    from . import shared_arrays
+
+    changed = shared_arrays.finish()
+    if changed and cache is not None:
+        cache.__dict__.setdefault("_varying_states", set()).update(id(state) for state in changed)
+
+
+def _compiled_program(cache, max_passes: int, tolerance: float, dt: float):
     if not (SCHEDULED and COMPILED) or cache.__dict__.get("_engine_suspended"):
         return None
     from .compiler import jit

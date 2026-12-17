@@ -398,10 +398,8 @@ class CompiledTransient:
             self.consistency_rows = None
             self.consistency_reason = describe(error)
 
-    def _fixed_states(self):
-        """Ids of States that no component, the solver or the clock changes while solving."""
-        from fullflow.System.State import State
-
+    def _changing(self):
+        """Ids of States a component, the solver or the clock may change while solving."""
         trace = self.program.trace
         written = {id(item) for items in trace.writes.values() for item in items}
         changing = written | {id(state) for state in self.unknowns}
@@ -410,8 +408,24 @@ class CompiledTransient:
         clock = getattr(network, "time", None)
         if clock is not None:
             changing.add(id(clock))
-        return {id(item) for items in trace.reads.values() for item in items
+        return changing
+
+    def _fixed_states(self):
+        """Ids of the States the code reads that nothing changes while solving."""
+        from fullflow.System.State import State
+
+        changing = self._changing()
+        return {id(item) for items in self.program.trace.reads.values() for item in items
                 if type(item) is State and item._expr is None and id(item) not in changing}
+
+    def unchanging(self, states):
+        """The States of ``states`` that nothing changes while solving, read or not."""
+        from fullflow.System.State import State
+
+        changing = self._changing()
+        changing.update(key[0] for key in self.layout.written if key[1] == "_value")
+        return [state for state in states
+                if type(state) is State and state._expr is None and id(state) not in changing]
 
     def _schedule_holds(self):
         """True when no step reads what a later step writes, as compiled.

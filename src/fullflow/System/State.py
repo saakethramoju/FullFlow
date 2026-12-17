@@ -11,6 +11,7 @@ import numpy as np
 
 from fullflow.Exceptions import DerivativeError, UnassignedStateError
 from fullflow.Engine.expressions import binary_expression, ValueReference
+from fullflow.Engine import shared_arrays
 
 
 __all__ = [
@@ -457,7 +458,7 @@ class State(StateValueOperations):
         if self.is_assigned:
             self._second_previous = self._previous
             value = self.value
-            self._previous = value.copy() if isinstance(value, np.ndarray) else value
+            self._previous = shared_arrays.history_copy(value, np.ndarray.copy) if isinstance(value, np.ndarray) else value
 
     def clear_previous(self) -> None:
         """Clear stored transient history."""

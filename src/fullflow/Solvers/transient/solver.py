@@ -384,7 +384,7 @@ class Transient:
 
     def _solve_once(self, *args, **kwargs):
         from fullflow.Solvers import rates
-        from fullflow.Engine.runtime import check_compiled_again
+        from fullflow.Engine.runtime import check_compiled_again, stop_sharing
 
         # Building the cache here would read rates before the run prepares them.
         if self._runtime_cache is not None:
@@ -392,6 +392,7 @@ class Transient:
         try:
             return self._advance(*args, **kwargs)
         finally:
+            stop_sharing(self._runtime_cache)
             rates.finish(self.network)
 
     def _advance(

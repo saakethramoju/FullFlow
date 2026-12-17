@@ -1,0 +1,200 @@
+"""Large values of States that stay fixed while one transient solve runs.
+
+The compiled code proves that no component changes these values in place, so
+snapshots hold one read-only copy instead of copying them again, and restores
+put back values the States already hold with the same contents.
+"""
+
+import numpy as np
+
+# Values with fewer numbers than this are copied as before.
+SMALLEST = 512
+
+# id(value) -> (value, read-only copy of its contents). The registry holds what
+# the States held at the last check, and what was registered since.
+_registry: dict[int, tuple] = {}
+_active = {"owner": None, "states": {}}
+
+
+class _SharedDict(dict):
+    """A snapshot of a shared dict: its own dict, holding the read-only copy's items."""
+
+    __slots__ = ("frozen",)
+
+
+class _SharedList(list):
+    """A snapshot of a shared list: its own list, holding the read-only copy's items."""
+
+    __slots__ = ("frozen",)
+
+
+def active() -> bool:
+    return bool(_registry)
+
+
+def _size(value, depth=0):
+    """How many numbers ``value`` holds, or None when it cannot be shared."""
+    kind = type(value)
+    if kind is np.ndarray:
+        return value.size if value.dtype.kind in "biufc" else None
+    if kind in (float, int, bool, str, type(None)):
+        return 0
+    if depth > 8:
+        return None
+    if kind is dict:
+        items = value.values()
+        if not all(type(key) in (str, int, float, bool) for key in value):
+            return None
+    elif kind is list or kind is tuple:
+        items = value
+    else:
+        return None
+    total = 0
+    for item in items:
+        size = _size(item, depth + 1)
+        if size is None:
+            return None
+        total += size
+    return total
+
+
+def _freeze(value):
+    kind = type(value)
+    if kind is np.ndarray:
+        frozen = value.copy()
+        frozen.flags.writeable = False
+        return frozen
+    if kind is dict:
+        return {key: _freeze(item) for key, item in value.items()}
+    if kind is list:
+        return [_freeze(item) for item in value]
+    if kind is tuple:
+        return tuple(_freeze(item) for item in value)
+    return value
+
+
+def _equal(value, frozen):
+    kind = type(value)
+    if kind is not type(frozen):
+        return False
+    if kind is np.ndarray:
+        return (value.shape == frozen.shape and value.dtype == frozen.dtype
+                and np.array_equal(value, frozen, equal_nan=value.dtype.kind in "fc"))
+    if kind is dict:
+        return value.keys() == frozen.keys() and all(_equal(value[key], frozen[key]) for key in value)
+    if kind is list or kind is tuple:
+        return len(value) == len(frozen) and all(_equal(a, b) for a, b in zip(value, frozen))
+    if kind is float:
+        return value == frozen or (value != value and frozen != frozen)
+    return value == frozen
+
+
+def _frozen(value):
+    """The read-only copy registered for ``value``, or None."""
+    entry = _registry.get(id(value))
+    if entry is not None and entry[0] is value:
+        return entry[1]
+    return None
+
+
+def start(owner, states) -> None:
+    """Share the values of ``states``, which nothing changes in place until ``finish``.
+
+    Called again with the same owner, it keeps only the values the States hold
+    now, and registers those that hold the shared contents, such as copies a
+    restore put back.
+    """
+    if _active["owner"] is not owner:
+        finish()
+        _active["owner"] = owner
+        kept = _active["states"]
+        for state in states:
+            value = state._value
+            if type(value) is not tuple:
+                size = _size(value)
+                if size is not None and size >= SMALLEST:
+                    kept[state] = _freeze(value)
+    held = {}
+    for state, frozen in _active["states"].items():
+        for item in (state._value, state._previous, state._second_previous):
+            if id(item) in held:
+                continue
+            known = _frozen(item)
+            if known is frozen or (known is None and type(item) is type(frozen) and _equal(item, frozen)):
+                held[id(item)] = (item, frozen)
+    _registry.clear()
+    _registry.update(held)
+
+
+def finish():
+    """Stop sharing. Returns the States whose values changed in place after all."""
+    changed = []
+    for state, frozen in _active["states"].items():
+        for item in (state._value, state._previous, state._second_previous):
+            if _frozen(item) is frozen and not _equal(item, frozen):
+                changed.append(state)
+                break
+    _registry.clear()
+    _active["owner"] = None
+    _active["states"] = {}
+    return changed
+
+
+def snapshot_copy(value, copy):
+    """A new object holding the shared copy of ``value``, or ``copy(value)``."""
+    frozen = _frozen(value)
+    if frozen is None:
+        return copy(value)
+    if type(frozen) is np.ndarray:
+        return frozen.view()
+    shared = _SharedDict(frozen) if type(frozen) is dict else _SharedList(frozen)
+    shared.frozen = frozen
+    return shared
+
+
+def history_copy(value, copy):
+    """``copy(value)``, shared like ``value`` is."""
+    result = copy(value)
+    frozen = _frozen(value)
+    if frozen is not None:
+        _registry[id(result)] = (result, frozen)
+    return result
+
+
+def alike(value, other) -> bool:
+    """True when two different objects both hold the same shared contents."""
+    if value is other:
+        return False
+    frozen = _frozen(value)
+    return frozen is not None and _frozen(other) is frozen
+
+
+def restore_copies(state, copy):
+    """A copy function for restoring ``state`` that reuses values it already holds.
+
+    A value the State holds that has the snapshot's contents is put back once,
+    so the restore makes no two of its values the same object.
+    """
+    spare = {}
+    seen = set()
+    for item in (state._value, state._previous, state._second_previous):
+        if id(item) in seen:
+            continue
+        seen.add(id(item))
+        frozen = _frozen(item)
+        if frozen is not None:
+            spare.setdefault(id(frozen), []).append(item)
+    if not spare:
+        return copy
+
+    def restored(value):
+        kind = type(value)
+        if kind is np.ndarray:
+            frozen = value.base
+        elif kind is _SharedDict or kind is _SharedList:
+            frozen = value.frozen
+        else:
+            return copy(value)
+        items = spare.get(id(frozen)) if frozen is not None else None
+        return items.pop() if items else copy(value)
+    return restored
