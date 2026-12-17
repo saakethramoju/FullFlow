@@ -5,7 +5,7 @@ import math
 import numpy as np
 import pytest
 
-from fullflow import Component, Map, Network, Sequence, State, Transient
+from fullflow import Component, Map, Network, Sequence, State, StateArray, Transient
 
 from compiled_check import compare
 
@@ -494,3 +494,32 @@ def test_loop_of_components_without_a_loop_of_values_runs_once():
     assert found["jacobian"] <= 1e-6
     # The block runs as Body, Drag, Body instead of passes until it settles.
     assert list(found["orders"].values()) == [(0, 1, 0)]
+
+
+class Cells(Component):
+    """Grouped equations over an array of States."""
+
+    def __init__(self, name, network, heat):
+        self.setup()
+        self.temperature = StateArray.full((4,), 300.0)
+        self.temperature_rate = State(np.zeros(4))
+
+    def evaluate_states(self):
+        self.temperature_rate.value = self.heat.value - 0.2 * (self.temperature.value - 300.0)
+
+    @property
+    def dynamics(self):
+        return [(self.temperature, self.temperature_rate)]
+
+
+def test_restored_network_keeps_its_compiled_code():
+    network = Network("Cells")
+    cells = Cells("Cells", network, heat=State(np.array([1.0, 2.0, 3.0, 4.0])))
+    solver = Transient(network)
+    start = network.snapshot()
+    first = solver.solve(dt=0.1, t_final=1.0, history="tracked")
+    compiled = solver._cache()._compiled_transient[1]
+    network.restore(start)
+    solver.solve(dt=0.1, t_final=1.0, history="tracked")
+    assert solver._cache()._compiled_transient[1] is compiled
+    assert cells.temperature.value[3] == pytest.approx(300.0 + 20.0 * (1.0 - 1.0 / 1.02 ** 10))

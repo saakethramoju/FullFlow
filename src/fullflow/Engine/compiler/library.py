@@ -329,8 +329,8 @@ class Library:
         h[drivers.lu_factor] = self.lu_factor
         h[drivers.lu_solve] = self.lu_solve
         h[drivers.zeros] = self.new_zeros
-        h[drivers.passes] = lambda r, a, k: _RuntimeRange(
-            0, r.code.as_int(self.scalar_constant(r, self._known_int(r, a[0]))), 1)
+        h[drivers.passes] = lambda r, a, k: _RuntimeRange(0, self._loop_bound(r, a[0]), 1)
+        h[drivers.span] = lambda r, a, k: _RuntimeRange(self._loop_bound(r, a[0]), self._loop_bound(r, a[1]), 1)
 
     def state_rate(self, reader, args, kwargs):
         """``quantity.derivative`` in a transient step, with its history and step as runtime values."""
@@ -1205,6 +1205,12 @@ class Library:
                 code.store(gathered, i, item)
             return gathered
         known, offsets = self._index_parts(reader, array, index)
+        if array.size == 0 and offsets:
+            # Any runtime index is out of range; the code is read but never reached.
+            if len(array.shape) != 1:
+                raise Unsupported("a runtime index into an empty array")
+            code.fail_now("IndexError")
+            return self.scalar_constant(reader, {"f": 0.0, "i": 0, "b": False}[array.dtype])
         positions = np.arange(array.size, dtype=np.int64).reshape(array.shape)
         selected = positions[known if len(known) != 1 else known[0]]
         advanced = any(isinstance(item, (list, np.ndarray)) for item in known)
@@ -1299,6 +1305,12 @@ class Library:
         if array.readonly:
             raise Unsupported("writing through a strided view or into a constant")
         known, offsets = self._index_parts(reader, array, index)
+        if array.size == 0 and offsets:
+            # Any runtime index is out of range; the code is read but never reached.
+            if len(array.shape) != 1:
+                raise Unsupported("a runtime index into an empty array")
+            code.fail_now("IndexError")
+            return self.scalar_constant(reader, {"f": 0.0, "i": 0, "b": False}[array.dtype])
         positions = np.arange(array.size, dtype=np.int64).reshape(array.shape)
         selected = np.asarray(positions[known if len(known) != 1 else known[0]])
         offset = self._runtime_offset(code, array, offsets)
@@ -1573,6 +1585,13 @@ class Library:
         if runtime(args[2]):
             raise Unsupported("range with a runtime step")
         return _RuntimeRange(values[0], values[1], args[2])
+
+    def _loop_bound(self, reader, value):
+        """An integer loop bound as a runtime value, so the loop is kept."""
+        value = self.value_of(reader, value)
+        if not runtime(value):
+            value = self.scalar_constant(reader, operator.index(value))
+        return reader.code.as_int(value)
 
     def _known_int(self, reader, value):
         value = self.value_of(reader, value)

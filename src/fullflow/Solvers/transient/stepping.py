@@ -42,11 +42,11 @@ def _resolution(a, b):
 def _residual(plan, x, r):
     """Rows at ``x`` into ``r``; False when Python must evaluate the point."""
     point = drivers.buffer("x", plan.n)
-    for j in range(plan.n):
+    for j in drivers.passes(plan.n):
         point[j] = x[j]
     status = drivers.call(plan.plain)
     out = drivers.buffer("out", plan.m)
-    for i in range(plan.m):
+    for i in drivers.passes(plan.m):
         r[i] = out[i]
     return status == 0
 
@@ -55,24 +55,25 @@ def _jacobian(plan, x, jac):
     """d rows / d x at ``x`` into ``jac``; False when Python must evaluate it."""
     n, m, k = plan.n, plan.m, plan.lanes
     point = drivers.buffer("x", n)
-    for j in range(n):
+    for j in drivers.passes(n):
         point[j] = x[j]
     seeds = drivers.buffer("x_t", n * k)
     tangents = drivers.buffer("values_t", plan.values_size * k)
     out = drivers.buffer("out_t", m * k)
-    for start in plan.chunks:
+    for chunk in drivers.passes(plan.chunk_count):
+        start = chunk * k
         stop = min(start + k, n)
-        for j in range(n * k):
+        for j in drivers.passes(n * k):
             seeds[j] = 0.0
-        for j in range(start, stop):
+        for j in drivers.span(start, stop):
             seeds[j * k + (j - start)] = 1.0
-        for span in range(plan.tangent_count):
-            for j in range(plan.tangent_starts[span] * k, plan.tangent_stops[span] * k):
+        for span in drivers.passes(plan.tangent_count):
+            for j in drivers.span(plan.tangent_starts[span] * k, plan.tangent_stops[span] * k):
                 tangents[j] = 0.0
         if drivers.call(plan.derivative) != 0:
             return False
-        for i in range(m):
-            for c in range(stop - start):
+        for i in drivers.passes(m):
+            for c in drivers.passes(stop - start):
                 jac[i, start + c] = out[i * k + c]
     return True
 
@@ -82,7 +83,7 @@ def _median(plan, values, valid):
     m = plan.m
     chosen = drivers.zeros(m)
     count = 0
-    for i in range(m):
+    for i in drivers.passes(m):
         if valid[i] != 0.0:
             # Insertion keeps ``chosen[:count]`` sorted.
             position = count
@@ -102,14 +103,14 @@ def _median(plan, values, valid):
 def _build(plan, x, jac, mask, use_scale, matrix, lu, piv, column, row, raw):
     """``JacobianModel.from_jacobian`` in place; False when the matrix is not finite."""
     n, m = plan.n, plan.m
-    for j in range(n):
+    for j in drivers.passes(n):
         column[j] = max(abs(x[j]), 1.0)
     if not use_scale:
         sizes = drivers.zeros(m)
         valid = drivers.zeros(m)
-        for i in range(m):
+        for i in drivers.passes(m):
             size = 0.0
-            for j in range(n):
+            for j in drivers.passes(n):
                 entry = abs(jac[i, j] * column[j])
                 # As np.max: a NaN entry gives a NaN size.
                 if entry != entry or entry > size:
@@ -119,11 +120,11 @@ def _build(plan, x, jac, mask, use_scale, matrix, lu, piv, column, row, raw):
                 valid[i] = 1.0
         typical = _median(plan, sizes, valid)
         largest = min(1.0e12, max(1.0e-10, typical * 1000.0))
-        for i in range(m):
+        for i in drivers.passes(m):
             row[i] = min(max(sizes[i], 1.0e-10), largest) if valid[i] != 0.0 else 1.0
     finite = True
-    for i in range(m):
-        for j in range(n):
+    for i in drivers.passes(m):
+        for j in drivers.passes(n):
             raw[i, j] = jac[i, j]
             value = jac[i, j] * column[j] / row[i]
             matrix[i, j] = value
@@ -139,11 +140,11 @@ def _build(plan, x, jac, mask, use_scale, matrix, lu, piv, column, row, raw):
 def _step(plan, lu, piv, column, scaled, dx):
     """``JacobianModel.step``: dx = -solve(scaled) * column scales."""
     rhs = drivers.zeros(plan.n)
-    for i in range(plan.n):
+    for i in drivers.passes(plan.n):
         rhs[i] = scaled[i]
     drivers.lu_solve(lu, piv, rhs)
     finite = True
-    for j in range(plan.n):
+    for j in drivers.passes(plan.n):
         dx[j] = -rhs[j] * column[j]
         if not math.isfinite(dx[j]):
             finite = False
@@ -154,7 +155,7 @@ def _broyden(plan, dx, change, matrix, lu, piv, column):
     """``JacobianModel.broyden`` for a dense matrix; False leaves the model as it was."""
     n = plan.n
     s = drivers.zeros(n)
-    for j in range(n):
+    for j in drivers.passes(n):
         s[j] = dx[j] / column[j]
     ss = float(np.dot(s, s))
     if not ss > 0.0:
@@ -162,22 +163,22 @@ def _broyden(plan, dx, change, matrix, lu, piv, column):
     product = matrix @ s
     updated = matrix + np.outer(change - product, s / ss)
     factors = drivers.zeros((n, n))
-    for i in range(n):
-        for j in range(n):
+    for i in drivers.passes(n):
+        for j in drivers.passes(n):
             if not math.isfinite(updated[i, j]):
                 return False
             factors[j, i] = updated[i, j]
     pivots = drivers.zeros(n)
     drivers.lu_factor(factors, pivots)
-    for i in range(n):
-        for j in range(n):
+    for i in drivers.passes(n):
+        for j in drivers.passes(n):
             if not math.isfinite(factors[j, i]):
                 return False
         if factors[i, i] == 0.0:
             return False
-    for i in range(n):
+    for i in drivers.passes(n):
         piv[i] = pivots[i]
-        for j in range(n):
+        for j in drivers.passes(n):
             matrix[i, j] = updated[i, j]
             lu[j, i] = factors[j, i]
     return True
@@ -212,14 +213,14 @@ def _predict(plan, x0, old_time, dt, prior, last, old_dt, last_time, flags, cont
     if flags[CONTROLS] != 1.0 or _controls_changed(plan, controls, current):
         return False
     same = True
-    for j in range(n):
+    for j in drivers.passes(n):
         if last[j] != x0[j]:
             same = False
     if not same:
         return False
     ratio = dt / old_dt
     moved = False
-    for j in range(n):
+    for j in drivers.passes(n):
         guess[j] = x0[j] + ratio * (x0[j] - prior[j])
         if not math.isfinite(guess[j]):
             return False
@@ -227,7 +228,7 @@ def _predict(plan, x0, old_time, dt, prior, last, old_dt, last_time, flags, cont
             moved = True
     if not moved:
         return False
-    for j in range(n):
+    for j in drivers.passes(n):
         change = abs(guess[j] - x0[j]) / max(max(abs(x0[j]), abs(prior[j])), 1.0)
         if change > 2.0:
             return False
@@ -239,31 +240,31 @@ def _predict(plan, x0, old_time, dt, prior, last, old_dt, last_time, flags, cont
     if not (h1 > 0.0 and h2 > 0.0):
         return True
     quadratic = drivers.zeros(n)
-    for j in range(n):
+    for j in drivers.passes(n):
         d1 = (x0[j] - prior[j]) / h1
         d0 = (prior[j] - oldest[j]) / h2
         quadratic[j] = x0[j] + dt * d1 + dt * (dt + h1) * (d1 - d0) / (h1 + h2)
         if not math.isfinite(quadratic[j]):
             return True
-    for j in range(n):
+    for j in drivers.passes(n):
         change = abs(quadratic[j] - x0[j]) / max(abs(x0[j]), 1.0)
         if change > 2.0 or quadratic[j] < lower[j] or quadratic[j] > upper[j]:
             return True
-    for j in range(n):
+    for j in drivers.passes(n):
         guess[j] = quadratic[j]
     return True
 
 
 def _scaled_norm(plan, r, row, scaled):
     norm = 0.0
-    for i in range(plan.m):
+    for i in drivers.passes(plan.m):
         scaled[i] = r[i] / row[i]
         norm = max(norm, abs(scaled[i]))
     return norm
 
 
 def _finite(plan, r):
-    for i in range(plan.m):
+    for i in drivers.passes(plan.m):
         if not math.isfinite(r[i]):
             return False
     return True
@@ -290,7 +291,7 @@ def run(plan, work):
     h2 = inputs[6]
     flags = drivers.zeros(7)
     given = drivers.numbers(work, "flags")
-    for index in range(7):
+    for index in drivers.passes(7):
         flags[index] = given[index]
     recovery = flags[RECOVERY]
     stops = drivers.numbers(work, "stops")
@@ -307,25 +308,25 @@ def run(plan, work):
     row = drivers.zeros(m)
     raw = drivers.zeros((m, n))
     given_model = drivers.numbers(work, "model")
-    for index in range(4):
+    for index in drivers.passes(4):
         model[index] = given_model[index]
     given_matrix = drivers.numbers(work, "matrix")
     given_lu = drivers.numbers(work, "lu")
     given_raw = drivers.numbers(work, "raw")
-    for i in range(n):
-        for j in range(n):
+    for i in drivers.passes(n):
+        for j in drivers.passes(n):
             matrix[i, j] = given_matrix[i, j]
             lu[i, j] = given_lu[i, j]
-    for i in range(m):
-        for j in range(n):
+    for i in drivers.passes(m):
+        for j in drivers.passes(n):
             raw[i, j] = given_raw[i, j]
     given_piv = drivers.numbers(work, "piv")
     given_column = drivers.numbers(work, "column")
     given_row = drivers.numbers(work, "row")
-    for j in range(n):
+    for j in drivers.passes(n):
         piv[j] = given_piv[j]
         column[j] = given_column[j]
-    for i in range(m):
+    for i in drivers.passes(m):
         row[i] = given_row[i]
 
     prior = drivers.zeros(n)
@@ -334,7 +335,7 @@ def run(plan, work):
     given_prior = drivers.numbers(work, "prior")
     given_last = drivers.numbers(work, "last")
     given_oldest = drivers.numbers(work, "oldest")
-    for j in range(n):
+    for j in drivers.passes(n):
         prior[j] = given_prior[j]
         last[j] = given_last[j]
         oldest[j] = given_oldest[j]
@@ -342,7 +343,7 @@ def run(plan, work):
     controls = drivers.zeros(max(controls_count, 1))
     current = drivers.zeros(max(controls_count, 1))
     given_controls = drivers.numbers(work, "controls")
-    for index in range(controls_count):
+    for index in drivers.passes(controls_count):
         controls[index] = given_controls[index]
 
     # Kept to undo a failed step.
@@ -374,13 +375,13 @@ def run(plan, work):
 
     count = 0
     reason = FULL
-    for slot in range(plan.capacity):
+    for slot in drivers.passes(plan.capacity):
         # The step the general loop would take, if it is plain.
         now = t
         target = min(now + nominal, t_final)
         tolerance = 1.0e-12 * max(1.0, abs(now), abs(target))
         blocked = False
-        for index in range(plan.stop_count):
+        for index in drivers.passes(plan.stop_count):
             point = stops[index]
             if point > now + tolerance and point <= target + tolerance:
                 blocked = True
@@ -390,7 +391,7 @@ def run(plan, work):
         if t_final - t_new <= tolerance or t_new >= t_final:
             blocked = True
         dt = t_new - now
-        for index in range(plan.start_count):
+        for index in drivers.passes(plan.start_count):
             begin = starts[index]
             if begin > now + _resolution(begin, now) and abs(begin - t_new) <= _resolution(begin, t_new):
                 blocked = True
@@ -398,26 +399,26 @@ def run(plan, work):
             reason = STOPPED
             break
 
-        for span in range(plan.values_count):
-            for index in range(plan.values_starts[span], plan.values_stops[span]):
+        for span in drivers.passes(plan.values_count):
+            for index in drivers.span(plan.values_starts[span], plan.values_stops[span]):
                 keep_values[index] = values[index]
-        for span in range(plan.previous_count):
-            for index in range(plan.previous_starts[span], plan.previous_stops[span]):
+        for span in drivers.passes(plan.previous_count):
+            for index in drivers.span(plan.previous_starts[span], plan.previous_stops[span]):
                 keep_previous[index] = previous[index]
-        for span in range(plan.second_count):
-            for index in range(plan.second_starts[span], plan.second_stops[span]):
+        for span in drivers.passes(plan.second_count):
+            for index in drivers.span(plan.second_starts[span], plan.second_stops[span]):
                 keep_second[index] = second[index]
-        for index in range(4):
+        for index in drivers.passes(4):
             saved_model[index] = model[index]
-        for i in range(n):
+        for i in drivers.passes(n):
             saved_piv[i] = piv[i]
             saved_column[i] = column[i]
-            for j in range(n):
+            for j in drivers.passes(n):
                 saved_matrix[i, j] = matrix[i, j]
                 saved_lu[i, j] = lu[i, j]
-        for i in range(m):
+        for i in drivers.passes(m):
             saved_row[i] = row[i]
-            for j in range(n):
+            for j in drivers.passes(n):
                 saved_raw[i, j] = raw[i, j]
         saved_counts = (counts[RESIDUALS], counts[BUILDS])
 
@@ -439,13 +440,13 @@ def run(plan, work):
         if failed:
             reason = ENTRY
         else:
-            for j in range(n):
+            for j in drivers.passes(n):
                 x0[j] = values[plan.unknowns[j]]
-            for index in range(controls_count):
+            for index in drivers.passes(controls_count):
                 current[index] = values[plan.control_offsets[index]]
             predicted = _predict(plan, x0, now, dt, prior, last, old_dt, last_time, flags, controls,
                                  current, oldest, h2, lower, upper, guess)
-            for j in range(n):
+            for j in drivers.passes(n):
                 start_point[j] = guess[j] if predicted else x0[j]
                 x[j] = start_point[j]
 
@@ -485,7 +486,7 @@ def run(plan, work):
                         counts[RESIDUALS] += 1
             threshold = 3.0 + plan.rebuild_cost
             if not failed and not converged:
-                for iteration in range(1, plan.max_iterations + 1):
+                for iteration in drivers.span(1, plan.max_iterations + 1):
                     iterations = iteration
                     rebuild = False
                     if not _step(plan, lu, piv, column, scaled, dx):
@@ -496,8 +497,10 @@ def run(plan, work):
                     moved = False
                     trial_norm = 0.0
                     if not rebuild:
-                        for alpha in _ALPHAS:
-                            for j in range(n):
+                        alpha = 2.0
+                        for _ in drivers.passes(len(_ALPHAS)):
+                            alpha = 0.5 * alpha
+                            for j in drivers.passes(n):
                                 trial[j] = min(max(x[j] + alpha * dx[j], lower[j]), upper[j])
                             ok = _residual(plan, trial, r_trial)
                             calls += 1
@@ -518,9 +521,9 @@ def run(plan, work):
                         if failed:
                             break
                         if converged:
-                            for j in range(n):
+                            for j in drivers.passes(n):
                                 x[j] = trial[j]
-                            for i in range(m):
+                            for i in drivers.passes(m):
                                 r[i] = r_trial[i]
                             break
                         if not moved:
@@ -530,15 +533,15 @@ def run(plan, work):
                             rebuild = True
                     if not rebuild:
                         contraction = trial_norm / norm if norm > 0.0 else 0.0
-                        for j in range(n):
+                        for j in drivers.passes(n):
                             dx[j] = trial[j] - x[j]
-                        for i in range(m):
+                        for i in drivers.passes(m):
                             change[i] = trial_scaled[i] - scaled[i]
                         if _broyden(plan, dx, change, matrix, lu, piv, column):
                             model[AGE] += 1.0
-                        for j in range(n):
+                        for j in drivers.passes(n):
                             x[j] = trial[j]
-                        for i in range(m):
+                        for i in drivers.passes(m):
                             r[i] = r_trial[i]
                             scaled[i] = trial_scaled[i]
                         norm = trial_norm
@@ -577,26 +580,26 @@ def run(plan, work):
                 failed = True
                 reason = ENTRY
         if failed:
-            for span in range(plan.values_count):
-                for index in range(plan.values_starts[span], plan.values_stops[span]):
+            for span in drivers.passes(plan.values_count):
+                for index in drivers.span(plan.values_starts[span], plan.values_stops[span]):
                     values[index] = keep_values[index]
-            for span in range(plan.previous_count):
-                for index in range(plan.previous_starts[span], plan.previous_stops[span]):
+            for span in drivers.passes(plan.previous_count):
+                for index in drivers.span(plan.previous_starts[span], plan.previous_stops[span]):
                     previous[index] = keep_previous[index]
-            for span in range(plan.second_count):
-                for index in range(plan.second_starts[span], plan.second_stops[span]):
+            for span in drivers.passes(plan.second_count):
+                for index in drivers.span(plan.second_starts[span], plan.second_stops[span]):
                     second[index] = keep_second[index]
-            for index in range(4):
+            for index in drivers.passes(4):
                 model[index] = saved_model[index]
-            for i in range(n):
+            for i in drivers.passes(n):
                 piv[i] = saved_piv[i]
                 column[i] = saved_column[i]
-                for j in range(n):
+                for j in drivers.passes(n):
                     matrix[i, j] = saved_matrix[i, j]
                     lu[i, j] = saved_lu[i, j]
-            for i in range(m):
+            for i in drivers.passes(m):
                 row[i] = saved_row[i]
-                for j in range(n):
+                for j in drivers.passes(n):
                     raw[i, j] = saved_raw[i, j]
             counts[RESIDUALS] = saved_counts[0]
             counts[BUILDS] = saved_counts[1]
@@ -608,30 +611,30 @@ def run(plan, work):
         table[count, 2] = calls
         table[count, 3] = builds
         table[count, 4] = iterations
-        for i in range(m):
+        for i in drivers.passes(m):
             table[count, 5 + i] = r[i]
-        for i in range(m):
+        for i in drivers.passes(m):
             table[count, 5 + m + i] = row[i]
-        for index in range(plan.record_count):
+        for index in drivers.passes(plan.record_count):
             table[count, 5 + 2 * m + index] = values[plan.records[index]]
-        for j in range(n):
+        for j in drivers.passes(n):
             last_start[j] = start_point[j]
             last_x[j] = x[j]
-        for i in range(m):
+        for i in drivers.passes(m):
             last_row[i] = row[i]
         consistent = flags[HAS_PRIOR] != 0.0 and flags[HAS_LAST] != 0.0 and flags[HAS_LAST_DT] != 0.0
         if consistent:
-            for j in range(n):
+            for j in drivers.passes(n):
                 if last[j] != x0[j]:
                     consistent = False
         if consistent:
-            for j in range(n):
+            for j in drivers.passes(n):
                 oldest[j] = prior[j]
             h2 = old_dt
             flags[HAS_OLDER] = 1.0
         else:
             flags[HAS_OLDER] = 0.0
-        for j in range(n):
+        for j in drivers.passes(n):
             prior[j] = x0[j]
             last[j] = values[plan.unknowns[j]]
         flags[HAS_PRIOR] = 1.0
@@ -641,13 +644,13 @@ def run(plan, work):
         last_time = t_new
         old_dt = dt
         # Controls as the accepted step leaves them, after held commands are committed.
-        for index in range(controls_count):
+        for index in drivers.passes(controls_count):
             current[index] = values[plan.control_offsets[index]]
         if flags[CONTROLS] == 2.0 or (flags[CONTROLS] == 1.0 and _controls_changed(plan, controls, current)):
             recovery = 16.0
         elif recovery > 0.0:
             recovery -= 1.0
-        for index in range(controls_count):
+        for index in drivers.passes(controls_count):
             controls[index] = current[index]
         flags[CONTROLS] = 1.0
         t = t_new
@@ -659,26 +662,26 @@ def run(plan, work):
     inputs[5] = last_time
     inputs[6] = h2
     flags[RECOVERY] = recovery
-    for index in range(7):
+    for index in drivers.passes(7):
         given[index] = flags[index]
-    for index in range(4):
+    for index in drivers.passes(4):
         given_model[index] = model[index]
-    for i in range(n):
-        for j in range(n):
+    for i in drivers.passes(n):
+        for j in drivers.passes(n):
             given_matrix[i, j] = matrix[i, j]
             given_lu[i, j] = lu[i, j]
-    for i in range(m):
-        for j in range(n):
+    for i in drivers.passes(m):
+        for j in drivers.passes(n):
             given_raw[i, j] = raw[i, j]
-    for j in range(n):
+    for j in drivers.passes(n):
         given_piv[j] = piv[j]
         given_column[j] = column[j]
         given_prior[j] = prior[j]
         given_last[j] = last[j]
         given_oldest[j] = oldest[j]
-    for i in range(m):
+    for i in drivers.passes(m):
         given_row[i] = row[i]
-    for index in range(controls_count):
+    for index in drivers.passes(controls_count):
         given_controls[index] = controls[index]
     out = drivers.numbers(work, "outputs")
     out[0] = count
@@ -687,10 +690,10 @@ def run(plan, work):
     out[3] = counts[BUILDS]
     start_out = drivers.numbers(work, "start")
     x_out = drivers.numbers(work, "x")
-    for j in range(n):
+    for j in drivers.passes(n):
         start_out[j] = last_start[j]
         x_out[j] = last_x[j]
     table_out = drivers.numbers(work, "table")
-    for i in range(plan.capacity):
-        for j in range(plan.columns):
+    for i in drivers.passes(plan.capacity):
+        for j in drivers.passes(plan.columns):
             table_out[i, j] = table[i, j]

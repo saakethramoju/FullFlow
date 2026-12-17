@@ -201,6 +201,11 @@ def passes(count):
     return range(count)
 
 
+def span(start, stop):
+    """``range(start, stop)``, kept as a loop in compiled code."""
+    return range(start, stop)
+
+
 def start_derivatives(block):
     """Compiled with derivatives: the block's outputs start with none."""
 

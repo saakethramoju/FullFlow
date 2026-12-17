@@ -170,10 +170,17 @@ class Guard:
         self.digest = digest
 
 
+# Arrays up to this many bytes are kept as a copy, which compares faster than a hash.
+_COPIED_BYTES = 1 << 24
+
+
 def _digest(array):
     if array.dtype.hasobject:
         return (array.shape, tuple(map(id, array.ravel())))
-    return (array.shape, array.dtype.str, hashlib.blake2b(np.ascontiguousarray(array).view(np.uint8), digest_size=16).digest())
+    data = np.ascontiguousarray(array)
+    if data.nbytes <= _COPIED_BYTES:
+        return (array.shape, array.dtype.str, data.tobytes())
+    return (array.shape, array.dtype.str, hashlib.blake2b(data.view(np.uint8), digest_size=16).digest())
 
 
 def _same(a, b):

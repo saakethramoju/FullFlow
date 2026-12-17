@@ -166,7 +166,6 @@ _COMPARE_LLVM = {ast.Lt: "<", ast.LtE: "<=", ast.Gt: ">", ast.GtE: ">=", ast.Eq:
 
 # Runtime loops are unrolled when they run this many times or fewer.
 UNROLL_LOOPS = 8
-_COUNTERS = itertools.count()
 # Loops that must be unrolled may run at most this many times.
 MAX_UNROLL = 512
 
@@ -633,7 +632,7 @@ class Reader:
             raise Unsupported("loop target")
 
         # Each loop has its own counter, so a loop inside it keeps the outer one.
-        counter = f"\0i{next(_COUNTERS)}"
+        counter = f"\0i{id(node)}"
         def condition(names):
             return self.code.compare("<" if (known and step > 0) or not known else ">",
                                      names[counter], self.as_scalar(stop))
@@ -714,7 +713,7 @@ class Reader:
             finally:
                 del frame.returns[count:]
 
-        carried = self.code.loop_types(names, trial_pass)
+        carried = self.code.loop_types(names, trial_pass, node)
         result = self.code.loop(names, carried, lambda current: self._loop_pass(node, frame, current, condition, body, advance))
         for key in extra:
             result.pop(key, None)

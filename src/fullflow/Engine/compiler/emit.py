@@ -94,6 +94,7 @@ class Emitter:
             self.error_status = self.builder.alloca(I32)
         self._constants = {}
         self.scratch = scratch
+        self._loop_types = {}
 
     # ---- Blocks and storage -------------------------------------------------
     def block(self, name=""):
@@ -927,8 +928,27 @@ class Emitter:
         return pointer
 
     # ---- Loops on runtime tests --------------------------------------------------
-    def loop_types(self, names, one_pass):
-        """Find the names a loop body changes, by passes whose code is discarded."""
+    def loop_types(self, names, one_pass, node=None):
+        """Find the names a loop body changes, by passes whose code is discarded.
+
+        The answer depends only on the loop and the kinds of the names going
+        in, so a loop read again inside an outer loop's passes reuses it.
+        """
+        key = None
+        if node is not None:
+            try:
+                key = (id(node), tuple(sorted((name, _kind_key(value)) for name, value in names.items())))
+                found = self._loop_types.get(key)
+            except TypeError:
+                key, found = None, None
+            if found is not None:
+                return dict(found)
+        carried = self._settle_loop_types(names, one_pass)
+        if key is not None:
+            self._loop_types[key] = dict(carried)
+        return carried
+
+    def _settle_loop_types(self, names, one_pass):
         carried = {}
         for _ in range(6):
             start = self.mark()
@@ -1042,6 +1062,19 @@ def add_incoming(value, conformed, block):
         for item, part in zip(value, conformed):
             if isinstance(item, (Scalar, Array, tuple, list)):
                 add_incoming(item, part, block)
+
+
+def _kind_key(value):
+    """What a loop's types depend on in a value: its kind for runtime values, else the value."""
+    if isinstance(value, Scalar):
+        return ("scalar", value.kind, value.numpy, value.tangent is not None)
+    if isinstance(value, Array):
+        return ("array", value.dtype, value.shape, value.tangent is not None)
+    if isinstance(value, (tuple, list)):
+        return (type(value).__name__,) + tuple(_kind_key(item) for item in value)
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return (type(value).__name__, value)
+    return ("object", id(value))
 
 
 class _Missing:

@@ -65,7 +65,8 @@ class _NetworkSnapshot:
         for obj, names, references in reversed(self.runtime_attributes):
             current = vars(obj) if hasattr(obj, "__dict__") else {}
             current_names = set(_field_names(obj)) | set(current)
-            for name in current_names - names:
+            # The grouped-equation cache follows the structure, which a restore keeps.
+            for name in current_names - names - {"_fullflow_equation_layouts"}:
                 if name in current:
                     del current[name]
                 else:

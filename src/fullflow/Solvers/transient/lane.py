@@ -165,7 +165,7 @@ class Lane:
         compiled._allocate()
         plan = stepping.Plan()
         plan.n, plan.m, plan.lanes = n, m, compiled.lanes
-        plan.chunks = tuple(range(0, n, compiled.lanes))
+        plan.chunk_count = -(-n // compiled.lanes)
         plan.values_size = layout.sizes["values"]
         plan.tangent_starts = np.array([start for start, _ in compiled.tangent_ranges], dtype=np.int64)
         plan.tangent_stops = np.array([stop for _, stop in compiled.tangent_ranges], dtype=np.int64)
