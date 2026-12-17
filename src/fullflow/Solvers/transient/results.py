@@ -27,12 +27,15 @@ class TransientHistory:
             return
         self.output_times.append(time_value)
         if self.mode == "tracked":
-            rows = self.records.add_records(network.tracked_records(), time_value)
+            self.records.add_records(network.tracked_records(), time_value)
         else:
             self.records.capture(network, cache, issue)
-            rows = self.records.add_records(network._save_records(), time_value)
-        if self.mode == "full":
-            self.track_records.extend(row for row in rows if row["component_type"] == "TrackedState")
+            self.records.add_records(network._save_records(), time_value)
+
+    def add_block(self, block) -> None:
+        """Accepted compiled steps, before the step the next ``append`` records."""
+        self.output_times.extend(block.times.tolist())
+        self.records.add_block(block)
 
     def append_records(self, records, time_value: float) -> None:
         """Tracked records made elsewhere, for the modes that keep only tracked values."""
@@ -105,7 +108,8 @@ class TransientHistory:
             filename,
             network_name=network.name,
             history_records=self.records if self.mode == "full" else [],
-            track_records=self.records if self.mode == "tracked" else self.track_records,
+            track_records=self.records if self.mode == "tracked" else [
+                row for row in self.records if row["component_type"] == "TrackedState"],
             step_rows=step_rows,
             final_records=network._save_records(),
             output_times=self.output_times,
@@ -143,6 +147,19 @@ class DiagnosticSummary:
             self.jacobian_evaluations += int(getattr(sol, "njev", 0) or 0)
             self.cost += float(getattr(sol, "cost", 0.0) or 0.0)
         self.last = row
+
+    def extend(self, dts, worst, nfev, njev, costs, last):
+        """``append`` for accepted steps given as lists, without retries."""
+        self.steps += len(dts)
+        low, high = min(dts), max(dts)
+        self.min_dt = low if self.min_dt is None else min(self.min_dt, low)
+        self.max_dt = high if self.max_dt is None else max(self.max_dt, high)
+        self.worst_residual = max(self.worst_residual, max(worst))
+        self.function_evaluations += sum(int(value) for value in nfev)
+        self.jacobian_evaluations += sum(int(value) for value in njev)
+        for cost in costs:
+            self.cost += cost
+        self.last = last
 
     def result(self, *, final_time, elapsed, start_time, work, stop_reason):
         return {

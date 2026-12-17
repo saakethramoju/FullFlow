@@ -15,13 +15,20 @@ import time
 import numpy as np
 from scipy.optimize import OptimizeResult
 
+from fullflow.Engine.compiler.context import RUNTIME_ATTRIBUTES
+from fullflow.Solvers.linearization.checkpoints import _copy
+from fullflow.Solvers.state_copy import copy_state_value, field_names
 from fullflow.System.State import State, is_state_like
+
+from .blocks import StepBlock, derived_states, record_sources, slot_value
 
 
 # Runs of plain steps use the compiled buffers; False solves every step in the general way.
 ENABLED = True
 # The step loop of those runs is compiled too; False keeps it in Python.
 STEPPER = True
+# Record every step of a full history the slow way, as a check.
+REPLAY = False
 
 
 class _Holder:
@@ -106,6 +113,21 @@ class Lane:
         finally:
             if context is not None:
                 context.trial, context.h = saved
+        # Records that are formulas of other States, kept by compiled code for a full history.
+        self.derived = derived_states(network)
+        self.deriver = _Holder()
+        self.derive = None
+        try:
+            for index, source in enumerate(self.derived):
+                value = network._safe_value(source)
+                setattr(self.deriver, f"value_{index}",
+                        np.array(value, dtype=float) if isinstance(value, np.ndarray) else value)
+            if self.derived:
+                self.derive = compiled.entry(drivers.record_all, [context, self.deriver, self.derived])
+        except (CompileFailure, TypeError, ValueError):
+            self.derive = None
+        self.derived_slots = ({id(state): layout.find(self.deriver, f"value_{index}")
+                               for index, state in enumerate(self.derived)} if self.derive is not None else {})
         self.compiled_history = {id(state) for state in history
                                  if layout.find(state, "_previous") is not None}
         self.clock_slot = layout.find(clock, "_value")
@@ -124,6 +146,13 @@ class Lane:
             self.types.append(np.ndarray if isinstance(value, np.ndarray) else type(value))
         self.step = step
         self.controls = self._control_layout()
+        # Where a step's stored values sit, for a full history.
+        stored = []
+        for buffer in ("values", "previous", "second"):
+            ranges = compiled.stored_ranges(buffer)
+            stored.append(np.array([i for start, stop in ranges for i in range(start, stop)], dtype=np.int64))
+        self.stored_index = tuple(stored)
+        self.stored_width = sum(len(index) for index in stored)
         self.switches = switches
         self.stepper = None
         self.stepper_reason = None
@@ -148,10 +177,12 @@ class Lane:
         records = [offset for slot in self.record_slots for offset in range(slot.offset, slot.offset + slot.size)]
         capacity = 64
         columns = 5 + 2 * m + len(records)
+        stored_column = columns
+        columns += self.stored_width + 2 * n
         controls = max(len(self.controls), 1)
         work = _Holder()
         arrays = {
-            "inputs": np.zeros(7), "flags": np.zeros(7), "stops": np.full(4, np.inf),
+            "inputs": np.zeros(7), "flags": np.zeros(8), "stops": np.full(4, np.inf),
             "starts": np.full(8, np.inf), "lower": np.zeros(n), "upper": np.zeros(n), "mask": np.zeros(m),
             "model": np.zeros(4), "matrix": np.zeros((n, n)), "lu": np.zeros((n, n)), "raw": np.zeros((m, n)),
             "piv": np.zeros(n), "column": np.zeros(n), "row": np.zeros(m), "prior": np.zeros(n),
@@ -174,6 +205,7 @@ class Lane:
         plan.second_size = layout.sizes["second"]
         plan.plain, plan.derivative = compiled.plain, compiled.derivative
         plan.commands, plan.accept, plan.predict = self.commands, self.accept, self.predict
+        plan.derive, plan.has_derive = self.derive, self.derive is not None
         plan.has_predict = self.predict is not None
         plan.clock = self.clock_slot.offset
         plan.h = self.h_slot.offset if self.h_slot is not None else -1
@@ -194,6 +226,10 @@ class Lane:
             setattr(plan, f"{buffer}_starts", np.array([start for start, _ in ranges], dtype=np.int64))
             setattr(plan, f"{buffer}_stops", np.array([stop for _, stop in ranges], dtype=np.int64))
             setattr(plan, f"{buffer}_count", len(ranges))
+            widths = np.array([stop - start for start, stop in ranges], dtype=np.int64)
+            setattr(plan, f"{buffer}_columns", stored_column + np.concatenate(([0], np.cumsum(widths)[:-1])).astype(np.int64))
+            stored_column += int(widths.sum())
+        plan.points_column = stored_column
         sizes = dict(layout.sizes)
         stepper = compiled.entry(stepping.run, [plan, work])
         if dict(layout.sizes) != sizes:
@@ -204,7 +240,7 @@ class Lane:
     # ---- Running ------------------------------------------------------------------
     def run(self, t_final, nominal_dt, rtol, breakpoints, summary, history):
         """Solve plain steps from the network's time; returns how many were accepted."""
-        if not ENABLED or history.mode == "full":
+        if not ENABLED:
             return 0
         context = self.rates
         saved = (context.trial, context.h) if context is not None else None
@@ -378,7 +414,8 @@ class Lane:
                 model, scale_step = model_before, scale_before
                 self._restore(saved)
                 break
-            if not compiled.call_entry(self.accept):
+            if not compiled.call_entry(self.accept) or (
+                    history.mode == "full" and self.derive is not None and not compiled.call_entry(self.derive)):
                 work["residual_calls"], work["newton_jacobian_builds"], engine["compiled_jacobians"] = counts
                 model, scale_step = model_before, scale_before
                 self._restore(saved)
@@ -386,9 +423,14 @@ class Lane:
             elapsed = time.perf_counter() - began
             work["implicit_step_calls"] += 1
             work["newton_attempts"] += 1
-            row = [values[slot.offset:slot.offset + slot.size].reshape(slot.shape).copy() if slot.shape
-                   else float(values[slot.offset]) for slot in self.record_slots]
-            steps.append((t_new, dt, start, x.copy(), r, calls[0], builds, iterations, model.row_scale, elapsed, row))
+            row = np.concatenate([values[slot.offset:slot.offset + slot.size] for slot in self.record_slots]
+                                 or [np.zeros(0)])
+            stored = (np.concatenate([values[self.stored_index[0]], buffers["previous"][self.stored_index[1]],
+                                      buffers["second"][self.stored_index[2]]])
+                      if history.mode == "full" else None)
+            scales = model.row_scale if model.row_scale is not None else np.full(len(r), np.nan)
+            steps.append((t_new, dt, calls[0], builds, iterations, r, scales, elapsed, row, stored,
+                          np.array(start, dtype=float), x.copy()))
             consistent = (previous_x is not None and accepted_x is not None and accepted_dt is not None
                           and accepted_x.shape == x0.shape and np.array_equal(accepted_x, x0))
             older = (previous_x, accepted_dt) if consistent else None
@@ -406,6 +448,16 @@ class Lane:
             t = t_new
         if not steps:
             return 0
+        full = history.mode == "full"
+        column = lambda index, kind=float: np.array([line[index] for line in steps], dtype=kind)
+        steps = Steps(column(0), column(1), column(2, np.int64), column(3, np.int64), column(4, np.int64),
+                      np.array([line[5] for line in steps]).reshape(len(steps), -1),
+                      np.array([line[6] for line in steps]).reshape(len(steps), -1), column(7),
+                      np.array([line[8] for line in steps]).reshape(len(steps), -1),
+                      np.array([line[9] for line in steps]) if full else None,
+                      np.array([line[10] for line in steps]) if full else None,
+                      np.array([line[11] for line in steps]) if full else None,
+                      steps[-1][10], steps[-1][11])
         self._finish(steps, model, scale_step, previous_x, accepted_x, accepted_dt, accepted_time,
                      accepted_controls, older, summary, history)
         return len(steps)
@@ -459,7 +511,8 @@ class Lane:
             control_state, control_values = 2.0, np.zeros(max(len(self.controls), 1))
         fits = lambda array: array is not None and np.shape(array) == (n,)
         has_older = older is not None and fits(older[0]) and older[1] is not None
-        flags = np.zeros(7)
+        flags = np.zeros(8)
+        flags[stepping.FULL_HISTORY] = history.mode == "full"
         flags[stepping.HAS_PRIOR] = fits(prior)
         flags[stepping.HAS_LAST] = fits(last)
         flags[stepping.HAS_LAST_DT] = old_dt is not None
@@ -527,17 +580,17 @@ class Lane:
         engine["compiled_jacobians"] += builds
         work["implicit_step_calls"] += len(table)
         work["newton_attempts"] += len(table)
-        steps = []
-        for index, line in enumerate(table):
-            record, place = [], 5 + 2 * m
-            for slot in self.record_slots:
-                part = line[place:place + slot.size]
-                record.append(part.reshape(slot.shape).copy() if slot.shape else float(part[0]))
-                place += slot.size
-            final = index == len(table) - 1
-            steps.append((float(line[0]), float(line[1]), get("start") if final else None,
-                          get("x") if final else None, line[5:5 + m].copy(), int(line[2]), int(line[3]),
-                          int(line[4]), line[5 + m:5 + 2 * m].copy(), elapsed, record))
+        full = history.mode == "full"
+        place = 5 + 2 * m
+        records = place + sum(slot.size for slot in self.record_slots)
+        points = records + self.stored_width
+        steps = Steps(
+            table[:, 0], table[:, 1], table[:, 2].astype(np.int64), table[:, 3].astype(np.int64),
+            table[:, 4].astype(np.int64), table[:, 5:5 + m], table[:, 5 + m:5 + 2 * m],
+            np.full(len(table), elapsed), table[:, place:records],
+            table[:, records:points] if full else None,
+            table[:, points:points + n] if full else None, table[:, points + n:points + 2 * n] if full else None,
+            get("start"), get("x"))
         state = get("model")
         if state[stepping.HAS]:
             model = object.__new__(JacobianModel)
@@ -640,29 +693,38 @@ class Lane:
     # ---- Bringing Python up to date ----------------------------------------------------
     def _finish(self, steps, model, scale_step, previous_x, accepted_x, accepted_dt, accepted_time,
                 accepted_controls, older, summary, history):
-        from fullflow.Engine.newton import JacobianModel  # noqa: F401
-        from fullflow.Solvers.transient.operations import StepDiagnostics
-        from fullflow.Solvers.equation_scaling import EquationScaling
-
         solver, step, cache, compiled, network = self.solver, self.step, self.cache, self.compiled, self.network
         compiled.layout.scatter(compiled.buffers)
-        network.time.value = steps[-1][0]
+        network.time.value = float(steps.times[-1])
         count = len(steps)
-        # History of States the code does not hold: their values did not change.
-        for state in self.history_states:
-            if id(state) not in self.compiled_history:
-                for _ in range(min(count, 2)):
-                    state.store_previous()
+        full = history.mode == "full"
+        # History of States the code does not hold: each step shifted it.
+        loose = [state for state in self.history_states if id(state) not in self.compiled_history]
+        before = {id(state): copy_state_value(state._previous) for state in loose} if full else None
+        for state in loose:
+            for _ in range(min(count, 2)):
+                state.store_previous()
+        if full and count > 1:
+            written = compiled.layout.written
+            for state in loose:
+                slot = compiled.layout.find(state, "_value")
+                if slot is not None and (id(state), "_value") in written:
+                    state._second_previous = slot_value(slot, steps.stored[-2], self._stored_column(slot))
         # Components and rates hold the last step size, as after a general step.
-        cache.set_transient_context(dt=steps[-1][1])
+        cache.set_transient_context(dt=float(steps.dts[-1]))
         if self.rates is not None:
             self.rates.trial = False
-        # Commands: the Python bookkeeping of the last accepted point.
-        last_time = steps[-1][0]
-        for sequence in self.sequences:
-            for entry in sequence._command_entries:
-                sequence._apply_command(entry, last_time)
-                entry.commit()
+        # Commands: the Python bookkeeping of each accepted step.
+        entries = [] if full else None
+        commands = [entry for sequence in self.sequences for entry in sequence._command_entries]
+        for time_value in (steps.times.tolist() if commands else ()):
+            for sequence in self.sequences:
+                for entry in sequence._command_entries:
+                    sequence._apply_command(entry, time_value)
+                    entry.commit()
+            if full and commands:
+                entries.append({id(entry): {name: _copy(getattr(entry, name)) for name in field_names(entry)}
+                                for entry in commands})
         if self.events:
             memory = self.memory
             layout = compiled.layout
@@ -681,7 +743,7 @@ class Lane:
         step._accepted_residual_count = compiled.rows
         step._accepted_control_values = accepted_controls
         step._older_step = older
-        step._accepted_equation_scales = np.array(steps[-1][8], dtype=float, copy=True)
+        step._accepted_equation_scales = np.array(steps.scales[-1], dtype=float, copy=True)
         step._clear_newton_jacobian()
         step._engine_jacobian = model
         step._engine_scale_step = scale_step
@@ -691,60 +753,208 @@ class Lane:
         names = self.tracked_names
         owner = network.name
         types = self.types
-        full = history.mode == "full"
-        for index, (t_new, dt, start, x, r, nfev, builds, iterations, row_scale, elapsed, row) in enumerate(steps):
-            scaling = EquationScaling(np.ones(len(r), dtype=bool), row_scale)
-            scaled = scaling.residual(r)
-            last = index == count - 1
-            if full or last:
-                sol = OptimizeResult(
-                    x=x, fun=scaled, success=True, status=1, message="Newton converged.",
-                    nfev=nfev, njev=builds, nit=iterations, cost=0.5 * float(np.dot(scaled, scaled)),
-                    optimality=0.0, active_mask=np.zeros(len(x), dtype=int))
-                diagnostics = StepDiagnostics(time=t_new, dt=dt, x0=start, sol=sol, residual=r,
-                                              elapsed_time=elapsed)
-                diagnostics.scaled_residual = scaled.copy()
-            else:
-                diagnostics = _Light(t_new, dt, r, nfev, builds, 0.5 * float(np.dot(scaled, scaled)))
-            summary.append(diagnostics)
-            if full:
-                solver.step_diagnostics.append(diagnostics)
-            elif last:
-                solver.step_diagnostics[:] = [diagnostics]
-            records = []
-            for name, kind, value in zip(names, types, row):
-                if kind is np.ndarray:
-                    value = np.array(value, dtype=float)
-                elif kind is not float:
-                    value = kind(value)
-                records.append({"component_name": owner, "component_type": "TrackedState",
-                                "attribute": name, "value": value})
-            history.append_records(records, t_new)
+        scaled = steps.scaled()
+        costs = [0.5 * float(np.dot(row, row)) for row in scaled]
+        worst = (np.max(np.abs(steps.residuals), axis=1) if steps.residuals.shape[1]
+                 else np.zeros(count)).tolist()
+        last_step = steps.diagnostics(count - 1, costs[-1], scaled[-1])
+        summary.extend(steps.dts.tolist(), worst, steps.nfev.tolist(), steps.builds.tolist(), costs, last_step)
+        if full:
+            if count > 1:
+                solver.step_diagnostics.defer(_DiagnosticPart(steps, costs, scaled))
+            solver.step_diagnostics.append(last_step)
+        else:
+            solver.step_diagnostics[:] = [last_step]
+        tracked = [self._tracked_column(steps, index) for index in range(len(self.tracked))]
+        if full:
+            self._full_history(steps, history, loose, before, entries, tracked)
+        else:
+            for i, time_value in enumerate(steps.times.tolist()):
+                history.append_records([{"component_name": owner, "component_type": "TrackedState",
+                                         "attribute": name, "value": _copy(column[i])}
+                                        for name, column in zip(names, tracked)], time_value)
         return count
 
+    def _tracked_column(self, steps, index):
+        """Tracked value ``index`` at each step, as Python holds it."""
+        start = sum(slot.size for slot in self.record_slots[:index])
+        slot, kind = self.record_slots[index], self.types[index]
+        part = steps.tracked[:, start:start + slot.size]
+        if kind is np.ndarray:
+            return [np.array(row.reshape(slot.shape), dtype=float) for row in part]
+        if kind is float:
+            return part[:, 0].tolist()
+        return [kind(value) for value in part[:, 0].tolist()]
 
-class _Light:
-    """What the step summary reads from one accepted step."""
+    # ---- Full history ---------------------------------------------------------------
+    def _stored_column(self, slot):
+        """Column of ``slot`` in a step's stored values."""
+        index = self.stored_index
+        place = {"values": 0, "previous": 1, "second": 2}[slot.buffer]
+        base = sum(len(part) for part in index[:place])
+        return base + int(np.searchsorted(index[place], slot.offset))
 
-    __slots__ = ("time", "dt", "residual", "retries", "sol")
+    def _full_history(self, steps, history, loose, before, entries, tracked):
+        """Records and operating points of every step, as the general solver keeps them."""
+        network, cache, compiled = self.network, self.cache, self.compiled
+        layout = compiled.layout
+        last_time = float(steps.times[-1])
+        if len(steps) > 1:
+            sources = record_sources(network, layout, network.time, len(self.tracked), self.derived_slots)
+            if sources is None or REPLAY:
+                self._replay(steps, history, loose, before, entries)
+            else:
+                history.add_block(self._block(steps, sources, loose, before, entries, tracked))
+        history.append(network, last_time, cache)
+        records = history.records
+        for position, block in records.blocks:
+            if block.rows is None:
+                rows = list.__getitem__(records, slice(list.__len__(records) - len(block.sources), None))
+                block.finish(rows, records.operating_points[last_time][0], layout, RUNTIME_ATTRIBUTES)
 
-    def __init__(self, time_value, dt, residual, nfev, njev, cost):
-        self.time = time_value
-        self.dt = dt
-        self.residual = residual
-        self.retries = 0
-        self.sol = _LightSolution(nfev, njev, cost)
+    def _block(self, steps, sources, loose, before, entries, tracked):
+        layout = self.compiled.layout
+        columns = {}
+        makers = {}
+        names = ("_value", "_previous", "_second_previous")
+        for key in layout.written:
+            slot = layout.slots[key]
+            columns[(slot.buffer, slot.offset)] = column = self._stored_column(slot)
+            if type(slot.owner) is State and slot.name in names:
+                makers.setdefault(slot.owner, [None, None, None])[names.index(slot.name)] = _maker(slot, column)
+        clock = self.network.time
+        made = makers.setdefault(clock, [None, None, None])
+        if made[0] is None:
+            made[0] = _clock
+        for state in loose:
+            made = makers.setdefault(state, [None, None, None])
+            made[1] = made[0]
+            made[2] = _shifted(state, made[0], before[id(state)])
+        k = len(steps) - 1
+        return StepBlock(
+            steps.times[:k], steps.dts[:k], steps.stored[:k], [column[:k] for column in tracked], columns, sources,
+            {state: tuple(made) for state, made in makers.items()}, entries[:k] if entries else None)
 
-    @property
-    def max_residual(self):
-        return float(np.max(np.abs(self.residual))) if len(self.residual) else 0.0
+    def _replay(self, steps, history, loose, before, entries):
+        """Put each earlier step back into the Python objects and record it."""
+        compiled, cache, network = self.compiled, self.cache, self.network
+        layout, buffers = compiled.layout, compiled.buffers
+        final = {name: buffers[name].copy() for name in ("values", "previous", "second")}
+        final_loose = {id(state): (state._value, state._previous, state._second_previous) for state in loose}
+        commands = [entry for sequence in self.sequences for entry in sequence._command_entries]
+        widths = [len(part) for part in self.stored_index]
+        try:
+            for index in range(len(steps) - 1):
+                stored = steps.stored[index]
+                time_value, dt = float(steps.times[index]), float(steps.dts[index])
+                start = 0
+                for name, where, width in zip(("values", "previous", "second"), self.stored_index, widths):
+                    buffers[name][where] = stored[start:start + width]
+                    start += width
+                layout.scatter(buffers)
+                network.time.value = time_value
+                cache.set_transient_context(dt=dt)
+                if self.rates is not None:
+                    self.rates.trial = False
+                for state in loose:
+                    value = state._value
+                    state._previous = copy_state_value(value)
+                    if index == 0:
+                        state._second_previous = copy_state_value(before[id(state)])
+                    else:
+                        slot = layout.find(state, "_value")
+                        state._second_previous = (
+                            slot_value(slot, steps.stored[index - 1], self._stored_column(slot))
+                            if slot is not None and (id(state), "_value") in layout.written
+                            else copy_state_value(value))
+                for entry in commands:
+                    for name, value in entries[index][id(entry)].items():
+                        setattr(entry, name, _copy(value))
+                history.append(network, time_value, cache)
+        finally:
+            for name, values in final.items():
+                buffers[name][:] = values
+            layout.scatter(buffers)
+            network.time.value = float(steps.times[-1])
+            cache.set_transient_context(dt=float(steps.dts[-1]))
+            if self.rates is not None:
+                self.rates.trial = False
+            for state in loose:
+                state._value, state._previous, state._second_previous = final_loose[id(state)]
+            if entries:
+                for entry in commands:
+                    for name, value in entries[-1][id(entry)].items():
+                        setattr(entry, name, _copy(value))
 
 
-class _LightSolution:
-    __slots__ = ("nfev", "njev", "cost")
+def _maker(slot, column):
+    return lambda block, i: slot_value(slot, block.stored[i], column)
 
-    def __init__(self, nfev, njev, cost):
-        self.nfev, self.njev, self.cost = nfev, njev, cost
+
+def _clock(block, i):
+    return float(block.times[i])
+
+
+def _shifted(state, value, before):
+    """The second previous value of a State the general solver shifts each step."""
+    def make(block, i):
+        if i == 0:
+            return copy_state_value(before)
+        if value is None:
+            return copy_state_value(block.point.states.values[state][0])
+        return value(block, i - 1)
+    return make
+
+
+class Steps:
+    """Accepted steps of one run, a column per quantity."""
+
+    def __init__(self, times, dts, nfev, builds, iterations, residuals, scales, elapsed, tracked, stored,
+                 starts, xs, last_start, last_x):
+        self.times, self.dts = times, dts
+        self.nfev, self.builds, self.iterations = nfev, builds, iterations
+        self.residuals, self.scales = residuals, scales
+        self.elapsed = elapsed
+        self.tracked = tracked          # values of the tracked slots
+        self.stored = stored            # what compiled code stores, for a full history
+        self.starts, self.xs = starts, xs
+        self.last_start, self.last_x = last_start, last_x
+
+    def __len__(self):
+        return len(self.times)
+
+    def scaled(self):
+        """``EquationScaling(mask, row_scale).residual(r)`` of each step."""
+        scales = self.scales
+        good = np.all(np.isfinite(scales) & (scales > 0.0), axis=1)
+        return np.where(good[:, None], self.residuals / np.where(good[:, None], scales, 1.0), self.residuals)
+
+    def diagnostics(self, i, cost, scaled):
+        """``StepDiagnostics`` of step ``i``, as the general solver makes them."""
+        from fullflow.Solvers.transient.operations import StepDiagnostics
+
+        last = i == len(self.times) - 1
+        x = self.last_x if last or self.xs is None else self.xs[i].copy()
+        start = self.last_start if last or self.starts is None else self.starts[i].copy()
+        scaled = np.array(scaled, dtype=float)
+        sol = OptimizeResult(
+            x=x, fun=scaled, success=True, status=1, message="Newton converged.",
+            nfev=int(self.nfev[i]), njev=int(self.builds[i]), nit=int(self.iterations[i]), cost=cost,
+            optimality=0.0, active_mask=np.zeros(len(x), dtype=int))
+        diagnostics = StepDiagnostics(time=float(self.times[i]), dt=float(self.dts[i]), x0=start, sol=sol,
+                                      residual=self.residuals[i].copy(), elapsed_time=float(self.elapsed[i]))
+        diagnostics.scaled_residual = scaled.copy()
+        return diagnostics
+
+
+class _DiagnosticPart:
+    """Diagnostics of accepted compiled steps but the last, made when first read."""
+
+    def __init__(self, steps, costs, scaled):
+        self.steps, self.costs, self.scaled = steps, costs, scaled
+
+    def items(self):
+        return [self.steps.diagnostics(i, self.costs[i], self.scaled[i]) for i in range(len(self.steps) - 1)]
 
 
 def _apply_commands(sequences):

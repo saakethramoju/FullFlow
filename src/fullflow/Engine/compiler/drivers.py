@@ -314,6 +314,13 @@ def record(recorder, index, source):
     setattr(recorder, f"value_{index}", source.value)
 
 
+def record_all(rates, recorder, sources):
+    """Keep the value of each of ``sources`` at an accepted point, as ``accept_step`` keeps tracked values."""
+    end_trial(rates)
+    for index, source in enumerate(sources):
+        record(recorder, index, source)
+
+
 def predict_events(sequences, memory):
     """``SequenceSwitches.limit_timestep`` for a plain step: stop where it would shorten the step.
 

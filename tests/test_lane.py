@@ -77,3 +77,103 @@ def test_lane_matches_general_steps(event, stepper, monkeypatch):
         new = np.asarray(results[True]["tracked"][name]["values"], dtype=float)
         scale = max(float(np.max(np.abs(old))), 1e-300)
         assert np.max(np.abs(new - old)) <= 1e-9 * scale, name
+
+
+class Gauge(Component):
+    """Reads a pressure through a formula, kept as an attribute."""
+
+    def __init__(self, name, network, pressure):
+        self.reading = 2.0 * pressure + 1.0
+        self.setup()
+
+    def evaluate_states(self):
+        pass
+
+
+def _full(network, monkeypatch, enabled, replay):
+    monkeypatch.setattr(lane, "ENABLED", enabled)
+    monkeypatch.setattr(lane, "REPLAY", replay)
+    solver = Transient(network)
+    result = solver.solve(dt=0.05, t_final=2.0, history="full")
+    return solver, result
+
+
+def _plain(value):
+    """A value with object identities left out, to compare runs of separate networks."""
+    if isinstance(value, np.ndarray):
+        return ("array", value.dtype.str, value.tolist())
+    if isinstance(value, (list, tuple)):
+        return [_plain(item) for item in value]
+    if isinstance(value, dict):
+        return sorted((repr(key), _plain(item)) for key, item in value.items())
+    if isinstance(value, (set, frozenset)):
+        return sorted(repr(item) for item in value)
+    if isinstance(value, (int, float, str, bool, type(None))):
+        return value
+    return type(value).__name__
+
+
+def _rows(solver):
+    return [(row["component_name"], row["attribute"], row["time"], _plain(row["value"]))
+            for row in solver.history.records]
+
+
+def _point(solver, time_value):
+    point = solver.history.records.operating_points[time_value][0]
+    states = sorted(repr(_plain(values)) for values in point.states.values.values())
+    attributes = [(type(obj).__name__, _plain(attrs)) for obj, attrs in point.attributes]
+    modes = [flag[1:] for flag in point.modes]
+    return point.time, states, attributes, modes
+
+
+@pytest.mark.parametrize("event", [False, True])
+def test_full_history_of_compiled_steps(event, monkeypatch):
+    """Records, step diagnostics and operating points match the general solver's."""
+    built = {}
+    for name, enabled, replay in (("python", False, False), ("replay", True, True), ("block", True, False)):
+        network = build(event)
+        Gauge("Gauge", network, pressure=network.component_list[-2].pressure)
+        built[name] = _full(network, monkeypatch, enabled, replay)
+    python, replay, block = (built[name] for name in ("python", "replay", "block"))
+    assert block[0].history.records.blocks
+    assert _rows(block[0]) == _rows(replay[0])
+    for (name, attribute, t, value), (_, _, t2, other) in zip(_rows(block[0]), _rows(python[0])):
+        assert t == t2
+        if isinstance(value, float):
+            assert abs(value - other) <= 1e-9 * max(1.0, abs(other)), (name, attribute, t)
+    times = sorted(block[0].history.records.operating_points)
+    assert times == sorted(python[0].history.records.operating_points)
+    for time_value in times[::7]:
+        left, right = _point(block[0], time_value), _point(replay[0], time_value)
+        assert left[0] == right[0] and left[3] == right[3]
+        assert repr(left[1]) == repr(right[1])
+        assert repr(left[2]) == repr(right[2])
+    a = [(d.time, d.dt, list(d.x0), list(d.sol.x), d.sol.nfev, d.sol.njev, d.sol.cost, list(d.residual))
+         for d in block[0].step_diagnostics]
+    b = [(d.time, d.dt, list(d.x0), list(d.sol.x), d.sol.nfev, d.sol.njev, d.sol.cost, list(d.residual))
+         for d in replay[0].step_diagnostics]
+    assert a == b
+    for name in block[1]["components"]["Gauge"]:
+        assert np.array_equal(block[1]["components"]["Gauge"][name]["values"],
+                              replay[1]["components"]["Gauge"][name]["values"])
+    for name, entry in python[1]["tracked"].items():
+        for key in ("initial", "final", "min", "max", "time_min", "time_max"):
+            assert block[1]["tracked"][name][key] == pytest.approx(entry[key], rel=1e-9, abs=1e-12), (name, key)
+
+
+def test_linearize_inside_a_compiled_run(monkeypatch):
+    """Operating points made from a run of compiled steps linearize like the general solver's."""
+    found = {}
+    for name, enabled in (("python", False), ("block", True)):
+        network = build(False)
+        solver, _ = _full(network, monkeypatch, enabled, False)
+        if enabled:
+            assert solver.history.records.blocks
+        bottle = network.component_list[-2]
+        result = solver.linearize(inputs=[bottle.opening], outputs=[bottle.pressure], times=[0.5, 1.0, 1.5])
+        found[name] = result
+    assert list(found["python"]) == list(found["block"])
+    for time_value in found["python"]:
+        left, right = found["python"][time_value], found["block"][time_value]
+        for key in ("A", "B", "C", "D"):
+            assert np.allclose(getattr(left, key), getattr(right, key), rtol=1e-7, atol=1e-12), key

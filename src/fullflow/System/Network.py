@@ -563,6 +563,31 @@ class Network:
             self._safe_value(value),
         )
 
+    def _export_owners(self):
+        """Each Component and Balance with the attributes its records leave out, in record order."""
+        for component in self.component_list:
+            yield component, {"name", "network"} | component.ignored_export_attributes
+        for balance in self.balance_list:
+            yield balance, {"name", "network"}
+
+    @staticmethod
+    def _export_items(owner: Any, ignored_attributes: set[str]):
+        """``(attribute, value, listed)`` for each record of ``owner``; listed ones come from ``export_attributes``."""
+        for attr_name, attr_value in tuple(owner.__dict__.items()):
+            if attr_name in ignored_attributes or attr_name.startswith("_"):
+                continue
+            yield attr_name, attr_value, False
+
+        # Include virtual attributes supplied specifically for export.
+        export_attributes = getattr(owner, "export_attributes", {})
+        if callable(export_attributes):
+            export_attributes = export_attributes()
+
+        for attr_name, attr_value in dict(export_attributes).items():
+            if attr_name in ignored_attributes or attr_name.startswith("_"):
+                continue
+            yield str(attr_name), attr_value, True
+
     def _export_owner(
         self,
         owner: Any,
@@ -573,32 +598,13 @@ class Network:
         owner_type = owner.__class__.__name__
         safe_value = self._safe_value
         append = records.append
-        for attr_name, attr_value in tuple(owner.__dict__.items()):
-            if attr_name in ignored_attributes or attr_name.startswith("_"):
-                continue
+        for attr_name, attr_value, _ in self._export_items(owner, ignored_attributes):
             append({
                 "component_name": owner_name,
                 "component_type": owner_type,
                 "attribute": attr_name,
                 "value": safe_value(attr_value),
             })
-
-        # Include virtual attributes supplied specifically for export.
-        export_attributes = getattr(owner, "export_attributes", {})
-        if callable(export_attributes):
-            export_attributes = export_attributes()
-
-        for attr_name, attr_value in dict(export_attributes).items():
-            if attr_name in ignored_attributes or attr_name.startswith("_"):
-                continue
-
-            self._append_record(
-                records,
-                owner.name,
-                owner.__class__.__name__,
-                str(attr_name),
-                self._safe_value(attr_value),
-            )
 
     def tracked_records(self) -> list[dict[str, Any]]:
         """Return only user-tracked records for transient history export."""
@@ -624,12 +630,8 @@ class Network:
         self._validate_export_names()
         records: list[dict[str, Any]] = []
 
-        for component in self.component_list:
-            ignored = {"name", "network"} | component.ignored_export_attributes
-            self._export_owner(component, records, ignored)
-
-        for balance in self.balance_list:
-            self._export_owner(balance, records, {"name", "network"})
+        for owner, ignored in self._export_owners():
+            self._export_owner(owner, records, ignored)
 
         records.extend(self.tracked_records())
 

@@ -15,6 +15,7 @@ from fullflow.Exports.HDF5 import run_group_path
 from .diagnostics import TransientPrinter
 from .evaluation import TransientStateEvaluator
 from .operations import StepDiagnostics, TransientStepSolve
+from fullflow.Solvers.results import DeferredList
 from .results import TransientHistory, DiagnosticSummary
 from .runtime import TransientRuntimeCache
 from .settings import TransientSettings
@@ -40,7 +41,7 @@ class Transient:
         )
         self.printer = TransientPrinter(network, self._cache, self.console)
         self.history = TransientHistory()
-        self.step_diagnostics: list[StepDiagnostics] = []
+        self.step_diagnostics: list[StepDiagnostics] = DeferredList()
         self.event_records: list[dict[str, Any]] = []
         self.event_probes = 0
         self.work_statistics = {}
@@ -474,7 +475,7 @@ class Transient:
         self._rate_dt = float(dt)
         rate_context = rates.prepare(self.network, prior_cache, dt)
         self.history = TransientHistory(history)
-        self.step_diagnostics = []
+        self.step_diagnostics = DeferredList()
         summary_stats = DiagnosticSummary()
         solve_start_time = time.perf_counter()
         initial_consistency_seconds = 0.0

@@ -26,7 +26,7 @@ HAS, DT, AGE, SCALE_TIME = 0, 1, 2, 3
 # Positions in the ``counts`` numbers.
 RESIDUALS, BUILDS = 0, 1
 # Positions in the input ``flags`` numbers.
-HAS_PRIOR, HAS_LAST, HAS_LAST_DT, HAS_LAST_TIME, CONTROLS, HAS_OLDER, RECOVERY = range(7)
+HAS_PRIOR, HAS_LAST, HAS_LAST_DT, HAS_LAST_TIME, CONTROLS, HAS_OLDER, RECOVERY, FULL_HISTORY = range(8)
 
 
 class Plan:
@@ -289,9 +289,9 @@ def run(plan, work):
     old_dt = inputs[4]
     last_time = inputs[5]
     h2 = inputs[6]
-    flags = drivers.zeros(7)
+    flags = drivers.zeros(8)
     given = drivers.numbers(work, "flags")
-    for index in drivers.passes(7):
+    for index in drivers.passes(8):
         flags[index] = given[index]
     recovery = flags[RECOVERY]
     stops = drivers.numbers(work, "stops")
@@ -579,6 +579,9 @@ def run(plan, work):
             elif drivers.call(plan.accept) != 0:
                 failed = True
                 reason = ENTRY
+            elif flags[FULL_HISTORY] != 0.0 and plan.has_derive and drivers.call(plan.derive) != 0:
+                failed = True
+                reason = ENTRY
         if failed:
             for span in drivers.passes(plan.values_count):
                 for index in drivers.span(plan.values_starts[span], plan.values_stops[span]):
@@ -617,6 +620,23 @@ def run(plan, work):
             table[count, 5 + m + i] = row[i]
         for index in drivers.passes(plan.record_count):
             table[count, 5 + 2 * m + index] = values[plan.records[index]]
+        if flags[FULL_HISTORY] != 0.0:
+            # Everything compiled code stores, for a full history of the step.
+            for span in drivers.passes(plan.values_count):
+                base = plan.values_columns[span] - plan.values_starts[span]
+                for index in drivers.span(plan.values_starts[span], plan.values_stops[span]):
+                    table[count, base + index] = values[index]
+            for span in drivers.passes(plan.previous_count):
+                base = plan.previous_columns[span] - plan.previous_starts[span]
+                for index in drivers.span(plan.previous_starts[span], plan.previous_stops[span]):
+                    table[count, base + index] = previous[index]
+            for span in drivers.passes(plan.second_count):
+                base = plan.second_columns[span] - plan.second_starts[span]
+                for index in drivers.span(plan.second_starts[span], plan.second_stops[span]):
+                    table[count, base + index] = second[index]
+            for j in drivers.passes(n):
+                table[count, plan.points_column + j] = start_point[j]
+                table[count, plan.points_column + n + j] = x[j]
         for j in drivers.passes(n):
             last_start[j] = start_point[j]
             last_x[j] = x[j]

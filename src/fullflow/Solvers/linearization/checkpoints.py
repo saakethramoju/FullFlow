@@ -297,6 +297,24 @@ class OperatingCheckpoint:
                         flags.append((id(obj), name, value))
         return tuple(flags)
 
+    def captured_modes(self):
+        """``mode_signature`` from the captured values instead of the live ones."""
+        flags = []
+        for state in self.states.states:
+            if isinstance(self.states.values[state][0], (bool, str)):
+                flags.append((id(state), self.states.values[state][0]))
+        mode_names = _MODE_NAMES
+        for obj, attrs in self.attributes:
+            for name, value in attrs.items():
+                is_mode = mode_names.get(name)
+                if is_mode is None:
+                    is_mode = mode_names[name] = (
+                        name in ('is_active', 'is_triggered', 'has_aborted')
+                        or name.startswith('_active') or name.endswith(('_enabled', '_active')))
+                if is_mode and isinstance(value, bool):
+                    flags.append((id(obj), name, value))
+        return tuple(flags)
+
     def validate(self):
         """Validate that the checkpoint still matches the network."""
         if self.signature is None:

@@ -9,13 +9,126 @@ from typing import Any
 import numpy as np
 
 
-class SolutionRecords(list):
-    """Raw exported rows with optional restorable operating points."""
+_ATOMIC = frozenset((str, int, bool, type(None), bytes))
+
+
+class _Deferred:
+    __slots__ = ("block", "index")
+
+    def __init__(self, block, index):
+        self.block = block
+        self.index = index
+
+
+class OperatingPoints(dict):
+    """Operating points by time; those of compiled steps are made when first read."""
+
+    def _made(self, key, item):
+        if type(item) is _Deferred:
+            item = (item.block.checkpoint(item.index), None)
+            dict.__setitem__(self, key, item)
+        return item
+
+    def __getitem__(self, key):
+        return self._made(key, dict.__getitem__(self, key))
+
+    def get(self, key, default=None):
+        if key in self:
+            return self[key]
+        return default
+
+    def values(self):
+        return [self[key] for key in self]
+
+    def items(self):
+        return [(key, self[key]) for key in self]
+
+    def pop(self, key, *default):
+        if key in self:
+            item = self[key]
+            dict.__delitem__(self, key)
+            return item
+        return dict.pop(self, key, *default)
+
+    def copy(self):
+        return dict(self.items())
+
+
+class DeferredList(list):
+    """A list with parts that are made only when it is read.
+
+    Adding items does not make the parts; reading, changing or comparing does.
+    """
+
+    def __init__(self, items=()):
+        super().__init__(items)
+        self.blocks = []        # (position, part); ``part.items()`` makes its items
+
+    def defer(self, part):
+        self.blocks.append((list.__len__(self), part))
+
+    def segments(self):
+        """Items and parts in order, without making the parts."""
+        start = 0
+        for position, part in self.blocks:
+            yield list.__getitem__(self, slice(start, position))
+            yield part
+            start = position
+        yield list.__getitem__(self, slice(start, None))
+
+    def materialize(self):
+        if not self.blocks:
+            return
+        items = []
+        for part in self.segments():
+            items.extend(part if isinstance(part, list) else part.items())
+        self.blocks = []
+        list.clear(self)
+        list.extend(self, items)
+
+    def __bool__(self):
+        return bool(self.blocks) or list.__len__(self) > 0
+
+    def clear(self):
+        self.blocks = []
+        list.clear(self)
+
+
+def _reading(name):
+    method = getattr(list, name)
+
+    def read(self, *args, **kwargs):
+        self.materialize()
+        return method(self, *args, **kwargs)
+
+    read.__name__ = name
+    return read
+
+
+for _name in ("__iter__", "__len__", "__getitem__", "__setitem__", "__delitem__", "__contains__",
+              "__reversed__", "__eq__", "__ne__", "__lt__", "__le__", "__gt__", "__ge__", "__repr__",
+              "__add__", "__mul__", "__rmul__", "__iadd__", "__imul__", "__reduce_ex__", "copy", "index",
+              "count", "pop", "insert", "remove", "sort", "reverse"):
+    setattr(DeferredList, _name, _reading(_name))
+DeferredList.__hash__ = None
+
+
+class SolutionRecords(DeferredList):
+    """Raw exported rows with optional restorable operating points.
+
+    Runs of compiled steps add blocks, which become rows when the list is read.
+    """
 
     def __init__(self, records=()):
         super().__init__()
-        self.operating_points = {}
+        self.operating_points = OperatingPoints()
         self.add_records(records)
+
+    def add_block(self, block):
+        self.defer(block)
+        points = self.operating_points
+        for index, time_value in enumerate(block.times.tolist()):
+            dict.__setitem__(points, time_value, _Deferred(block, index))
 
     def add_records(self, records, time_value=None):
         from .linearization.checkpoints import _copy
@@ -95,6 +208,110 @@ def organized_records(records, *, full: bool = False, steady: bool = False) -> d
         "tracked": {}, "components": {}, "balances": {},
     }
     series: dict[tuple[str, str, str], tuple[list[float], list[Any]]] = {}
+    if full and not steady and getattr(records, "blocks", None):
+        for part in records.segments():
+            if isinstance(part, list):
+                _organize_rows(part, grouped, series, full, steady)
+            else:
+                _organize_block(part, grouped, series)
+    else:
+        _organize_rows(records, grouped, series, full, steady)
+
+    if full:
+        for (bucket, owner, key), (times, values) in series.items():
+            entry = grouped[bucket][key] if bucket == "tracked" else grouped[bucket][owner][key]
+            if any(type(part) is np.ndarray for part in times):
+                entry["time"] = np.concatenate([np.asarray(part, dtype=float) for part in times])
+                parts = values
+                if all(type(part) is np.ndarray or all(_scalar(value) is not None for value in part)
+                       for part in parts):
+                    entry["values"] = np.concatenate([np.asarray(part, dtype=float) for part in parts])
+                else:
+                    entry["values"] = [value for part in parts for value in part]
+                continue
+            entry["time"] = np.asarray(times, dtype=float)
+            if all(_scalar(value) is not None for value in values):
+                entry["values"] = np.asarray(values, dtype=float)
+            else:
+                entry["values"] = values
+
+    return grouped
+
+
+def _organize_block(block, grouped, series):
+    """``_organize_rows`` for every row of a block, a column at a time."""
+    times = block.times
+    for j, row in enumerate(block.rows):
+        owner = row["component_name"]
+        key = row["attribute"]
+        kind = row["component_type"]
+        bucket = "tracked" if kind == "TrackedState" else "balances" if kind == "Balance" else "components"
+        parent = grouped[bucket] if bucket == "tracked" else grouped[bucket].setdefault(owner, {})
+        column = block.column(j)
+        if type(column) is np.ndarray and np.isfinite(column).all():
+            first = float(column[0])
+            if key not in parent:
+                parent[key] = _initial(first, float(times[0]))
+                parent[key]["initial"] = first
+            entry = parent[key]
+            entry["final"] = float(column[-1])
+            low, high = int(np.argmin(column)), int(np.argmax(column))
+            if "min" not in entry or column[low] < entry["min"]:
+                entry["min"], entry["time_min"] = float(column[low]), float(times[low])
+            if "max" not in entry or column[high] > entry["max"]:
+                entry["max"], entry["time_max"] = float(column[high]), float(times[high])
+            values = column
+        elif type(column) is list and column and block.sources[j][0] == "const" and type(column[0]) in _ATOMIC:
+            # The same value at every step counts once, at the first.
+            value = column[0]
+            if key not in parent:
+                parent[key] = _initial(value, float(times[0]))
+                parent[key]["initial"] = value
+            entry = parent[key]
+            entry["final"] = value
+            number = _scalar(value)
+            if number is not None:
+                if "min" not in entry or number < entry["min"]:
+                    entry["min"], entry["time_min"] = number, float(times[0])
+                if "max" not in entry or number > entry["max"]:
+                    entry["max"], entry["time_max"] = number, float(times[0])
+            values = column
+        else:
+            values = column if type(column) is list else column.tolist()
+            for time_value, value in zip(times.tolist(), values):
+                if key not in parent:
+                    parent[key] = _initial(value, time_value)
+                    parent[key]["initial"] = value
+                    parent[key]["final"] = value
+                    continue
+                entry = parent[key]
+                entry["final"] = value
+                number = _scalar(value)
+                if number is not None:
+                    if "min" not in entry or number < entry["min"]:
+                        entry["min"], entry["time_min"] = number, time_value
+                    if "max" not in entry or number > entry["max"]:
+                        entry["max"], entry["time_max"] = number, time_value
+        found = series.get((bucket, owner, key))
+        if found is None:
+            found = series[(bucket, owner, key)] = ([], [])
+        _as_parts(found)
+        found[0].append(times)
+        found[1].append(values)
+
+
+def _as_parts(found):
+    """Turn a series of single values into a list of parts, once a block joins it."""
+    times, values = found
+    if times and type(times[0]) is not np.ndarray and type(times[0]) is not list:
+        loose_times, loose_values = list(times), list(values)
+        times.clear()
+        values.clear()
+        times.append(loose_times)
+        values.append(loose_values)
+
+
+def _organize_rows(records, grouped, series, full, steady):
     for row in records:
         owner = row["component_name"]
         attr = row["attribute"]
@@ -126,19 +343,16 @@ def organized_records(records, *, full: bool = False, steady: bool = False) -> d
                 update_entry(parent[key], value, time_value)
         if full and time_value is not None:
             times, values = series.setdefault((bucket, owner, key), ([], []))
-            times.append(float(time_value))
-            values.append(value)
-
-    if full:
-        for (bucket, owner, key), (times, values) in series.items():
-            entry = grouped[bucket][key] if bucket == "tracked" else grouped[bucket][owner][key]
-            entry["time"] = np.asarray(times, dtype=float)
-            if all(_scalar(value) is not None for value in values):
-                entry["values"] = np.asarray(values, dtype=float)
+            if times and type(times[-1]) in (np.ndarray, list):
+                # After a block: single values go in a part of their own.
+                if type(times[-1]) is np.ndarray:
+                    times.append([])
+                    values.append([])
+                times[-1].append(float(time_value))
+                values[-1].append(value)
             else:
-                entry["values"] = values
-
-    return grouped
+                times.append(float(time_value))
+                values.append(value)
 
 
 def steady_result(records, *, network, diagnostics=None, metadata=None, elapsed=None):
