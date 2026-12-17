@@ -1612,8 +1612,18 @@ class Library:
         return LocalList(zip(*lists, **kwargs))
 
     def builtin_sum(self, reader, args, kwargs):
-        items = reader.iterate(args[0])
         total = args[1] if len(args) > 1 else kwargs.get("start", 0)
+        array = self.value_of(reader, args[0])
+        if isinstance(array, Array) and array.ndim == 1 and array.size > 16 and array.dtype in "fi":
+            code = reader.code
+            b = code.builder
+            first = reader.binary(ast.Add, total, code.load(array, 0))
+            running = code.new_array(first.kind if first.kind in "fi" else "f", ())
+            code.store(running, 0, first)
+            code.count_loop(array.size - 1, lambda i: code.store(
+                running, 0, code.add(code.load(running, 0), code.load(array, _add(b, i, 1)))))
+            return code.load(running, 0)
+        items = reader.iterate(args[0])
         for item in items:
             total = reader.binary(ast.Add, total, item)
         return total
@@ -2075,8 +2085,26 @@ class Library:
         except ValueError as error:
             raise ValueError(str(error)) from None
         result = code.new_array(dtype, layout.shape)
-        for k, (source, position) in enumerate(zip(layout.ravel(), within.ravel())):
-            code.store(result, k, code.load(arrays[int(source)], int(position)))
+        sources, positions = layout.ravel(), within.ravel()
+        if result.size <= 64:
+            for k, (source, position) in enumerate(zip(sources, positions)):
+                code.store(result, k, code.load(arrays[int(source)], int(position)))
+            return result
+        b = code.builder
+        for k, array in enumerate(arrays):
+            if array.size == 0:
+                continue
+            # Where each element of this piece goes in the result.
+            places = np.empty(array.size, dtype=np.int64)
+            places[positions[sources == k]] = np.flatnonzero(sources == k)
+            if np.all(np.diff(places) == 1):
+                first = int(places[0])
+                code.count_loop(array.size, lambda i, array=array, first=first: code.store(
+                    result, _add(b, i, first), code.load(array, i)))
+            else:
+                table = self.context.index_table(code, places)
+                code.count_loop(array.size, lambda i, array=array, table=table: code.store(
+                    result, b.load(b.gep(table, [i if isinstance(i, ir.Value) else I64(i)])), code.load(array, i)))
         return result
 
     def np_concatenate(self, reader, args, kwargs):
@@ -2243,14 +2271,18 @@ class Library:
         if count == 0 or length == 0:
             return None
         if axis == array.ndim - 1:
-            if count <= 16 or length > 16:
+            if count <= 16:
                 return None
-            # One short reduction per row.
+            # One reduction per row.
             out = code.new_array(self._reduce_kind(name, array.dtype), shape)
+            looped = length > 16 and name in ("sum", "mean", "prod", "max", "min", "all", "any", "argmax", "argmin")
 
             def row(g):
-                positions = [_offset(b, g, length, t) for t in range(length)]
-                code.store(out, g, self._reduce_group(reader, name, array, positions))
+                if looped:
+                    value = self._reduce_loop(reader, name, array, _offset(b, g, length, 0), length)
+                else:
+                    value = self._reduce_group(reader, name, array, [_offset(b, g, length, t) for t in range(length)])
+                code.store(out, g, value)
 
             code.count_loop(count, row)
             return out
@@ -2293,7 +2325,7 @@ class Library:
             contiguous = False
             strided = not any(isinstance(i, ir.Value) for i in group) and \
                 not all(group[k + 1] == group[k] + 1 for k in range(len(group) - 1))
-        if contiguous and name in ("sum", "mean", "prod", "max", "min", "all", "any"):
+        if contiguous and name in ("sum", "mean", "prod", "max", "min", "all", "any", "argmax", "argmin"):
             return self._reduce_loop(reader, name, array, int(group[0]), len(group))
         items = [code.load(array, i if isinstance(i, ir.Value) else int(i)) for i in group]
         if name in ("sum", "mean"):
@@ -2358,7 +2390,7 @@ class Library:
             joins.append((left, right))
             return ("join", len(joins) - 1)
 
-        split(start, count)
+        split(0, count)
         size = len(leaves)
         slot = lambda node: node[1] if node[0] == "leaf" else size + node[1]
         b = code.builder
@@ -2373,7 +2405,7 @@ class Library:
 
         def leaf(k):
             k = k if isinstance(k, ir.Value) else I64(k)
-            first = entry(blocks, b.mul(k, I64(2)))
+            first = b.add(entry(blocks, b.mul(k, I64(2))), start if isinstance(start, ir.Value) else I64(start))
             n = entry(blocks, b.add(b.mul(k, I64(2)), I64(1)))
             chunks = b.udiv(n, I64(8))
             for j in range(8):
@@ -2429,23 +2461,20 @@ class Library:
         return code.add(self._pairwise_sum(code, items[:half]), self._pairwise_sum(code, items[half:]))
 
     def _reduce_loop(self, reader, name, array, start, count):
-        """Reductions over long contiguous runs, kept as loops."""
+        """Reductions over a contiguous run, as loops; ``start`` may be known only when the code runs."""
         code = reader.code
-        if name in ("sum", "mean") and array.dtype == "f" and count <= 128:
-            return self._reduce_group(reader, name, array, list(range(start, start + count))) \
-                if count <= 512 else None
         b = code.builder
-        if name in ("sum", "mean") and array.dtype == "f" and count <= 512:
-            items = [code.load(array, start + i) for i in range(count)]
-            total = self._np(self._pairwise_sum(code, items))
-            if name == "mean":
-                total = code.div(total, code.constant(float(count), numpy=True))
-            return total
         if name in ("sum", "mean") and array.dtype == "f":
-            total = self._long_pairwise_sum(code, array, start, count)
+            if count <= 512:
+                items = [code.load(array, _add(b, start, i)) for i in range(count)]
+                total = self._np(self._pairwise_sum(code, items))
+            else:
+                total = self._long_pairwise_sum(code, array, start, count)
             if name == "mean":
                 total = code.div(total, code.constant(float(count), numpy=True))
             return total
+        if name in ("argmax", "argmin"):
+            return self._arg_loop(code, name, array, start, count)
         accumulator = code.new_array("f" if array.dtype == "f" or name in ("mean",) else
                                      ("b" if name in ("all", "any") else "i"), ())
         if name in ("sum", "mean"):
@@ -2459,8 +2488,7 @@ class Library:
         code.store(accumulator, 0, initial)
 
         def body(i):
-            position = b.add(i, I64(start)) if isinstance(i, ir.Value) else start + i
-            x = code.load(array, position)
+            x = code.load(array, _add(b, i, start))
             current = code.load(accumulator, 0)
             if name in ("sum", "mean"):
                 new = code.add(current, x if x.kind != "b" else Scalar("i", b.zext(x.value, I64)))
@@ -2484,17 +2512,50 @@ class Library:
             result = code.div(self._np(code.as_float(result)), code.constant(float(count), numpy=True))
         return result
 
+    def _arg_loop(self, code, name, array, start, count):
+        """Position of the first largest or smallest element, or of the first NaN, as a loop."""
+        b = code.builder
+        best = code.new_array(array.dtype, (), tangent=False)
+        index = code.new_array("i", (), tangent=False)
+        nan = code.new_array("b", (), tangent=False)
+        first = code.load(array, start)
+        code.store(best, 0, first)
+        code.store(index, 0, Scalar("i", I64(0)))
+        code.store(nan, 0, code.isnan(first) if array.dtype == "f" else Scalar("b", I1(0)))
+
+        def body(i):
+            k = _add(b, i, 1)
+            x = code.load(array, _add(b, k, start))
+            current = code.load(best, 0)
+            better = code.compare(">" if name == "argmax" else "<", x, current).value
+            if array.dtype == "f":
+                found = code.truth(code.load(nan, 0))
+                is_nan = code.isnan(x).value
+                better = b.and_(b.not_(found), b.or_(better, is_nan))
+                code.store(nan, 0, Scalar("b", b.or_(found, is_nan)))
+            code.store(best, 0, code.select(better, x, current))
+            code.store(index, 0, Scalar("i", b.select(better, k if isinstance(k, ir.Value) else I64(k),
+                                                      code.load(index, 0).value)))
+
+        code.count_loop(count - 1, body)
+        return self._np(code.load(index, 0))
+
     def np_cumsum(self, reader, args, kwargs):
         array = self.ravel(reader, self.as_array(reader, args[0]))
         if (len(args) > 1 and args[1] is not None) or kwargs.get("axis") is not None:
             raise Unsupported("cumsum along an axis")
         code = reader.code
+        b = code.builder
         result = code.new_array(array.dtype if array.dtype != "b" else "i", array.shape)
-        total = None
-        for i in range(array.size):
-            x = code.load(array, i)
-            total = x if total is None else code.add(total, x)
-            code.store(result, i, total)
+        if array.size == 0:
+            return result
+        code.store(result, 0, code.load(array, 0))
+
+        def step(i):
+            k = _add(b, i, 1)
+            code.store(result, k, code.add(code.load(result, _add(b, i, 0)), code.load(array, k)))
+
+        code.count_loop(array.size - 1, step)
         return result
 
     def np_diff(self, reader, args, kwargs):
@@ -2502,9 +2563,10 @@ class Library:
         if array.ndim != 1 or len(args) > 1 or kwargs:
             raise Unsupported("diff with options")
         code = reader.code
+        b = code.builder
         result = code.new_array(array.dtype, (array.size - 1,))
-        for i in range(array.size - 1):
-            code.store(result, i, code.sub(code.load(array, i + 1), code.load(array, i)))
+        code.count_loop(array.size - 1, lambda i: code.store(
+            result, i, code.sub(code.load(array, _add(b, i, 1)), code.load(array, i))))
         return result
 
     # ---- Linear algebra -----------------------------------------------------------------
@@ -2522,12 +2584,28 @@ class Library:
         code = reader.code
         if not terms:
             return code.constant(0.0, numpy=True)
+        run = _evenly_spaced(terms)
+        if run is not None and len(terms) > 64:
+            return self._dot_loop(code, *run, len(terms))
         # NumPy's dot of short vectors adds products in order.
         total = None
         for a, i, c, j in terms:
             product = code.mul(code.load(a, i), code.load(c, j))
             total = product if total is None else code.add(total, product)
         return self._np(total)
+
+    def _dot_loop(self, code, a, a_start, a_step, c, c_start, c_step, count):
+        """Sum of a[a_start + p*a_step] * c[c_start + p*c_step], added pairwise like a NumPy sum."""
+        b = code.builder
+        products = code.new_array("f" if "f" in (a.dtype, c.dtype) else "i", (count,))
+        code.count_loop(count, lambda p: code.store(products, p, code.mul(
+            code.load(a, _add(b, a_start, _offset(b, p, a_step, 0))),
+            code.load(c, _add(b, c_start, _offset(b, p, c_step, 0))))))
+        if products.dtype != "f":
+            return self._reduce_loop(code.reader, "sum", products, 0, count)
+        if count <= 512:
+            return self._np(self._pairwise_sum(code, [code.load(products, p) for p in range(count)]))
+        return self._long_pairwise_sum(code, products, 0, count)
 
     def matmul(self, reader, left, right):
         code = reader.code
@@ -2542,17 +2620,21 @@ class Library:
         k2, m = c_shape
         if k != k2:
             raise ValueError("matmul: Input operand 1 has a mismatch in its core dimension")
-        if m * k > 4096:
-            raise Unsupported("large matrix product")
         out_shape = ((n,) if a.ndim == 2 else ()) + ((m,) if c.ndim == 2 else ())
         dtype = "f" if "f" in (a.dtype, c.dtype) else "i"
         result = code.new_array(dtype, out_shape)
         b = code.builder
 
+        def entry(i, j):
+            if k > 64:
+                value = self._dot_loop(code, a, _offset(b, i, k, 0), 1, c, j, m, k)
+            else:
+                value = self._sum_products(reader, [(a, _offset(b, i, k, p), c, _add(b, _offset(b, p, m, 0), j))
+                                                    for p in range(k)])
+            code.store(result, _add(b, _offset(b, i, m, 0), j), value)
+
         def row(i):
-            for j in range(m):
-                value = self._sum_products(reader, [(a, _offset(b, i, k, p), c, p * m + j) for p in range(k)])
-                code.store(result, _offset(b, i, m, j), value)
+            code.count_loop(m, lambda j: entry(i, j))
 
         code.count_loop(n, row)
         if not out_shape:
@@ -2663,12 +2745,12 @@ class Library:
         if axis is not None and not (array.ndim == 1 and axis in (0, -1)) or kwargs.get("keepdims"):
             raise Unsupported("norm along an axis")
         if order is None or (order == 2 and array.ndim == 1) or (order == "fro"):
-            items = [code.load(array, i) for i in range(array.size)] if array.size <= 512 else None
-            if items is None:
-                raise Unsupported("norm of a long array")
             # NumPy forms the sum of squares with a dot product.
-            squares = self._sum_products(reader, [(array, i, array, i) for i in range(array.size)]) \
-                if array.dtype == "f" else self._pairwise_sum(code, [code.mul(x, x) for x in items])
+            if array.dtype == "f" or array.size > 512:
+                squares = self._sum_products(reader, [(array, i, array, i) for i in range(array.size)])
+            else:
+                squares = self._pairwise_sum(code, [code.mul(x, x) for x in (code.load(array, i)
+                                                                             for i in range(array.size))])
             return code.unary("sqrt", self._np(code.as_float(squares)), numpy=True)
         if array.ndim == 1 and order in (1, np.inf, -np.inf):
             items = [code.unary("fabs", self._np(code.as_float(code.load(array, i))), numpy=True)
@@ -2982,6 +3064,19 @@ def _offset(builder, row, stride, offset):
         return row * stride + offset
     value = builder.mul(row, I64(stride)) if stride != 1 else row
     return builder.add(value, I64(offset)) if offset else value
+
+
+def _evenly_spaced(terms):
+    """(a, a_start, a_step, c, c_start, c_step) when product terms step evenly through two arrays."""
+    a, i0, c, j0 = terms[0]
+    if any(isinstance(x, ir.Value) for t in terms for x in (t[1], t[3])):
+        return None
+    di = terms[1][1] - i0 if len(terms) > 1 else 1
+    dj = terms[1][3] - j0 if len(terms) > 1 else 1
+    for p, (x, i, y, j) in enumerate(terms):
+        if x is not a or y is not c or i != i0 + p * di or j != j0 + p * dj:
+            return None
+    return a, i0, di, c, j0, dj
 
 
 def _add(builder, a, c):

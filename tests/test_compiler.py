@@ -547,3 +547,51 @@ def test_large_local_array_compiles():
     assert found["python"] == {}
     # The sum is added in NumPy's order, so it matches to the last bit.
     assert found["residual"] == 0.0
+
+
+class LongArrays(Component):
+    """Runs one NumPy operation over arrays far longer than code can be written out for."""
+
+    def __init__(self, name, network, level, rate=None, operation="sum"):
+        self.setup()
+
+    def evaluate_states(self):
+        x = np.sqrt(np.arange(5000) + 1.0 + self.level.value)
+        y = np.cos(np.arange(5000) * 0.01) + self.level.value
+        if self.operation == "cumsum":
+            value = np.cumsum(x)[-1] + np.cumsum(x)[2500]
+        elif self.operation == "diff":
+            value = np.sum(np.diff(x) * y[1:])
+        elif self.operation == "dot":
+            value = np.dot(x, y)
+        elif self.operation == "matmul":
+            value = np.sum(x.reshape(50, 100) @ y[:100])
+        elif self.operation == "norm":
+            value = np.linalg.norm(x - y)
+        elif self.operation == "concatenate":
+            value = np.sum(np.concatenate([x, y[::2], x[:7]]) * np.arange(7507))
+        elif self.operation == "builtin sum":
+            value = sum(x * y)
+        elif self.operation == "argmax":
+            value = float(np.argmax(y * x)) + float(np.argmin(y))
+        elif self.operation == "rows":
+            value = np.sum(x.reshape(25, 200).sum(axis=1) * np.arange(25)) + np.max(x.reshape(25, 200).max(axis=1))
+        else:
+            value = np.mean(x * y)
+        self.rate.value = float(value) * 1.0e-6
+
+    @property
+    def dynamics(self):
+        return [(self.level, self.rate)]
+
+
+@pytest.mark.parametrize("operation", ["cumsum", "diff", "dot", "matmul", "norm", "concatenate",
+                                       "builtin sum", "argmax", "rows", "mean"])
+def test_long_array_operations_compile(operation):
+    network = Network("Long")
+    LongArrays("Long", network, level=State(0.0), rate=State(0.0), operation=operation)
+    found = compare(network, dt=0.1, t_final=0.3)
+    assert found["python"] == {}
+    # Long dot products add pairwise where NumPy uses BLAS: the same up to round-off.
+    assert found["residual"] <= (1e-14 if operation in ("dot", "matmul", "norm") else 0.0)
+    assert found["jacobian"] <= 1e-5
