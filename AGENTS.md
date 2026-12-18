@@ -2,7 +2,7 @@
 
 FullFlow builds networks of components that share states, then solves them steady or in time and linearizes them. This branch, `performance`, rebuilds the backend to run as fast as physically possible with the same answers. 100x to 1000x is the least to aim for, not the point to stop at. The way people write models stays the same.
 
-Read every file in `context/` before changing code. Start with [the handoff](context/HANDOFF.md), then read [the measurements so far](context/RESULTS.md) and these notes.
+Read these before changing code:
 
 1. [context/GOALS.md](context/GOALS.md): what the owner wants, what needs their approval, and when the work is done
 2. [context/CURRENT_ENGINE.md](context/CURRENT_ENGINE.md): how 5.0.1 runs a model and where the time goes
@@ -45,6 +45,6 @@ Read every file in `context/` before changing code. Start with [the handoff](con
 - `src/fullflow/Solvers`: steady, transient and linearization front ends, rates, events, history
 - `src/fullflow/Exports`: HDF5
 - `examples`: every one must still run unchanged
-- `tests`: known answers, compiler, transient steps, repeats and examples
+- There is no test suite in the repository yet
 
 `AGENTS.md`, `CLAUDE.md` and `context/` are working notes for this branch. They must not reach `main`.
