@@ -91,6 +91,32 @@ def _jacobian(plan, x, jac):
     return True
 
 
+def _matrix(plan, x, r, upper, jac, probe, r_probe, tally):
+    """d rows / d x at ``x``, whose rows are ``r``: exact derivatives, or differences of the rows."""
+    if plan.exact:
+        return _jacobian(plan, x, jac)
+    n, m = plan.n, plan.m
+    for j in drivers.passes(n):
+        probe[j] = x[j]
+    for j in drivers.passes(n):
+        # The step of ``ColoredJacobian``, turned around at an upper bound.
+        h = _DIFFERENCE * max(abs(x[j]), 1.0)
+        if x[j] + h > upper[j]:
+            h = -h
+        probe[j] = x[j] + h
+        h = probe[j] - x[j]
+        if not _residual(plan, probe, r_probe):
+            return False
+        tally[0] += 1.0
+        for i in drivers.passes(m):
+            value = (r_probe[i] - r[i]) / h
+            if not math.isfinite(value):
+                return False
+            jac[i, j] = value
+        probe[j] = x[j]
+    return True
+
+
 def _median(plan, values, valid):
     """``np.median`` of ``values[valid]``; 1.0 when none is valid."""
     m = plan.m
@@ -386,6 +412,8 @@ def run(plan, work):
     trial_scaled = drivers.zeros(m)
     change = drivers.zeros(m)
     jac = drivers.zeros((m, n))
+    # Evaluations a matrix made from differences took.
+    extra = drivers.zeros(1)
 
     count = 0
     reason = FULL
@@ -477,7 +505,7 @@ def run(plan, work):
                     if not abs(dt - model[DT]) <= 0.3 * model[DT]:
                         failed = True
                 else:
-                    if not _jacobian(plan, x, jac):
+                    if not _matrix(plan, x, r, upper, jac, trial, r_trial, extra):
                         failed = True
                     else:
                         counts[BUILDS] += 1
@@ -571,7 +599,7 @@ def run(plan, work):
                             rebuild = True
                     if rebuild:
                         # A fresh matrix at the current iterate.
-                        if not _jacobian(plan, x, jac):
+                        if not _matrix(plan, x, r, upper, jac, trial, r_trial, extra):
                             failed = True
                             break
                         counts[BUILDS] += 1
@@ -623,6 +651,9 @@ def run(plan, work):
             break
 
         # The accepted step.
+        calls += extra[0]
+        counts[RESIDUALS] += extra[0]
+        extra[0] = 0.0
         table[count, 0] = t_new
         table[count, 1] = dt
         table[count, 2] = calls
@@ -827,7 +858,7 @@ def _model(p, x, r, dt, t_new, force, lower, upper, mask, previous, base, model,
         if p.integrated_count >= 0 and _rescale(p, x, previous, dt, t_new, mask, model, matrix, lu, piv,
                                                  column, row, raw, jac):
             return True
-    if not _jacobian(p, x, jac):
+    if not _matrix(p, x, r, upper, jac, trial, r_trial, tally):
         return False
     tally[1] += 1.0
     use_scale = model[HAS] != 0.0 and model[SCALE_TIME] == t_new

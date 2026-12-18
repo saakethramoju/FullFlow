@@ -28,6 +28,8 @@ from .blocks import StepBlock, TrackedBlock, derived_states, record_sources, slo
 ENABLED = True
 # The step loop of those runs is compiled too; False keeps it in Python.
 STEPPER = True
+# Step matrices from compiled derivatives; False takes differences of the compiled rows.
+EXACT = False
 # Steps that switch, probe rates or change size are taken on the buffers too.
 SWITCHING = True
 # Record every step of a full history the slow way, as a check.
@@ -289,12 +291,14 @@ class Lane:
         plan.n, plan.m, plan.lanes = n, m, compiled.lanes
         plan.chunk_count = -(-n // compiled.lanes)
         plan.values_size = layout.sizes["values"]
+        derivative = compiled.derivative if EXACT else None
         plan.tangent_starts = np.array([start for start, _ in compiled.tangent_ranges], dtype=np.int64)
         plan.tangent_stops = np.array([stop for _, stop in compiled.tangent_ranges], dtype=np.int64)
         plan.tangent_count = len(compiled.tangent_ranges)
         plan.previous_size = layout.sizes["previous"]
         plan.second_size = layout.sizes["second"]
-        plan.plain, plan.derivative = compiled.plain, compiled.derivative
+        plan.exact = EXACT
+        plan.plain, plan.derivative = compiled.plain, derivative
         plan.commands, plan.accept, plan.predict = self.commands, self.accept, self.predict
         plan.derive, plan.has_derive = self.derive, self.derive is not None
         plan.has_predict = self.predict is not None
@@ -605,7 +609,14 @@ class Lane:
                     if abs(dt - model.dt) <= 0.3 * model.dt:
                         return model, False
                     raise NewtonFailure("the step size moved")
-                result = compiled.jacobian(x)
+                if EXACT:
+                    result = compiled.jacobian(x)
+                else:
+                    # The differences the compiled loop takes; their evaluations count as the step's.
+                    found = compiled.difference_jacobian(x, r, upper)
+                    result = None if found is None else (r, found)
+                    calls[0] += len(x)
+                    work["residual_calls"] += len(x)
                 if result is None:
                     raise NewtonFailure("a point needs Python")
                 engine["compiled_jacobians"] += 1

@@ -1096,7 +1096,7 @@ class TransientStepSolve:
             rescaled = self._engine_rescaled(cache, model, x, r, dt, key)
             if rescaled is not None:
                 return rescaled, False
-        jacobian = self._compiled_jacobian(x)
+        jacobian = self._compiled_jacobian(x, r, cache)
         if jacobian is None:
             program = evaluation_program(cache, self._active_state_settings.max_passes,
                                          self._active_state_settings.tolerance)
@@ -1152,17 +1152,28 @@ class TransientStepSolve:
         self._compiled_last = False
         return self.residual(x)
 
-    def _compiled_jacobian(self, x):
-        """The exact Jacobian at ``x`` from compiled code, or None."""
+    def _compiled_jacobian(self, x, r, cache):
+        """The Jacobian at ``x`` from compiled code, as the compiled step loop makes it, or None."""
+        from fullflow.Solvers.transient.lane import EXACT
+
         compiled = self._active_compiled
         if compiled is None or self._compiled_stale:
             return None
-        result = compiled.jacobian(x)
-        if result is None:
+        if EXACT:
+            result = compiled.jacobian(x)
+            jacobian = None if result is None else result[1]
+        else:
+            before = self.work_statistics["residual_calls"]
+            jacobian = compiled.difference_jacobian(x, r, cache.upper_bound_array())
+            self.work_statistics["residual_calls"] = before + len(x)
+            # Leave the buffers at ``x``, where the caller's rows were evaluated.
+            if jacobian is not None and compiled.residual(x) is None:
+                jacobian = None
+        if jacobian is None:
             return None
         self._compiled_last = True
         self.engine_statistics["compiled_jacobians"] += 1
-        return result[1]
+        return jacobian
 
     def _engine_rescaled(self, cache, model, x, r, dt, key):
         """The stored Jacobian moved to a new step size without residual evaluations.

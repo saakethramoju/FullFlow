@@ -18,6 +18,8 @@ from . import dependence, drivers
 
 # Directions differentiated together in one call.
 LANES = 8
+# Relative step of a difference of the rows, as ``ColoredJacobian`` takes it.
+_DIFFERENCE = 2.220446049250313e-16 ** (1.0 / 3.0)
 
 _STEP_TYPE = ctypes.CFUNCTYPE(ctypes.c_int32, ctypes.c_int64, ctypes.c_void_p)
 
@@ -169,12 +171,10 @@ class CompiledTransient:
         plain_context = read[2]
         self.plain = self._finish(*read)
         self._local.clear()
-        tangent_slots = set(self.layout.written)
-        tangent_slots.update((id(state), "_value") for state in self.unknowns)
-        self.derivative, derivative_context = self._build(self.lanes, tangent_slots)
-        self.tangent_ranges = self._tangent_ranges(tangent_slots)
+        self._derivative = None
+        self.tangent_ranges = ()
         self.compile_seconds = time.perf_counter() - started
-        self.contexts = (plain_context, derivative_context)
+        self.contexts = (plain_context,)
         self.schedule_holds = self._schedule_holds()
         self.compiled_sequence_steps = tuple(
             index for index in range(len(self.steps))
@@ -182,6 +182,18 @@ class CompiledTransient:
             and any(self.component_drivers.get(id(component), (None,))[0] is drivers.sequence
                     for component in self._step_components(index)))
         self._allocate()
+
+    @property
+    def derivative(self):
+        """The rows with their derivatives along ``lanes`` directions, compiled when first used."""
+        if self._derivative is None:
+            tangent_slots = set(self.layout.written)
+            tangent_slots.update((id(state), "_value") for state in self.unknowns)
+            self._derivative, context = self._build(self.lanes, tangent_slots)
+            self.tangent_ranges = self._tangent_ranges(tangent_slots)
+            self.contexts = self.contexts + (context,)
+            self._allocate()
+        return self._derivative
 
     def _reorder(self):
         """Stop with ``ScheduleMissed`` when the steps just read show a better order.
@@ -761,9 +773,36 @@ class CompiledTransient:
             return None
         return self.buffers["held_out"][:self.consistency_rows].copy()
 
+    def difference_jacobian(self, x, rows, upper):
+        """d rows / d x at ``x`` from differences of the compiled rows, or None.
+
+        ``rows`` are the rows at ``x``. Each unknown takes the step of the
+        compiled step loop, so both make the same matrix.
+        """
+        x = np.asarray(x, dtype=float)
+        jacobian = np.empty((len(rows), len(x)))
+        probe = x.copy()
+        for j in range(len(x)):
+            h = _DIFFERENCE * max(abs(x[j]), 1.0)
+            if x[j] + h > upper[j]:
+                h = -h
+            probe[j] = x[j] + h
+            h = probe[j] - x[j]
+            moved = self.residual(probe)
+            if moved is None:
+                return None
+            column = (moved - rows) / h
+            if not np.all(np.isfinite(column)):
+                return None
+            jacobian[:, j] = column
+            probe[j] = x[j]
+        return jacobian
+
     def jacobian(self, x):
         """(rows, d rows / d x) at ``x``, or None."""
         n, m, k = len(self.unknowns), self.rows, self.lanes
+        # Compiling the derivatives can move the buffers: do it before taking them.
+        derivative = self.derivative
         buffers = self.buffers
         buffers["x"][:n] = x
         seeds = buffers["x_t"]
@@ -782,7 +821,7 @@ class CompiledTransient:
                     tangents[first * k:last * k] = 0.0
             self._tangent_mode = True
             try:
-                status = self.derivative.call(self.address)
+                status = derivative.call(self.address)
             finally:
                 self._tangent_mode = False
             if status:
