@@ -1,6 +1,6 @@
 # FullFlow 5.0.2 handoff
 
-**Next action — A1.** Planning only. The last engine revision inspected was `8ea17ae`.
+**Next action — A2.** Reference runs in progress. The last engine revision inspected was `8ea17ae`.
 The last [results table](RESULTS.md) describes DESIGN step 5 and predates 18 further changes.
 The engine is partway through step 6. Earlier correctness checks remain open.
 
@@ -33,7 +33,7 @@ Use at least three runs for timing medians. Compare every track at identical sav
 Keep tolerances, checks and output density intact.
 
 ### A. Reproduce before editing the engine
-- [ ] A1. Fetch the private vehicle model's main branch, report and pin its newest revision in a scratch copy outside both repositories. Keep the source read-only. Set up and verify the reference and work interpreters.
+- [x] A1. Fetch the private vehicle model's main branch, report and pin its newest revision in a scratch copy outside both repositories. Keep the source read-only. Set up and verify the reference and work interpreters.
 - [ ] A2. Save 5.0.1 example, vehicle and private baselines first. Include whole scripts and the small-step reference. Reproduce the current failures and refresh the step-5 comparison on the pinned inputs.
 
 ### B. Close the safety gaps
@@ -90,3 +90,8 @@ measured cost breakdowns separately. Explain each sub-100× result with evidence
   and identical save times. Other tests ran concurrently. Remeasure on a quiet machine.
   No new private comparisons. Next run `git fetch origin main` in the private checkout
   for A1, then follow CHECKS.md.
+- **A1.** Verified Python 3.13.5 imports from the isolated 5.0.1 wheel and the editable
+  performance checkout. Both have NumPy 2.5.5, SciPy 1.18.1, FullPlot 2.0.1 and
+  ThermoProp 2.1.2. The work environment adds llvmlite 0.50.0 and pytest 9.2.0.
+  The private vehicle model is pinned in scratch. Next run the reference commands
+  in CHECKS.md from a clean scratch copy and retain the resulting archives outside Git.
