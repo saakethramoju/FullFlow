@@ -157,7 +157,8 @@ class TrackedBlock:
 
     def __init__(self, owner, names, columns, times):
         self.times = times              # (k,) step times
-        # Each tracked value at every step: an array of floats, or a list as Python holds them.
+        # Each tracked value at every step: an array of floats, an array whose rows are the
+        # arrays of an array value, or a list as Python holds them.
         self.columns = columns
         self.rows = [{"component_name": owner, "component_type": "TrackedState", "attribute": name}
                      for name in names]
@@ -172,7 +173,8 @@ class TrackedBlock:
 
     def items(self):
         """The rows ``SolutionRecords.add_records`` would have made, step by step."""
-        columns = [column.tolist() if type(column) is np.ndarray else column for column in self.columns]
+        columns = [(column.tolist() if column.ndim == 1 else [row.copy() for row in column])
+                   if type(column) is np.ndarray else column for column in self.columns]
         return [{"component_name": row["component_name"], "component_type": row["component_type"],
                  "attribute": row["attribute"], "value": column[i], "time": time_value}
                 for i, time_value in enumerate(self.times.tolist())

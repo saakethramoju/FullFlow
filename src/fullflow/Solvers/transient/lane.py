@@ -463,12 +463,11 @@ class Lane:
             if compiled_program(cache, state_settings.max_passes, state_settings.tolerance,
                                 nominal_dt) is not compiled:
                 return False
-        sharing = shared_arrays.sharing(compiled)
-        every = sharing is None or self._checked_entries != sharing
-        if not all(c.guards_hold(every) for c in compiled.entry_contexts):
-            return False
-        self._checked_entries = sharing
-        return True
+            if not compiled.assumptions_hold(True):
+                return False
+            self._checked_entries = shared_arrays.sharing(compiled)
+            return True
+        return compiled.assumptions_hold(False)
 
     def _ready(self, nominal_dt):
         step, cache, compiled, switches = self.step, self.cache, self.compiled, self.switches
@@ -1335,7 +1334,7 @@ class Lane:
             solver.step_diagnostics.append(last_step)
         else:
             solver.step_diagnostics[:] = [last_step]
-        tracked = [self._tracked_column(steps, index) for index in range(len(self.tracked))]
+        tracked = [self._tracked_column(steps, index, stacked=not full) for index in range(len(self.tracked))]
         if full:
             self._full_history(steps, history, loose, before, entries, tracked)
         elif history.mode == "tracked":
@@ -1349,12 +1348,17 @@ class Lane:
                                         for name, column in zip(names, tracked)], time_value)
         return count
 
-    def _tracked_column(self, steps, index):
-        """Tracked value ``index`` at each step, as Python holds it."""
+    def _tracked_column(self, steps, index, stacked=False):
+        """Tracked value ``index`` at each step, as Python holds it.
+
+        ``stacked`` keeps the arrays of an array value as the rows of one array.
+        """
         start = sum(slot.size for slot in self.record_slots[:index])
         slot, kind = self.record_slots[index], self.types[index]
         part = steps.tracked[:, start:start + slot.size]
         if kind is np.ndarray:
+            if stacked:
+                return np.array(part, dtype=float).reshape((len(part),) + slot.shape)
             return [np.array(row.reshape(slot.shape), dtype=float) for row in part]
         if kind is float:
             return part[:, 0].tolist()

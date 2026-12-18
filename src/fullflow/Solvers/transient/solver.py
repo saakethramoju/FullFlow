@@ -16,6 +16,7 @@ from .diagnostics import TransientPrinter
 from .evaluation import TransientStateEvaluator
 from .operations import StepDiagnostics, TransientStepSolve
 from fullflow.Solvers.results import DeferredList
+from fullflow.Solvers.state_copy import copy_state_value
 from .results import TransientHistory, DiagnosticSummary
 from .runtime import TransientRuntimeCache
 from .settings import TransientSettings
@@ -284,28 +285,31 @@ class Transient:
             if not math.isfinite(t):
                 raise ValueError("network.time must be finite.")
             cache.configure_sensor_balances(t)
-            self.evaluator.run(max_passes=state_settings.max_passes,
-                               tolerance=state_settings.tolerance, cache=cache)
-            references = switches.consistency.references(cache)
             original_values = snapshot.operating_point.states.values
-            references = tuple(
-                float(original_values[item.state][0])
+            # Integrated States that are their own unknowns keep the values they came with.
+            pinned = {
+                index: float(original_values[item.state][0])
+                for index, item in enumerate(cache.transient_items)
                 if not item.force_steady and item.variable is item.state
                 and item.state in original_values and original_values[item.state][0] is not None
                 and snapshot.state_configuration.get(item.state, (None,))[0] is None
-                else reference
-                for item, reference in zip(cache.transient_items, references)
-            )
-            switches.consistency.solve(cache, t, settings, state_settings, references)
-            for _ in range(32):
-                pending = switches._requests(t)
-                if not pending:
-                    break
-                switches._accept_switches(pending, t, t, settings, state_settings, references)
-            else:
-                raise TransientStepError("Initial discrete commands did not settle.")
-            cache.clear_previous_values()
-            cache.store_previous_values()
+            }
+            special = self._single_steps(cache, switches, state_settings) if not statistics else None
+            if special is None or not special.initialize(t, settings.rtol, pinned):
+                self.evaluator.run(max_passes=state_settings.max_passes,
+                                   tolerance=state_settings.tolerance, cache=cache)
+                references = switches.consistency.references(cache)
+                references = tuple(pinned.get(index, reference) for index, reference in enumerate(references))
+                switches.consistency.solve(cache, t, settings, state_settings, references)
+                for _ in range(32):
+                    pending = switches._requests(t)
+                    if not pending:
+                        break
+                    switches._accept_switches(pending, t, t, settings, state_settings, references)
+                else:
+                    raise TransientStepError("Initial discrete commands did not settle.")
+                cache.clear_previous_values()
+                cache.store_previous_values()
             self.network.reset_sensor_events()
             self.network.reset_sequence_aborts()
             self.network.initialize_sensor_conditions(t)
@@ -329,6 +333,9 @@ class Transient:
         context.restart()
         t = float(self.network.time.value)
         consistent = self._consistent_initialization and self._force_steady is None
+        special = self._single_steps(cache, switches) if consistent else None
+        if special is not None and special.initialize_rates(t, settings.rtol):
+            return
 
         def resolve():
             cache.set_transient_context(dt=0.0)
@@ -358,6 +365,61 @@ class Transient:
             filename, self.network, step_rows,
             group_path=path, metadata=self._run_metadata, result=self._last_result,
         )
+
+    def _single_steps(self, cache, switches, state_settings=None):
+        """What takes single steps on the compiled buffers, or None.
+
+        With ``state_settings`` the code is compiled here when there is none yet, so
+        that the first solve starts as every later one does.
+        """
+        if cache.__dict__.get("_compiled_transient") is None and state_settings is not None:
+            self._compile_at_start(cache, switches, state_settings)
+        entry = cache.__dict__.get("_compiled_transient")
+        if entry is None or entry[1] is None:
+            return None
+        lane = self._plain_steps(switches)
+        if lane is None or lane.special is None or lane.cache is not cache:
+            return None
+        return lane.special
+
+    def _compile_at_start(self, cache, switches, state_settings):
+        """Compile the residual and the step entries before the first step, with what they read in place."""
+        from fullflow.Engine.runtime import built_program
+        from fullflow.Solvers import rates
+
+        context = rates.context_for(self.network)
+        saved = None
+        if context is not None:
+            context.configure(cache)
+            context.adopt()
+            context.restart()
+            saved = (context.trial, context.h, context.known)
+            # Code is read as a step runs it: derivatives are differences over the step, and an
+            # accepted point holds a rate for each of them.
+            context.trial, context.h = True, context.nominal_dt or 1.0
+            context.known = {id(node): rates._zero_like(rates._current(node.source))
+                             for node in context.nodes if context._chain(node) is not None}
+        # A step reads previous values; before the first one they stand in as the current ones.
+        unset = [state for state in cache._history_state_refs
+                 if getattr(state, "_previous", 0.0) is None and state.is_assigned]
+        for state in unset:
+            state._previous = copy_state_value(state.value)
+        lane = None
+        try:
+            compiled = built_program(cache, state_settings.max_passes, state_settings.tolerance)
+            if compiled is not None:
+                lane = self._plain_steps(switches)
+        finally:
+            for state in unset:
+                state._previous = None
+            if saved is not None:
+                context.trial, context.h, context.known = saved
+        if compiled is None:
+            # The first step compiles as before, when every value it reads is there.
+            cache.__dict__.pop("_compiled_transient", None)
+            cache.__dict__.pop("_compiled_reason", None)
+        elif lane is None:
+            cache.__dict__.pop("_plain_steps", None)
 
     def _plain_steps(self, switches):
         """What solves runs of plain steps on the compiled code, or None."""

@@ -248,7 +248,14 @@ def _organize_block(block, grouped, series):
         bucket = "tracked" if kind == "TrackedState" else "balances" if kind == "Balance" else "components"
         parent = grouped[bucket] if bucket == "tracked" else grouped[bucket].setdefault(owner, {})
         column = block.column(j)
-        if type(column) is np.ndarray and np.isfinite(column).all():
+        if type(column) is np.ndarray and column.ndim > 1:
+            # An array value at every step: each row is that step's array, as a list holds them.
+            values = list(column)
+            if key not in parent:
+                parent[key] = _initial(values[0], float(times[0]))
+                parent[key]["initial"] = values[0]
+            parent[key]["final"] = values[-1]
+        elif type(column) is np.ndarray and np.isfinite(column).all():
             first = float(column[0])
             if key not in parent:
                 parent[key] = _initial(first, float(times[0]))

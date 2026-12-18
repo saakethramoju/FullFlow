@@ -66,7 +66,8 @@ def stop_sharing(cache):
         cache.__dict__.setdefault("_varying_states", set()).update(id(state) for state in changed)
 
 
-def _compiled_program(cache, max_passes: int, tolerance: float, dt: float):
+def built_program(cache, max_passes: int, tolerance: float):
+    """The compiled residual of the scheduled evaluation, made when it can be; no values are read."""
     if not (SCHEDULED and COMPILED) or cache.__dict__.get("_engine_suspended"):
         return None
     from .compiler import jit
@@ -76,16 +77,20 @@ def _compiled_program(cache, max_passes: int, tolerance: float, dt: float):
     from .compiler.program import ScheduleMissed, compiled_transient
 
     program = evaluation_program(cache, max_passes, tolerance)
-    compiled = None
     for attempt in range(4):
         try:
-            compiled = compiled_transient(cache, program, reorder=attempt < 3)
-            break
+            return compiled_transient(cache, program, reorder=attempt < 3)
         except ScheduleMissed as missed:
             # The compiled code reads or writes what the trace missed: order the components again.
             program = _reschedule(cache, program, missed.trace)
+    return None
+
+
+def _compiled_program(cache, max_passes: int, tolerance: float, dt: float):
+    compiled = built_program(cache, max_passes, tolerance)
     if compiled is None:
         return None
+    program = compiled.program
     # Every assumption is checked once per solve; between steps, only those the solver can change.
     checked = cache.__dict__.get("_checked_compiled") is compiled
     if compiled.load(dt, every=not checked):
@@ -102,6 +107,8 @@ def _compiled_program(cache, max_passes: int, tolerance: float, dt: float):
             return None
         cache._compiled_rebuilds = rebuilds + 1
     cache.__dict__.pop("_compiled_transient", None)
+    from .compiler.program import compiled_transient
+
     compiled = compiled_transient(cache, program)
     if compiled is None or not compiled.load(dt):
         return None

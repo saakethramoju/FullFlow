@@ -127,6 +127,11 @@ class Switching:
             source.extend(range(value.offset, value.offset + value.size))
         self.restart_into = np.array(into, dtype=np.intp)
         self.restart_from = np.array(source, dtype=np.intp)
+        self.second_slots = np.array([offset for key, slot in layout.slots.items()
+                                      if key[1] == "_second_previous" and slot.buffer == "second"
+                                      for offset in range(slot.offset, slot.offset + slot.size)], dtype=np.intp)
+        # Histories the code does not hold are kept by Python.
+        self.loose = [state for state in cache._history_state_refs if layout.find(state, "_previous") is None]
 
         # What components read as the step size, and the command each event Sequence holds.
         self.dt_slots = np.array([slot.offset for key, slot in layout.slots.items()
@@ -502,6 +507,211 @@ class Switching:
                 r = g
             del residuals[:-module._MIXING_DEPTH], images[:-module._MIXING_DEPTH]
         raise Leave("rates did not converge between consistency and probe")
+
+    # ---- The start of a solve ------------------------------------------------------------
+    def _load(self, every):
+        """Read the network into the buffers; rates that are not known yet read as zero."""
+        from fullflow.Solvers.rates import _current, _zero_like
+
+        lane = self.lane
+        compiled, cache, context = lane.compiled, lane.cache, lane.rates
+        unknown = None
+        if context is not None and not context.trial:
+            unknown = context.known
+            context.known = dict(unknown)
+            for key, base, _ in self.chains:
+                if key not in context.known:
+                    context.known[key] = _zero_like(_current(self.bases[base]))
+        try:
+            # Every assumption is checked once per solve; later only what the solver can change.
+            first = cache.__dict__.get("_checked_compiled") is not compiled
+            if not compiled.assumptions_hold(every or first):
+                return False
+            if first:
+                from fullflow.Engine.runtime import _share_fixed_arrays
+
+                _share_fixed_arrays(cache, compiled)
+            compiled.buffers["scalars"][0] = 0.0
+            if not compiled.layout.gather(compiled.buffers) or compiled.layout.soft_failed:
+                return False
+        finally:
+            if unknown is not None:
+                context.known = unknown
+        cache._checked_compiled = compiled
+        self.lower, self.upper = cache.lower_bound_array(), cache.upper_bound_array()
+        lane.put("lower", self.lower)
+        lane.put("upper", self.upper)
+        self.control_offsets = np.asarray(lane.plan.control_offsets, dtype=np.intp)
+        return True
+
+    def _first_history(self):
+        """``clear_previous_values`` and ``store_previous_values``: one accepted point, nothing before it."""
+        lane = self.lane
+        buffers = lane.compiled.buffers
+        buffers["previous"][self.restart_into] = buffers["values"][self.restart_from]
+        buffers["second"][self.second_slots] = math.nan
+        if self.restart is not None and not lane.compiled.call_entry(self.restart):
+            raise Leave("derivative histories need Python")
+
+    def _to_python(self, t):
+        """Give the network the buffers' point, with the bookkeeping a consistency solve leaves."""
+        lane = self.lane
+        cache = lane.cache
+        lane.compiled.layout.scatter(lane.compiled.buffers)
+        for state in self.loose:
+            state.clear_previous()
+            state.store_previous()
+        cache.set_transient_context(dt=0.0)
+        cache.apply_sequence_commands(t)
+        for component in cache.component_list:
+            for entry in getattr(component, "_command_entries", ()):
+                entry.commit()
+        lane.step.discard_trial()
+        lane.step.invalidate_equation_scales()
+
+    def initialize(self, t, rtol, pinned):
+        """``Transient._initialize_consistent`` from the evaluation on: True when the network holds the result.
+
+        ``pinned`` gives the integrated States that keep the values they had before
+        the evaluation, by position. False leaves the network as it was.
+        """
+        lane = self.lane
+        compiled, switches, context = lane.compiled, lane.switches, lane.rates
+        values = compiled.buffers["values"]
+        self.begin()
+        kept = None
+        try:
+            if not self._load(True):
+                return False
+            kept = self._keep()
+            self.synced = None
+            # The components at the starting unknowns, with the commands of this time.
+            self._context(0.0, True)
+            values[lane.clock_slot.offset] = t
+            if not compiled.call_entry(lane.commands):
+                raise Leave("commands need Python")
+            if compiled.residual(values[lane.unknown_slots]) is None:
+                raise Leave("the first evaluation needs Python")
+            references = self._references()
+            for index, value in pinned.items():
+                references[index] = value
+            self._settle(t, rtol, references)
+            for _ in range(32):
+                pending = switches._requests_from(t, self._guards()) if lane.events else ()
+                if not pending:
+                    break
+                self._switch(pending, t, t, rtol, references)
+            else:
+                raise Leave("initial commands did not settle")
+            self._first_history()
+        except Leave as reason:
+            self.reason = str(reason)
+            self.leaves[self.reason] = self.leaves.get(self.reason, 0) + 1
+            if kept is not None:
+                self._put_back(kept)
+            return False
+        self._to_python(t)
+        return True
+
+    def initialize_rates(self, t, rtol):
+        """``Transient._initialize_rates``: the rates at the start, a fixed point of probe and consistency.
+
+        True when the network and its derivatives hold the result.
+        """
+        from fullflow.Solvers import rates as module
+
+        lane = self.lane
+        compiled, context = lane.compiled, lane.rates
+        values = compiled.buffers["values"]
+        if context is None or not context.nodes:
+            return True
+        kept = None
+        try:
+            if not self._load(False):
+                return False
+            kept = self._keep()
+            self.synced = None
+            context.allow_unknown = False
+            known = self._probe(t, rtol)
+            keys = sorted(known)
+            shapes = [np.shape(known[key]) for key in keys]
+
+            def flatten(rates):
+                return np.concatenate([np.ravel(np.asarray(rates[key], dtype=float)) for key in keys]
+                                      or [np.zeros(0)])
+
+            def unflatten(vector):
+                rates, start = {}, 0
+                for key, shape in zip(keys, shapes):
+                    size = int(np.prod(shape)) if shape else 1
+                    part = vector[start:start + size]
+                    rates[key] = float(part[0]) if not shape else part.reshape(shape).copy()
+                    start += size
+                return rates
+
+            def resolve():
+                # The same point with these rates: its history starts again there.
+                self._settle(t, rtol, self._references())
+                self._first_history()
+
+            # As ``rates.initialize``; an equation that reads no rate leaves the point where it is.
+            r = flatten(known)
+            image = r
+            residuals, images = [], []
+            previous_norm = math.inf
+            final = None
+            for _ in range(module._PROBE_ITERATIONS if keys else 0):
+                self._set_known(unflatten(r))
+                point = values[lane.unknown_slots].copy()
+                resolve()
+                if np.array_equal(point, values[lane.unknown_slots]):
+                    final = unflatten(image)
+                    break
+                known = self._probe(t, rtol)
+                g = image = flatten(known)
+                if not np.all(np.isfinite(g)):
+                    raise Leave("a rate probe gave a derivative that is not finite")
+                f = g - r
+                scale = np.maximum(np.maximum(np.abs(g), np.abs(r)), 1.0)
+                norm = float(np.max(np.abs(f) / scale, initial=0.0))
+                if norm <= module._RATE_TOLERANCE:
+                    final = known
+                    break
+                if norm <= module._RATE_NOISE and norm > 0.5 * previous_norm:
+                    self._set_known(unflatten(g))
+                    resolve()
+                    final = unflatten(g)
+                    break
+                previous_norm = norm
+                residuals.append(f)
+                images.append(g)
+                if len(residuals) > 1:
+                    df = np.column_stack([residuals[j + 1] - residuals[j] for j in range(len(residuals) - 1)])
+                    dg = np.column_stack([images[j + 1] - images[j] for j in range(len(images) - 1)])
+                    gamma = np.linalg.lstsq(df, f, rcond=None)[0]
+                    r = g - dg @ gamma
+                    if not np.all(np.isfinite(r)):
+                        r = g
+                else:
+                    r = g
+                del residuals[:-module._MIXING_DEPTH], images[:-module._MIXING_DEPTH]
+            else:
+                if keys:
+                    raise Leave("rates did not converge between consistency and probe")
+                final = {}
+            self._set_known(final)
+        except Leave as reason:
+            self.reason = str(reason)
+            self.leaves[self.reason] = self.leaves.get(self.reason, 0) + 1
+            if kept is not None:
+                self._put_back(kept)
+            context.allow_unknown = True
+            return False
+        self._to_python(t)
+        context.known = dict(final)
+        context.hold = {}
+        context.trial = False
+        return True
 
     # ---- Sensor conditions -------------------------------------------------------------
     def _sensors(self, t):

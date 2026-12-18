@@ -659,25 +659,31 @@ class Context:
 
 
 def split_guards(guards):
-    """Guards on float State values, checked together, and the rest."""
-    owners, values, rest = [], [], []
+    """Guards on float State values, checked together; attributes usually still the same object; the rest."""
+    owners, values, rest, objects = [], [], [], []
     for guard in guards:
         value = guard.value
         if (type(guard.owner) is State and guard.name == "_value" and guard.digest is None
                 and type(value) is float and value == value):
             owners.append(guard.owner)
             values.append(value)
+        elif guard.digest is None and not isinstance(guard.owner, _Namespace):
+            objects.append((guard.owner, guard.name, value, guard))
         else:
             rest.append(guard)
-    return owners, values, rest
+    return owners, values, rest, objects
 
 
 def guards_hold(split):
     """True while every guard of a ``split_guards`` result still holds."""
-    owners, values, rest = split
+    owners, values, rest, objects = split
     if owners:
         current = [owner._value for owner in owners]
         if current != values or not set(map(type, current)) <= _FLOAT:
+            return False
+    for owner, name, value, guard in objects:
+        # Most attributes are still the object that was read; the others are compared.
+        if getattr(owner, name, _MISSING) is not value and not check(guard):
             return False
     return all(check(guard) for guard in rest)
 

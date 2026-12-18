@@ -701,6 +701,29 @@ class CompiledTransient:
     def guards_hold(self, every=True):
         return all(context.guards_hold(every) for context in self.contexts)
 
+    def assumptions_hold(self, every=True):
+        """``guards_hold`` for the program and every entry made from it, each assumption checked once.
+
+        The entries read the same objects, so most of their assumptions are shared.
+        """
+        from .context import _changes_between_steps, _same, guards_hold, split_guards
+
+        contexts = self.contexts + tuple(self.entry_contexts)
+        mark = (len(contexts), sum(len(context.guards) for context in contexts))
+        saved = self.__dict__.get("_assumptions")
+        if saved is None or saved[0] != mark:
+            unique = {}
+            for context in contexts:
+                for key, guard in context.guards.items():
+                    kept = unique.setdefault(key, [])
+                    if not any(other.digest == guard.digest and _same(other.value, guard.value) for other in kept):
+                        kept.append(guard)
+            guards = [guard for kept in unique.values() for guard in kept]
+            saved = self._assumptions = (
+                mark, split_guards(guards),
+                split_guards(guard for guard in guards if _changes_between_steps(guard)))
+        return guards_hold(saved[1] if every else saved[2])
+
     def load(self, dt, every=True):
         """Read the network's current values; False if the code no longer fits them.
 
