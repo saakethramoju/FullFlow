@@ -435,7 +435,7 @@ class Lane:
             context.trial = True
         taken = 0
         try:
-            special = (self.special is not None and self.stepper is not None and history.mode != "full"
+            special = (self.special is not None and self.stepper is not None
                        and settings is not None and state_settings is not None)
             if self.sampled and not special:
                 return 0
@@ -794,9 +794,9 @@ class Lane:
         self.row_width = points + 2 * n if full else records
         began = time.perf_counter()
         # Steps the loop does not take are taken on the buffers one at a time.
-        special = self.special if history.mode != "full" and self.settings is not None else None
+        special = self.special if self.settings is not None else None
         if special is not None:
-            special.begin()
+            special.begin(full)
         by_special = False
         while True:
             if plain:
@@ -837,6 +837,9 @@ class Lane:
                 breakpoints = self.solver._collect_sequence_breakpoints()
                 if self.network.next_sequence_abort_time(float(row[0])) is not None:
                     break
+            if full and special.changed:
+                # A full history keeps this point with its note, as the last of the run.
+                break
             plain = self._plain_next(float(row[0]), nominal_dt, breakpoints)
         if not rows:
             return 0
@@ -877,12 +880,10 @@ class Lane:
         accepted_controls = tuple((key_, flag, float(value)) for (key_, flag, _), value
                                   in zip(self.controls, get("controls")))
         older = (get("oldest"), float(inputs[6])) if flags[stepping.HAS_OLDER] else None
-        count = self._finish(steps, model, scale_step, get("prior"), get("last"), float(inputs[4]),
-                             float(inputs[5]), accepted_controls, older, summary, history,
-                             guards=not by_special)
-        if special is not None:
-            self._after_special(flags, by_special)
-        return count
+        adjust = (lambda: self._after_special(flags, by_special)) if special is not None else None
+        return self._finish(steps, model, scale_step, get("prior"), get("last"), float(inputs[4]),
+                            float(inputs[5]), accepted_controls, older, summary, history,
+                            guards=not by_special, adjust=adjust)
 
     def _stops(self, now, breakpoints):
         """The next times a plain step must not cross: Sequence breakpoints and samples."""
@@ -1247,7 +1248,7 @@ class Lane:
 
     # ---- Bringing Python up to date ----------------------------------------------------
     def _finish(self, steps, model, scale_step, previous_x, accepted_x, accepted_dt, accepted_time,
-                accepted_controls, older, summary, history, guards=True):
+                accepted_controls, older, summary, history, guards=True, adjust=None):
         solver, step, cache, compiled, network = self.solver, self.step, self.cache, self.compiled, self.network
         compiled.layout.scatter(compiled.buffers)
         network.time.value = float(steps.times[-1])
@@ -1328,6 +1329,9 @@ class Lane:
         step._engine_jacobian = model
         step._engine_scale_step = scale_step
         cache._checked_compiled = compiled
+        if adjust is not None:
+            # What single steps leave, before the last point is recorded.
+            adjust()
         from fullflow.Engine.runtime import _read_all_states
         _read_all_states(cache)
         names = self.tracked_names
@@ -1347,7 +1351,7 @@ class Lane:
             solver.step_diagnostics[:] = [last_step]
         tracked = [self._tracked_column(steps, index, stacked=not full) for index in range(len(self.tracked))]
         if full:
-            self._full_history(steps, history, loose, before, entries, tracked)
+            self._full_history(steps, history, loose, before, entries, tracked, self.last_issue, adjust)
         elif history.mode == "tracked":
             columns = [np.array(column, dtype=float) if kind is float else column
                        for column, kind in zip(tracked, types)]
@@ -1383,8 +1387,11 @@ class Lane:
         base = sum(len(part) for part in index[:place])
         return base + int(np.searchsorted(index[place], slot.offset))
 
-    def _full_history(self, steps, history, loose, before, entries, tracked):
-        """Records and operating points of every step, as the general solver keeps them."""
+    def _full_history(self, steps, history, loose, before, entries, tracked, issue=None, adjust=None):
+        """Records and operating points of every step, as the general solver keeps them.
+
+        ``issue`` is the note of the last step, when an event or a mode change ended the run.
+        """
         network, cache, compiled = self.network, self.cache, self.compiled
         layout = compiled.layout
         last_time = float(steps.times[-1])
@@ -1392,9 +1399,12 @@ class Lane:
             sources = record_sources(network, layout, network.time, len(self.tracked), self.derived_slots)
             if sources is None or REPLAY:
                 self._replay(steps, history, loose, before, entries)
+                if adjust is not None:
+                    # The replay ends with the last step's size; single steps may leave another.
+                    adjust()
             else:
                 history.add_block(self._block(steps, sources, loose, before, entries, tracked))
-        history.append(network, last_time, cache)
+        history.append(network, last_time, cache, issue)
         records = history.records
         for position, block in records.blocks:
             if block.rows is None:

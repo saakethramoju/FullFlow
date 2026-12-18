@@ -182,8 +182,9 @@ class Switching:
         # How often each reason sent a step to the general solver.
         self.leaves = {}
 
-    def begin(self):
-        """Start a run: nothing is carried over from the last one."""
+    def begin(self, full=False):
+        """Start a run: nothing is carried over from the last one. ``full`` keeps a full history."""
+        self.full = full
         self.unfinished = None
         self.events_in_interval = 0
         self.probe_models = {}
@@ -1051,6 +1052,8 @@ class Switching:
             # Tracked values are read once everything at this time has settled.
             if not compiled.call_entry(self.record):
                 raise Leave("tracked values need Python")
+            if self.full and lane.derive is not None and not compiled.call_entry(lane.derive):
+                raise Leave("recorded formulas need Python")
         except Leave as reason:
             self.reason = str(reason)
             self.leaves[self.reason] = self.leaves.get(self.reason, 0) + 1
@@ -1066,6 +1069,12 @@ class Switching:
         row[5 + m:5 + 2 * m] = scales
         place = 5 + 2 * m
         row[place:place + plan.record_count] = values[plan.records]
+        if len(row) > place + plan.record_count:
+            # A full history: what the code stores, and the start and end of the solve.
+            buffers = compiled.buffers
+            stored = np.concatenate([values[lane.stored_index[0]], buffers["previous"][lane.stored_index[1]],
+                                     buffers["second"][lane.stored_index[2]], start, x])
+            row[place + plan.record_count:] = stored
         lane.put("start", start)
         lane.put("x", x)
         # Components read the last step size; after a consistency solve that is zero.

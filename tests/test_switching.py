@@ -75,10 +75,11 @@ def solve(kind, enabled, monkeypatch, history="tracked"):
     return solver, result
 
 
+@pytest.mark.parametrize("history", ["tracked", "full"])
 @pytest.mark.parametrize("kind", ["event", "sampled", "command", "sensor", "abort"])
-def test_single_steps_match_the_general_solver(kind, monkeypatch):
-    python, expected = solve(kind, False, monkeypatch)
-    compiled, found = solve(kind, True, monkeypatch)
+def test_single_steps_match_the_general_solver(kind, history, monkeypatch):
+    python, expected = solve(kind, False, monkeypatch, history)
+    compiled, found = solve(kind, True, monkeypatch, history)
     cache = compiled._runtime_cache
     special = cache.__dict__["_plain_steps"][1].special
     assert special is not None
@@ -98,6 +99,24 @@ def test_single_steps_match_the_general_solver(kind, monkeypatch):
     assert (found["events"]["abort"] is None) == (expected["events"]["abort"] is None)
     if kind == "abort":
         assert found["events"]["abort"] is not None
+    if history == "full":
+        # Every recorded attribute of every component, and the notes linearization reads.
+        for owner, attributes in expected["components"].items():
+            for name, entry in attributes.items():
+                other = found["components"][owner][name]["values"]
+                try:
+                    old = np.asarray(entry["values"], dtype=float)
+                    new = np.asarray(other, dtype=float)
+                except (TypeError, ValueError):
+                    # Functions, text and the like: the two networks hold their own, of the same kinds.
+                    assert [type(value) for value in entry["values"]] == [type(value) for value in other], (owner, name)
+                    continue
+                assert old.shape == new.shape, (owner, name)
+                scale = max(float(np.max(np.abs(old[np.isfinite(old)]), initial=0.0)), 1.0)
+                assert np.nanmax(np.abs(new - old), initial=0.0) <= 2e-7 * scale, (owner, name)
+        notes = lambda solver: [(round(t, 9), point[1]) for t, point in
+                                sorted(solver.history.records.operating_points.items())]
+        assert notes(compiled) == notes(python)
 
 
 @pytest.mark.parametrize("kind", ["event", "sampled", "sensor"])
