@@ -340,7 +340,7 @@ class Context:
         digest = None
         if isinstance(value, np.ndarray):
             digest = _digest(value)
-        elif isinstance(value, (list, dict)) and not isinstance(value, (LocalList, LocalDict)):
+        elif isinstance(value, (list, dict, set, frozenset)) and not isinstance(value, (LocalList, LocalDict)):
             digest = _shallow(value)
         self.guards[key] = Guard(owner, name, value, digest)
 
@@ -758,6 +758,8 @@ def _shallow(value, depth=0):
             return (kind, tuple(_shallow(item, depth + 1) for item in value))
         if kind is dict:
             return (kind, tuple((_shallow(k, depth + 1), _shallow(v, depth + 1)) for k, v in value.items()))
+        if kind is set or kind is frozenset:
+            return (kind, frozenset(_shallow(item, depth + 1) for item in value))
         if kind is np.ndarray:
             return _digest(value)
         if isinstance(value, np.generic):

@@ -246,3 +246,29 @@ def test_event_trials_on_the_buffers_match_python(monkeypatch):
         new = np.asarray(b["tracked"][name]["values"], dtype=float)
         scale = max(float(np.max(np.abs(old))), 1e-300)
         assert np.max(np.abs(new - old)) <= 1e-9 * scale, name
+
+
+def density(pressure, temperature):
+    return pressure / (287.0 * temperature)
+
+
+def test_a_lookup_keeps_its_compiled_steps_for_the_next_solve():
+    from fullflow import Lookup
+
+    network = Network("Lane Lookup")
+    pressure, opening, leak, vent = State(1.0), State(1.0), State(0.1), State(0.0)
+    gas = Lookup("Gas", network, density, pressure=pressure, temperature=State(300.0))
+    Bottle("Bottle", network, pressure=pressure, opening=opening, leak=leak, vent=gas.output)
+    network.track("density", gas.output)
+    solver = Transient(network)
+    start = network.snapshot()
+    first = solver.solve(t_final=0.5, dt=0.01, verbose=False)
+    compiled = solver._cache()._compiled_transient[1]
+    steps = solver._cache()._plain_steps[1]
+    assert compiled is not None and steps is not None
+    network.restore(start)
+    second = solver.solve(t_final=0.5, dt=0.01, verbose=False)
+    # The Lookup makes a new empty set of switched-off inputs for each solve.
+    assert solver._cache()._compiled_transient[1] is compiled
+    assert solver._cache()._plain_steps[1] is steps
+    assert np.array_equal(first["tracked"]["density"]["values"], second["tracked"]["density"]["values"])
