@@ -1,0 +1,116 @@
+"""Steps that switch, sample, start commands or meet Sensor lines on the compiled buffers
+give the general solver's results."""
+
+import numpy as np
+import pytest
+
+pytest.importorskip("llvmlite")
+
+import fullplot as fplt
+
+from fullflow import Component, Network, Sensor, Sequence, State, Transient
+import fullflow.Solvers.transient.lane as lane
+
+
+class Bottle(Component):
+    """A pressure filled through a valve and drained by a leak and a vent."""
+
+    def __init__(self, name, network, pressure, opening, leak, vent, pressure_dot=None):
+        self.setup()
+
+    def evaluate_states(self):
+        self.pressure_dot.value = (self.opening.value * (10.0 - self.pressure.value)
+                                   - (self.leak.value + self.vent.value) * self.pressure.value)
+
+    @property
+    def dynamics(self):
+        return [(self.pressure, self.pressure_dot)]
+
+
+def valve(t, pressure, opening):
+    """Closes above 7 and opens below 5."""
+    if pressure > 7.0:
+        return 0.0
+    if pressure < 5.0:
+        return 1.0
+    return opening
+
+
+def build(kind):
+    network = Network(f"Bottle {kind}")
+    pressure, opening, leak, vent = State(1.0), State(1.0), State(0.1), State(0.0)
+    if kind == "sampled":
+        Sequence("Valve", network, target=opening, inputs=[pressure, opening], function=valve, sample_rate=10)
+    else:
+        Sequence("Valve", network, target=opening, inputs=[pressure, opening], function=valve, event=True)
+    Bottle("Bottle", network, pressure=pressure, opening=opening, leak=leak, vent=vent)
+    rise = (2.0 * pressure).derivative
+    # A vent that opens while the pressure rises fast, read by the equations.
+    Sequence("Vent", network, target=vent, inputs=[rise], continuous=True,
+             function=lambda t, r: min(max(0.01 * r, 0.0), 0.2))
+    if kind in ("command", "sensor", "abort"):
+        line = fplt.Trace(x=[0.0, 10.0], y=[6.0, 6.0], name="High", role="blueline")
+        gauge = Sensor("Gauge", network, reading=pressure, conditions=line)
+        program = Sequence("Program", network)
+        more = fplt.Trace(x=[0.0, 10.0], y=[0.5, 0.5], name="More Leak", role="command")
+        if kind == "command":
+            # Starts at a set time, at a step boundary.
+            program.command(leak, more, condition=0.6)
+        elif kind == "sensor":
+            program.command(leak, more, condition=(gauge, "High"))
+        else:
+            program.abort(condition=(gauge, "High"), message="High pressure")
+    network.track("pressure", pressure)
+    network.track("rise", rise)
+    network.track("vent", vent)
+    network.track("leak", leak)
+    return network
+
+
+def solve(kind, enabled, monkeypatch, history="tracked"):
+    monkeypatch.setattr(lane, "ENABLED", enabled)
+    network = build(kind)
+    solver = Transient(network)
+    result = solver.solve(dt=0.05, t_final=2.0, history=history)
+    return solver, result
+
+
+@pytest.mark.parametrize("kind", ["event", "sampled", "command", "sensor", "abort"])
+def test_single_steps_match_the_general_solver(kind, monkeypatch):
+    python, expected = solve(kind, False, monkeypatch)
+    compiled, found = solve(kind, True, monkeypatch)
+    cache = compiled._runtime_cache
+    special = cache.__dict__["_plain_steps"][1].special
+    assert special is not None
+    # Every step after the two that build the code ran on the buffers.
+    assert special.leaves == {}
+    assert len(found["time"]) == len(expected["time"])
+    np.testing.assert_allclose(found["time"], expected["time"], rtol=0.0, atol=1e-9)
+    for name, entry in expected["tracked"].items():
+        old = np.asarray(entry["values"], dtype=float)
+        new = np.asarray(found["tracked"][name]["values"], dtype=float)
+        scale = max(float(np.max(np.abs(old))), 1e-300)
+        assert np.max(np.abs(new - old)) <= 2e-7 * scale, name
+    assert [(e["sequence"], e["value"]) for e in found["events"]["sequence"]] == \
+        [(e["sequence"], e["value"]) for e in expected["events"]["sequence"]]
+    assert [(e["sensor"], e["trace"]) for e in found["events"]["sensor"]] == \
+        [(e["sensor"], e["trace"]) for e in expected["events"]["sensor"]]
+    assert (found["events"]["abort"] is None) == (expected["events"]["abort"] is None)
+    if kind == "abort":
+        assert found["events"]["abort"] is not None
+
+
+@pytest.mark.parametrize("kind", ["event", "sampled", "sensor"])
+def test_repeat_of_single_steps_is_exact(kind, monkeypatch):
+    monkeypatch.setattr(lane, "ENABLED", True)
+    network = build(kind)
+    solver = Transient(network)
+    start = network.snapshot()
+    solver.solve(dt=0.05, t_final=2.0, history="tracked")
+    network.restore(start)
+    first = solver.solve(dt=0.05, t_final=2.0, history="tracked")
+    network.restore(start)
+    second = solver.solve(dt=0.05, t_final=2.0, history="tracked")
+    assert np.array_equal(first["time"], second["time"])
+    for name, entry in first["tracked"].items():
+        assert np.array_equal(np.asarray(entry["values"]), np.asarray(second["tracked"][name]["values"])), name

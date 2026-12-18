@@ -346,6 +346,13 @@ def event_inputs(sequences, memory):
                 np.array([float(value) for value in sequence._event_probe_inputs()]))
 
 
+def sample_inputs(sequences, memory):
+    """What each sampled Sequence measures at the current point, as ``prepare_sample`` reads it."""
+    for index, sequence in enumerate(sequences):
+        setattr(memory, f"samples_{index}",
+                np.array([float(sequence._read(item)) for item in sequence._input_list]))
+
+
 def predict_events(sequences, memory):
     """``SequenceSwitches.limit_timestep`` for a plain step: stop where it would shorten the step.
 

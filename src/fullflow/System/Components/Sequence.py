@@ -479,7 +479,10 @@ class Sequence(Component):
         """Evaluate once from an accepted plant state, without committing memory."""
         if not self.sample_due(time_value):
             return None
-        measured = [self._read(item) for item in self._input_list]
+        return self._sample_from_inputs(time_value, [self._read(item) for item in self._input_list])
+
+    def _sample_from_inputs(self, time_value: float, measured):
+        """The command and memory a sample gives for the measured inputs, without committing them."""
         kwargs = {}
         if self._sample_pass_dt:
             kwargs['dt'] = self._sample_period

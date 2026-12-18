@@ -155,15 +155,19 @@ class CompiledTransient:
         self.jacobian_cost = 2 * -(-len(self.unknowns) // self.lanes)
         started = time.perf_counter()
         self.fixed = self._fixed_states()
-        self.plain, plain_context = self._build(0, check=self._reorder if reorder else None)
+        read = self._read(0)
         written = {key[0] for key in self.layout.written if key[1] == "_value"}
-        rebuild = bool(plain_context.known_reads & self.layout.written) or bool(self.fixed & written)
+        rebuild = bool(read[2].known_reads & self.layout.written) or bool(self.fixed & written)
         self.fixed -= written
         self.load_steps = self._fixed_python_steps()
         if rebuild or self.load_steps:
             # An attribute was read as fixed before the code was seen to change it,
             # or Python steps move out of the iteration.
-            self.plain, plain_context = self._build(0)
+            read = self._read(0)
+        if reorder:
+            self._reorder()
+        plain_context = read[2]
+        self.plain = self._finish(*read)
         self._local.clear()
         tangent_slots = set(self.layout.written)
         tangent_slots.update((id(state), "_value") for state in self.unknowns)
@@ -344,7 +348,12 @@ class CompiledTransient:
         """Run a compiled entry; False when it stopped with a status."""
         return entry.call(self.address) == 0
 
-    def _build(self, width, tangent_slots=None, check=None):
+    def _build(self, width, tangent_slots=None):
+        module, code, context = self._read(width, tangent_slots)
+        return self._finish(module, code, context), context
+
+    def _read(self, width, tangent_slots=None):
+        """Read every step into a new module; (module, code, context), not yet machine code."""
         module, function, code, context, library, reader, pointers = self._start(width, tangent_slots)
         self._pointers = pointers
         tangents = width > 0
@@ -399,9 +408,7 @@ class CompiledTransient:
                 self._consistency(code, context, library, reader, pointers)
         except Unsupported as error:
             raise CompileFailure(describe(error)) from None
-        if check is not None:
-            check()
-        return self._finish(module, code, context), context
+        return module, code, context
 
     def _consistency(self, code, context, library, reader, pointers):
         """Also write the consistency rows; without them consistency solves evaluate in Python."""

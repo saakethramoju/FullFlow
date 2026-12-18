@@ -544,8 +544,7 @@ class Transient:
                         self.printer.print_sequence_abort(abort_record)
                 break
 
-            if (unfinished_endpoint is None and not sampled and pending_abort_time is None
-                    and not statistics):
+            if unfinished_endpoint is None and pending_abort_time is None and not statistics:
                 lane = self._plain_steps(switches)
                 # Runs of plain steps follow two general steps; steps of every kind can start a solve.
                 if lane is not None and (summary_stats.steps >= 2 or lane.special is not None):

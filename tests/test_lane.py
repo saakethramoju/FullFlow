@@ -227,6 +227,8 @@ def test_event_trials_on_the_buffers_match_python(monkeypatch):
             return found
         return trial
 
+    # With single steps on the buffers the general solver never locates an event itself.
+    monkeypatch.setattr(lane, "SWITCHING", False)
     results = {}
     for enabled in (False, True):
         monkeypatch.setattr(events.SequenceSwitches, "_event_trials",

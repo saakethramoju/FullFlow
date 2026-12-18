@@ -61,6 +61,7 @@ class Switching:
             clock, (), (), context, (), (), lane.sensors, (), lane.recorder]) if lane.sensors else None
         self.record = entry(drivers.record_all, [context, lane.recorder, lane.tracked])
         self.restart = entry(drivers.restart_rates, [context, lane.nodes]) if lane.nodes else None
+        self.sampling = entry(drivers.sample_inputs, [lane.sampled, lane.memory]) if lane.sampled else None
 
         # Rates: which derivatives a probe gives, and where compiled code reads them.
         self.chains = []
@@ -141,6 +142,17 @@ class Switching:
                 raise Leave("an event command the code does not hold")
             self.command_slots.append(np.array([slot.offset for slot in slots], dtype=np.intp))
         self.input_slots = [layout.find(lane.memory, f"inputs_{index}") for index in range(len(lane.events))]
+        # Sampled Sequences: what each measures, and the command it holds between samples.
+        self.sample_slots = [layout.find(lane.memory, f"samples_{index}") for index in range(len(lane.sampled))]
+        self.held_slots = []
+        for sequence in lane.sampled:
+            view = layout.views.get((id(sequence), "_sample_command"))
+            slots = [slot for slot in (layout.find(sequence, "_sample_command"),
+                                       layout.find(view, "value") if view is not None else None)
+                     if slot is not None]
+            if not slots or any(slot.buffer != "values" or slot.size != 1 for slot in slots):
+                raise Leave("a sampled command the code does not hold")
+            self.held_slots.append(np.array([slot.offset for slot in slots], dtype=np.intp))
         # What a Sensor event changes in Python and compiled code reads: conditions and command entries.
         from fullflow.Engine.compiler.context import OptionalNumber
         from fullflow.System.Components.Sensor import SensorCondition
@@ -159,10 +171,18 @@ class Switching:
         self.conditions = [condition for sensor in lane.sensors for condition in sensor.conditions]
         self.probe_fraction = rate_module.PROBE_FRACTION
         self.probe_weights = None
+        self.probe_models = {}
         self.unfinished = None
         self.events_in_interval = 0
         # How often each reason sent a step to the general solver.
         self.leaves = {}
+
+    def begin(self):
+        """Start a run: nothing is carried over from the last one."""
+        self.unfinished = None
+        self.events_in_interval = 0
+        self.probe_models = {}
+        self.settled = self.changed = self.sensor_events = False
 
     # ---- Reading and writing the buffers ---------------------------------------------
     def _save(self):
@@ -312,20 +332,32 @@ class Switching:
             values[self.reference_slots[index].offset] = references[index]
         if not compiled.call_entry(lane.commands):
             raise Leave("commands need Python")
-        lane.put("base", values[lane.unknown_slots])
-        lane.put("settle_lower", [float(state.lower_bound) for state in lane.settle_variables])
-        lane.put("settle_upper", [float(state.upper_bound) for state in lane.settle_variables])
-        lane.put("settle_mask", lane.settle_mask)
-        numbers = np.zeros(7)
-        numbers[stepping.S_RTOL] = rtol
-        lane.put("settle", numbers)
-        if not compiled.call_entry(lane.settler):
-            raise Leave("a consistency solve stopped with an error")
-        numbers = lane.get("settle")
-        consistency.reconciliation_residual_calls += int(numbers[stepping.S_CALLS])
-        error = float(numbers[stepping.S_ERROR])
-        if numbers[stepping.S_STATUS] != stepping.SOLVED or not math.isfinite(error) or error > rtol:
-            raise Leave("consistency equations did not converge")
+        if lane.settler is None:
+            # No unknown to solve: the components are evaluated at the point, and the rows checked.
+            rows = compiled.held_residual(values[lane.unknown_slots])
+            if rows is None:
+                raise Leave("a consistency evaluation needs Python")
+            consistency.reconciliation_residual_calls += 1
+            error = float(np.max(np.abs(rows), initial=0.0))
+            worst = error
+            if not math.isfinite(error) or error > rtol:
+                raise Leave("consistency equations did not converge")
+        else:
+            lane.put("base", values[lane.unknown_slots])
+            lane.put("settle_lower", [float(state.lower_bound) for state in lane.settle_variables])
+            lane.put("settle_upper", [float(state.upper_bound) for state in lane.settle_variables])
+            lane.put("settle_mask", lane.settle_mask)
+            numbers = np.zeros(7)
+            numbers[stepping.S_RTOL] = rtol
+            lane.put("settle", numbers)
+            if not compiled.call_entry(lane.settler):
+                raise Leave("a consistency solve stopped with an error")
+            numbers = lane.get("settle")
+            consistency.reconciliation_residual_calls += int(numbers[stepping.S_CALLS])
+            error = float(numbers[stepping.S_ERROR])
+            if numbers[stepping.S_STATUS] != stepping.SOLVED or not math.isfinite(error) or error > rtol:
+                raise Leave("consistency equations did not converge")
+            worst = float(np.max(np.abs(lane.get("settle_residual")), initial=0.0))
         fixed = {index for index, _ in self.fixed}
         for index, reference in enumerate(references):
             if reference is None:
@@ -334,7 +366,7 @@ class Switching:
             tolerance = 0.0 if index in fixed else rtol * max(abs(reference), 1.0)
             if not math.isfinite(value) or abs(value - reference) > tolerance:
                 raise Leave("a consistency solve did not preserve an integrated State")
-        consistency.max_residual = float(np.max(np.abs(lane.get("settle_residual")), initial=0.0))
+        consistency.max_residual = worst
         consistency.max_scaled_residual = error
         consistency.engine_solves += 1
         consistency.compiled_rows += 1
@@ -375,13 +407,22 @@ class Switching:
         weights = self.probe_weights[1]
         saved = self._save()
         samples = [self._bases()]
+        # The probes of one instant start from nearly the same point, so each probe step keeps
+        # its iteration matrix until the time moves on. The matrix of the steps themselves stays.
+        steps = self._save_arrays(self._MODEL)
         for k in (1, 2):
             dt = k * h0
+            kept = self.probe_models.get(k)
+            if kept is not None and kept[0] == (t0, h0):
+                self._restore_arrays(kept[1])
             if not self._attempt(t0 + dt, dt, rtol):
+                self._restore_arrays(steps)
                 raise Leave("a rate probe did not converge: " + self.why)
+            self.probe_models[k] = ((t0, h0), self._save_arrays(self._MODEL))
             samples.append(self._bases())
             self._restore(saved)
             self._forget()
+        self._restore_arrays(steps)
         rates = {}
         for key, base, _ in self.chains:
             rate = weights[0] * samples[0][base]
@@ -508,6 +549,27 @@ class Switching:
         lane.switches._refresh_commands(lane.cache)
         self.synced = None
 
+    # ---- Samples -----------------------------------------------------------------------
+    def _samples(self, t, due):
+        """``prepare_sample`` and ``accept_sample`` for the Sequences due at the buffers' point."""
+        lane = self.lane
+        values = lane.compiled.buffers["values"]
+        if not lane.compiled.call_entry(self.sampling):
+            raise Leave("sampled inputs need Python")
+        prepared = []
+        for sequence in due:
+            slot = self.sample_slots[lane.sampled.index(sequence)]
+            measured = values[slot.offset:slot.offset + slot.size].tolist()
+            try:
+                prepared.append((sequence, sequence._sample_from_inputs(t, measured)))
+            except Exception as error:
+                raise Leave(f"a sampled function raised {type(error).__name__}") from None
+        for sequence, (command, memory) in prepared:
+            sequence._sample_command = command
+            sequence._sample_memory = memory
+            sequence._sample_index += 1
+            values[self.held_slots[lane.sampled.index(sequence)]] = command
+
     # ---- Switches ----------------------------------------------------------------------
     def _commit_switches(self, requested):
         """``accept_event`` for each requested command; (sequence, old command, new command) of each."""
@@ -629,6 +691,8 @@ class Switching:
                 self.events_in_interval, switches._guard_history, dict(switches._right_limits),
                 len(switches.records), switches.probes,
                 [(sequence, sequence._event_command) for sequence in lane.events],
+                [(sequence, sequence._sample_command, sequence._sample_memory, sequence._sample_index)
+                 for sequence in lane.sampled],
                 dict(step.work_statistics), dict(step.engine_statistics),
                 {name: getattr(switches.consistency, name) for name in (
                     "reconciliation_residual_calls", "engine_solves", "compiled_rows",
@@ -645,11 +709,13 @@ class Switching:
         switches.probes = kept[7]
         for sequence, command in kept[8]:
             sequence._event_command = command
+        for sequence, command, memory, index in kept[9]:
+            sequence._sample_command, sequence._sample_memory, sequence._sample_index = command, memory, index
         step.work_statistics.clear()
-        step.work_statistics.update(kept[9])
+        step.work_statistics.update(kept[10])
         step.engine_statistics.clear()
-        step.engine_statistics.update(kept[10])
-        for name, value in kept[11].items():
+        step.engine_statistics.update(kept[11])
+        for name, value in kept[12].items():
             setattr(switches.consistency, name, value)
         if self.synced:
             self._unsync()
@@ -678,6 +744,11 @@ class Switching:
             if network.next_sequence_abort_time(t) is not None:
                 raise Leave("an abort is pending")
             step_final = t_final if self.unfinished is None else min(t_final, self.unfinished)
+            # A sampled controller adds only known time boundaries, never a root search.
+            for sequence in lane.sampled:
+                due = sequence.next_sample_time()
+                if due is not None and due > t:
+                    step_final = min(step_final, due)
             # ``_pick_timestep``
             target = min(t + nominal, step_final)
             tolerance = 1.0e-12 * max(1.0, abs(t), abs(target))
@@ -718,9 +789,12 @@ class Switching:
             start, x = lane.get("start"), lane.get("x")
             self._accept(t, time_value, step_dt, x0)
             values[held] = math.nan
+            # At an accepted point derivatives read the rates the step stored.
+            values[self.modes] = 1.0
             events = self._sensors(time_value)
             at_boundary = bool(boundary and abs(time_value - t_new) <= resolution(time_value, t_new))
             targets = self.control_offsets
+            due = tuple(sequence for sequence in lane.sampled if sequence.sample_due(time_value))
             for _ in range(32):
                 activate = bool(events and switches._pending_sensor_commands)
                 if events:
@@ -734,11 +808,13 @@ class Switching:
                     flags[stepping.HAS_PRIOR] = flags[stepping.HAS_OLDER] = 0.0
                     lane.put("flags", flags)
                     self.sensor_events = True
-                if not (at_boundary or activate or pending):
+                if not (at_boundary or activate or due or pending):
                     break
                 references = self._references()
                 before = values[targets].copy()
                 previous = self._commit_switches(pending)
+                if due:
+                    self._samples(time_value, due)
                 if not compiled.call_entry(lane.commands):
                     raise Leave("commands need Python")
                 if not previous and np.allclose(before, values[targets], rtol=1e-12, atol=1e-12, equal_nan=True):
@@ -748,6 +824,7 @@ class Switching:
                 switches._record_switches(previous, time_value, time_value)
                 localized = True
                 at_boundary = False
+                due = ()
                 events = self._sensors(time_value)
                 pending = switches._requests_from(time_value, self._guards()) if lane.events else ()
             else:
@@ -774,7 +851,7 @@ class Switching:
         # The table row of this step, as the compiled loop writes it.
         plan = lane.plan
         m = plan.m
-        row = np.zeros(plan.columns)
+        row = np.zeros(lane.row_width)
         row[0], row[1] = time_value, step_dt
         row[2], row[3], row[4] = counts
         row[5:5 + m] = residual
