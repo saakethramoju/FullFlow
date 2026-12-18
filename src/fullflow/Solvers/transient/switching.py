@@ -408,21 +408,19 @@ class Switching:
         saved = self._save()
         samples = [self._bases()]
         # The probes of one instant start from nearly the same point, so each probe step keeps
-        # its iteration matrix until the time moves on. The matrix of the steps themselves stays.
-        steps = self._save_arrays(self._MODEL)
+        # its iteration matrix until the time moves on. The last one stays for the steps that
+        # follow, as after the general solver's probe: it was made at this point.
         for k in (1, 2):
             dt = k * h0
             kept = self.probe_models.get(k)
             if kept is not None and kept[0] == (t0, h0):
                 self._restore_arrays(kept[1])
             if not self._attempt(t0 + dt, dt, rtol):
-                self._restore_arrays(steps)
                 raise Leave("a rate probe did not converge: " + self.why)
             self.probe_models[k] = ((t0, h0), self._save_arrays(self._MODEL))
             samples.append(self._bases())
             self._restore(saved)
             self._forget()
-        self._restore_arrays(steps)
         rates = {}
         for key, base, _ in self.chains:
             rate = weights[0] * samples[0][base]
