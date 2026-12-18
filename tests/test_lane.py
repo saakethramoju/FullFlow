@@ -3,6 +3,8 @@
 import numpy as np
 import pytest
 
+pytest.importorskip("llvmlite")
+
 from fullflow import Component, Network, Sequence, State, Transient
 import fullflow.Solvers.transient.lane as lane
 

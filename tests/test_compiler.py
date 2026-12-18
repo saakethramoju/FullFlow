@@ -5,11 +5,11 @@ import math
 import numpy as np
 import pytest
 
+pytest.importorskip("llvmlite")
+
 from fullflow import Component, Map, Network, Sequence, State, StateArray, Transient
 
 from compiled_check import compare
-
-jit = pytest.importorskip("llvmlite")
 
 
 class Tank(Component):

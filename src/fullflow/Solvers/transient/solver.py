@@ -361,13 +361,14 @@ class Transient:
 
     def _plain_steps(self, switches):
         """What solves runs of plain steps on the compiled code, or None."""
-        from fullflow.Solvers.transient.lane import Lane, _NoLane
-
         cache = self._cache()
         entry = cache.__dict__.get("_compiled_transient")
         compiled = entry[1] if entry is not None else None
         if compiled is None or compiled.python_steps or compiled.load_steps or not compiled.schedule_holds:
             return None
+        # Only a compiled program has a lane, so the compiler is installed here.
+        from fullflow.Solvers.transient.lane import Lane, _NoLane
+
         found = cache.__dict__.get("_plain_steps")
         if found is not None and found[0] is compiled:
             lane = found[1]
