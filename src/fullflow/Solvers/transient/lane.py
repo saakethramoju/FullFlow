@@ -82,8 +82,9 @@ class Lane:
         components = tuple(cache.component_list)
         self.sequences = tuple(c for c in components if id(c) in compiled.component_drivers
                                and compiled.component_drivers[id(c)][0] is drivers.sequence)
-        if any(getattr(c, "_sample_enabled", False) or getattr(c, "_abort_entries", ()) for c in components):
-            raise _NoLane("a sampled or aborting Sequence")
+        # An abort waits for a Sensor event or a set time; both end a run of plain steps.
+        if any(getattr(c, "_sample_enabled", False) for c in components):
+            raise _NoLane("a sampled Sequence")
         if any(type(c).__name__ == "Sequence" and id(c) not in compiled.component_drivers for c in components):
             raise _NoLane("a Sequence runs in Python")
         if getattr(cache, "_active_sensor_balance_owner_ids", ()) or getattr(cache, "_direct_sensor_balance_owner_ids", ()):
