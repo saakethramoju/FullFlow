@@ -73,19 +73,17 @@ def _compiled_program(cache, max_passes: int, tolerance: float, dt: float):
 
     if not jit.available():
         return None
-    from .compiler.program import compiled_transient
+    from .compiler.program import ScheduleMissed, compiled_transient
 
     program = evaluation_program(cache, max_passes, tolerance)
-    compiled = compiled_transient(cache, program)
-    for _ in range(3):
-        if compiled is None or compiled.schedule_holds or compiled.python_steps:
+    compiled = None
+    for attempt in range(4):
+        try:
+            compiled = compiled_transient(cache, program, reorder=attempt < 3)
             break
-        # The compiled code reads or writes what the trace missed: order the components again.
-        missed = compiled.schedule_trace()
-        if missed is None:
-            break
-        program = _reschedule(cache, program, missed)
-        compiled = compiled_transient(cache, program)
+        except ScheduleMissed as missed:
+            # The compiled code reads or writes what the trace missed: order the components again.
+            program = _reschedule(cache, program, missed.trace)
     if compiled is None:
         return None
     # Every assumption is checked once per solve; between steps, only those the solver can change.

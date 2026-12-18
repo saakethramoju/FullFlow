@@ -29,6 +29,14 @@ class CompileFailure(Exception):
     """The network cannot be compiled; the reason names the place."""
 
 
+class ScheduleMissed(Exception):
+    """The compiled steps read or write what the schedule did not follow; ``trace`` holds it."""
+
+    def __init__(self, trace):
+        super().__init__("the schedule missed a read or a write")
+        self.trace = trace
+
+
 def _driver(component):
     """(function, arguments) that compiled code runs for a Lookup, Map or Sequence, else None.
 
@@ -105,7 +113,8 @@ class CompiledTransient:
     # Network snapshots need not look inside.
     _holds_no_states = True
 
-    def __init__(self, cache, program):
+    def __init__(self, cache, program, reorder=False):
+        """``reorder`` stops with ``ScheduleMissed`` as soon as the steps show a better order."""
         self.cache = cache
         self.program = program
         self.unknowns = tuple(program.unknowns)
@@ -146,7 +155,7 @@ class CompiledTransient:
         self.jacobian_cost = 2 * -(-len(self.unknowns) // self.lanes)
         started = time.perf_counter()
         self.fixed = self._fixed_states()
-        self.plain, plain_context = self._build(0)
+        self.plain, plain_context = self._build(0, check=self._reorder if reorder else None)
         written = {key[0] for key in self.layout.written if key[1] == "_value"}
         rebuild = bool(plain_context.known_reads & self.layout.written) or bool(self.fixed & written)
         self.fixed -= written
@@ -169,6 +178,18 @@ class CompiledTransient:
             and any(self.component_drivers.get(id(component), (None,))[0] is drivers.sequence
                     for component in self._step_components(index)))
         self._allocate()
+
+    def _reorder(self):
+        """Stop with ``ScheduleMissed`` when the steps just read show a better order.
+
+        Ordering the components again changes every later build, so this runs
+        before any machine code is made.
+        """
+        if self.python_steps or self._schedule_holds():
+            return
+        missed = self.schedule_trace()
+        if missed is not None:
+            raise ScheduleMissed(missed)
 
     def _one_pass_order(self, reader, block):
         """Member calls of a cyclic block that leave every value settled, or None.
@@ -323,7 +344,7 @@ class CompiledTransient:
         """Run a compiled entry; False when it stopped with a status."""
         return entry.call(self.address) == 0
 
-    def _build(self, width, tangent_slots=None):
+    def _build(self, width, tangent_slots=None, check=None):
         module, function, code, context, library, reader, pointers = self._start(width, tangent_slots)
         self._pointers = pointers
         tangents = width > 0
@@ -378,6 +399,8 @@ class CompiledTransient:
                 self._consistency(code, context, library, reader, pointers)
         except Unsupported as error:
             raise CompileFailure(describe(error)) from None
+        if check is not None:
+            check()
         return self._finish(module, code, context), context
 
     def _consistency(self, code, context, library, reader, pointers):
@@ -786,8 +809,12 @@ def describe(error):
     return f"{owner} ({code.co_filename.rsplit('/', 1)[-1]}, line {line}): {error}"
 
 
-def compiled_transient(cache, program):
-    """The compiled residual for ``program``, or None; failures are remembered."""
+def compiled_transient(cache, program, reorder=False):
+    """The compiled residual for ``program``, or None; failures are remembered.
+
+    With ``reorder``, ``ScheduleMissed`` leaves here when the compiled steps
+    show an order the schedule did not follow; nothing is remembered then.
+    """
     entry = cache.__dict__.get("_compiled_transient")
     if entry is not None and entry[0] is program:
         return entry[1]
@@ -795,8 +822,10 @@ def compiled_transient(cache, program):
     limit = sys.getrecursionlimit()
     sys.setrecursionlimit(max(limit, 30000))
     try:
-        compiled = CompiledTransient(cache, program)
+        compiled = CompiledTransient(cache, program, reorder)
         reason = None
+    except ScheduleMissed:
+        raise
     except CompileFailure as failure:
         compiled = None
         reason = str(failure)
