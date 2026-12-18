@@ -120,15 +120,19 @@ class SequenceSwitches:
     def reset_prediction(self):
         self._guard_history = None
 
-    def limit_timestep(self, time_value, dt, minimum_dt=0.0):
-        """Shorten a trial step near a predicted discrete transition."""
+    def limit_timestep(self, time_value, dt, minimum_dt=0.0, inputs=None):
+        """Shorten a trial step near a predicted discrete transition.
+
+        ``inputs`` gives the guard inputs of each event Sequence when the network does not hold them.
+        """
         if not self.sequences:
             return dt
 
         guards = {}
         for sequence in self.sequences:
             try:
-                values = tuple(float(value) for value in sequence._event_probe_inputs())
+                values = tuple(float(value) for value in (
+                    sequence._event_probe_inputs() if inputs is None else inputs[sequence]))
                 if all(math.isfinite(value) for value in values):
                     guards[sequence] = values
             except Exception:

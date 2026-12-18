@@ -28,6 +28,8 @@ from .blocks import StepBlock, TrackedBlock, derived_states, record_sources, slo
 ENABLED = True
 # The step loop of those runs is compiled too; False keeps it in Python.
 STEPPER = True
+# Steps that switch, probe rates or change size are taken on the buffers too.
+SWITCHING = True
 # Record every step of a full history the slow way, as a check.
 REPLAY = False
 
@@ -125,12 +127,16 @@ class Lane:
         saved = (context.trial, context.h) if context is not None else None
         if context is not None:
             context.trial = True
+            if context.h is None:
+                # Before the first step there is no step size yet; the code reads it when it runs.
+                context.h = 1.0
         # A State nothing changes during the run, whose history the code never reads, is
         # shifted in Python after the run: copying a large table every step changes nothing.
         layout = compiled.layout
         shifted = tuple(state for state in history
                         if id(state) not in compiled.fixed or layout.find(state, "_previous") is not None
                         or layout.find(state, "_second_previous") is not None)
+        self.shifted = shifted
         try:
             self.commands = compiled.entry(_apply_commands, [self.sequences])
             # The assumptions of the entries a rate probe runs.
@@ -183,6 +189,24 @@ class Lane:
             self.types.append(np.ndarray if isinstance(value, np.ndarray) else type(value))
         self.step = step
         self.controls = self._control_layout()
+        self.switches = switches
+        self.stepper = None
+        self.stepper_reason = None
+        self.attempt = self.settler = None
+        self.attempt_reason = None
+        self.special = None
+        self.special_reason = None
+        self.unfinished = None
+        self.events_in_interval = 0
+        self.last_issue = None
+        if STEPPER:
+            from .switching import Leave, Switching
+
+            try:
+                # Its entries add slots and stores, so they are made before the step loop is laid out.
+                self.special = Switching(self) if SWITCHING else None
+            except (Leave, _NoLane, CompileFailure) as failure:
+                self.special_reason = str(failure)
         # Where a step's stored values sit, for a full history.
         stored = []
         for buffer in ("values", "previous", "second"):
@@ -190,18 +214,27 @@ class Lane:
             stored.append(np.array([i for start, stop in ranges for i in range(start, stop)], dtype=np.int64))
         self.stored_index = tuple(stored)
         self.stored_width = sum(len(index) for index in stored)
-        self.switches = switches
-        self.stepper = None
-        self.stepper_reason = None
         if STEPPER:
             try:
                 self._build_stepper()
             except (_NoLane, CompileFailure) as failure:
                 self.stepper_reason = str(failure)
+            if self.special is not None and (self.attempt is None or (self.events and self.settler is None)):
+                self.special, self.special_reason = None, self.attempt_reason or "no compiled consistency solve"
+
+    def get(self, name):
+        """A copy of the step loop's array ``name``."""
+        slot = self.work_slots[name]
+        return self.compiled.buffers["work"][slot.offset:slot.offset + slot.size].reshape(slot.shape).copy()
+
+    def put(self, name, value):
+        slot = self.work_slots[name]
+        self.compiled.buffers["work"][slot.offset:slot.offset + slot.size] = np.ravel(np.asarray(value, dtype=float))
 
     def _build_stepper(self):
         """The whole step loop as compiled code, for square systems with dense matrices."""
         from fullflow.Engine.compiler.context import value_kind
+        from fullflow.Engine.compiler.program import CompileFailure
         from fullflow.Engine.newton import DENSE_LIMIT
         from . import stepping
 
@@ -226,7 +259,16 @@ class Lane:
             "last": np.zeros(n), "oldest": np.zeros(n), "controls": np.zeros(controls),
             "outputs": np.zeros(4), "start": np.zeros(n), "x": np.zeros(n),
             "table": np.zeros((capacity, columns)),
+            # One step attempt: what it is given and what it found.
+            "trial": np.zeros(9), "guess": np.zeros(n), "residual": np.zeros(m),
         }
+        settle = self._settle_plan(stepping)
+        if settle is not None:
+            arrays.update({
+                "settle": np.zeros(7), "base": np.zeros(n), "settle_lower": np.zeros(settle.n),
+                "settle_upper": np.zeros(settle.n), "settle_mask": np.zeros(settle.m),
+                "settle_row": np.zeros(settle.m), "settle_residual": np.zeros(settle.m),
+            })
         for name, value in arrays.items():
             setattr(work, name, value)
             layout.slot(work, name, *value_kind(value), buffer="work")
@@ -267,16 +309,104 @@ class Lane:
             setattr(plan, f"{buffer}_columns", stored_column + np.concatenate(([0], np.cumsum(widths)[:-1])).astype(np.int64))
             stored_column += int(widths.sum())
         plan.points_column = stored_column
+        # Single attempts and consistency solves: the same matrices, at any step size.
+        plan.held = False
+        integrated = self._integrated_rows()
+        plan.integrated_count = len(integrated[0]) if integrated is not None else -1
+        if integrated is not None:
+            plan.integrated_rows, plan.integrated_columns, plan.integrated_previous = integrated
+        plan.settle = settle
         sizes = dict(layout.sizes)
         stepper = compiled.entry(stepping.run, [plan, work])
+        attempt = settler = None
+        try:
+            attempt = compiled.entry(stepping.attempt, [plan, work])
+            if settle is not None:
+                settler = compiled.entry(stepping.settle, [plan, work])
+        except CompileFailure as failure:
+            self.attempt_reason = str(failure)
         if dict(layout.sizes) != sizes:
             raise _NoLane("the step loop added slots after the buffers were sized")
         self.plan, self.work, self.stepper = plan, work, stepper
+        self.attempt, self.settler = attempt, settler
         self.work_slots = {name: layout.find(work, name) for name in arrays}
 
+    def _integrated_rows(self):
+        """(rows, unknowns, previous slots) of integrated States that are their own unknowns, or None.
+
+        A step of another size changes only these entries of the Jacobian.
+        """
+        compiled, cache, layout = self.compiled, self.cache, self.compiled.layout
+        position = {id(state): j for j, state in enumerate(compiled.unknowns)}
+        rows, columns, slots = [], [], []
+        for i, item in enumerate(cache.transient_items):
+            if item.force_steady or item.variable is not item.state:
+                continue
+            j = position.get(id(item.state))
+            if j is None:
+                continue
+            slot = layout.find(item.state, "_previous")
+            if slot is None or slot.buffer != "previous" or slot.size != 1:
+                return None
+            rows.append(i)
+            columns.append(j)
+            slots.append(slot.offset)
+        return (np.array(rows, dtype=np.int64), np.array(columns, dtype=np.int64),
+                np.array(slots, dtype=np.int64))
+
+    def _settle_plan(self, stepping):
+        """What a compiled consistency solve knows, or None when Python solves them."""
+        compiled, cache, solver = self.compiled, self.cache, self.solver
+        entry = cache.__dict__.get("_compiled_transient")
+        if entry is None or compiled.consistency_rows is None:
+            return None
+        items = cache.transient_items
+        fixed = {id(item.variable) for item in items if not item.force_steady and item.variable is item.state}
+        variables = tuple(state for state in cache.iteration_variables if id(state) not in fixed)
+        indices = tuple(i for i, item in enumerate(items) if id(item.variable) not in fixed or item.force_steady)
+        rows = compiled.consistency_rows
+        place = {id(state): j for j, state in enumerate(compiled.unknowns)}
+        if (not variables or len(variables) != rows or compiled.consistency_indices != indices
+                or any(id(state) not in place for state in variables)):
+            return None
+        try:
+            colored = self.switches.consistency._colored(cache, entry[0], indices, variables, len(variables), rows)
+        except Exception:
+            return None
+        if colored.sparse:
+            return None
+        settle = stepping.Plan()
+        settle.held = True
+        settle.n, settle.m, settle.full = len(variables), rows, len(compiled.unknowns)
+        settle.columns = np.array([place[id(state)] for state in variables], dtype=np.int64)
+        settle.plain = compiled.plain
+        settle.color_count = len(colored.colors)
+        settle.color_starts = np.concatenate(([0], np.cumsum([len(group) for group in colored.colors]))).astype(np.int64)
+        settle.color_columns = np.concatenate([np.asarray(group, dtype=np.int64) for group in colored.colors]
+                                              or [np.zeros(0, dtype=np.int64)])
+        settle.pattern = np.asarray(colored.pattern, dtype=float)
+        settle.rebuild_cost = float(len(colored.colors))
+        settle.max_iterations = 20
+        settle.integrated_count = -1
+        self.settle_variables = variables
+        self.settle_fixed = tuple(item.state for item in items
+                                  if not item.force_steady and item.variable is item.state)
+        self.settle_mask = np.array([items[i].force_steady for i in indices] + [True] * (rows - len(indices)),
+                                    dtype=float)
+        return settle
+
     # ---- Running ------------------------------------------------------------------
-    def run(self, t_final, nominal_dt, rtol, breakpoints, summary, history):
-        """Solve plain steps from the network's time; returns how many were accepted."""
+    def run(self, t_final, nominal_dt, rtol, breakpoints, summary, history, settings=None,
+            state_settings=None, plain=True):
+        """Solve steps from the network's time on the buffers; returns how many were accepted.
+
+        ``plain`` False starts with a single step instead of a run of plain ones.
+        ``unfinished``, ``events_in_interval``, ``last_issue`` and ``sensor_events``
+        then hold what the general loop carries from one step to the next.
+        """
+        self.settings = settings
+        self.unfinished, self.events_in_interval, self.last_issue = None, 0, None
+        self.sensor_events = False
         if not ENABLED:
             return 0
         context = self.rates
@@ -286,13 +416,42 @@ class Lane:
             context.trial = True
         taken = 0
         try:
-            if self._ready(nominal_dt):
+            special = (self.special is not None and self.stepper is not None and history.mode != "full"
+                       and settings is not None and state_settings is not None)
+            if plain and self._ready(nominal_dt):
                 steps = self._compiled_steps if self.stepper is not None else self._steps
                 taken = steps(t_final, nominal_dt, rtol, breakpoints, summary, history)
+            elif special:
+                if saved is not None:
+                    context.trial = saved[0]
+                if self._ready_special(nominal_dt, state_settings):
+                    taken = self._compiled_steps(t_final, nominal_dt, rtol, breakpoints, summary, history,
+                                                 plain=False)
         finally:
             if not taken and saved is not None:
                 context.trial, context.h = saved
         return taken
+
+    def _ready_special(self, nominal_dt, state_settings):
+        """Whether single steps can be taken on the buffers from here."""
+        from fullflow.Engine.runtime import compiled_program
+
+        cache, compiled, context = self.cache, self.compiled, self.rates
+        if self.solver._cache() is not cache:
+            return False
+        if context is not None and (context.hold or context.linear is not None):
+            return False
+        if cache.__dict__.get("_checked_compiled") is not compiled:
+            # Every assumption is checked once per solve, as the first general step does.
+            if compiled_program(cache, state_settings.max_passes, state_settings.tolerance,
+                                nominal_dt) is not compiled:
+                return False
+        sharing = shared_arrays.sharing(compiled)
+        every = sharing is None or self._checked_entries != sharing
+        if not all(c.guards_hold(every) for c in compiled.entry_contexts):
+            return False
+        self._checked_entries = sharing
+        return True
 
     def _ready(self, nominal_dt):
         step, cache, compiled, switches = self.step, self.cache, self.compiled, self.switches
@@ -506,8 +665,8 @@ class Lane:
                      accepted_controls, older, summary, history)
         return len(steps)
 
-    def _compiled_steps(self, t_final, nominal_dt, rtol, breakpoints, summary, history):
-        """``_steps`` with the step loop in compiled code."""
+    def _compiled_steps(self, t_final, nominal_dt, rtol, breakpoints, summary, history, plain=True):
+        """``_steps`` with the step loop in compiled code, and the steps between its runs taken singly."""
         from fullflow.Engine.newton import JacobianModel
         from . import stepping
 
@@ -519,9 +678,9 @@ class Lane:
         if not compiled.load(nominal_dt, every=False) or layout.soft_failed:
             return 0
         context = self.rates
-        if context is not None and self.h_slot is not None:
+        if context is not None and self.h_slot is not None and context.h is not None:
             values[self.h_slot.offset] = context.h
-        if self.events:
+        if self.events and plain:
             memory = self.memory
             last_time, guards = switches._guard_history
             memory.time = last_time
@@ -599,23 +758,52 @@ class Lane:
         put("oldest", older[0] if has_older else np.zeros(n))
         put("controls", control_values)
 
-        keep = (values.copy(), buffers["previous"].copy(), buffers["second"].copy())
         rows = []
         residuals = builds = 0
         began = time.perf_counter()
+        # Steps the loop does not take are taken on the buffers one at a time.
+        special = self.special if history.mode != "full" and self.settings is not None else None
+        if special is not None:
+            special.unfinished, special.events_in_interval = None, 0
+        by_special = False
         while True:
-            if not compiled.call_entry(self.stepper):
-                # The loop itself stopped with an error: Python solves these steps.
-                self._restore(keep)
-                return 0
-            outputs = get("outputs")
-            count, reason = int(outputs[0]), int(outputs[1])
-            residuals += int(outputs[2])
-            builds += int(outputs[3])
-            if count:
-                rows.append(get("table")[:count])
-            if reason != stepping.FULL:
+            if plain:
+                keep = (values.copy(), buffers["previous"].copy(), buffers["second"].copy())
+                if not compiled.call_entry(self.stepper):
+                    # The loop itself stopped with an error: Python solves these steps.
+                    self._restore(keep)
+                    break
+                outputs = get("outputs")
+                count, reason = int(outputs[0]), int(outputs[1])
+                residuals += int(outputs[2])
+                builds += int(outputs[3])
+                if count:
+                    # Only the rows this call filled: the table is large.
+                    slot = slots["table"]
+                    width = slot.shape[1]
+                    rows.append(arrays[slot.offset:slot.offset + count * width].reshape(count, width).copy())
+                    by_special = False
+                    if special is not None and self.events:
+                        switches._guard_history = self._guard_memory()
+                if reason == stepping.FULL:
+                    continue
+                if special is None:
+                    break
+            now = float(get("inputs")[0])
+            if not now < t_final:
                 break
+            row = special.step(now, t_final, nominal_dt, rtol, breakpoints, self.settings)
+            if row is None:
+                break
+            rows.append(row[None, :])
+            by_special = True
+            if special.sensor_events:
+                # Commands a Sensor event started change the times steps must end at.
+                self.sensor_events = True
+                breakpoints = self.solver._collect_sequence_breakpoints()
+                if self.network.next_sequence_abort_time(float(row[0])) is not None:
+                    break
+            plain = self._plain_next(float(row[0]), nominal_dt, breakpoints)
         if not rows:
             return 0
         elapsed = (time.perf_counter() - began) / sum(len(part) for part in rows)
@@ -658,8 +846,77 @@ class Lane:
         accepted_controls = tuple((key_, flag, float(value)) for (key_, flag, _), value
                                   in zip(self.controls, get("controls")))
         older = (get("oldest"), float(inputs[6])) if flags[stepping.HAS_OLDER] else None
-        return self._finish(steps, model, scale_step, get("prior"), get("last"), float(inputs[4]),
-                            float(inputs[5]), accepted_controls, older, summary, history)
+        count = self._finish(steps, model, scale_step, get("prior"), get("last"), float(inputs[4]),
+                             float(inputs[5]), accepted_controls, older, summary, history,
+                             guards=not by_special)
+        if special is not None:
+            self._after_special(flags, by_special)
+        return count
+
+    def _guard_memory(self):
+        """(time, guard inputs of each event Sequence) the compiled loop last kept."""
+        layout, values = self.compiled.layout, self.compiled.buffers["values"]
+        guards = {}
+        for index, sequence in enumerate(self.events):
+            slot = layout.find(self.memory, f"guards_{index}")
+            guards[sequence] = tuple(float(v) for v in values[slot.offset:slot.offset + slot.size])
+        return float(values[layout.find(self.memory, "time").offset]), guards
+
+    def _plain_next(self, now, nominal_dt, breakpoints):
+        """Make the compiled loop ready for the step from ``now``; False when it cannot take it."""
+        special, switches = self.special, self.switches
+        layout, values = self.compiled.layout, self.compiled.buffers["values"]
+        if special.unfinished is not None:
+            return False
+        if any(event_time >= now - switches._time_resolution(now, event_time)
+               for event_time, _ in switches._right_limits.values()):
+            return False
+        if self.events:
+            history = switches._guard_history
+            if history is None or any(sequence not in history[1] for sequence in self.events):
+                return False
+            values[layout.find(self.memory, "time").offset] = history[0]
+            for index, sequence in enumerate(self.events):
+                slot = layout.find(self.memory, f"guards_{index}")
+                values[slot.offset:slot.offset + slot.size] = history[1][sequence]
+        tolerance = 1.0e-12 * max(1.0, abs(now))
+        ahead = [float(p) for p in breakpoints if p > now - tolerance][:4]
+        self.put("stops", ahead + [np.inf] * (4 - len(ahead)))
+        begins = sorted(float(begin) for _, begin in switches._starts if begin > now - tolerance)[:8]
+        self.put("starts", begins + [np.inf] * (8 - len(begins)))
+        # Components read the step size the loop takes.
+        values[special.dt_slots] = nominal_dt
+        return True
+
+    def _after_special(self, flags, by_special):
+        """What the general loop and the step solver hold after steps taken by ``special``."""
+        from . import stepping
+
+        special, step = self.special, self.step
+        if not flags[stepping.HAS_PRIOR]:
+            step._previous_step_x = None
+        if not flags[stepping.HAS_LAST]:
+            step._accepted_step_x = None
+            step._accepted_step_ids = None
+            step._accepted_step_version = None
+            step._accepted_residual_count = None
+            step._accepted_equation_scales = None
+        if not flags[stepping.HAS_LAST_DT]:
+            step._accepted_step_dt = None
+        if not flags[stepping.HAS_LAST_TIME]:
+            step._accepted_step_time = None
+        if flags[stepping.CONTROLS] != 1.0:
+            step._accepted_control_values = None
+        self.unfinished, self.events_in_interval = special.unfinished, special.events_in_interval
+        if by_special:
+            if special.settled:
+                # A consistency solve was the last evaluation.
+                self.cache.set_transient_context(dt=0.0)
+            if special.changed:
+                self.last_issue = "An event or operating mode changed at this timestep."
+            if self.rates is not None:
+                self.rates.trial = False
+                self.rates.hold = {}
 
     # ---- Rate probes ---------------------------------------------------------------------
     def probe_samples(self, bases, t0, h0, points, rtol):
@@ -949,7 +1206,7 @@ class Lane:
 
     # ---- Bringing Python up to date ----------------------------------------------------
     def _finish(self, steps, model, scale_step, previous_x, accepted_x, accepted_dt, accepted_time,
-                accepted_controls, older, summary, history):
+                accepted_controls, older, summary, history, guards=True):
         solver, step, cache, compiled, network = self.solver, self.step, self.cache, self.compiled, self.network
         compiled.layout.scatter(compiled.buffers)
         network.time.value = float(steps.times[-1])
@@ -992,7 +1249,7 @@ class Lane:
             if full and commands:
                 entries.append({id(entry): {name: _copy(getattr(entry, name)) for name in field_names(entry)}
                                 for entry in commands})
-        if self.events:
+        if self.events and guards:
             memory = self.memory
             layout = compiled.layout
             values = compiled.buffers["values"]

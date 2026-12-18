@@ -162,6 +162,10 @@ class Layout:
                 if found is not None and found[0] == slot.kind and not found[1]:
                     target[slot.offset] = value
                     continue
+            if value is None and slot.name == "_second_previous":
+                # No second previous value yet: NaN until two steps have been accepted.
+                target[slot.offset:slot.offset + slot.size] = np.nan
+                continue
             if key not in soft:
                 return False
             self.soft_failed = True
@@ -183,6 +187,8 @@ class Layout:
             _, (groups, rest) = self._plan()
             for buffer, offsets, pairs, _ in groups:
                 for (owner, name), number in zip(pairs, buffers[buffer][offsets].tolist()):
+                    if number != number and name == "_second_previous":
+                        number = None
                     setattr(owner, name, number)
             keys = (key for key, _ in rest)
         for key in keys:
@@ -192,10 +198,17 @@ class Layout:
             source = buffers[slot.buffer]
             if slot.shape:
                 dtype = {"f": float, "i": np.int64, "b": bool}[slot.kind]
-                value = source[slot.offset:slot.offset + slot.size].astype(dtype).reshape(slot.shape)
+                held = source[slot.offset:slot.offset + slot.size]
+                if slot.name == "_second_previous" and np.isnan(held).all():
+                    value = None
+                else:
+                    value = held.astype(dtype).reshape(slot.shape)
             else:
                 number = float(source[slot.offset])
-                value = number if slot.kind == "f" else (bool(number) if slot.kind == "b" else int(number))
+                if number != number and slot.name == "_second_previous":
+                    value = None
+                else:
+                    value = number if slot.kind == "f" else (bool(number) if slot.kind == "b" else int(number))
             setattr(slot.owner, slot.name, value)
 
 

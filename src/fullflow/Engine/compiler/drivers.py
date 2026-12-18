@@ -287,6 +287,18 @@ def accept_rate(context, node):
     context.history[id(node)] = _current(node.source)
 
 
+def restart_rates(context, nodes):
+    """``RateContext.restart``: the current point becomes each derivative's history."""
+    for node in nodes:
+        restart_rate(context, node)
+
+
+def restart_rate(context, node):
+    from fullflow.Solvers.rates import _current
+
+    context.history[id(node)] = _current(node.source)
+
+
 def end_trial(context):
     """``RateContext.accept`` ends the step: rates are read from what it stored."""
     if context is not None:

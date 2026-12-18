@@ -79,6 +79,7 @@ OPAQUE = Opaque()
 
 _trees = {}
 _modules = {}
+_indexes = {}
 
 
 def _module_tree(filename):
@@ -96,28 +97,44 @@ def _module_tree(filename):
     return tree
 
 
+def _module_index(filename):
+    """(defs by (name, first line), lambdas by line) of a source file, from one walk; None without source."""
+    if filename in _indexes:
+        return _indexes[filename]
+    module = _module_tree(filename)
+    index = None
+    if module is not None:
+        functions, lambdas = {}, {}
+        for node in ast.walk(module):
+            if isinstance(node, ast.Lambda):
+                lambdas.setdefault(node.lineno, []).append(node)
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                # A decorated function starts at its first decorator.
+                first = min([node.lineno] + [d.lineno for d in node.decorator_list])
+                for line in {first, node.lineno}:
+                    functions.setdefault((node.name, line), []).append(node)
+        index = (functions, lambdas)
+    _indexes[filename] = index
+    return index
+
+
 def function_tree(function):
     """The syntax tree of ``function`` (a def or lambda), cached per code object."""
     code = function.__code__
     cached = _trees.get(code)
     if cached is not None:
         return cached
-    module = _module_tree(code.co_filename)
-    if module is None:
+    index = _module_index(code.co_filename)
+    if index is None:
         raise Unsupported(f"no source for {code.co_name}")
+    functions, lambdas = index
     if code.co_name == "<lambda>":
         positions = {p for p in code.co_positions() if p[0] is not None}
-        found = [node for node in ast.walk(module) if isinstance(node, ast.Lambda)
-                 and node.lineno == code.co_firstlineno
-                 and (node.body.lineno, node.body.end_lineno, node.body.col_offset,
-                      node.body.end_col_offset) in positions]
+        found = [node for node in lambdas.get(code.co_firstlineno, ())
+                 if (node.body.lineno, node.body.end_lineno, node.body.col_offset,
+                     node.body.end_col_offset) in positions]
     else:
-        found = []
-        for node in ast.walk(module):
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == code.co_name:
-                first = min([node.lineno] + [d.lineno for d in node.decorator_list])
-                if code.co_firstlineno in (first, node.lineno):
-                    found.append(node)
+        found = functions.get((code.co_name, code.co_firstlineno), ())
     if len(found) != 1:
         raise Unsupported(f"cannot locate the source of {code.co_qualname}")
     tree = found[0]

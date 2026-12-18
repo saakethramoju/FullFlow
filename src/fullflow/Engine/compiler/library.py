@@ -339,6 +339,7 @@ class Library:
         h[setattr] = lambda r, a, k: self.builtin_setattr(r, a)
         h[drivers.shift_history] = self.shift_history
         h[drivers.accept_rate] = self.accept_rate
+        h[drivers.restart_rate] = self.restart_rate
         h[drivers.end_trial] = self.end_trial
         h[drivers.record] = self.record
         h[drivers.start_derivatives] = self.start_derivatives
@@ -1705,7 +1706,9 @@ class Library:
         layout = self.context.layout
         slot = layout.find(state, name)
         if slot is None:
-            if value_kind(getattr(state, name)) != found:
+            held = getattr(state, name)
+            # Before two accepted steps there is no second previous value yet; the slot waits for it.
+            if value_kind(held) != found and not (held is None and name == "_second_previous"):
                 raise Unsupported("a State history that is not a number like its value")
             slot = layout.slot(state, name, *found)
         if (slot.kind, slot.shape) != found:
@@ -1772,6 +1775,16 @@ class Library:
         # Slots of the view; its __setattr__ writes them back into the context.
         self.context.set_attribute(reader, view, f"known_{key}", rate, direct=True)
         self.context.set_attribute(reader, view, f"history_{key}",
+                                   reader.call(module._current, [node.source]), direct=True)
+        return None
+
+    def restart_rate(self, reader, args, kwargs):
+        """``RateContext.restart`` for one node: its history is its quantity at this point."""
+        from .rates import rate_view
+        from fullflow.Solvers import rates as module
+
+        context, node = args
+        self.context.set_attribute(reader, rate_view(context), f"history_{id(node)}",
                                    reader.call(module._current, [node.source]), direct=True)
         return None
 

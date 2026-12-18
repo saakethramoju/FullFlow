@@ -27,6 +27,19 @@ HAS, DT, AGE, SCALE_TIME = 0, 1, 2, 3
 RESIDUALS, BUILDS = 0, 1
 # Positions in the input ``flags`` numbers.
 HAS_PRIOR, HAS_LAST, HAS_LAST_DT, HAS_LAST_TIME, CONTROLS, HAS_OLDER, RECOVERY, FULL_HISTORY = range(8)
+# Positions in the ``trial`` numbers of one step attempt.
+T_NEW, T_DT, T_RTOL, T_MODE, T_STATUS, T_CALLS, T_BUILDS, T_ITERATIONS, T_WHY = range(9)
+# Where an attempt starts: the accepted point, a prediction from the last steps, or ``guess``.
+FROM_POINT, FROM_PREDICTION, FROM_GUESS = 0.0, 1.0, 2.0
+# How an attempt or a consistency solve ended.
+SOLVED, ENTRY_STOPPED, NEWTON_FAILED = 0.0, 1.0, 2.0
+# Why Newton failed: no matrix could be made, a point needs Python, the step was not finite,
+# the residual did not fall with a matrix made at the point, or the iterations ran out.
+NO_MATRIX, NEEDS_PYTHON, BAD_STEP, NO_DESCENT, NOT_CONVERGED = 1.0, 2.0, 3.0, 4.0, 5.0
+# Positions in the ``settle`` numbers of one consistency solve.
+S_RTOL, S_STATUS, S_CALLS, S_BUILDS, S_ERROR, S_ITERATED, S_WHY = range(7)
+# Forward-difference step of ``ColoredJacobian``.
+_DIFFERENCE = 2.220446049250313e-16 ** (1.0 / 3.0)
 
 
 class Plan:
@@ -714,3 +727,432 @@ def run(plan, work):
     for j in drivers.passes(n):
         start_out[j] = last_start[j]
         x_out[j] = last_x[j]
+
+
+# ---- Single attempts and consistency solves ---------------------------------------------
+# What ``run_once(commit=False)`` and ``ConsistencySolver`` do, each as one compiled call,
+# for the steps that locate a switch, probe rates or follow a command change.
+
+def _held(p, x, r, base):
+    """Consistency rows with the solved unknowns at ``x``; False when Python must evaluate the point."""
+    point = drivers.buffer("x", p.full)
+    for j in drivers.passes(p.full):
+        point[j] = base[j]
+    for k in drivers.passes(p.n):
+        point[p.columns[k]] = x[k]
+    status = drivers.call(p.plain)
+    out = drivers.buffer("held_out", p.m)
+    for i in drivers.passes(p.m):
+        r[i] = out[i]
+    return status == 0
+
+
+def _rows(p, x, r, base):
+    if p.held:
+        return _held(p, x, r, base)
+    return _residual(p, x, r)
+
+
+def _difference(p, x, r0, lower, upper, base, jac, trial, r_trial):
+    """``ColoredJacobian.build``: forward differences, one evaluation for each color."""
+    n, m = p.n, p.m
+    for i in drivers.passes(m):
+        for j in drivers.passes(n):
+            jac[i, j] = 0.0
+    for color in drivers.passes(p.color_count):
+        for j in drivers.passes(n):
+            trial[j] = x[j]
+        for index in drivers.span(p.color_starts[color], p.color_starts[color + 1]):
+            j = p.color_columns[index]
+            h = _DIFFERENCE * max(abs(x[j]), 1.0)
+            if x[j] + h > upper[j]:
+                h = -h
+            trial[j] = x[j] + h
+        if not _rows(p, trial, r_trial, base):
+            return False
+        if not _finite(p, r_trial):
+            return False
+        for index in drivers.span(p.color_starts[color], p.color_starts[color + 1]):
+            j = p.color_columns[index]
+            # The step as floating point represents it.
+            h = trial[j] - x[j]
+            for i in drivers.passes(m):
+                if p.pattern[i, j] != 0.0:
+                    jac[i, j] = (r_trial[i] - r0[i]) / h
+    return True
+
+
+def _rescale(p, x, previous, dt, t_new, mask, model, matrix, lu, piv, column, row, raw, jac):
+    """``TransientStepSolve._engine_rescaled``: the stored Jacobian moved to the step size ``dt``."""
+    if not model[DT] > 0.0 or not dt > 0.0:
+        return False
+    change = 1.0 / dt - 1.0 / model[DT]
+    for i in drivers.passes(p.m):
+        for j in drivers.passes(p.n):
+            jac[i, j] = raw[i, j]
+    for index in drivers.passes(p.integrated_count):
+        j = p.integrated_columns[index]
+        scale = max(abs(x[j]), abs(previous[p.integrated_previous[index]]), 1.0)
+        jac[p.integrated_rows[index], j] += change / scale
+    use_scale = model[SCALE_TIME] == t_new
+    if not _build(p, x, jac, mask, use_scale, matrix, lu, piv, column, row, raw):
+        return False
+    model[DT] = dt
+    model[AGE] = 0.0
+    model[SCALE_TIME] = t_new
+    return True
+
+
+def _model(p, x, r, dt, t_new, force, lower, upper, mask, previous, base, model, matrix, lu, piv, column,
+           row, raw, jac, trial, r_trial, tally, built):
+    """The iteration matrix for ``x``, as ``_engine_model`` chooses it; False when none can be made.
+
+    ``built[0]`` says whether it was built at ``x``.
+    """
+    built[0] = 0.0
+    if p.held:
+        # Row scales are fitted once so the merit function stays fixed.
+        if not _difference(p, x, r, lower, upper, base, jac, trial, r_trial):
+            return False
+        tally[0] += p.color_count
+        if not _build(p, x, jac, mask, model[HAS] != 0.0, matrix, lu, piv, column, row, raw):
+            return False
+        model[HAS] = 1.0
+        tally[1] += 1.0
+        built[0] = 1.0
+        return True
+    if not force and model[HAS] != 0.0:
+        if abs(dt - model[DT]) <= 0.3 * model[DT]:
+            return True
+        if p.integrated_count >= 0 and _rescale(p, x, previous, dt, t_new, mask, model, matrix, lu, piv,
+                                                 column, row, raw, jac):
+            return True
+    if not _jacobian(p, x, jac):
+        return False
+    tally[1] += 1.0
+    use_scale = model[HAS] != 0.0 and model[SCALE_TIME] == t_new
+    if not _build(p, x, jac, mask, use_scale, matrix, lu, piv, column, row, raw):
+        return False
+    model[HAS] = 1.0
+    model[DT] = dt
+    model[AGE] = 0.0
+    model[SCALE_TIME] = t_new
+    built[0] = 1.0
+    return True
+
+
+def _solve(p, x, r, dt, t_new, rtol, lower, upper, mask, previous, base, model, matrix, lu, piv, column,
+           row, raw, tally):
+    """``newton_solve`` from ``x``, whose rows are ``r``; True with the solution and its rows in place.
+
+    ``tally`` gains the evaluations and matrices used and holds the iterations taken.
+    """
+    n, m = p.n, p.m
+    scaled = drivers.zeros(m)
+    dx = drivers.zeros(n)
+    trial = drivers.zeros(n)
+    r_trial = drivers.zeros(m)
+    trial_scaled = drivers.zeros(m)
+    change = drivers.zeros(m)
+    jac = drivers.zeros((m, n))
+    probe = drivers.zeros(n)
+    r_probe = drivers.zeros(m)
+    built = drivers.zeros(1)
+    converged = False
+    failed = not _model(p, x, r, dt, t_new, False, lower, upper, mask, previous, base, model, matrix, lu,
+                        piv, column, row, raw, jac, probe, r_probe, tally, built)
+    here = built[0] != 0.0
+    norm = 0.0
+    iterations = 0
+    why = NO_MATRIX if failed else 0.0
+    if not failed:
+        norm = _scaled_norm(p, r, row, scaled)
+        if norm <= rtol:
+            converged = True
+            if here:
+                failed = not _rows(p, x, r, base)
+                tally[0] += 1.0
+                if failed:
+                    why = NEEDS_PYTHON
+    threshold = 3.0 + p.rebuild_cost
+    if not failed and not converged:
+        for iteration in drivers.span(1, p.max_iterations + 1):
+            iterations = iteration
+            rebuild = False
+            if not _step(p, lu, piv, column, scaled, dx):
+                if here:
+                    failed = True
+                    why = BAD_STEP
+                    break
+                rebuild = True
+            moved = False
+            trial_norm = 0.0
+            if not rebuild:
+                alpha = 2.0
+                for _ in drivers.passes(len(_ALPHAS)):
+                    alpha = 0.5 * alpha
+                    for j in drivers.passes(n):
+                        trial[j] = min(max(x[j] + alpha * dx[j], lower[j]), upper[j])
+                    # A point the code cannot evaluate is one Python would reject: try a shorter step.
+                    ok = _rows(p, trial, r_trial, base)
+                    tally[0] += 1.0
+                    if ok and _finite(p, r_trial):
+                        trial_norm = _scaled_norm(p, r_trial, row, trial_scaled)
+                        if trial_norm <= rtol:
+                            converged = True
+                            break
+                        if trial_norm < norm:
+                            moved = True
+                            break
+                    if not here:
+                        break
+                if converged:
+                    for j in drivers.passes(n):
+                        x[j] = trial[j]
+                    for i in drivers.passes(m):
+                        r[i] = r_trial[i]
+                    break
+                if not moved:
+                    if here:
+                        failed = True
+                        why = NO_DESCENT
+                        break
+                    rebuild = True
+            if not rebuild:
+                contraction = trial_norm / norm if norm > 0.0 else 0.0
+                for j in drivers.passes(n):
+                    dx[j] = trial[j] - x[j]
+                for i in drivers.passes(m):
+                    change[i] = trial_scaled[i] - scaled[i]
+                if not p.held and _broyden(p, dx, change, matrix, lu, piv, column):
+                    model[AGE] += 1.0
+                for j in drivers.passes(n):
+                    x[j] = trial[j]
+                for i in drivers.passes(m):
+                    r[i] = r_trial[i]
+                    scaled[i] = trial_scaled[i]
+                norm = trial_norm
+                here = False
+                if contraction > 0.0:
+                    if contraction < 1.0:
+                        needed = math.log(rtol / norm) / math.log(contraction)
+                    else:
+                        needed = math.inf
+                else:
+                    needed = 0.0
+                if needed > threshold or needed > p.max_iterations - iteration:
+                    rebuild = True
+            if rebuild:
+                # A fresh matrix at the current iterate.
+                if not _model(p, x, r, dt, t_new, True, lower, upper, mask, previous, base, model, matrix,
+                              lu, piv, column, row, raw, jac, probe, r_probe, tally, built):
+                    failed = True
+                    why = NO_MATRIX
+                    break
+                here = True
+                norm = _scaled_norm(p, r, row, scaled)
+        if not converged:
+            if not failed:
+                why = NOT_CONVERGED
+            failed = True
+    tally[2] = iterations
+    tally[3] = why
+    return not failed
+
+
+def attempt(plan, work):
+    """One uncommitted step from the accepted point to ``trial[T_NEW]``, as ``run_once(commit=False)``.
+
+    The buffers are left at the solved point, or where the solve stopped; the
+    caller keeps the accepted point and puts it back.
+    """
+    n, m = plan.n, plan.m
+    values = drivers.buffer("values", plan.values_size)
+    previous = drivers.buffer("previous", plan.previous_size)
+    scalars = drivers.buffer("scalars", 1)
+    numbers = drivers.numbers(work, "trial")
+    t_new = numbers[T_NEW]
+    dt = numbers[T_DT]
+    rtol = numbers[T_RTOL]
+    mode = numbers[T_MODE]
+    inputs = drivers.numbers(work, "inputs")
+    now = inputs[0]
+    old_dt = inputs[4]
+    last_time = inputs[5]
+    h2 = inputs[6]
+    flags = drivers.numbers(work, "flags")
+    lower = drivers.numbers(work, "lower")
+    upper = drivers.numbers(work, "upper")
+    mask = drivers.numbers(work, "mask")
+    prior = drivers.numbers(work, "prior")
+    last = drivers.numbers(work, "last")
+    oldest = drivers.numbers(work, "oldest")
+    given = drivers.numbers(work, "guess")
+    given_controls = drivers.numbers(work, "controls")
+
+    model = drivers.zeros(4)
+    matrix = drivers.zeros((n, n))
+    lu = drivers.zeros((n, n))
+    piv = drivers.zeros(n)
+    column = drivers.zeros(n)
+    row = drivers.zeros(m)
+    raw = drivers.zeros((m, n))
+    given_model = drivers.numbers(work, "model")
+    given_matrix = drivers.numbers(work, "matrix")
+    given_lu = drivers.numbers(work, "lu")
+    given_raw = drivers.numbers(work, "raw")
+    given_piv = drivers.numbers(work, "piv")
+    given_column = drivers.numbers(work, "column")
+    given_row = drivers.numbers(work, "row")
+    for index in drivers.passes(4):
+        model[index] = given_model[index]
+    for i in drivers.passes(n):
+        piv[i] = given_piv[i]
+        column[i] = given_column[i]
+        for j in drivers.passes(n):
+            matrix[i, j] = given_matrix[i, j]
+            lu[i, j] = given_lu[i, j]
+    for i in drivers.passes(m):
+        row[i] = given_row[i]
+        for j in drivers.passes(n):
+            raw[i, j] = given_raw[i, j]
+
+    controls_count = len(plan.sampled)
+    controls = drivers.zeros(max(controls_count, 1))
+    current = drivers.zeros(max(controls_count, 1))
+    for index in drivers.passes(controls_count):
+        controls[index] = given_controls[index]
+    x0 = drivers.zeros(n)
+    guess = drivers.zeros(n)
+    x = drivers.zeros(n)
+    r = drivers.zeros(m)
+    base = drivers.zeros(1)
+    tally = drivers.zeros(4)
+
+    values[plan.clock] = t_new
+    scalars[0] = dt
+    if plan.h >= 0:
+        values[plan.h] = dt
+    status = SOLVED
+    if drivers.call(plan.commands) != 0:
+        status = ENTRY_STOPPED
+    else:
+        for j in drivers.passes(n):
+            x0[j] = values[plan.unknowns[j]]
+            x[j] = x0[j]
+        if mode == FROM_GUESS:
+            for j in drivers.passes(n):
+                x[j] = given[j]
+        elif mode == FROM_PREDICTION:
+            for index in drivers.passes(controls_count):
+                current[index] = values[plan.control_offsets[index]]
+            if _predict(plan, x0, now, dt, prior, last, old_dt, last_time, flags, controls, current,
+                        oldest, h2, lower, upper, guess):
+                for j in drivers.passes(n):
+                    x[j] = guess[j]
+        start = drivers.numbers(work, "start")
+        for j in drivers.passes(n):
+            start[j] = x[j]
+        solved = _residual(plan, x, r)
+        tally[0] += 1.0
+        if not solved:
+            tally[3] = NEEDS_PYTHON
+        elif not _finite(plan, r):
+            solved = False
+            tally[3] = BAD_STEP
+        if solved:
+            solved = _solve(plan, x, r, dt, t_new, rtol, lower, upper, mask, previous, base, model, matrix,
+                            lu, piv, column, row, raw, tally)
+        if not solved:
+            status = NEWTON_FAILED
+
+    numbers[T_STATUS] = status
+    numbers[T_CALLS] = tally[0]
+    numbers[T_BUILDS] = tally[1]
+    numbers[T_ITERATIONS] = tally[2]
+    numbers[T_WHY] = tally[3]
+    x_out = drivers.numbers(work, "x")
+    residual = drivers.numbers(work, "residual")
+    for j in drivers.passes(n):
+        x_out[j] = x[j]
+    for i in drivers.passes(m):
+        residual[i] = r[i]
+    for index in drivers.passes(4):
+        given_model[index] = model[index]
+    for i in drivers.passes(n):
+        given_piv[i] = piv[i]
+        given_column[i] = column[i]
+        for j in drivers.passes(n):
+            given_matrix[i, j] = matrix[i, j]
+            given_lu[i, j] = lu[i, j]
+    for i in drivers.passes(m):
+        given_row[i] = row[i]
+        for j in drivers.passes(n):
+            given_raw[i, j] = raw[i, j]
+
+
+def settle(plan, work):
+    """Newton on the consistency rows at the buffers' time, as ``ConsistencySolver._buffer_solve``.
+
+    ``base`` holds every unknown, integrated States at the values they keep;
+    the others are solved in place. The buffers end at the solved point.
+    """
+    p = plan.settle
+    n, m = p.n, p.m
+    numbers = drivers.numbers(work, "settle")
+    rtol = numbers[S_RTOL]
+    base = drivers.numbers(work, "base")
+    lower = drivers.numbers(work, "settle_lower")
+    upper = drivers.numbers(work, "settle_upper")
+    mask = drivers.numbers(work, "settle_mask")
+    scales = drivers.numbers(work, "settle_row")
+    residual = drivers.numbers(work, "settle_residual")
+    previous = drivers.zeros(1)
+    model = drivers.zeros(4)
+    matrix = drivers.zeros((n, n))
+    lu = drivers.zeros((n, n))
+    piv = drivers.zeros(n)
+    column = drivers.zeros(n)
+    row = drivers.zeros(m)
+    raw = drivers.zeros((m, n))
+    x = drivers.zeros(n)
+    r = drivers.zeros(m)
+    tally = drivers.zeros(4)
+    for k in drivers.passes(n):
+        x[k] = base[p.columns[k]]
+    for i in drivers.passes(m):
+        row[i] = 1.0
+    status = SOLVED
+    iterated = 0.0
+    worst = 0.0
+    solved = _held(p, x, r, base)
+    tally[0] += 1.0
+    if solved and not _finite(p, r):
+        solved = False
+    if solved:
+        for i in drivers.passes(m):
+            worst = max(worst, abs(r[i]))
+        if worst > rtol:
+            iterated = 1.0
+            solved = _solve(p, x, r, 0.0, 0.0, rtol, lower, upper, mask, previous, base, model, matrix, lu,
+                            piv, column, row, raw, tally)
+            if solved:
+                # Leave the buffers at the solution, not at the last trial point.
+                solved = _held(p, x, r, base)
+                tally[0] += 1.0
+                worst = 0.0
+                for i in drivers.passes(m):
+                    worst = max(worst, abs(r[i] / row[i]))
+    if not solved:
+        status = NEWTON_FAILED
+    for k in drivers.passes(n):
+        base[p.columns[k]] = x[k]
+    for i in drivers.passes(m):
+        residual[i] = r[i]
+        scales[i] = row[i]
+    numbers[S_STATUS] = status
+    numbers[S_CALLS] = tally[0]
+    numbers[S_BUILDS] = tally[1]
+    numbers[S_ERROR] = worst
+    numbers[S_ITERATED] = iterated
+    numbers[S_WHY] = tally[3]

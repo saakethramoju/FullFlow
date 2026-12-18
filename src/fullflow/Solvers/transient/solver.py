@@ -545,15 +545,30 @@ class Transient:
                 break
 
             if (unfinished_endpoint is None and not sampled and pending_abort_time is None
-                    and not statistics and summary_stats.steps >= 2):
+                    and not statistics):
                 lane = self._plain_steps(switches)
-                if lane is not None:
+                # Runs of plain steps follow two general steps; steps of every kind can start a solve.
+                if lane is not None and (summary_stats.steps >= 2 or lane.special is not None):
                     began = time.perf_counter()
+                    lane.verbose = verbose
                     taken = lane.run(t_final, transient_settings.dt, least_squares_settings.rtol,
-                                     sequence_breakpoints, summary_stats, self.history)
+                                     sequence_breakpoints, summary_stats, self.history, transient_settings,
+                                     state_settings, plain=summary_stats.steps >= 2)
                     if taken:
                         step_seconds += time.perf_counter() - began
-                        self._linearization_issue = None
+                        self._linearization_issue = lane.last_issue
+                        # A switch inside a step leaves the rest of that step to take.
+                        unfinished_endpoint = lane.unfinished
+                        events_in_interval = lane.events_in_interval
+                        if lane.sensor_events:
+                            sequence_breakpoints = self._collect_sequence_breakpoints()
+                            current = float(self.network.time.value)
+                            abort_record = self.network.check_sequence_abort(current)
+                            if abort_record is not None:
+                                stop_reason = str(abort_record.get("message") or "Sequence abort requested.")
+                                if verbose:
+                                    self.printer.print_sequence_abort(abort_record)
+                                break
                         continue
 
             step_final = t_final
