@@ -30,3 +30,41 @@ jobs:
 
       - name: Import package
         run: uv run python -c "import fullflow; import fullflow.System; import fullflow.Solvers; print('FullFlow import ok')"
+
+  test:
+    name: Tests on Python ${{ matrix.python-version }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        python-version: ["3.11", "3.14"]
+        include:
+          - os: windows-latest
+            python-version: "3.13"
+          - os: macos-latest
+            python-version: "3.13"
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Sync environment
+        run: uv sync --python ${{ matrix.python-version }}
+
+      - name: Run tests
+        run: uv run pytest tests -m "not slow" -q
+
+      - name: Run tests without the compiler
+        run: |
+          uv pip uninstall llvmlite
+          uv run --no-sync pytest tests -m "not slow" -q
+

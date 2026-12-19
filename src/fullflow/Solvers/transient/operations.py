@@ -1158,11 +1158,12 @@ class TransientStepSolve:
 
     def _compiled_jacobian(self, x, r, cache):
         """The Jacobian at ``x`` from compiled code, as the compiled step loop makes it, or None."""
-        from fullflow.Solvers.transient.lane import EXACT
-
         compiled = self._active_compiled
         if compiled is None or self._compiled_stale:
             return None
+        # Only a compiled program gets here, so the compiler is installed.
+        from fullflow.Solvers.transient.lane import EXACT
+
         if EXACT:
             result = compiled.jacobian(x)
             jacobian = None if result is None else result[1]

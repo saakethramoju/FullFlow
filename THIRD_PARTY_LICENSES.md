@@ -18,6 +18,22 @@ Package:
 License:
 See the FullPlot project license.
 
+## llvmlite and LLVM
+
+llvmlite is used to turn a model's equations into machine code while a solve
+runs.  It carries the LLVM compiler libraries in its wheels.  Where llvmlite is
+not installed, FullFlow evaluates the same equations in Python.
+
+Project:
+<https://github.com/numba/llvmlite>
+
+Package:
+<https://pypi.org/project/llvmlite/>
+
+License:
+llvmlite is distributed under the BSD 2-Clause License.  LLVM is distributed
+under the Apache License 2.0 with LLVM Exceptions.
+
 ## ThermoProp
 
 ThermoProp is an optional integration used by many FullFlow examples for fluid,
