@@ -102,11 +102,45 @@ For examples, switching details, and controller-memory semantics, see [SEQUENCE.
 
 ### How FullFlow evaluates the model
 
-The first solve of a network watches which States and component attributes each component reads and writes, and works out an order in which every component runs once. Components that depend on each other in a loop are grouped and run together until their outputs agree. The order is turned into plain Python, so your own components and the built-in ones are treated the same way and need no extra information.
+The first solve of a network watches which States and component attributes each component reads and writes, and works out an order in which every component runs once. Components that depend on each other in a loop are grouped and run together until their outputs agree. Your own components and the built-in ones are treated the same way and need no extra information.
 
-FullFlow checks this order rather than trusting it. At every accepted point it evaluates the model a second time; if any value changes, a dependency was missed (for example, an `if` branch that reads a different input), so FullFlow works out the order again and solves the step again. `Network.restore()` and repeated runs keep the order while the network is unchanged.
+FullFlow then reads the Python of each component and compiles the whole model, with the steps that solve it, into machine code. Everything already known when the solve starts is settled then: which States are connected, array shapes, options, constants. Only numbers are left to compute. `if`, `for` and `while` that depend on numbers stay as they are, so a component may branch on its data or iterate until it converges.
 
-Each timestep is solved by Newton's method with Broyden updates. The Jacobian is built by finite differences: unknowns that do not share equations are perturbed together, and each perturbation re-evaluates only the parts of the model it affects. The matrix is reused across steps, adjusted when `dt` changes, and rebuilt when convergence slows. A step that this cannot close is handed to the general solver below, which evaluates components until they settle and uses the same acceptance test. There is no setting for this choice.
+```python
+transient = Transient(network)
+start = network.snapshot()
+transient.solve(dt=0.01, t_final=10.0)      # reads and compiles, then solves
+network.restore(start)
+transient.solve(dt=0.01, t_final=10.0)      # solves; typically 50 to 350 times faster than 5.0.1
+```
+
+Nothing has to be switched on, and there is no setting. What the compiler cannot read runs in Python and gives the same answer:
+
+- A `Lookup` whose function builds an object or comes from another package is called in Python, once for each new set of inputs. Everything that uses its outputs stays compiled.
+- A component that prints, draws random numbers, or changes a list or another object is run in Python at every evaluation.
+- A network whose components cannot be put in one fixed order, or that has a `Lookup` with input priorities, is solved by the general solver below.
+
+With `verbose=True` the summary ends with a table, "Evaluated in Python", that names each of these and gives the reason.
+
+FullFlow checks its compiled code rather than trusting it. Every constant the code was built around is compared with the network at the start of each solve. If one has changed, for example a plain number on a component, the model is compiled again. In a study that changes inputs for every case, this happens once, at the first case that differs.
+
+Each timestep is solved by Newton's method with Broyden updates. The Jacobian is built by finite differences of the compiled equations. The matrix is reused across steps, adjusted when `dt` changes, and rebuilt when convergence slows. A step that this cannot close is handed to the general solver below, which uses the same acceptance test.
+
+#### The cache folder
+
+Compiling takes from a fraction of a second to a few seconds. The result is kept so that the next run of the same model loads it instead:
+
+| System | Folder |
+| --- | --- |
+| Windows | `%LOCALAPPDATA%\fullflow\code` |
+| macOS | `~/Library/Caches/fullflow/code` |
+| Linux | `~/.cache/fullflow/code` |
+
+The folder holds at most 256 MB; the files used longest ago are removed first. It is safe to delete at any time. If it cannot be written, FullFlow compiles on every run. Changing numbers in a script does not compile again. Adding, removing or rewiring components does.
+
+#### Without a compiler
+
+`llvmlite` is installed with FullFlow where it is available. Where it is not, such as Intel Macs on Python 3.14, the same models run in Python with the same results.
 
 ### General solver
 
@@ -318,6 +352,8 @@ Use `exceptions=[...]` to retain genuine transient integration for selected comp
 - `transient/operations.py`: timestep solve, numerical scaling, prediction, and acceptance
 - `transient/newton.py`: safeguarded Newton/Broyden algorithm (general solver)
 - `../Engine/`: evaluation order, Newton solver and Jacobians
+- `../Engine/compiler/`: reads component code and makes machine code; `cache.py` keeps it between runs
+- `transient/stepping.py`, `lane.py`, `switching.py`: the compiled step loop, and the steps with switches, samples and commands
 - `rates.py`: `.derivative` operator, probes and event restarts
 - `transient/results.py`: transient results and history
 - `state_copy.py`: restorable State snapshots

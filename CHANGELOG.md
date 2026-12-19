@@ -1,5 +1,16 @@
 # Changelog
 
+## 5.0.2
+
+- Transient solves are much faster. FullFlow now reads the Python of your components and compiles the whole model, so the time goes to arithmetic instead of Python. A solve that is repeated in one process, as in a Monte Carlo study, a sweep or an optimizer, typically runs 50 to 350 times faster. A model that spends its time in a property package gains less, 3 to 50 times, because the package is called as often as before. Models and scripts need no changes, and custom components get the same speed as built-in ones.
+- Compiled code is kept in a cache folder in your user profile, so only the first run of a model pays for compiling it. The folder is safe to delete.
+- `llvmlite` is a new dependency and is installed automatically. Where it is not available, such as Intel Macs on Python 3.14, FullFlow runs as before.
+- A `Lookup` whose function FullFlow cannot read, such as a fluid property package, is still called in Python, but only when its inputs change. With `verbose=True`, the summary lists what was evaluated in Python and why.
+- A solve repeated after `Network.restore()` now gives exactly the first result. Four examples that failed or took different steps on the second solve now repeat.
+- After a rejected step, a `Lookup` could keep the result it had worked out for the rejected inputs. It is now brought back to the restored inputs. Models with a property package and steps that are rejected can give slightly different results.
+- `Transient.initialize()` is about four times faster, and a network restored to a snapshot taken before its first solve starts as quickly as any other.
+- Steady solves, quasi-steady sweeps and `linearize()` work as before.
+
 ## 5.0.1
 
 - `linearize()` now works for models whose equations use `.derivative`, the rate of change of a quantity. If a model depends on how fast an input changes, it stops with a clear message that suggests a fix.

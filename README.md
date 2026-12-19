@@ -46,6 +46,8 @@ Core FullFlow depends on:
   differentiation, and interpolation.
 - `rich` for optional terminal diagnostics.
 - `h5py` for HDF5 result export.
+- `llvmlite` to compile a model's equations for transient solves. Where it is
+  not available, FullFlow runs the same model in Python.
 - `fullplot` for trace objects, command traces, sensor traces, and map-generation workflows.
 
 ThermoProp is optional.  FullFlow's core package does not require a specific
