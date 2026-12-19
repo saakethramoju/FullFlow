@@ -842,6 +842,9 @@ def _model(p, x, r, dt, t_new, force, lower, upper, mask, previous, base, model,
     """
     built[0] = 0.0
     if p.held:
+        if not force and model[HAS] != 0.0:
+            # The matrix of an earlier solve under the same commands.
+            return True
         # Row scales are fitted once so the merit function stays fixed.
         if not _difference(p, x, r, lower, upper, base, jac, trial, r_trial):
             return False
@@ -1139,20 +1142,22 @@ def settle(plan, work):
     scales = drivers.numbers(work, "settle_row")
     residual = drivers.numbers(work, "settle_residual")
     previous = drivers.zeros(1)
-    model = drivers.zeros(4)
-    matrix = drivers.zeros((n, n))
-    lu = drivers.zeros((n, n))
-    piv = drivers.zeros(n)
-    column = drivers.zeros(n)
-    row = drivers.zeros(m)
-    raw = drivers.zeros((m, n))
+    # Kept between solves: the caller clears ``model`` when the matrix belongs to other commands.
+    model = drivers.numbers(work, "settle_model")
+    matrix = drivers.numbers(work, "settle_matrix")
+    lu = drivers.numbers(work, "settle_lu")
+    piv = drivers.numbers(work, "settle_piv")
+    column = drivers.numbers(work, "settle_column")
+    row = drivers.numbers(work, "settle_scale")
+    raw = drivers.numbers(work, "settle_raw")
     x = drivers.zeros(n)
     r = drivers.zeros(m)
     tally = drivers.zeros(4)
     for k in drivers.passes(n):
         x[k] = base[p.columns[k]]
-    for i in drivers.passes(m):
-        row[i] = 1.0
+    if model[HAS] == 0.0:
+        for i in drivers.passes(m):
+            row[i] = 1.0
     status = SOLVED
     iterated = 0.0
     worst = 0.0

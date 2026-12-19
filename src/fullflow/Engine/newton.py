@@ -200,7 +200,12 @@ class ColoredJacobian:
         return jac
 
 
-def newton_solve(fun, x_start, *, model_getter, rtol, lower, upper, max_iterations=12,
+# A step may take this many iterations: with a matrix that costs one evaluation for each
+# unknown, a few more iterations are cheaper than a new matrix.
+STEP_ITERATIONS = 40
+
+
+def newton_solve(fun, x_start, *, model_getter, rtol, lower, upper, max_iterations=STEP_ITERATIONS,
                  r_start=None, rebuild_cost=1):
     """Iterate from ``x_start``; ``model_getter(x, r, force)`` returns (JacobianModel, built).
 

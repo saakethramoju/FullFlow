@@ -182,6 +182,7 @@ class Switching:
         # How often each reason sent a step to the general solver.
         self.leaves = {}
         self.fresh = False     # the assumptions were checked by the call just before
+        self.spans = {}
         self.unfit = False     # the last start found the code made for other values
 
     def begin(self, full=False):
@@ -190,6 +191,9 @@ class Switching:
         self.unfinished = None
         self.events_in_interval = 0
         self.probe_models = {}
+        # Iteration matrices kept for each set of commands, to be used again when it returns.
+        self.mode_models = {}
+        self.settle_ready = False
         self.settled = self.changed = self.sensor_events = False
 
     # ---- Reading and writing the buffers ---------------------------------------------
@@ -205,13 +209,50 @@ class Switching:
 
     _MODEL = ("model", "matrix", "lu", "piv", "column", "row", "raw")
     _HISTORY = ("inputs", "flags", "prior", "last", "oldest", "controls", "start", "x")
+    _SETTLE = ("settle_model", "settle_matrix", "settle_lu", "settle_piv", "settle_column",
+               "settle_scale", "settle_raw")
+
+    def _span(self, names):
+        """(start, stop) in the work buffer when the arrays ``names`` lie side by side, else None."""
+        found = self.spans.get(names)
+        if found is None:
+            slots = sorted((self.lane.work_slots[name] for name in names), key=lambda slot: slot.offset)
+            together = all(a.offset + a.size == b.offset for a, b in zip(slots, slots[1:]))
+            found = self.spans[names] = (slots[0].offset, slots[-1].offset + slots[-1].size) if together else False
+        return found or None
 
     def _save_arrays(self, names):
+        span = self._span(names)
+        if span is not None:
+            # One copy for arrays that lie side by side.
+            return span, self.lane.compiled.buffers["work"][span[0]:span[1]].copy()
         return {name: self.lane.get(name) for name in names}
 
     def _restore_arrays(self, saved):
+        if type(saved) is tuple:
+            (start, stop), values = saved
+            self.lane.compiled.buffers["work"][start:stop] = values
+            return
         for name, value in saved.items():
             self.lane.put(name, value)
+
+    def _mode(self):
+        """The commands in force: steps taken under the same ones have nearly the same matrix."""
+        lane = self.lane
+        return (tuple(sequence._event_command for sequence in lane.events),
+                tuple(sequence._sample_command for sequence in lane.sampled))
+
+    def _keep_model(self, kind):
+        """Keep the iteration matrix in use for the commands in force."""
+        self.mode_models[(self._mode(), kind)] = self._save_arrays(self._MODEL)
+
+    def _recall_model(self, kind):
+        """Use the matrix kept for the commands in force, when there is one."""
+        kept = self.mode_models.get((self._mode(), kind))
+        if kept is None:
+            return False
+        self._restore_arrays(kept)
+        return True
 
     def _guards(self):
         """Guard inputs of each event Sequence at the buffers' point."""
@@ -352,15 +393,27 @@ class Switching:
                 raise Leave("consistency equations did not converge")
         else:
             lane.put("base", values[lane.unknown_slots])
-            lane.put("settle_lower", [float(state.lower_bound) for state in lane.settle_variables])
-            lane.put("settle_upper", [float(state.upper_bound) for state in lane.settle_variables])
-            lane.put("settle_mask", lane.settle_mask)
+            if not self.settle_ready:
+                # Bounds and mask stay as they are for the whole run.
+                lane.put("settle_lower", [float(state.lower_bound) for state in lane.settle_variables])
+                lane.put("settle_upper", [float(state.upper_bound) for state in lane.settle_variables])
+                lane.put("settle_mask", lane.settle_mask)
+                self.settle_ready = True
             numbers = np.zeros(7)
             numbers[stepping.S_RTOL] = rtol
             lane.put("settle", numbers)
+            # The matrix of the last consistency solve under the same commands starts this one.
+            mode = (self._mode(), "settle")
+            kept = self.mode_models.get(mode)
+            if kept is not None:
+                self._restore_arrays(kept)
+            else:
+                lane.put("settle_model", np.zeros(4))
             if not compiled.call_entry(lane.settler):
                 raise Leave("a consistency solve stopped with an error")
             numbers = lane.get("settle")
+            if numbers[stepping.S_STATUS] == stepping.SOLVED and numbers[stepping.S_ITERATED]:
+                self.mode_models[mode] = self._save_arrays(self._SETTLE)
             consistency.reconciliation_residual_calls += int(numbers[stepping.S_CALLS])
             error = float(numbers[stepping.S_ERROR])
             if numbers[stepping.S_STATUS] != stepping.SOLVED or not math.isfinite(error) or error > rtol:
@@ -423,9 +476,13 @@ class Switching:
             kept = self.probe_models.get(k)
             if kept is not None and kept[0] == (t0, h0):
                 self._restore_arrays(kept[1])
+            else:
+                # The matrix of the last probe of this size under the same commands.
+                self._recall_model(k)
             if not self._attempt(t0 + dt, dt, rtol):
                 raise Leave("a rate probe did not converge: " + self.why)
             self.probe_models[k] = ((t0, h0), self._save_arrays(self._MODEL))
+            self.mode_models[(self._mode(), k)] = self.probe_models[k][1]
             samples.append(self._bases())
             self._restore(saved)
             self._forget()
@@ -793,6 +850,8 @@ class Switching:
         lane = self.lane
         values = lane.compiled.buffers["values"]
         previous = []
+        # The matrix in use belongs to the commands that end here.
+        self._keep_model("step")
         for sequence, value in requested:
             previous.append((sequence, float(sequence._event_command), value))
             sequence._event_command = float(value)
@@ -804,6 +863,8 @@ class Switching:
         previous = self._commit_switches(requested)
         self._settle(event_time, rtol, references)
         self._rates(event_time, rtol, references)
+        # The steps that follow start with the matrix of the last step under these commands.
+        self._recall_model("step")
         self.lane.switches._record_switches(previous, event_time, evaluation_time)
 
     def _boundary(self, saved, t_start, probe_time, rtol):

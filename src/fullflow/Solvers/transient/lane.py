@@ -19,6 +19,7 @@ from fullflow.Engine.compiler.context import RUNTIME_ATTRIBUTES
 from fullflow.Solvers.linearization.checkpoints import _copy
 from fullflow.Solvers.state_copy import copy_state_value, field_names
 from fullflow.Engine import shared_arrays
+from fullflow.Engine.newton import STEP_ITERATIONS
 from fullflow.System.State import State, is_state_like
 
 from .blocks import StepBlock, TrackedBlock, derived_states, record_sources, slot_value
@@ -34,6 +35,11 @@ EXACT = False
 SWITCHING = True
 # Record every step of a full history the slow way, as a check.
 REPLAY = False
+
+
+def matrix_cost(compiled):
+    """Evaluations a new step matrix costs: one for each unknown by differences."""
+    return compiled.jacobian_cost if EXACT else len(compiled.unknowns)
 
 
 def _sets_value(sequence, entry, time_value):
@@ -282,6 +288,11 @@ class Lane:
                 "settle": np.zeros(7), "base": np.zeros(n), "settle_lower": np.zeros(settle.n),
                 "settle_upper": np.zeros(settle.n), "settle_mask": np.zeros(settle.m),
                 "settle_row": np.zeros(settle.m), "settle_residual": np.zeros(settle.m),
+                # The matrix of the last consistency solve, used again while it still works.
+                "settle_model": np.zeros(4), "settle_matrix": np.zeros((settle.n, settle.n)),
+                "settle_lu": np.zeros((settle.n, settle.n)), "settle_piv": np.zeros(settle.n),
+                "settle_column": np.zeros(settle.n), "settle_scale": np.zeros(settle.m),
+                "settle_raw": np.zeros((settle.m, settle.n)),
             })
         for name, value in arrays.items():
             setattr(work, name, value)
@@ -313,8 +324,8 @@ class Lane:
         plan.record_count = len(records)
         plan.capacity, plan.columns = capacity, columns
         plan.stop_count, plan.start_count = 4, 8
-        plan.max_iterations = 12
-        plan.rebuild_cost = float(compiled.jacobian_cost)
+        plan.max_iterations = STEP_ITERATIONS
+        plan.rebuild_cost = float(matrix_cost(compiled))
         # Only what compiled code stores to is kept to undo a failed step.
         for buffer in ("values", "previous", "second"):
             ranges = compiled.stored_ranges(buffer)
@@ -640,7 +651,7 @@ class Lane:
             try:
                 x, r, iterations, builds = newton_solve(
                     fun, start, rtol=rtol, lower=lower, upper=upper, model_getter=model_getter,
-                    rebuild_cost=compiled.jacobian_cost)
+                    rebuild_cost=matrix_cost(compiled))
             except NewtonFailure:
                 work["residual_calls"], work["newton_jacobian_builds"], engine["compiled_jacobians"] = counts
                 model, scale_step = model_before, scale_before
@@ -1101,7 +1112,7 @@ class Lane:
         step._active_time, step._active_dt = t_new, dt
         try:
             newton_solve(fun, start, rtol=rtol, lower=lower, upper=upper,
-                         model_getter=model_getter, rebuild_cost=compiled.jacobian_cost)
+                         model_getter=model_getter, rebuild_cost=matrix_cost(compiled))
         except NewtonFailure:
             return False
         finally:
