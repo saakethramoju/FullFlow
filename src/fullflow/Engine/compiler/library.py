@@ -1280,9 +1280,14 @@ class Library:
             value = code.as_int(scalar).value if scalar.kind != "b" else None
             if value is None:
                 raise Unsupported("boolean index")
-            position = b.select(b.icmp_signed("<", value, I64(0)), b.add(value, I64(n)), value)
-            code.fail(b.or_(b.icmp_signed("<", position, I64(0)), b.icmp_signed(">=", position, I64(n))),
-                      "IndexError")
+            within = scalar.within if scalar.kind == "i" else None
+            if within is not None and within[1] <= n:
+                # A loop's counter that stays inside this axis: no index to wrap and none to refuse.
+                position = value
+            else:
+                position = b.select(b.icmp_signed("<", value, I64(0)), b.add(value, I64(n)), value)
+                code.fail(b.or_(b.icmp_signed("<", position, I64(0)), b.icmp_signed(">=", position, I64(n))),
+                          "IndexError")
             total = b.add(total, b.mul(position, I64(strides[axis])))
         return total
 

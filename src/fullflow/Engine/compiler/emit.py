@@ -39,15 +39,20 @@ class Unsupported(Exception):
 
 
 class Scalar:
-    """A runtime number: kind 'f' (float), 'i' (int) or 'b' (bool)."""
+    """A runtime number: kind 'f' (float), 'i' (int) or 'b' (bool).
 
-    __slots__ = ("kind", "value", "tangent", "numpy")
+    ``within`` is (low, high) for an integer known to stay in ``low <= value < high``,
+    as the counter of a loop does inside its body; None when nothing is known.
+    """
+
+    __slots__ = ("kind", "value", "tangent", "numpy", "within")
 
     def __init__(self, kind, value, tangent=None, numpy=False):
         self.kind = kind
         self.value = value
         self.tangent = tangent
         self.numpy = numpy
+        self.within = None
 
     def __repr__(self):
         return f"Scalar({self.kind}{', np' if self.numpy else ''})"
@@ -1179,14 +1184,17 @@ class Emitter:
         return pointer
 
     # ---- Loops on runtime tests --------------------------------------------------
-    def settled_loop(self, names, one_pass, node=None, discard=None):
+    def settled_loop(self, names, one_pass, node=None, discard=None, assigned=None):
         """Emit the loop; returns the names after it.
 
-        The names a loop body changes, and the type each must have, are found by a pass
-        whose code is discarded. The pass that is kept shows whether they are all of them;
-        where it shows more, it is discarded too and made again with those. ``discard`` is
-        called for each discarded pass. The answer depends only on the loop and the kinds
-        of the names going in, so a loop read again inside an outer loop's passes reuses it.
+        The names a loop body changes, and the type each must have, decide the loop's code.
+        ``assigned`` gives the names its statements assign: a pass is made for those, and it
+        is kept when it shows that they are the ones that change, with the types they came
+        in with. Otherwise, and where no guess can be made, a pass whose code is discarded
+        finds them, and the pass that is kept shows whether they are all of them; where it
+        shows more, it is discarded too and made again with those. ``discard`` is called for
+        each discarded pass. The answer depends only on the loop and the kinds of the names
+        going in, so a loop read again inside an outer loop's passes reuses it.
         """
         key = None
         if node is not None:
@@ -1198,11 +1206,20 @@ class Emitter:
         else:
             found = None
         settled = found is not None
-        carried = dict(found) if settled else self._trial(names, one_pass, discard)
-        for _ in range(6):
+        guessed = False
+        if settled:
+            carried = dict(found)
+        else:
+            # The names the loop's own statements assign, each with the type it comes in with,
+            # are nearly always the answer: the pass made for them is then the one that is kept.
+            carried = _guess(names, assigned)
+            guessed = carried is not None
+            if not guessed:
+                carried = self._trial(names, one_pass, discard)
+        for _ in range(7):
             start = self.mark()
             context_mark = self.reader_context_mark()
-            result = self.loop(names, carried, one_pass, check=not settled)
+            result = self.loop(names, carried, one_pass, check=not settled, guessed=guessed)
             if not isinstance(result, _Unsettled):
                 if key is not None:
                     self._loop_types[key] = dict(carried)
@@ -1212,6 +1229,7 @@ class Emitter:
             if discard is not None:
                 discard()
             carried = result.carried
+            guessed = False
         raise Unsupported("loop variable types do not settle")
 
     def _trial(self, names, one_pass, discard):
@@ -1246,11 +1264,12 @@ class Emitter:
                                    for part in plan.parts])
         return plan.value
 
-    def loop(self, names, carried, one_pass, check=False):
+    def loop(self, names, carried, one_pass, check=False, guessed=False):
         """Emit the loop; returns the names after it.
 
         With ``check``, a pass that shows other names changing than ``carried`` stops
-        there and returns them, for the caller to discard the pass.
+        there and returns them, for the caller to discard the pass. With ``guessed``, so
+        does a pass that leaves one of ``carried`` as it came in: it is not carried then.
         """
         b = self.builder
         header = self.block("loop")
@@ -1283,7 +1302,11 @@ class Emitter:
         back, exits = one_pass(current)
         if check:
             changed = _changes(names, carried, back)
-            if not all(key in carried and same_plan(carried[key], plan) for key, plan in changed.items()):
+            kept = [key for key in carried
+                    if all(back_names.get(key, MISSING) is current[key] for _, back_names in back)] if guessed else ()
+            if kept or not all(key in carried and same_plan(carried[key], plan) for key, plan in changed.items()):
+                for key in kept:
+                    changed.pop(key, None)
                 return _Unsettled(changed)
         for block, back_names in back:
             self.goto(block)
@@ -1305,8 +1328,34 @@ class Emitter:
         return self.merge(exits, self.reader)
 
 
+def _type_plan(value):
+    """The plan that carries a value of ``value``'s type through a loop; None where a pass must find it."""
+    if isinstance(value, Scalar):
+        return Plan("scalar", scalar_kind=value.kind, numpy=value.numpy)
+    if isinstance(value, Array):
+        return Plan("array", shape=value.shape, dtype=value.dtype)
+    if type(value) in (bool, int, float):
+        return Plan("scalar", scalar_kind=_scalar_kind(value), numpy=False)
+    return None
+
+
+def _guess(names, assigned):
+    """What a loop that assigns ``assigned`` is taken to carry, or None when that cannot be guessed."""
+    if assigned is None:
+        return None
+    carried = {}
+    for key in assigned:
+        if key not in names:
+            continue
+        plan = _type_plan(names[key])
+        if plan is None:
+            return None
+        carried[key] = plan
+    return carried
+
+
 class _Unsettled:
-    """What a loop's pass showed changing, when that is more than the pass was made for."""
+    """What a loop's pass showed changing, when that is other than the pass was made for."""
 
     def __init__(self, carried):
         self.carried = carried

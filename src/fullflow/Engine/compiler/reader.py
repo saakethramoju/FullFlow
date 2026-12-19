@@ -118,6 +118,36 @@ def _module_index(filename):
     return index
 
 
+# Statements with names of their own, which a loop around them does not assign.
+_OWN_NAMES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef,
+              ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+
+
+def _assigned(loop):
+    """The names the statements of ``loop`` assign, without those of its ``else``."""
+    names = set()
+    pending = list(loop.body)
+    pending.append(loop.target if isinstance(loop, ast.For) else loop.test)
+    while pending:
+        node = pending.pop()
+        if isinstance(node, ast.Name):
+            if not isinstance(node.ctx, ast.Load):
+                names.add(node.id)
+        elif not isinstance(node, _OWN_NAMES):
+            pending.extend(ast.iter_child_nodes(node))
+    return names
+
+
+def _known_int(value):
+    """The integer a loop bound is known to be when the code is read, or None."""
+    if isinstance(value, Scalar):
+        constant = getattr(value.value, "constant", None)
+        return constant if value.kind == "i" and type(constant) is int else None
+    if type(value) is int:
+        return value
+    return None
+
+
 def forget_sources():
     """Let go of the parsed source files; the functions that were read stay.
 
@@ -731,8 +761,16 @@ class Reader:
             return self.code.compare("<" if (known and step > 0) or not known else ">",
                                      names[counter], self.as_scalar(stop))
 
+        # Counting up by one between two known numbers, the counter stays between them in the
+        # body: an array it indexes there needs no check of its range.
+        low, high = _known_int(start), _known_int(stop)
+        within = (low, high) if (low is not None and high is not None and 0 <= low <= high
+                                 and not runtime(step) and step == 1) else None
+
         def body(names, loop_frame):
             index = names[counter]
+            if within is not None and isinstance(index, Scalar) and index.kind == "i":
+                index.within = within
             self.assign(node.target, element(self, index), loop_frame)
             self.statements(node.body, loop_frame)
 
@@ -810,7 +848,7 @@ class Reader:
         def one_pass(current):
             return self._loop_pass(node, frame, current, condition, body, advance)
 
-        result = self.code.settled_loop(names, one_pass, node, discard)
+        result = self.code.settled_loop(names, one_pass, node, discard, _assigned(node) | set(extra))
         for key in extra:
             result.pop(key, None)
         frame.names.clear()
