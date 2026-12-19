@@ -10,8 +10,10 @@ _BUILD_SECONDS = 0.03
 _BUILD_SECONDS_AN_ITEM = 0.0005
 # Compiled rows are timed over this many evaluations before they are kept or dropped.
 _TRIAL = 8
-# They are kept when they take less than this share of the time Python takes.
-_FASTER = 0.75
+# They are kept when they take less than this share of the time Python takes. Rows that
+# take as long either way are kept: the code also shows that the components' order holds
+# at every point, which saves the evaluation that checks it at the end of each solve.
+_FASTER = 1.0
 # Compiled code made for values that keep changing between solves is made again this often.
 _REBUILDS = 4
 
@@ -66,6 +68,7 @@ class SteadyRows:
     def __init__(self):
         self.compiled = None        # the compiled rows, once made
         self.program = None         # the schedule they were made from
+        self.schedule = None        # the schedule the last solve ended with
         self.structure = None       # what the network was made of at its last solve
         self.choice = None          # True: compiled rows are used; False: Python stays; None: not known yet
         self.reason = None          # why Python stays
@@ -95,26 +98,31 @@ class SteadyRows:
             # Another network than was solved before: what was learned about that one is dropped.
             self.forget()
         self.structure = structure
-        if self.compiled is None or self.choice is False:
+        program = self.program if self.compiled is not None else self.schedule
+        if program is None:
             return
+        # The order the components were put in is kept from solve to solve, as a transient
+        # run keeps it from step to step; an accepted point still has to confirm it.
         key = (cache.version, tuple(map(id, cache.evaluate_state_callables)),
                tuple(map(id, cache.iteration_variables)), max_passes, tolerance)
-        cache._engine_evaluation = (key, self.program)
-        if self.varying:
+        cache._engine_evaluation = (key, program)
+        if self.varying and self.compiled is not None:
             cache.__dict__.setdefault("_varying_states", set()).update(self.varying)
 
     def forget(self):
         """Drop the code and what was learned about it."""
-        self.compiled = self.program = self.structure = None
+        self.compiled = self.program = self.structure = self.schedule = None
         self.choice = self.reason = None
         self.python_seconds = self.compiled_seconds = self.build_seconds = 0.0
         self.python_calls = self.compiled_calls = self.trials = self.rebuilds = 0
         self.loaded = self.checked = self.ahead = False
         self.varying = set()
 
-    def finished(self):
-        """A solve ended: count the time quick code ran towards its thorough build."""
+    def finished(self, cache):
+        """A solve ended: keep its schedule, and count the time quick code ran towards its thorough build."""
         self.solves += 1
+        entry = cache.__dict__.get("_engine_evaluation")
+        self.schedule = entry[1] if entry is not None else None
         compiled = self.compiled
         if compiled is not None and self.choice is not False and compiled.quick:
             # A network that is solved again is likely to be solved many times.

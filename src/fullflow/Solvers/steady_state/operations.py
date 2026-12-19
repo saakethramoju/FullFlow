@@ -262,7 +262,7 @@ class NonlinearSolve:
             # Apply the accepted vector and refresh derived outputs.
             compiled_rows.to_python()
             compiled_rows.touched()
-            compiled_rows.finished()
+            compiled_rows.finished(cache)
             cache.assign_iteration_values(sol.x)
             self.evaluator.run(
                 max_passes=state_settings.max_passes,
