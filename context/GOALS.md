@@ -65,7 +65,7 @@ The targets come from an experiment, so they are realistic, but they are not all
 
 "First solve" has two cases since the owner asked for fast first solves. From the second run of a script on, compiled code is loaded and the row is met. On the first run ever of a model it is not: a small model then takes about 0.4 s where 5.0.1 takes a few hundredths, because the model and the step loop are read and compiled before the first step. `RESULTS.md` has what was tried, what each attempt gained, and what would be needed to go lower. "Repeat" also has two cases now: a model's first solves run on quickly made code, and the faster code is made once a study has shown it will be repaid.
 
-Two rows were written before they were measured and cannot be met as they stand. `RESULTS.md` gives the measurements. `Transient.initialize()` is bookkeeping, not arithmetic, in both versions, so it is 4 times faster and not 100. A flight with located switches takes as many trial steps as 5.0.1's method asks for, about 16 for each switch, so it takes 5.8 times the flight without them and not twice.
+Two rows were written before they were measured and cannot be met as they stand. `RESULTS.md` gives the measurements. `Transient.initialize()` is bookkeeping, not arithmetic, in both versions, so it is 4 times faster and not 100. A flight with located switches takes as many trial steps as 5.0.1's method asks for, about 15 for each switch, so it takes 5.4 times the flight without them and not twice.
 
 ## How far to go
 
