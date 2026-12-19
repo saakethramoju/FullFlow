@@ -22,7 +22,7 @@ Every number in the tables was measured. Where the text estimates something that
 | Repeat with `event=True`: 100x, and at most twice the time with events off | First part met | 170x to 178x on a private vehicle model. It takes 5.4 times as long as the same flight with events off |
 | `Transient.initialize()` 100x, and under a tenth of the solve | Not met | 4.2x to 4.4x faster. It is 20% to 30% of the solve that follows |
 | Monte Carlo sample: no compiling from the second sample on, within 10% of a plain repeat | First part met | Nothing is read or compiled again at any sample. The faster code of a study is made once, at the fifth flight of the private model. A sample takes 27% longer than a plain repeat |
-| `verbose=True`, `statistics=True`: same solve time plus printing | Met | Compiled steps are used. 8% longer with a line for each of 350 steps written to a file |
+| `verbose=True`, `statistics=True`: same solve time plus printing | Met | Compiled steps are used. 8% longer with a line for each step written to a file |
 | Linearization exact to rounding | Unchanged | Still done by the 5.0.1 code |
 | With `accuracy`, the actual error falls as the setting is tightened | Met on the models with a known answer | Four models, settings 1e-3 to 1e-9, with compiled steps and with the general solver's: every error is within 20 times the setting, and each is at least 5 times smaller than the one before |
 
@@ -32,21 +32,21 @@ Ratios only. Each flight was compared with 5.0.1 track by track.
 
 | Flight | Repeat speedup | First solve speedup, first run ever | First solve speedup, later runs | Worst track difference | Repeat equals first |
 | --- | --- | --- | --- | --- | --- |
-| a. As it is, 35 s | 101x to 104x | 3.1x | 4.6x | 1.6e-7 | exactly |
-| b. 300 s, through shutdown and past apogee | 169x to 178x | 12x | 20x | 2.6e-7 | exactly |
-| c. Steady wind and tilted rail | 103x to 112x | 3.5x | 5.4x | 2.3e-8 | exactly |
-| d. `event=True` on both tank valves | 169x to 178x | 21x | 37x | 1.2e-7 | exactly |
-| e. 10 Hz `sample_rate` on both tank valves | 115x to 119x | 8.3x | 12x | 2.1e-7 | exactly |
-| g. As it is, to apogee | 149x to 154x | 8.0x | 13x | 1.3e-7 | exactly |
+| a. As it is, a short flight | 101x to 104x | 3.1x | 4.6x | 1.6e-7 | exactly |
+| b. A long flight, 8.6 times the steps | 169x to 178x | 12x | 20x | 2.6e-7 | exactly |
+| c. The short flight with two of its surroundings changed | 103x to 112x | 3.5x | 5.4x | 2.3e-8 | exactly |
+| d. `event=True` on its two on-off controls | 169x to 178x | 21x | 37x | 1.2e-7 | exactly |
+| e. 10 Hz `sample_rate` on its two on-off controls | 115x to 119x | 8.3x | 12x | 2.1e-7 | exactly |
+| g. As it is, to where the flight ends by itself | 149x to 154x | 8.0x | 13x | 1.3e-7 | exactly |
 
 - Every component runs compiled. No step is handed back to Python in any of the six flights.
 - Repeat speedups are on the faster code of a study. A study's first three repeats run quick code, which takes about three times as long (about 35x for flight a); the next, the fifth flight, carries the build of the faster code, once, which takes as long as about forty repeats; every later one is as in the table. Without a study the faster code is not made, and the first solve is what the next two columns show.
 - Flight a sits at the 100x mark: 101x by the middle one of twelve repeats and 104x by the fastest, against 5.0.1 timed in the same hour. The machine's speed moves by a few percent between hours.
 - The first solve of a model nobody has run before went from 1.3x faster than 5.0.1 to 3.1x for the shortest flight, and it is 12x to 21x for the long flight and the one with events. What is left of it is under "First solve".
-- The 300 s flight has 8.6 times the steps of the 35 s one and takes 2.6 times as long, so the time for a step does not grow.
+- The long flight has 8.6 times the steps of the short one and takes 2.6 times as long, so the time for a step does not grow.
 - Flight f, `accuracy` against a very small `dt`, is under "The `accuracy` argument" below.
 - A Monte Carlo sample (restore a snapshot, set inputs, `initialize()`, `solve()`) is 81 times faster than in 5.0.1, whether the snapshot was taken before or after the first `initialize()`. No sample reads or compiles anything again: the number an input State holds is read when the code runs.
-- Where the 35 s repeat goes, from 6,500 samples of where the processor was: the model's own arithmetic 45% (compiled code 29%, the C library's math routines it calls, `pow` above all, 16%); solving the linear equations of each Newton step in LAPACK 8%; the compiled step loop 6%; other compiled entries 1%; Python 24%; comparing tables with their kept copies and copying arrays 11%; NumPy 5%. The arithmetic is not spread evenly: three quarters of a residual is a chain of steps over arrays of 200 to 800 numbers that depend on nearly every unknown.
+- Where the repeat of the short flight goes, from 6,500 samples of where the processor was: the model's own arithmetic 45% (compiled code 29%, the C library's math routines it calls, `pow` above all, 16%); solving the linear equations of each Newton step in LAPACK 8%; the compiled step loop 6%; other compiled entries 1%; Python 24%; comparing tables with their kept copies and copying arrays 11%; NumPy 5%. The arithmetic is not spread evenly: three quarters of a residual is a chain of steps over long arrays that depend on nearly every unknown.
 - What would take flight a further is fewer or cheaper evaluations of that arithmetic. Two things were tried for it and are under "Tried without gain"; a third, a search that starts where the last one ended when `np.interp` is given an array, would take an estimated 2% and was not built.
 
 ### Why events cost what they cost
@@ -111,7 +111,7 @@ Each step is worked out with 1, 2, 3 and more backward Euler substeps and the an
 
 5.0.1 takes 1.5 s for the answer that is 69% off.
 
-**Flight f on a private vehicle model**, 35 s with its valves sampled at 10 Hz, so that the controller is the same at every step size. Every track is compared with the `accuracy=1e-6` run at the times all runs keep, against the track's largest value:
+**Flight f on a private vehicle model**, the short flight with its on-off controls sampled at 10 Hz, so that the controller is the same at every step size. Every track is compared with the `accuracy=1e-6` run at the times all runs keep, against the track's largest value:
 
 | Run | Step solves, against plain `dt` | Repeat time, against plain `dt` | Median track difference | Tracks more than 1e-3 away |
 | --- | --- | --- | --- | --- |
@@ -123,7 +123,7 @@ Each step is worked out with 1, 2, 3 and more backward Euler substeps and the an
 | `accuracy=1e-6` | 47 | 34 | the reference | |
 
 - Plain steps approach the `accuracy` runs as `dt` falls, at the rate of a first-order method. At `dt/32` they are still 13 to 30 times further away than `accuracy=1e-4`, for more time. The reference itself is good to about 2e-6: that is how far two `accuracy=1e-6` runs with different step control are apart, so `1e-4` and `1e-5` are as close to it as can be told.
-- The tracks that stay 1e-3 apart are valve commands and what follows them closely: a decision at a sample time that falls the other way moves them by their whole range.
+- The tracks that stay 1e-3 apart are on-off commands and what follows them closely: a decision at a sample time that falls the other way moves them by their whole range.
 - At `1e-6`, a third of the stretches could not be followed that closely, and the solve says so: this model cannot be solved much more closely than `rtol`, which is 1e-8, and it has kinks that no step small enough can be taken across. Those stretches were followed to 1e-5, and to 1e-4 at worst. Six tenths of the step solves of that run go into steps that are then taken again shorter. On this model `1e-4` or `1e-5` is the setting to use.
 - A repeat equals the first solve exactly at every setting.
 
@@ -227,13 +227,13 @@ A script that is run once pays for everything on its first solve, so the first s
 | `21gas_turbine`, first run ever | 1.07 s | 0.96 s | 0.63 s | 0.49 s | 0.14 s |
 | `10custom_component`, first run ever | 0.094 s | 1.16 s | 0.67 s | 0.46 s | 0.10 s |
 | `vehicle.py`, `initialize()` and `solve()` | 3.07 s | 2.58 s | | 0.84 s | 0.43 s |
-| Private model, 35 s flight, against 5.0.1 | 1x | 1.3x faster | 2.7x | 3.1x | 4.6x |
+| Private model, short flight, against 5.0.1 | 1x | 1.3x faster | 2.7x | 3.1x | 4.6x |
 
 A new model structure counts as a first run ever. Giving States other numbers does not: nothing is read into the code but the wiring, so an edited script is a later run.
 
 **Where a first run ever goes now.** `33predator_prey`, 0.37 to 0.41 s: reading the step loop and the single step into programs 0.29 s, the other step entries 0.04 s, the model 0.02 s; of all that, LLVM takes 0.055 s and writing the programs' text 0.035 s. The solve itself takes 0.01 s. The private model: reading Python into programs 59% (the step entries 32%, the model 27%, which is read twice because the order of its components is corrected after the first reading), LLVM 14%, writing the programs' text 10%, the flight itself on quick code 9%, the garbage collector 5%.
 
-**Why this is not 10x or 100x for every model.** A first solve is reading and compiling, which depend on how much code there is and not on how long the solve is, followed by the solve on quick code, which is 30 to 100 times faster than 5.0.1. For a solve that takes 5.0.1 a time T, with S for the reading and compiling, the speedup is T / (S + T/50) or so. S is 0.4 s for a small model, and for the private model a third of what 5.0.1 takes for its shortest flight. So a solve that 5.0.1 finishes in 0.03 s is slower the first time (0.37 s), one of 1.5 s is 3.8x faster, the 300 s flight of the private model is 12x and its flight with located switches 21x. Ten times needs a solve that takes 5.0.1 about ten times S.
+**Why this is not 10x or 100x for every model.** A first solve is reading and compiling, which depend on how much code there is and not on how long the solve is, followed by the solve on quick code, which is 30 to 100 times faster than 5.0.1. For a solve that takes 5.0.1 a time T, with S for the reading and compiling, the speedup is T / (S + T/50) or so. S is 0.4 s for a small model, and for the private model a third of what 5.0.1 takes for its shortest flight. So a solve that 5.0.1 finishes in 0.03 s is slower the first time (0.37 s), one of 1.5 s is 3.8x faster, the long flight of the private model is 12x and its flight with located switches 21x. Ten times needs a solve that takes 5.0.1 about ten times S.
 
 **What would lower S, and was not built.** These are estimates from the measurements above.
 
@@ -298,8 +298,8 @@ Imports are now most of a short script: FullFlow 0.20 s, FullPlot 0.35 s, Thermo
 
 ## Tried without gain
 
-- Exact derivatives for the step matrix instead of differences: the same cost as the 27 differences on the private model.
-- Grouping unknowns that share no equation: 26 groups for 27 unknowns.
+- Exact derivatives for the step matrix instead of differences: the same cost as the differences on the private model.
+- Grouping unknowns that share no equation: one group fewer than there are unknowns.
 - Letting plain steps iterate longer on an old matrix: faster, but one track of the long flight moved by 5.7e-6. Rejected.
 - A stricter rule for when Newton has converged, to undo that: slower, and it did not fix it.
 - More steps for each call of the compiled loop (4,096 in place of 64): no change.
