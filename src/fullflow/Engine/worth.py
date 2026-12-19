@@ -8,10 +8,12 @@ _BUILD_SECONDS = 0.22
 _BUILD_SECONDS_AN_ITEM = 0.0006
 # Steps timed in Python before the rest of a solve is forecast from them.
 _PROBE = 2
-# A step evaluates the network at least this often, so a solve takes at least this many
-# evaluations for each of its steps. Known before the first step, it is what sends a large
-# model's solve to compiled code from its start.
-_LEAST = 3
+# A step evaluates the network about this often, and once more for each unknown in this
+# share of the steps, where the matrix is made again. With the time of one evaluation, which
+# is known before the first step, that is what sends a large model's solve to compiled code
+# from its start.
+_EVALUATIONS = 3
+_MATRIX_SHARE = 0.15
 # Step times the forecast is made from.
 _RECENT = 8
 
@@ -61,9 +63,11 @@ class Worth:
         self.recent = []
         self.cost = self.expected(cache)
         timed = cache.__dict__.get("_evaluation_seconds")
-        if left is not None and timed is not None and left * _LEAST * timed[1] >= self.cost:
-            # The steps to come take longer than a build even at the fewest evaluations a step makes.
-            self.open = True
+        if left is not None and timed is not None:
+            evaluations = _EVALUATIONS + _MATRIX_SHARE * (len(cache.iteration_variables) + 1)
+            if left * evaluations * timed[1] >= self.cost:
+                # The steps to come take longer in Python than a build, by their evaluations alone.
+                self.open = True
         self._decide()
 
     def stepped(self, seconds, left):
