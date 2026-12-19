@@ -32,21 +32,22 @@ Ratios only. Each flight was compared with 5.0.1 track by track.
 
 | Flight | Repeat speedup | First solve speedup, first run ever | First solve speedup, later runs | Worst track difference | Repeat equals first |
 | --- | --- | --- | --- | --- | --- |
-| a. As it is, 35 s | 94x to 103x | 3.1x | 4.6x | 1.6e-7 | exactly |
+| a. As it is, 35 s | 101x to 104x | 3.1x | 4.6x | 1.6e-7 | exactly |
 | b. 300 s, through shutdown and past apogee | 169x to 178x | 12x | 20x | 2.6e-7 | exactly |
-| c. Steady wind and tilted rail | 103x to 110x | 3.5x | 5.4x | 2.3e-8 | exactly |
-| d. `event=True` on both tank valves | 170x to 178x | 21x | 37x | 1.2e-7 | exactly |
-| e. 10 Hz `sample_rate` on both tank valves | 115x to 117x | 8.3x | 12x | 2.1e-7 | exactly |
+| c. Steady wind and tilted rail | 103x to 112x | 3.5x | 5.4x | 2.3e-8 | exactly |
+| d. `event=True` on both tank valves | 169x to 178x | 21x | 37x | 1.2e-7 | exactly |
+| e. 10 Hz `sample_rate` on both tank valves | 115x to 119x | 8.3x | 12x | 2.1e-7 | exactly |
 | g. As it is, to apogee | 149x to 154x | 8.0x | 13x | 1.3e-7 | exactly |
 
 - Every component runs compiled. No step is handed back to Python in any of the six flights.
 - Repeat speedups are on the faster code of a study. A study's first three repeats run quick code, which takes about three times as long (about 35x for flight a); the next, the fifth flight, carries the build of the faster code, once, which takes as long as about forty repeats; every later one is as in the table. Without a study the faster code is not made, and the first solve is what the next two columns show.
-- Flight a was timed many times over two days, each against 5.0.1 timed on the same machine. The machine's speed moves by a few percent between hours, and this flight sits at the 100x mark, so a range is given: 94x in the slowest hour, 103x in the fastest.
+- Flight a sits at the 100x mark: 101x by the middle one of twelve repeats and 104x by the fastest, against 5.0.1 timed in the same hour. The machine's speed moves by a few percent between hours.
 - The first solve of a model nobody has run before went from 1.3x faster than 5.0.1 to 3.1x for the shortest flight, and it is 12x to 21x for the long flight and the one with events. What is left of it is under "First solve".
 - The 300 s flight has 8.6 times the steps of the 35 s one and takes 2.6 times as long, so the time for a step does not grow.
 - Flight f, `accuracy` against a very small `dt`, is under "The `accuracy` argument" below.
 - A Monte Carlo sample (restore a snapshot, set inputs, `initialize()`, `solve()`) is 81 times faster than in 5.0.1, whether the snapshot was taken before or after the first `initialize()`. No sample reads or compiles anything again: the number an input State holds is read when the code runs.
-- Where the 35 s repeat goes: compiled code 63%, Python around it 37%.
+- Where the 35 s repeat goes, from 6,500 samples of where the processor was: the model's own arithmetic 45% (compiled code 29%, the C library's math routines it calls, `pow` above all, 16%); solving the linear equations of each Newton step in LAPACK 8%; the compiled step loop 6%; other compiled entries 1%; Python 24%; comparing tables with their kept copies and copying arrays 11%; NumPy 5%. The arithmetic is not spread evenly: three quarters of a residual is a chain of steps over arrays of 200 to 800 numbers that depend on nearly every unknown.
+- What would take flight a further is fewer or cheaper evaluations of that arithmetic. Two things were tried for it and are under "Tried without gain"; a third, a search that starts where the last one ended when `np.interp` is given an array, would take an estimated 2% and was not built.
 
 ### Why events cost what they cost
 
@@ -305,6 +306,8 @@ Imports are now most of a short script: FullFlow 0.20 s, FullPlot 0.35 s, Thermo
 - A memo of four inputs in place of two for outside calls: no fewer calls.
 - A step table of 1,024 steps in place of 64: 2% to 5%.
 - LLVM's highest setting for the faster code: no faster, and a fifth longer to build.
+- Keeping the inputs and outputs of each step's last two runs, so that a matrix made by differences does not run a step whose inputs did not move. Every step that was gone around was also run and compared, and the flight stayed the same to the last bit. It took 9% off a residual inside a matrix and 1% to 3% off the private model's flight, nothing that could be measured off `vehicle.py` and five examples, and a tenth more time to compile. The steps it could go around are a quarter of that model's residual; the rest depend on nearly every unknown. Taken out.
+- Letting the check of a table trust the read-only copy it was compared with a moment before: the tables that are checked are not the ones that are shared, so nothing was saved. Taken out.
 - Leaving the garbage collector's full pass out of the end of a build: 0.02 s off a first solve, and pauses of 0.03 to 0.07 s in the second and third repeat. Rejected.
 - Building the faster code at the first repeat: a script that solves twice then pays for code it uses once (0.4 s for `33predator_prey`, the whole build for the private model). It is now made when quick code has lost a fifth of the build's time, which is the fifth flight of the private model.
 
