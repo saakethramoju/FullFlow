@@ -48,6 +48,57 @@ def _share_fixed_arrays(cache, compiled):
     shared_arrays.start(compiled, compiled.unchanging(cache.all_state_refs))
 
 
+def python_notes(cache) -> list:
+    """(what, why) for everything the last solve evaluated in Python; empty when all of it ran compiled.
+
+    These are the lines of the solver statistics that name the code the compiler
+    could not take, so that a model's author can see what limits its speed.
+    """
+    from .compiler import jit
+
+    notes = []
+    if not (SCHEDULED and COMPILED):
+        return notes
+    if not jit.available():
+        return [("The whole model", "llvmlite is not installed, so nothing is compiled")]
+    entry = cache.__dict__.get("_compiled_transient")
+    compiled = entry[1] if entry is not None else None
+    if compiled is None:
+        reason = cache.__dict__.get("_compiled_reason")
+        if reason:
+            notes.append(("The whole model", str(reason)))
+        return notes
+    for index, reason in compiled.python_steps.items():
+        names = ", ".join(component.name for component in compiled._step_components(index))
+        notes.append((names or f"step {index}", str(reason)))
+    seen = set()
+    for record in compiled.outside:
+        component = record.component
+        if id(component) in seen:
+            continue
+        seen.add(id(component))
+        calls = sum(other.calls for other in compiled.outside if other.component is component)
+        reason = compiled.layout.outside_reasons.get(id(component), "its function could not be read")
+        notes.append((component.name, f"its function runs in Python ({reason}); "
+                                      f"called {calls} time{'s' if calls != 1 else ''}"))
+    found = cache.__dict__.get("_plain_steps")
+    lane = found[1] if found is not None and found[0] is compiled else None
+    if lane is None:
+        if compiled.python_steps or compiled.load_steps:
+            notes.append(("The step loop", "a component above runs in Python"))
+        elif not compiled.schedule_holds:
+            notes.append(("The step loop", "the components cannot be put in one fixed order"))
+        elif cache.__dict__.get("_plain_steps_reason"):
+            notes.append(("The step loop", str(cache._plain_steps_reason)))
+    else:
+        special = lane.special
+        if special is None and lane.special_reason:
+            notes.append(("Steps with a switch or a command", str(lane.special_reason)))
+        for reason, count in (special.leaves.items() if special is not None else ()):
+            notes.append((f"{count} step{'s' if count != 1 else ''}", f"taken by the general solver: {reason}"))
+    return notes
+
+
 def solver_hooks(cache) -> bool:
     """True when a component other than a Sequence has its own code for the solver to call between steps."""
     from fullflow.System.Component import Component

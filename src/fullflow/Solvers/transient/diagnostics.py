@@ -132,6 +132,23 @@ class TransientPrinter:
         plain = console.color_system is None and not console.record and not console.is_jupyter
         console.print("  ".join(parts), highlight=False if plain else None)
 
+    def print_python_notes(self) -> None:
+        """Name what the solve ran in Python instead of in compiled code, and why."""
+        from fullflow.Engine.runtime import python_notes
+
+        try:
+            notes = python_notes(self._cache_getter())
+        except Exception:
+            return
+        if not notes:
+            return
+        table = Table(title="Evaluated in Python", box=box.SIMPLE, show_header=True, header_style="bold")
+        table.add_column("What", style="bold")
+        table.add_column("Why")
+        for what, why in notes:
+            table.add_row(_plain(what), _plain(why))
+        self.console.print(table)
+
     def print_steps(self, times, dts, errors, seconds, evaluations, builds) -> None:
         """Print the progress lines of a run of accepted steps, as ``print_step`` prints each."""
         lines = []
@@ -274,6 +291,7 @@ class TransientPrinter:
 
         self.console.print()
         self.console.print(table)
+        self.print_python_notes()
 
         variables = Table(
             title="Final Transient Variables",

@@ -374,3 +374,29 @@ def test_a_function_that_reads_a_state_on_its_own_runs_as_a_python_step():
     # The last density is the one for the State's last value, not for the value it started with.
     last = results[True]["components"]["Bottle"]["pressure"]["values"][-1]
     assert results[True]["tracked"]["density"]["values"][-1] == pytest.approx(last / (287.0 * 450.0), rel=1e-9)
+
+
+def test_the_statistics_name_what_ran_in_python(capsys):
+    from fullflow.Engine.runtime import python_notes
+
+    network, gas = build("object")
+    solver = Transient(network)
+    capsys.readouterr()
+    solver.solve(dt=0.02, t_final=0.4, verbose=True)
+    printed = capsys.readouterr().out
+    assert "Evaluated in Python" in printed and "Gas" in printed
+    notes = python_notes(solver._cache())
+    assert [what for what, _ in notes] == ["Gas"]
+    assert "creating a Gas" in notes[0][1] and "called" in notes[0][1]
+    # A model the compiler reads whole has nothing to name.
+    network, _ = build("several")
+    solver = Transient(network)
+    solver.solve(dt=0.02, t_final=0.4, verbose=True)
+    assert "Evaluated in Python" in capsys.readouterr().out
+    plain = Network("Plain")
+    pressure = State(1.0)
+    Bottle("Bottle", plain, pressure=pressure, opening=State(1.0), leak=State(0.1), vent=State(0.0))
+    solver = Transient(plain)
+    solver.solve(dt=0.02, t_final=0.4, verbose=True)
+    assert "Evaluated in Python" not in capsys.readouterr().out
+    assert python_notes(solver._cache()) == []
