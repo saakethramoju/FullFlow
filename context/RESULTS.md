@@ -311,6 +311,18 @@ Linearization is still done by the 5.0.1 code, in Python. Each column of its mat
 | `linearization/2transient` | 6.2 | 6.6 |
 | `linearization/3steady_state_sweep` | 46.7 | 50.8 |
 
+Where the time inside `linearize()` goes in these three scripts, each part without the parts inside it:
+
+| Part | `1steady_state` (6.0 ms, 1 call) | `2transient` (64 ms, 5 calls) | `3steady_state_sweep` (20 ms, 4 calls) |
+| --- | --- | --- | --- |
+| The components, evaluated in Python | 24% | 17% | 21% |
+| Bookkeeping around each evaluation | 17% | 14% | 20% |
+| Restoring the operating point | 7% | 39% | 17% |
+| Setting up the operating point | 7% | 9% | 9% |
+| The rest: solving, checking the rows, labels, the result | 45% | 21% | 34% |
+
+Compiled code would replace the first line only, a sixth to a quarter of the time for models of this size. A model whose evaluation takes milliseconds in Python would gain much more, because the first line is then nearly all of it. Not done.
+
 ## Whole scripts
 
 | Script, from start to finish | 5.0.1 | First run ever | Later runs | Of which imports |
