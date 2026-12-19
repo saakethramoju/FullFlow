@@ -239,16 +239,23 @@ class TransientStepSolve:
                 self._active_equation_scaling,
             )
 
-    def accept_trial(self):
-        """Commit a previously solved candidate without another nonlinear solve."""
+    def accept_trial(self, commands=True, histories=True):
+        """Commit a previously solved candidate without another nonlinear solve.
+
+        A step of a chosen accuracy accepts its substeps without ``commands``:
+        the Sequences do not take them as accepted points. It accepts the step
+        itself without ``histories``, which its substeps have moved on already.
+        """
         if self._pending_trial is None:
             raise RuntimeError("No successfully solved transient trial is pending.")
         cache, previous_x, t_new, dt, residual_count, options, scaling = self._pending_trial
         self._pending_trial = None
         if engine_enabled():
             _read_all_states(cache)
-        cache.store_previous_values()
-        cache.commit_sequence_commands()
+        if histories:
+            cache.store_previous_values()
+        if commands:
+            cache.commit_sequence_commands()
         self._active_equation_scaling = scaling
         try:
             self._record_accepted_step(cache, previous_x, t_new, dt, residual_count, **options)

@@ -29,6 +29,8 @@ class SequenceSwitches:
         self.probes = 0
         self._guard_history = None
         self.consistency = ConsistencySolver(solver)
+        # Takes steps of a chosen accuracy in place of single backward Euler steps, for a run that asks.
+        self.accurate = None
 
     def initialize(self):
         for sequence in self.sequences:
@@ -80,7 +82,7 @@ class SequenceSwitches:
         """Trial steps from ``t_start`` in the compiled buffers, or None."""
         entry = self.solver._cache().__dict__.get("_plain_steps")
         lane = entry[1] if entry is not None else None
-        if lane is None or getattr(lane, "switches", None) is not self:
+        if lane is None or getattr(lane, "switches", None) is not self or self.accurate is not None:
             return None
         return lane.event_trials(t_start, t_end, settings.rtol)
 
@@ -181,6 +183,21 @@ class SequenceSwitches:
         checkpoint.restore()
         self.solver.step_solver.discard_trial()
         self.solver._cache().clear_sequence_command_pending()
+        if self.accurate is not None:
+            self.accurate.restore_rates()
+
+    def _step(self, **options):
+        """``TransientStepSolve.run_once``, or the step of a chosen accuracy the run asks for."""
+        if self.accurate is not None:
+            return self.accurate.run_once(**options)
+        return self.solver.step_solver.run_once(**options)
+
+    def _accept(self):
+        """Commit the solved trial step."""
+        if self.accurate is not None:
+            self.accurate.accept()
+        else:
+            self.solver.step_solver.accept_trial()
 
     def _accept_switches(self, switches, event_time, evaluation_time, settings, state_settings, references=None):
         """Commit simultaneous commands and reconcile at one physical instant."""
@@ -347,7 +364,7 @@ class SequenceSwitches:
 
     def _run_event_step(self, t_new, dt, settings, state_settings, _boundary_passes=0, checkpoint=None):
         if not self.sequences:
-            return self.solver.step_solver.run_once(
+            return self._step(
                 t_new=t_new, dt=dt,
                 least_squares_settings=settings, state_settings=state_settings,
             ), False, ()
@@ -377,16 +394,18 @@ class SequenceSwitches:
 
             start_x = cache.iteration_value_array()
             start_guards = self._guards()
-            diagnostics = self.solver.step_solver.run_once(
+            diagnostics = self._step(
                 t_new=t_new, dt=dt, least_squares_settings=settings,
                 state_settings=state_settings, commit=False,
             )
             if not self._requests(t_new):
-                self.solver.step_solver.accept_trial()
+                self._accept()
                 return diagnostics, False, ()
             end_guards = self._guards()
             end_x = cache.iteration_value_array()
             prior_jacobian = self.solver.step_solver.event_jacobian_seed()
+            # A step of a chosen accuracy is kept as it showed the switch; see ``AccurateSteps.keep_trial``.
+            kept = self.accurate.keep_trial(diagnostics) if self.accurate is not None else None
             self._restore(original)
             low, high = t_start, t_new
             low_x, high_x = start_x, end_x
@@ -424,7 +443,7 @@ class SequenceSwitches:
                 else:
                     trials = None
                     self._restore(original)
-                    self.solver.step_solver.run_once(
+                    trial = self._step(
                         t_new=candidate_time, dt=candidate_time-t_start,
                         least_squares_settings=settings,
                         state_settings=state_settings, commit=False,
@@ -435,6 +454,8 @@ class SequenceSwitches:
                     guards = self._guards()
                     candidate_x = cache.iteration_value_array()
                     requested = self._requests(candidate_time)
+                    if requested and self.accurate is not None:
+                        kept = self.accurate.keep_trial(trial)
                 if requested:
                     high, high_guards, high_x = candidate_time, guards, candidate_x
                 else:
@@ -452,17 +473,20 @@ class SequenceSwitches:
                 return diagnostics, True, pending
 
             self._restore(original)
-            diagnostics = self.solver.step_solver.run_once(
-                t_new=high, dt=high-t_start,
-                least_squares_settings=settings,
-                state_settings=state_settings, commit=False,
-                trial_guess=high_x,
-                event_jacobian_seed=prior_jacobian,
-            )
+            if kept is not None:
+                diagnostics = self.accurate.use_trial(kept)
+            else:
+                diagnostics = self._step(
+                    t_new=high, dt=high-t_start,
+                    least_squares_settings=settings,
+                    state_settings=state_settings, commit=False,
+                    trial_guess=high_x,
+                    event_jacobian_seed=prior_jacobian,
+                )
             switches = self._requests(high)
             if not switches:
                 raise TransientStepError(f'Could not reproduce Sequence switch at t={high:.9g}.')
-            self.solver.step_solver.accept_trial()
+            self._accept()
             return diagnostics, True, switches
         except Exception:
             del self.records[initial_record_count:]

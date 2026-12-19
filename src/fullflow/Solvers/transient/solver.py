@@ -10,7 +10,7 @@ import warnings
 from rich.console import Console
 
 from fullflow.Solvers.steady_state.settings import LeastSquaresSettings, StateEvaluationSettings
-from fullflow.Exceptions import FullFlowConfigurationError, SensorDataStop, TransientStepError
+from fullflow.Exceptions import SensorDataStop, TransientStepError
 from fullflow.Exports.HDF5 import run_group_path
 
 from .diagnostics import TransientPrinter
@@ -503,15 +503,25 @@ class Transient:
             # Not tried again at the start of every solve.
             cache._early_steps = compiled
 
-    def _require_accuracy(self, lane):
-        """Stop with the reason when steps of a chosen accuracy cannot be taken on this network."""
-        from fullflow.Engine.runtime import python_notes
-
-        if lane is None or lane.special is None:
-            notes = python_notes(self._cache()) if self._runtime_cache is not None else []
-            why = f" {notes[0][0]}: {notes[0][1]}." if notes else ""
-            raise FullFlowConfigurationError(
-                "accuracy needs the whole network to run as compiled code, and this one does not." + why)
+    def _report_missed_accuracy(self, accuracy, accurate):
+        """Say, when a solve ends, where the accuracy asked for was not reached and how close it came."""
+        control = accurate.control
+        if not control.misses:
+            return
+        count = control.misses
+        self.work_statistics["accuracy_missed_steps"] = count
+        self.work_statistics["accuracy_coarsest"] = control.coarsest
+        single = count == 1
+        if control.coarsest is not None and math.isfinite(control.coarsest):
+            how = f"to {control.coarsest:g}" + ("" if single else " at worst")
+        else:
+            how = "as one backward Euler step" if single else "at worst as one backward Euler step"
+        warnings.warn(
+            f"accuracy={accuracy:g} could not be reached in {count} stretch{'' if single else 'es'}, "
+            f"{'' if single else 'first '}near t = {control.missed:.6g}: no step small enough could be "
+            f"solved there. {'It was' if single else 'They were'} followed less closely, {how}. "
+            "work_statistics['accuracy_missed_steps'] counts them.",
+            RuntimeWarning, stacklevel=5)
 
     def _plain_steps(self, switches):
         """What solves runs of plain steps on the compiled code, or None."""
@@ -557,6 +567,9 @@ class Transient:
         try:
             return self._advance(*args, **kwargs)
         finally:
+            accurate = self.__dict__.pop("_accurate", None)
+            if accurate is not None:
+                accurate.end()
             compiled = self._compiled_code()
             if compiled is not None:
                 compiled.reached(float(self.network.time.value))
@@ -604,7 +617,6 @@ class Transient:
         self._linearization_source = None
         self._last_result = None
         self._linearization_issue = None
-        self._accuracy_warned = False
         self._ignore_balances = ignore_balances
         self._force_steady = force_steady
         self._force_steady_exceptions = force_steady_exceptions
@@ -689,6 +701,11 @@ class Transient:
         if accuracy is not None:
             run_metadata["accuracy"] = accuracy
         stop_reason = None
+        accurate = None
+        if accuracy is not None:
+            from .accurate import AccurateSteps
+
+            accurate = switches.accurate = self._accurate = AccurateSteps(self, switches, accuracy)
         self.event_records = switches.records
         self.event_probes = 0
         self.work_statistics = {}
@@ -696,6 +713,8 @@ class Transient:
                                      if switches.records else None)
         self.history.append(self.network, float(self.network.time.value), cache,
                             self._linearization_issue)
+        if accurate is not None:
+            accurate.begin()
         from fullflow.Solvers.linearization.checkpoints import discrete_signature
         previous_mode = discrete_signature(cache)
         sequence_breakpoints = self._collect_sequence_breakpoints()
@@ -737,33 +756,31 @@ class Transient:
                 break
 
             if accuracy is not None:
-                lane = self._plain_steps(switches)
-                self._require_accuracy(lane)
-                began = time.perf_counter()
-                lane.verbose = verbose
-                taken = lane.run(t_final, transient_settings.dt, least_squares_settings.rtol,
-                                 sequence_breakpoints, summary_stats, self.history, transient_settings,
-                                 state_settings, plain=False, statistics=statistics, accuracy=accuracy)
-                if not taken:
-                    if getattr(lane, "accuracy_reason", None):
-                        raise FullFlowConfigurationError(f"accuracy is not available here: {lane.accuracy_reason}.")
-                    reason = lane.special.reason or "the compiled steps could not start"
-                    raise TransientStepError(
-                        f"The transient could not continue with accuracy={accuracy:g} "
-                        f"at t = {current_time:.9g}: {reason}.")
-                step_seconds += time.perf_counter() - began
-                self._linearization_issue = lane.last_issue
-                if lane.special.missed is not None and not self._accuracy_warned:
-                    # Said once for each solve, where it first happens.
-                    self._accuracy_warned = True
-                    warnings.warn(
-                        f"accuracy={accuracy:g} could not be reached near t = {lane.special.missed:.6g}: "
-                        "no step small enough could be solved there. Such stretches are followed less "
-                        "closely; work_statistics['accuracy_missed_steps'] counts them.",
-                        RuntimeWarning, stacklevel=4)
-                continue
+                lane = (self._plain_steps(switches)
+                        if unfinished_endpoint is None and pending_abort_time is None else None)
+                if lane is not None and lane.special is not None:
+                    began = time.perf_counter()
+                    lane.verbose = verbose
+                    taken = lane.run(t_final, transient_settings.dt, least_squares_settings.rtol,
+                                     sequence_breakpoints, summary_stats, self.history, transient_settings,
+                                     state_settings, plain=False, statistics=statistics,
+                                     accuracy=accurate.control)
+                    if taken:
+                        step_seconds += time.perf_counter() - began
+                        self._linearization_issue = lane.last_issue
+                        if lane.sensor_events:
+                            sequence_breakpoints = self._collect_sequence_breakpoints()
+                            current = float(self.network.time.value)
+                            abort_record = self.network.check_sequence_abort(current)
+                            if abort_record is not None:
+                                stop_reason = str(abort_record.get("message") or "Sequence abort requested.")
+                                if verbose:
+                                    self.printer.print_sequence_abort(abort_record)
+                                break
+                        continue
+                # A network or a step the compiled code does not take is solved in Python, by the same method.
 
-            if unfinished_endpoint is None and pending_abort_time is None:
+            if accuracy is None and unfinished_endpoint is None and pending_abort_time is None:
                 lane = self._plain_steps(switches)
                 # Runs of plain steps follow two general steps; steps of every kind can start a solve.
                 if lane is not None and (summary_stats.steps >= 2 or lane.special is not None):
@@ -918,7 +935,7 @@ class Transient:
             # successful nonlinear attempt.
             if statistics:
                 diagnostics.work = {
-                    key: value - work_before[key]
+                    key: value - work_before.get(key, 0)
                     for key, value in self.step_solver.work_statistics.items()
                 }
                 diagnostics.work["wall_seconds"] = step_seconds - wall_before
@@ -949,6 +966,8 @@ class Transient:
 
         elapsed_time = time.perf_counter() - solve_start_time
         self.work_statistics = dict(self.step_solver.work_statistics)
+        if accuracy is not None:
+            self._report_missed_accuracy(accuracy, accurate)
         self.work_statistics.update(
             event_probes=switches.probes,
             localized_switches=len(switches.records),

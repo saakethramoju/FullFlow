@@ -448,7 +448,8 @@ class Lane:
 
         ``plain`` False starts with a single step instead of a run of plain ones.
         ``statistics`` prints the progress line of each accepted step when the run ends.
-        ``accuracy`` takes every step with its error held below that fraction of each value.
+        ``accuracy`` is the ``accurate.Control`` of a run that takes every step with its error
+        held below a fraction of each value.
         ``unfinished``, ``events_in_interval``, ``last_issue`` and ``sensor_events``
         then hold what the general loop carries from one step to the next.
         """
