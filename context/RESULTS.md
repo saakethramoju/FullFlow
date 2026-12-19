@@ -24,7 +24,7 @@ Every number in the tables was measured. Where the text estimates something that
 | Monte Carlo sample: no compiling from the second sample on, within 10% of a plain repeat | First part met | Nothing is read or compiled again at any sample. The faster code of a study is made once, at the fifth flight of the private model. A sample takes 27% longer than a plain repeat |
 | `verbose=True`, `statistics=True`: same solve time plus printing | Met | Compiled steps are used. 8% longer with a line for each of 350 steps written to a file |
 | Linearization exact to rounding | Unchanged | Still done by the 5.0.1 code |
-| With `accuracy`, the actual error falls as the setting is tightened | Met on the models with a known answer | Four models, settings 1e-3 to 1e-9: every error is within 20 times the setting, and each is at least 5 times smaller than the one before |
+| With `accuracy`, the actual error falls as the setting is tightened | Met on the models with a known answer | Four models, settings 1e-3 to 1e-9, with compiled steps and with the general solver's: every error is within 20 times the setting, and each is at least 5 times smaller than the one before |
 
 ## A private vehicle model
 
@@ -89,7 +89,7 @@ In the study, `initialize()` takes 0.19 s in 5.0.1 and 0.0036 s now. No sample c
 
 ## The `accuracy` argument
 
-Each step is worked out with 1, 2, 3 and more backward Euler substeps and the answers are combined so that their errors cancel (extrapolation). It is built from the same compiled step as everything else, so switches, samples, Sensors and algebraic equations need nothing new.
+Each step is worked out with 1, 2, 3 and more backward Euler substeps and the answers are combined so that their errors cancel (extrapolation). One piece of code chooses the steps and judges them. The substeps themselves are single compiled steps where the network allows it and steps of the general solver where it does not, and a run goes from one to the other between steps. So switches, samples, Sensors and algebraic equations need nothing new, and every transient example runs with `accuracy=1e-5`: 36 scripts, of which 12 stopped with an error while only compiled steps could be taken.
 
 **Models with a known answer** (worst error of the tracked value against the exact one, over the run):
 
@@ -104,9 +104,9 @@ Each step is worked out with 1, 2, 3 and more backward Euler substeps and the an
 
 | Setting | Step solves | Solve time | Final values against the `1e-11` run |
 | --- | --- | --- | --- |
-| `accuracy=1e-5` | 3,080 | 0.033 s | 2.6e-4 |
-| `accuracy=1e-7` | 4,795 | 0.045 s | 3.1e-7 |
-| `accuracy=1e-9` | 8,180 | 0.074 s | 1.5e-8 |
+| `accuracy=1e-5` | 3,053 | 0.038 s | 2.7e-4 |
+| `accuracy=1e-7` | 4,838 | 0.057 s | 9.6e-7 |
+| `accuracy=1e-9` | 8,493 | 0.092 s | 1.3e-9 |
 
 5.0.1 takes 1.5 s for the answer that is 69% off.
 
@@ -115,18 +115,22 @@ Each step is worked out with 1, 2, 3 and more backward Euler substeps and the an
 | Run | Step solves, against plain `dt` | Repeat time, against plain `dt` | Median track difference | Tracks more than 1e-3 away |
 | --- | --- | --- | --- | --- |
 | Plain steps, `dt` | 1 | 1.0 | 2.3e-3 | 60% |
-| Plain steps, `dt/16` | 10 | 3.0 | 1.8e-4 | 39% |
-| Plain steps, `dt/32` | 20 | 4.8 | 4.5e-5 | 11% |
-| `accuracy=1e-4` | 5.4 | 4.2 | 3.1e-6 | 5% |
-| `accuracy=1e-5` | 7.9 | 5.8 | 2.9e-6 | 3% |
-| `accuracy=1e-6` | 58 | 38 | the reference | |
+| Plain steps, `dt/16` | 10 | 2.9 | 1.8e-4 | 39% |
+| Plain steps, `dt/32` | 20 | 4.7 | 4.5e-5 | 11% |
+| `accuracy=1e-4` | 5.4 | 4.2 | 1.5e-6 | 5% |
+| `accuracy=1e-5` | 8.0 | 5.7 | 4.4e-6 | 3% |
+| `accuracy=1e-6` | 47 | 34 | the reference | |
 
-- Plain steps approach the `accuracy` runs as `dt` falls, at the rate of a first-order method. At `dt/32` they are still 14 times further away than `accuracy=1e-4`, for more time. The run at `dt/64` did not finish in the time allowed and was stopped.
+- Plain steps approach the `accuracy` runs as `dt` falls, at the rate of a first-order method. At `dt/32` they are still 13 to 30 times further away than `accuracy=1e-4`, for more time. The reference itself is good to about 2e-6: that is how far two `accuracy=1e-6` runs with different step control are apart, so `1e-4` and `1e-5` are as close to it as can be told.
 - The tracks that stay 1e-3 apart are valve commands and what follows them closely: a decision at a sample time that falls the other way moves them by their whole range.
-- At `1e-6`, about a fifth of the stretches could not be followed that closely. Right after a valve moves, the model changes faster than any step that could be solved. Those stretches are followed less closely, and the solve gives a warning. That is why `1e-6` costs so much more than `1e-5`.
+- At `1e-6`, a third of the stretches could not be followed that closely, and the solve says so: this model cannot be solved much more closely than `rtol`, which is 1e-8, and it has kinks that no step small enough can be taken across. Those stretches were followed to 1e-5, and to 1e-4 at worst. Six tenths of the step solves of that run go into steps that are then taken again shorter. On this model `1e-4` or `1e-5` is the setting to use.
 - A repeat equals the first solve exactly at every setting.
 
-Not done for `accuracy`: it needs the whole network compiled (there is no Python route), and the substeps are directed from Python. On this model, less than half the time of a step solve is compiled code.
+**Where compiled steps cannot be taken.** `26engine_startup` has a start-up that compiled Newton steps cannot take at the example's `dt`. With `accuracy=1e-5` it stopped with an error. It now takes 14 s, against 1.8 s for plain steps, with two stretches that are taken as one backward Euler step. Three things brought that down from 355 s on the first working version: a step is given up as soon as its rows show it will not come within reach (the ratio between the errors of the last two rows, carried on, says where the last row would end); a step size that could not be solved is not tried again for the next eight steps; and a step that is tried again from the same point starts as the first try did, with what the step solver knew then.
+
+**Both ways agree.** On 14 examples at `accuracy=1e-6`, compiled steps and the general solver's steps take the same number of step solves in 13, and give the same tracks to 3e-7 or better in 12. `28reaction_control`, whose on-off control locates its switches, agrees to 2.0e-6. `32stock_market` differs by 2.6e-5 and in its step solves: the two take different steps at a point where the error is at its limit, and the model magnifies that.
+
+Not done for `accuracy`: the substeps are directed from Python. On the private model, less than half the time of a step solve is compiled code.
 
 ## Examples: transient solves
 
@@ -307,7 +311,6 @@ Imports are now most of a short script: FullFlow 0.20 s, FullPlot 0.35 s, Thermo
 ## Not done
 
 - For located switches: an iteration matrix that moves exactly between step sizes, and a curved model to place the trial steps. The faster method the owner approved turned out not to hold for the private model; see "Why events cost what they cost".
-- `accuracy` on a network that does not compile, and the rest of making it finished.
 - Steady solves and linearization on compiled code.
 - Four of the five hand-written C versions. `context/limits` has `33predator_prey`: FullFlow's repeat takes 8 to 10 times as long as the C program, not twice.
 - A step loop compiled once for all models, a leaner writer of program text, a whole model kept between runs, and the faster code built in the background: see "First solve".

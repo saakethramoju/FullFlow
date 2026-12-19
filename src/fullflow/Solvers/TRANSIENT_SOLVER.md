@@ -75,12 +75,21 @@ What to know:
   which is the same thing.
 - `.derivative` values are combined in the same way but are not part of the
   error estimate, because a rate jumps wherever its quantity has a kink.
-- Right after a switch, a model can change faster than any step FullFlow is
-  able to solve. Such a stretch is followed less closely, down to one backward
-  Euler step of `dt`. The solve then gives a `RuntimeWarning` that names the
-  first such time, and `work_statistics["accuracy_missed_steps"]` counts them.
-- The whole network has to run as compiled code. If it does not, the solve
-  stops with a `FullFlowConfigurationError` that names what runs in Python.
+- Substeps are solved to a thousandth of `accuracy` where the model allows it,
+  and never less closely than `rtol`. Where a model cannot be solved more
+  closely than `rtol`, an `accuracy` within about a hundred times `rtol` is not
+  reached everywhere.
+- Right after a switch or a kink, a model can change faster than any step
+  FullFlow is able to solve. Such a stretch is followed ten times less closely,
+  then ten times again, down to 0.01, and at the last as one backward Euler
+  step. When the solve ends it gives one `RuntimeWarning` that says how many
+  stretches these were, where the first one was and how closely the worst of
+  them was followed. `work_statistics["accuracy_missed_steps"]` and
+  `work_statistics["accuracy_coarsest"]` hold the same; the second is `inf`
+  where a stretch was taken as one backward Euler step.
+- It works on every network. Steps that the compiled code does not take are
+  taken by the general solver in the same way, more slowly, and a run goes from
+  one to the other as it needs to.
 
 ## Equations
 
