@@ -256,3 +256,30 @@ def test_code_after_a_read_that_always_raises_is_not_read():
     assert solver._cache()._compiled_transient[1] is not None
     assert solver._cache().__dict__.get("_compiled_reason") is None
     assert result["tracked"]["flow"]["values"][-1] == pytest.approx(1.0 - math.exp(-0.5), rel=2e-2)
+
+
+def test_linearize_at_a_saved_time_with_a_lookup_input():
+    """A Lookup input that is solved for keeps its own value at each saved time."""
+    answers = {}
+    for compiled in (False, True):
+        saved = runtime.COMPILED
+        runtime.COMPILED = compiled
+        try:
+            network = Network("Saved")
+            pressure, opening, leak = State(1.0), State(1.0), State(0.1)
+            gas = Lookup("Gas", network, Gas, "air", pressure=pressure, temperature=300.0)
+            # The bottle integrates the Lookup's own input.
+            Bottle("Bottle", network, pressure=gas.pressure, opening=opening, leak=leak,
+                   vent=gas.density * 2000.0)
+            network.track("pressure", gas.pressure)
+            solver = Transient(network)
+            solver.solve(dt=0.02, t_final=1.0, verbose=False)
+            found = solver.linearize(inputs=[opening], outputs=[gas.pressure], times=[0.2, 0.6])
+            answers[compiled] = found
+        finally:
+            runtime.COMPILED = saved
+    assert list(answers[False]) == list(answers[True])
+    for time_value in answers[False]:
+        first, second = answers[False][time_value], answers[True][time_value]
+        for name in ("A", "B", "C", "D"):
+            assert np.allclose(getattr(first, name), getattr(second, name), rtol=1e-6, atol=1e-9), name

@@ -134,3 +134,32 @@ def test_statistics_lines_come_from_the_compiled_steps(capsys):
     # Both runs took their steps on the compiled code.
     assert len(taken) >= 2 and sum(taken) >= 190
     assert_same(results[False], results[True])
+
+
+class Dealer(models.Component):
+    """A stock that drains with demand, and a price that follows the stock."""
+
+    def __init__(self, name, network, stock, price, demand, stock_dot=None, price_dot=None):
+        self.setup()
+
+    def evaluate_states(self):
+        self.stock_dot.value = -self.demand.value - 2.0 * self.stock.value
+        self.price_dot.value = -0.5 * self.stock.value
+
+    @property
+    def dynamics(self):
+        return [(self.stock, self.stock_dot), (self.price, self.price_dot)]
+
+
+def test_repeat_when_a_rate_was_unset_at_the_snapshot():
+    """The demand reads the rate of the price, which no evaluation has computed at the snapshot."""
+    network = models.Network("Dealer")
+    stock, price = models.State(1.0), models.State(10.0)
+    Dealer("Dealer", network, stock=stock, price=price, demand=0.3 * price.derivative)
+    network.track("price", price)
+    solver = Transient(network)
+    start = network.snapshot()
+    first = solver.solve(dt=0.01, t_final=0.5)
+    network.restore(start)
+    second = solver.solve(dt=0.01, t_final=0.5)
+    assert_same(first, second)

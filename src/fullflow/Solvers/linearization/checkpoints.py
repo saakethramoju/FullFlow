@@ -17,6 +17,9 @@ from fullflow.Solvers.state_copy import (
 
 _DIAGNOSTIC_ATTRIBUTES = {
     "_attribute_cache",
+    # Which object holds a Lookup's result is not part of the point: its inputs are.
+    "_memo",
+    "_updated",
     "_output_states",
     "_build_count",
     "_cache_hits",

@@ -130,6 +130,14 @@ def _number_view(value):
         return False
 
 
+def _reads_state(view):
+    """True for a Lookup input held in a State: restoring the State restores it."""
+    lookup = getattr(view, "lookup", None)
+    name = getattr(view, "name", None)
+    kwargs = getattr(lookup, "kwargs", None)
+    return type(kwargs) is dict and isinstance(kwargs.get(name), State)
+
+
 def derived_states(network):
     """Formula States and number views a run's records read, in a fixed order."""
     found = {}
@@ -293,7 +301,8 @@ class StepBlock:
         point.network, point.version, point.cache = base.network, base.version, base.cache
         point.time = float(self.times[i])
         point._array_cache = None
-        point.proxies = list(base.proxies)
+        # A Lookup input that reads a State follows that State's value at this step.
+        point.proxies = [item for item in base.proxies if not _reads_state(item[1])]
         states = object.__new__(NetworkStateSnapshot)
         states.states = list(base.states.states)
         values = dict(base.states.values)

@@ -648,6 +648,8 @@ class Switching:
         try:
             if not self._load(True):
                 return False
+            # A solve starts without the matrix the last one ended with, as the first solve did.
+            lane.put("model", np.zeros(4))
             kept = self._keep()
             self.synced = None
             # The components at the starting unknowns, with the commands of this time.

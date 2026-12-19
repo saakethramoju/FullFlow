@@ -30,7 +30,7 @@ from fullflow.Solvers.runtime_metadata import RuntimeMetadata
 # Values that hold no other object.
 _PLAIN_LINKS = frozenset((float, int, bool, str, bytes, type(None), np.float64, np.bool_, np.int64))
 from fullflow.Solvers.balance_filtering import filter_user_balances
-from fullflow.Exceptions import SolverSetupError
+from fullflow.Exceptions import FullFlowConfigurationError, SolverSetupError
 from fullflow.Solvers.equations import (
     _balance_entries,
     _dynamic_entries,
@@ -193,7 +193,12 @@ class TransientRuntimeCache(RuntimeMetadata):
             self.network.validate_component_references()
         self.set_transient_context(dt=0.0)
         self.apply_sequence_commands(float(self.network.time.value))
-        evaluate_components_for_equation_discovery(self.component_list, solve_mode="transient")
+        try:
+            evaluate_components_for_equation_discovery(self.component_list, solve_mode="transient")
+        except FullFlowConfigurationError:
+            # A restored network may hold no value yet for what the last solve computed: the
+            # layout is found again as for a first solve.
+            return False
         validate_group_ownership(self.component_list + self.balance_list)
 
         for component in self.component_list:

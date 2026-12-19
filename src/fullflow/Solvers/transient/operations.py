@@ -59,6 +59,53 @@ class StepDiagnostics:
         return float(np.sqrt(np.mean(self.residual**2))) if len(self.residual) else 0.0
 
 
+def invalid_trial_residual(x, last_valid_x, last_valid_residual, gain=10.0):
+    """Rows for a trial point the network cannot be evaluated at, or None with no valid point yet.
+
+    They grow with the distance from the last valid point, so a solver that
+    stepped too far comes back instead of stopping on the component's error.
+    """
+    if last_valid_residual is None:
+        return None
+
+    last_residual = np.array(last_valid_residual, dtype=float)
+    count = len(last_residual)
+    if count == 0:
+        return np.array([], dtype=float)
+
+    if last_valid_x is None or len(x) == 0:
+        direction = np.sign(last_residual)
+        direction[direction == 0.0] = 1.0
+        distance = 1.0
+    else:
+        dx = np.array(x, dtype=float) - last_valid_x
+        scale = np.maximum(np.abs(last_valid_x), 1.0)
+        normalized_dx = dx / scale
+        distance = float(np.linalg.norm(normalized_dx))
+        if distance == 0.0 or not np.isfinite(distance):
+            direction = np.sign(last_residual)
+            direction[direction == 0.0] = 1.0
+            distance = 1.0
+        else:
+            direction = np.resize(normalized_dx / distance, count)
+
+    last_norm = float(np.linalg.norm(last_residual))
+    residual_rms = float(np.sqrt(np.mean(last_residual**2)))
+    residual_scale = max(residual_rms, 1.0)
+    target_norm = max(
+        last_norm * (1.0 + gain * distance),
+        residual_scale * np.sqrt(count),
+    )
+    residual = last_residual + gain * residual_scale * distance * direction
+    residual_norm = float(np.linalg.norm(residual))
+    if residual_norm == 0.0 or not np.isfinite(residual_norm):
+        residual = residual_scale * direction
+        residual_norm = float(np.linalg.norm(residual))
+    if residual_norm < target_norm:
+        residual *= target_norm / max(residual_norm, np.finfo(float).tiny)
+    return residual
+
+
 class TransientStepSolve:
     """Solve one implicit timestep with safeguarded Newton and SciPy fallback."""
 
@@ -668,47 +715,8 @@ class TransientStepSolve:
 
     def _invalid_trial_residual(self, x: np.ndarray) -> np.ndarray | None:
         """Preserve the existing directional penalty for invalid trial states."""
-        if self._last_valid_residual is None:
-            return None
-
-        last_residual = np.array(self._last_valid_residual, dtype=float)
-        count = len(last_residual)
-        if count == 0:
-            return np.array([], dtype=float)
-
-        if self._last_valid_x is None or len(x) == 0:
-            direction = np.sign(last_residual)
-            direction[direction == 0.0] = 1.0
-            distance = 1.0
-        else:
-            dx = np.array(x, dtype=float) - self._last_valid_x
-            scale = np.maximum(np.abs(self._last_valid_x), 1.0)
-            normalized_dx = dx / scale
-            distance = float(np.linalg.norm(normalized_dx))
-            if distance == 0.0 or not np.isfinite(distance):
-                direction = np.sign(last_residual)
-                direction[direction == 0.0] = 1.0
-                distance = 1.0
-            else:
-                direction = np.resize(normalized_dx / distance, count)
-
-        last_norm = float(np.linalg.norm(last_residual))
-        residual_rms = float(np.sqrt(np.mean(last_residual**2)))
-        residual_scale = max(residual_rms, 1.0)
-        target_norm = max(
-            last_norm * (1.0 + self._invalid_residual_directional_gain * distance),
-            residual_scale * np.sqrt(count),
-        )
-        residual = last_residual + (
-            self._invalid_residual_directional_gain * residual_scale * distance * direction
-        )
-        residual_norm = float(np.linalg.norm(residual))
-        if residual_norm == 0.0 or not np.isfinite(residual_norm):
-            residual = residual_scale * direction
-            residual_norm = float(np.linalg.norm(residual))
-        if residual_norm < target_norm:
-            residual *= target_norm / max(residual_norm, np.finfo(float).tiny)
-        return residual
+        return invalid_trial_residual(x, self._last_valid_x, self._last_valid_residual,
+                                      self._invalid_residual_directional_gain)
 
     def initialize(self, state_settings: StateEvaluationSettings, *, store_history=True, evaluate=True) -> None:
         """Evaluate the initial network and store accepted transient history.

@@ -276,7 +276,7 @@ class RateContext:
                 if tracer._stack:
                     return _numeric(tracer.rate_reads(self.cache._derivative_value, item))
                 return _numeric(self.cache._derivative_value(item))
-            except AttributeError as error:
+            except (AttributeError, UnassignedStateError) as error:
                 # The declaring component has not been evaluated yet, as after a restore.
                 if self.allow_unknown:
                     self.used_unknown = True

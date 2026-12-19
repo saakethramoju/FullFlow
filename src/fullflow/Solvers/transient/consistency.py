@@ -9,7 +9,7 @@ import numpy as np
 from scipy.optimize import least_squares
 
 from fullflow.Engine.runtime import engine_enabled, resume, suspend
-from fullflow.Exceptions import FullFlowError, TransientStepError
+from fullflow.Exceptions import FullFlowError, SensorDataStop, TransientStepError
 from fullflow.Solvers.equation_scaling import EquationScaling
 from fullflow.Solvers.jacobian import JacobianStructure
 from fullflow.Solvers.nonlinear import HAS_LEAST_SQUARES_CALLBACK, NumericalJacobian, residual_converged
@@ -380,6 +380,8 @@ class ConsistencySolver:
                           + [True] * (len(labels) - len(indices)), dtype=bool)
         cache.set_transient_context(dt=0.0)
 
+        valid = [None, None]
+
         def residual(values):
             self.reconciliation_residual_calls += 1
             for state, value in fixed_values:
@@ -387,13 +389,26 @@ class ConsistencySolver:
             for state, value in zip(variables, values):
                 state.value = float(value)
             cache.apply_sequence_commands(t)
-            self.solver.evaluator.run(
-                max_passes=state_settings.max_passes,
-                tolerance=state_settings.tolerance, cache=cache,
-            )
-            r = cache.collect_consistency_residuals(references, indices)
+            try:
+                self.solver.evaluator.run(
+                    max_passes=state_settings.max_passes,
+                    tolerance=state_settings.tolerance, cache=cache,
+                )
+                r = cache.collect_consistency_residuals(references, indices)
+            except SensorDataStop:
+                raise
+            except Exception:
+                # A trial point the network cannot be evaluated at, as in a step: rows that
+                # send the solver back toward the last point it could evaluate.
+                from fullflow.Solvers.transient.operations import invalid_trial_residual
+
+                penalty = invalid_trial_residual(values, valid[0], valid[1])
+                if penalty is None or len(penalty) != len(labels):
+                    raise
+                return penalty
             if not cache.is_current() or len(r) != len(labels):
                 raise TransientStepError('Consistency solve changed the equation structure.')
+            valid[0], valid[1] = np.array(values, dtype=float), np.array(r, dtype=float)
             if self.progress is not None:
                 self.progress(self.reconciliation_residual_calls, t, r)
             return r
