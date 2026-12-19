@@ -58,6 +58,8 @@ These are the least to reach, not the point to stop. Compare with 5.0.1 using `c
 
 The targets come from an experiment, so they are realistic, but they are not all proven.
 
+Two rows were written before they were measured and cannot be met as they stand. `RESULTS.md` gives the measurements. `Transient.initialize()` is bookkeeping, not arithmetic, in both versions, so it is 4 times faster and not 100. A flight with located switches takes as many trial steps as 5.0.1's method asks for, about 16 for each switch, so it takes 5.8 times the flight without them and not twice.
+
 ## How far to go
 
 "As fast as possible" needs something to measure against. Use a hand-written program.
