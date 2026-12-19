@@ -1179,11 +1179,14 @@ class Emitter:
         return pointer
 
     # ---- Loops on runtime tests --------------------------------------------------
-    def loop_types(self, names, one_pass, node=None):
-        """Find the names a loop body changes, by passes whose code is discarded.
+    def settled_loop(self, names, one_pass, node=None, discard=None):
+        """Emit the loop; returns the names after it.
 
-        The answer depends only on the loop and the kinds of the names going
-        in, so a loop read again inside an outer loop's passes reuses it.
+        The names a loop body changes, and the type each must have, are found by a pass
+        whose code is discarded. The pass that is kept shows whether they are all of them;
+        where it shows more, it is discarded too and made again with those. ``discard`` is
+        called for each discarded pass. The answer depends only on the loop and the kinds
+        of the names going in, so a loop read again inside an outer loop's passes reuses it.
         """
         key = None
         if node is not None:
@@ -1192,43 +1195,37 @@ class Emitter:
                 found = self._loop_types.get(key)
             except TypeError:
                 key, found = None, None
-            if found is not None:
-                return dict(found)
-        carried = self._settle_loop_types(names, one_pass)
-        if key is not None:
-            self._loop_types[key] = dict(carried)
-        return carried
-
-    def _settle_loop_types(self, names, one_pass):
-        carried = {}
+        else:
+            found = None
+        settled = found is not None
+        carried = dict(found) if settled else self._trial(names, one_pass, discard)
         for _ in range(6):
             start = self.mark()
-            trial = dict(names)
             context_mark = self.reader_context_mark()
-            scratch = self.block("trial")
-            self.goto(scratch)
-            for key, plan in carried.items():
-                trial[key] = self.placeholder(plan)
-            back, _ = one_pass(trial)
-            self.reader_context_reset(context_mark)
-            changed = dict(carried)
-            for _, back_names in back:
-                for key, value in back_names.items():
-                    entry = names.get(key, MISSING)
-                    if key in changed:
-                        plan = merge_plan([plan_value(changed[key]), value], key)
-                    elif value is entry or key not in names:
-                        continue
-                    else:
-                        plan = merge_plan([entry, value], key)
-                        if plan.kind == "same":
-                            continue
-                    changed[key] = plan
+            result = self.loop(names, carried, one_pass, check=not settled)
+            if not isinstance(result, _Unsettled):
+                if key is not None:
+                    self._loop_types[key] = dict(carried)
+                return result
             self.reset(start)
-            if all(key in carried and same_plan(carried[key], plan) for key, plan in changed.items()):
-                return carried
-            carried = changed
+            self.reader_context_reset(context_mark)
+            if discard is not None:
+                discard()
+            carried = result.carried
         raise Unsupported("loop variable types do not settle")
+
+    def _trial(self, names, one_pass, discard):
+        """The names one pass through a loop changes; its code is discarded."""
+        start = self.mark()
+        context_mark = self.reader_context_mark()
+        self.goto(self.block("trial"))
+        back, _ = one_pass(dict(names))
+        self.reader_context_reset(context_mark)
+        changed = _changes(names, {}, back)
+        self.reset(start)
+        if discard is not None:
+            discard()
+        return changed
 
     def reader_context_mark(self):
         return self.context_hooks[0]() if getattr(self, "context_hooks", None) else None
@@ -1249,8 +1246,12 @@ class Emitter:
                                    for part in plan.parts])
         return plan.value
 
-    def loop(self, names, carried, one_pass):
-        """Emit the loop; returns the names after it."""
+    def loop(self, names, carried, one_pass, check=False):
+        """Emit the loop; returns the names after it.
+
+        With ``check``, a pass that shows other names changing than ``carried`` stops
+        there and returns them, for the caller to discard the pass.
+        """
         b = self.builder
         header = self.block("loop")
         entry_values = {}
@@ -1280,6 +1281,10 @@ class Emitter:
                 current[key] = value
                 phis[key] = value
         back, exits = one_pass(current)
+        if check:
+            changed = _changes(names, carried, back)
+            if not all(key in carried and same_plan(carried[key], plan) for key, plan in changed.items()):
+                return _Unsettled(changed)
         for block, back_names in back:
             self.goto(block)
             copies = []
@@ -1298,6 +1303,31 @@ class Emitter:
             for key, phi in phis.items():
                 add_incoming(phi, values[key], end)
         return self.merge(exits, self.reader)
+
+
+class _Unsettled:
+    """What a loop's pass showed changing, when that is more than the pass was made for."""
+
+    def __init__(self, carried):
+        self.carried = carried
+
+
+def _changes(names, carried, back):
+    """``carried`` with what the passes ending in ``back`` changed among ``names``."""
+    changed = dict(carried)
+    for _, back_names in back:
+        for key, value in back_names.items():
+            entry = names.get(key, MISSING)
+            if key in changed:
+                plan = merge_plan([plan_value(changed[key]), value], key)
+            elif value is entry or key not in names:
+                continue
+            else:
+                plan = merge_plan([entry, value], key)
+                if plan.kind == "same":
+                    continue
+            changed[key] = plan
+    return changed
 
 
 def add_incoming(value, conformed, block):

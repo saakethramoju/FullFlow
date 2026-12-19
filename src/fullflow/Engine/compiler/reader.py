@@ -785,20 +785,20 @@ class Reader:
         """Emit a loop whose test is evaluated at runtime.
 
         A first pass, whose code is thrown away, finds the names the body
-        changes and the type each must have.
+        changes and the type each must have; see ``Emitter.settled_loop``.
         """
         names = dict(frame.names)
         names.update(extra)
-        def trial_pass(trial):
-            # Returns seen in a discarded pass refer to discarded code.
-            count = len(frame.returns)
-            try:
-                return self._loop_pass(node, frame, trial, condition, body, advance)
-            finally:
-                del frame.returns[count:]
+        count = len(frame.returns)
 
-        carried = self.code.loop_types(names, trial_pass, node)
-        result = self.code.loop(names, carried, lambda current: self._loop_pass(node, frame, current, condition, body, advance))
+        def discard():
+            # Returns seen in a discarded pass refer to discarded code.
+            del frame.returns[count:]
+
+        def one_pass(current):
+            return self._loop_pass(node, frame, current, condition, body, advance)
+
+        result = self.code.settled_loop(names, one_pass, node, discard)
         for key in extra:
             result.pop(key, None)
         frame.names.clear()
