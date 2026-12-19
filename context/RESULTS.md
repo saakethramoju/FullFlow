@@ -221,6 +221,7 @@ A script that is run once pays for everything on its first solve, so the first s
 1. **A quick build first.** The first code of a model is made with next to no optimizing, and the faster code only when it will pay (see "Repeat" at the top). For this the two kinds of code must agree to the last bit, and at first they did not: an optimizer that knows a call is `pow` or `sin` may get the value another way, a sine and a cosine as one call for example. Compiled code now calls the C library's math routines, the ones Python's `math` calls, under names an optimizer does not know, and works out what known numbers give while the code is written. Every example gives the same saved values on quick code, on the faster code, and with the code replaced in the middle of a run.
 2. **Nothing left behind by a build.** A build kept about 230,000 objects alive for the life of the model, through the saved errors of branches that could not be compiled, and Python's garbage collector spent a fifth of a first solve of the private model looking through what a build made. Finished programs are now taken apart as they are written. The collector's share is a twentieth.
 3. **One discarded pass for a loop, not two.** A loop whose test is only known when the code runs is read once to find the names it changes, with that code thrown away. Whether those are all of them used to be confirmed by a second discarded pass; it is now seen on the pass that is kept. Loops inside loops multiplied the passes, so the step loop is read in 0.20 s in place of 0.35 s.
+4. **Parsed source let go when a solve ends.** The source files a build reads were kept parsed for the life of the process: 60,000 syntax nodes for a small example, of which a model uses a twentieth. Python's garbage collector looks through every object that is kept at each of its full passes. A first transient solve of `linearization/2transient` left 102,000 objects behind (5.0.1: 3,500) and now leaves 5,100; the private model left 182,000 and now leaves 31,000, and a full pass of the collector in that process takes 28 ms in place of 63 ms. Code made later parses the files it needs again, 25 to 35 ms for an example.
 
 | First solve | 5.0.1 | This branch before | Quick build, nothing left behind | One discarded pass | Later runs |
 | --- | --- | --- | --- | --- | --- |
@@ -305,11 +306,11 @@ Tried: timing compiled rows against Python's over the first eight evaluations. T
 
 Linearization is still done by the 5.0.1 code, in Python. Each column of its matrices restores the operating point, sets one input, evaluates the network with the rates of the integrated States given as inputs, and restores again. Compiled code reads a rate as zero, as a stored value or as a difference, not as an input, so it cannot evaluate these columns yet.
 
-| Model | 5.0.1 (ms) | Now (ms) |
+| `linearize()`, all calls of the script | 5.0.1 (ms) | Now (ms) |
 | --- | --- | --- |
-| `linearization/1steady_state` | 10.9 | 11.9 |
-| `linearization/2transient` | 6.2 | 6.6 |
-| `linearization/3steady_state_sweep` | 46.7 | 50.8 |
+| `linearization/1steady_state` | 6.3 | 5.2 |
+| `linearization/2transient` | 63.6 | 64 to 89 |
+| `linearization/3steady_state_sweep` | 18.5 | 17.4 |
 
 Where the time inside `linearize()` goes in these three scripts, each part without the parts inside it:
 
@@ -322,6 +323,8 @@ Where the time inside `linearize()` goes in these three scripts, each part witho
 | The rest: solving, checking the rows, labels, the result | 45% | 21% | 34% |
 
 Compiled code would replace the first line only, a sixth to a quarter of the time for models of this size. A model whose evaluation takes milliseconds in Python would gain much more, because the first line is then nearly all of it. Not done.
+
+The first `linearize()` after a transient solve can take 20 to 30 ms longer than in 5.0.1 (`2transient`: 64 ms in 5.0.1, 64 to 89 ms now for its five calls). That is one full pass of Python's garbage collector, which a build makes due and which falls wherever the process is at the time. It happens once.
 
 ## Whole scripts
 
