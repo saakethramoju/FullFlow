@@ -11,9 +11,9 @@ import numpy as np
 
 from . import cache, jit
 from .context import Context, Layout, _Namespace
-from .emit import DP, I32, I64, Array, Emitter, Scalar, Unsupported
+from .emit import DP, I32, I64, Array, Emitter, Scalar, Unsupported, scrap
 from .library import Library
-from .reader import Reader
+from .reader import Reader, describe
 from . import dependence, drivers, outside
 
 # Directions differentiated together in one call.
@@ -25,6 +25,9 @@ _STEP_TYPE = ctypes.CFUNCTYPE(ctypes.c_int32, ctypes.c_int64, ctypes.c_void_p)
 
 # Values of a State that are one number.
 _NUMBERS = (float, np.float64)
+# Quick code is built thoroughly once it has run this many times as long as that build takes:
+# by then the time lost to slower code is what the build costs.
+_PATIENCE = 1.5
 
 _BUFFERS = ("values", "values_t", "previous", "second", "x", "x_t", "out", "out_t", "scalars",
             "held_out", "keep_values", "keep_previous", "keep_second", "work")
@@ -101,15 +104,31 @@ class ConsistencyInputs:
         self.references = np.zeros(count)
 
 
+def _scrap(module):
+    """Take the objects of a program's text apart once the text is written; see ``scrap``."""
+    for function in module.functions:
+        for block in function.blocks:
+            scrap(block.instructions)
+            block.instructions = []
+            block.terminator = None
+        function.blocks = []
+    module.globals.clear()
+
+
 class Function:
     """One compiled function of the shared buffers."""
 
     _holds_no_states = True
 
-    def __init__(self, library, name, keep):
+    def __init__(self, library, name, keep, links=None, python=False):
         self.library = library
+        self.name = name
         self.call = library.function(name, ctypes.c_int32, ctypes.c_void_p)
         self.keep = keep
+        # What the code calls by name and where each is, and whether it calls back into Python:
+        # what a thorough build of quick code is linked with.
+        self.links = dict(links or {})
+        self.python = python
 
 
 class CompiledTransient:
@@ -150,6 +169,11 @@ class CompiledTransient:
         self._local = {}
         self._orders = {}
         self._callback = _STEP_TYPE(self._run_python_step)
+        self.functions = []         # every compiled function made here
+        self.quick = False          # whether any of them is a quick build
+        self.quick_seconds = 0.0    # how long solves have run on quick code
+        self.furthest = None        # the latest time a solve on this code has reached
+        self._in_python = 0         # Python steps that compiled code is waiting for
         # Consistency rows: integrated States held at references, as ConsistencySolver solves them.
         items = cache.transient_items
         fixed = {id(item.variable) for item in items if not item.force_steady and item.variable is item.state}
@@ -174,9 +198,14 @@ class CompiledTransient:
         if rebuild or self.load_steps:
             # An attribute was read as fixed before the code was seen to change it,
             # or Python steps move out of the iteration.
+            self._discard(read)
             read = self._read(0)
         if reorder:
-            self._reorder()
+            try:
+                self._reorder()
+            except ScheduleMissed:
+                self._discard(read)
+                raise
         plain_context = read[2]
         self.plain = self._finish(*read)
         self._local.clear()
@@ -326,8 +355,11 @@ class CompiledTransient:
     def _finish(self, module, code, context, kept=None):
         code.finish()
         text = str(module)
-        library_code = jit.Library(text)
-        self._link(library_code, context.constants, context.links, "python_step" in module.globals)
+        python = "python_step" in module.globals
+        _scrap(module)
+        code.release()
+        library_code = jit.Library(text, quick=True)
+        self._link(library_code, context.constants, context.links, python)
         if kept is not None and "python_step" not in module.globals \
                 and all(name in kept[1] or name.startswith("lapack_") for name in context.links) \
                 and all(isinstance(guard.owner, _Namespace) or getattr(type(guard.owner), "_named_whole", False)
@@ -336,7 +368,71 @@ class CompiledTransient:
         # The text's objects are many and refer to each other: nothing may hold on to them.
         context.release()
         self._pointers = None
-        return Function(library_code, "run", context.constants)
+        return self._made(Function(library_code, "run", context.constants, context.links, python))
+
+    @staticmethod
+    def _discard(read):
+        """Let go of a program that was read and is not made into code."""
+        module, code, context = read
+        _scrap(module)
+        code.release()
+        context.release()
+
+    def _made(self, function):
+        self.functions.append(function)
+        self.quick = self.quick or not function.library.thorough
+        return function
+
+    def thorough_cost(self):
+        """Seconds the thorough build of the quick code at hand is expected to take."""
+        return sum(function.library.cost for function in self.functions if not function.library.thorough)
+
+    def begins(self, time):
+        """A solve on this code starts at ``time``.
+
+        One that starts before where an earlier one ended is run again, as a study
+        runs a model, and more are likely to follow: the thorough build is made now.
+        """
+        if self.quick and self.furthest is not None and time < self.furthest:
+            self.build_thoroughly()
+
+    def reached(self, time):
+        """A solve on this code ended at ``time``."""
+        if self.furthest is None or time > self.furthest:
+            self.furthest = time
+
+    def ran(self, seconds):
+        """Solving on quick code took ``seconds`` more.
+
+        Quick code that has run for longer than its thorough build takes is likely
+        to run as long again, and by then the build has paid for itself.
+        """
+        self.quick_seconds += seconds
+        if self.quick_seconds >= _PATIENCE * self.thorough_cost():
+            self.build_thoroughly()
+
+    def build_thoroughly(self):
+        """Replace quick code by its thorough build. The numbers it gives stay the same."""
+        if self._in_python:
+            # Compiled code is waiting for a Python step to return; it is replaced at a later call.
+            return
+        moved = {}
+        for function in self.functions:
+            if function.library.thorough:
+                continue
+            before = ctypes.cast(function.call, ctypes.c_void_p).value
+            library_code = jit.Library(function.library.text)
+            self._link(library_code, function.keep, function.links, function.python)
+            function.library = library_code
+            function.call = library_code.function(function.name, ctypes.c_int32, ctypes.c_void_p)
+            moved[before] = ctypes.cast(function.call, ctypes.c_void_p).value
+        # Code that calls a replaced function does so by its address.
+        for function in self.functions:
+            for name, address in function.links.items():
+                if address in moved:
+                    function.links[name] = moved[address]
+                    function.library.set_pointer(name, moved[address])
+        self.quick = False
 
     def _link(self, library_code, constants, links, python):
         """Point loaded code at the arrays it reads and the routines it calls."""
@@ -366,10 +462,10 @@ class CompiledTransient:
             else:
                 return None
         try:
-            library_code = jit.Library(text)
+            library_code = jit.Library(text, quick=True)
             self._link(library_code, constants, addresses, False)
-            return Function(library_code, "run", constants)
-        except (RuntimeError, KeyError, ValueError):
+            return self._made(Function(library_code, "run", constants, addresses))
+        except (RuntimeError, KeyError, ValueError, LookupError):
             return None
 
     def entry(self, function, arguments, kept=None):
@@ -699,6 +795,7 @@ class CompiledTransient:
 
     # ---- Python steps ---------------------------------------------------------------------
     def _run_python_step(self, index, address):
+        self._in_python += 1
         try:
             if index >= outside.FIRST:
                 number, row = divmod(index - outside.FIRST, outside.ROWS)
@@ -712,6 +809,8 @@ class CompiledTransient:
         except BaseException as error:  # noqa: BLE001 - reported by evaluating in Python
             self.python_error = error
             return 1
+        finally:
+            self._in_python -= 1
 
     def _python_inputs(self, index):
         slots = self.layout.slots
@@ -998,17 +1097,6 @@ class CompiledTransient:
                 if driver is not None and driver[0] is drivers.sequence:
                     component.evaluate_states()
         return True
-
-
-def describe(error):
-    """Where compiling stopped, for the solver statistics."""
-    where = getattr(error, "where", None)
-    if where is None:
-        return str(error)
-    function, line = where
-    code = function.__code__
-    owner = getattr(function, "__qualname__", code.co_name)
-    return f"{owner} ({code.co_filename.rsplit('/', 1)[-1]}, line {line}): {error}"
 
 
 def _compiled(cache, program, reorder, fold_numbers):

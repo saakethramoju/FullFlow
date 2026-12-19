@@ -198,6 +198,17 @@ UNROLL_LOOPS = 8
 MAX_UNROLL = 512
 
 
+def describe(error):
+    """Where compiling stopped, for the solver statistics."""
+    where = getattr(error, "where", None)
+    if where is None:
+        return str(error)
+    function, line = where
+    code = function.__code__
+    owner = getattr(function, "__qualname__", code.co_name)
+    return f"{owner} ({code.co_filename.rsplit('/', 1)[-1]}, line {line}): {error}"
+
+
 class Reader:
     """Evaluates functions over known and runtime values through ``self.code``."""
 
@@ -618,7 +629,8 @@ class Reader:
                 self.code.reset(marks[0])
                 self.context.reset(marks[1])
                 self.code.fail_now("python")
-                self.python_branches.append(error)
+                # The reason in words: the error itself would keep everything read so far alive.
+                self.python_branches.append(describe(error))
             finally:
                 self.context.leave_branch()
         if not paths:

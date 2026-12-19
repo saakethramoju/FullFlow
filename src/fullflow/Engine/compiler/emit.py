@@ -256,6 +256,19 @@ def _exactly(name, numbers):
     return None
 
 
+def scrap(instructions):
+    """Take instructions that are not used again apart.
+
+    Instructions and the blocks they are in refer to each other in circles, so only the
+    garbage collector could free them, by looking through every one. Apart, each is freed
+    as it is let go.
+    """
+    for instruction in instructions:
+        instruction.operands = ()
+        if hasattr(instruction, "incomings"):
+            instruction.incomings = ()
+
+
 ERRORS = {
     "ZeroDivisionError": 2, "ValueError": 3, "OverflowError": 4, "IndexError": 5,
     "error": 6, "loop": 7, "python": 8,
@@ -433,7 +446,9 @@ class Emitter:
             value = _exactly(name, numbers) if known else None
             if value is not None:
                 return D(value)
-            return self.builder.call(self.intrinsic(f"llvm.{name}", [D]), list(args))
+            # Said in full: for an operation of two numbers the short form declares one.
+            kind = ir.FunctionType(D, [D] * len(args))
+            return self.builder.call(self.module.declare_intrinsic(f"llvm.{name}", [D], kind), list(args))
         symbol = jit.routine(name)
         if symbol is not None:
             if known:
@@ -1035,10 +1050,25 @@ class Emitter:
 
     def reset(self, mark):
         count, block, length, terminator = mark
-        del self.function.blocks[count:]
+        blocks = self.function.blocks
+        for dropped in blocks[count:]:
+            scrap(dropped.instructions)
+            dropped.instructions = []
+            dropped.terminator = None
+        del blocks[count:]
+        scrap(block.instructions[length:])
         del block.instructions[length:]
         block.terminator = terminator
         self.builder.position_at_end(block)
+
+    def release(self):
+        """Let go of everything, once the text of the function is written."""
+        self.reader = self.builder = self.function = self.module = None
+        self.entry = self.body = self.error_block = self.error_status = None
+        self.context_hooks = self.scratch = None
+        self._tree = {}
+        self._constants = {}
+        self._loop_types = {}
 
     def merge(self, paths, reader):
         """Join ``paths`` [(block, names)] into one new block; returns the names there."""

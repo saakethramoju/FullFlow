@@ -1830,8 +1830,7 @@ class Library:
                     slope = b.fdiv(result, b.fadd(result, D(1.0)))
                 else:
                     # SciPy gives no derivative: a centred difference in this argument.
-                    size = b.call(code.intrinsic("llvm.maxnum", [D]),
-                                  [code.call_math("fabs", numbers[index]), D(1.0)])
+                    size = code.call_math("maxnum", code.call_math("fabs", numbers[index]), D(1.0))
                     step = b.fmul(D(_SPECIAL_STEP), size)
                     above, below = list(numbers), list(numbers)
                     above[index] = b.fadd(numbers[index], step)

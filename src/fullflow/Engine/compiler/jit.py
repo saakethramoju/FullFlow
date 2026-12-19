@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import re
+import time
 
 try:
     import llvmlite.binding as llvm
@@ -17,6 +18,16 @@ from . import cache
 
 _ready = False
 _machine_name = None
+
+# The first build of a program is a quick one: next to no time goes into making the code
+# fast, so a script that runs once does not wait for speed it will not use. The thorough
+# build is made when the code has run long enough to pay for it, and gives the same
+# numbers. False makes every build thorough at once.
+QUICK = True
+# A thorough build takes about this many times as long as a quick one,
+_THOROUGH = 9.0
+# or this many seconds for each character of the program, where the quick one was not timed.
+_SECONDS_A_CHARACTER = 0.5e-6
 
 
 # Compiled code calls the C library's math routines by names of its own. An optimizer that
@@ -99,12 +110,13 @@ def _start():
         _ready = True
 
 
-def machine():
+def machine(thorough=True):
     """A target machine for this CPU. Each engine owns its own."""
     _start()
     target = llvm.Target.from_default_triple()
     return target.create_target_machine(
-        opt=3, cpu=llvm.get_host_cpu_name(), features=llvm.get_host_cpu_features().flatten(), jit=True)
+        opt=3 if thorough else 0, cpu=llvm.get_host_cpu_name(),
+        features=llvm.get_host_cpu_features().flatten(), jit=True)
 
 
 def new_module(name):
@@ -128,21 +140,32 @@ def identity():
 
 
 class Library:
-    """Compiled code and the engine that keeps it alive."""
+    """Compiled code and the engine that keeps it alive.
 
-    def __init__(self, module, speed=2):
-        """``module`` is an ``ir.Module`` or its text."""
-        tm = machine()
+    ``thorough`` is False for a quick build. Its ``text`` is then kept for the thorough
+    build, which is expected to take ``cost`` seconds.
+    """
+
+    def __init__(self, module, speed=2, quick=False):
+        """``module`` is an ``ir.Module`` or its text. ``quick`` allows a quick build where no thorough one is kept."""
         text = module if isinstance(module, str) else str(module)
         _name_routines(text)
         key = cache.name(text, f"{identity()}|{speed}")
         kept = cache.load(key)
+        self.thorough = kept is not None or not (quick and QUICK)
+        self.text, self.cost = None, 0.0
+        quick_key = cache.name(text, f"{identity()}|quick")
+        if not self.thorough:
+            key, kept, self.text = quick_key, cache.load(quick_key), text
+        tm = machine(self.thorough)
+        started = time.perf_counter()
         parsed = llvm.parse_assembly(text)
         if kept is None:
             parsed.verify()
-            options = llvm.create_pipeline_tuning_options(speed_level=speed)
-            builder = llvm.create_pass_builder(tm, options)
-            builder.getModulePassManager().run(parsed, builder)
+            if self.thorough:
+                options = llvm.create_pipeline_tuning_options(speed_level=speed)
+                builder = llvm.create_pass_builder(tm, options)
+                builder.getModulePassManager().run(parsed, builder)
         made = []
         self.module = parsed
         self.engine = llvm.create_mcjit_compiler(parsed, tm)
@@ -151,6 +174,12 @@ class Library:
         self.engine.finalize_object()
         if kept is None and made:
             cache.save(key, made[0])
+            if self.thorough:
+                # The quick code of the same program has had its use.
+                cache.remove(quick_key)
+        if not self.thorough:
+            self.cost = (_THOROUGH * (time.perf_counter() - started) if kept is None
+                         else _SECONDS_A_CHARACTER * len(text))
 
     def function(self, name, restype, *argtypes):
         address = self.engine.get_function_address(name)

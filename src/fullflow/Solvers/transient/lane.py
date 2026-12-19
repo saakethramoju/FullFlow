@@ -840,7 +840,13 @@ class Lane:
                 special.reason = "the first commands need Python"
                 return 0
         by_special = False
+        mark = began
         while True:
+            if compiled.quick:
+                # No compiled code is running here, so this is where it can be replaced.
+                now = time.perf_counter()
+                compiled.ran(now - mark)
+                mark = now
             if plain:
                 keep = (values.copy(), buffers["previous"].copy(), buffers["second"].copy())
                 if not compiled.call_entry(self.stepper):
@@ -883,6 +889,8 @@ class Lane:
                 # A full history keeps this point with its note, as the last of the run.
                 break
             plain = accuracy is None and self._plain_next(float(row[0]), nominal_dt, breakpoints)
+        if compiled.quick:
+            compiled.ran(time.perf_counter() - mark)
         if not rows:
             return 0
         elapsed = (time.perf_counter() - began) / sum(len(part) for part in rows)

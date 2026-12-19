@@ -151,6 +151,7 @@ def routines(x, y):
     return np.array([
         squares.sum(), x ** y, math.sin(x) + math.cos(x), math.exp(-x) * math.log(x + 2.0),
         math.atan2(y, x), math.tanh(x) - math.atan(y), math.pow(x, 1.5), x ** 3,
+        math.copysign(x, -y) + (x + 7.5) % (y + 0.25) - (-x) % 3.0 + math.fmod(x, 0.7),
         # Nothing here depends on the inputs.
         2.0 ** 0.5 + math.sin(0.3) * math.exp(1.25) - math.atan2(1.0, 3.0) + 7.0 ** 2.5,
     ])
@@ -161,7 +162,7 @@ def test_math_is_what_python_gives():
     from function_check import compiled
 
     text = []
-    call = compiled(routines, 2, (9,), text)
+    call = compiled(routines, 2, (10,), text)
     for numbers in [(1.5, 0.7), (0.3, 2.9), (12.25, 1e-3), (1e-9, 1.0), (0.999999, 123.456)]:
         status, result = call(*numbers)
         assert status == 0

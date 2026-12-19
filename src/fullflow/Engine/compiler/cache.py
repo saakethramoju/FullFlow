@@ -117,6 +117,17 @@ def save(key, code):
     _prune(where)
 
 
+def remove(key):
+    """Stop keeping the code saved as ``key``."""
+    where = folder()
+    if where is None:
+        return
+    try:
+        (where / key[:2] / key).unlink()
+    except OSError:
+        pass
+
+
 def _prune(where):
     """Once per process, remove the files used longest ago when the folder is over its limit."""
     global _pruned

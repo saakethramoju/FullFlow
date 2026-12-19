@@ -551,11 +551,23 @@ class Transient:
         # Building the cache here would read rates before the run prepares them.
         if self._runtime_cache is not None:
             check_compiled_again(self._runtime_cache)
+            compiled = self._compiled_code()
+            if compiled is not None:
+                compiled.begins(float(self.network.time.value))
         try:
             return self._advance(*args, **kwargs)
         finally:
+            compiled = self._compiled_code()
+            if compiled is not None:
+                compiled.reached(float(self.network.time.value))
             stop_sharing(self._runtime_cache)
             rates.finish(self.network)
+
+    def _compiled_code(self):
+        """The compiled code this network's steps run on, or None."""
+        cache = self._runtime_cache
+        entry = cache.__dict__.get("_compiled_transient") if cache is not None else None
+        return entry[1] if entry is not None else None
 
     def _advance(
         self,
@@ -696,12 +708,19 @@ class Transient:
 
         initialization_seconds = time.perf_counter() - initialization_started
         step_seconds = 0.0
+        general_seconds = 0.0
         history_seconds = 0.0
         abort_record = None
         unfinished_endpoint = None
         events_in_interval = 0
 
         while float(self.network.time.value) < t_final:
+            if general_seconds:
+                # Steps taken one at a time also run compiled code, and this is where it can be replaced.
+                compiled = self._compiled_code()
+                if compiled is not None and compiled.quick:
+                    compiled.ran(general_seconds)
+                general_seconds = 0.0
             current_time = float(self.network.time.value)
             if unfinished_endpoint is None or current_time >= unfinished_endpoint - 1e-12 * max(1.0, abs(current_time)):
                 unfinished_endpoint = None
@@ -860,7 +879,9 @@ class Transient:
                     self.network.time.value = current_time
                     self._cache()
                 finally:
-                    step_seconds += time.perf_counter() - step_started
+                    spent = time.perf_counter() - step_started
+                    step_seconds += spent
+                    general_seconds += spent
 
             if diagnostics is None:
                 break
