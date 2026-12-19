@@ -1252,6 +1252,7 @@ class Lane:
         solver, step, cache, compiled, network = self.solver, self.step, self.cache, self.compiled, self.network
         compiled.layout.scatter(compiled.buffers)
         network.time.value = float(steps.times[-1])
+        compiled.refresh_caches()
         count = len(steps)
         full = history.mode == "full"
         # History of States the code does not hold: each step shifted it.
@@ -1452,6 +1453,7 @@ class Lane:
                     start += width
                 layout.scatter(buffers)
                 network.time.value = time_value
+                compiled.refresh_caches()
                 cache.set_transient_context(dt=dt)
                 if self.rates is not None:
                     self.rates.trial = False
@@ -1475,6 +1477,7 @@ class Lane:
                 buffers[name][:] = values
             layout.scatter(buffers)
             network.time.value = float(steps.times[-1])
+            compiled.refresh_caches()
             cache.set_transient_context(dt=float(steps.dts[-1]))
             if self.rates is not None:
                 self.rates.trial = False

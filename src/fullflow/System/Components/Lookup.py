@@ -1493,73 +1493,77 @@ class Lookup(Component, Generic[T]):
 
                 raise
 
-            if plain:
-                component_input, input_key, structure_key = self._plain_keys(args, kwargs)
-            else:
-                component_input = not (_atomic(args) and _atomic(kwargs)) and (
-                    next(Component._component_references((args, kwargs)), None) is not None)
-                input_key = self._input_key(args, kwargs)
-                structure_key = self._structure_key(args, kwargs)
-
-            if (
-                self.cache
-                and not component_input
-                and not self.dirty
-                and self.output.is_assigned
-                and input_key == self._last_input_key
-                and structure_key == self._last_structure_key
-            ):
-                self._cache_hits += 1
-                self._refresh_output_states()
-                self._seed_priority_inputs_from_output()
-                return
-
-            if self.cache and not component_input:
-                memoized_result = self._get_memoized(structure_key, input_key)
-                if memoized_result is not _MISSING:
-                    self.output.value = memoized_result
-                    self._last_input_key = input_key
-                    self._last_structure_key = structure_key
-                    self._cache_hits += 1
-                    self._last_error = None
-                    self._refresh_output_states()
-                    self._seed_priority_inputs_from_output()
-                    self.dirty = False
-                    return
-
-            _release_owned(self, args, kwargs)
-            can_reuse = (
-                self.reuse_existing
-                and self.output.is_assigned
-                and structure_key == self._last_structure_key
-            )
-
-            if can_reuse:
-                try:
-                    result = self._update_existing_output(args, kwargs)
-                    self._reuse_count += 1
-                except NotImplementedError:
-                    result = self._call_new(args, kwargs)
-                    self._build_count += 1
-                except Exception:
-                    result = self._call_new(args, kwargs)
-                    self._build_count += 1
-            else:
-                result = self._call_new(args, kwargs)
-                self._build_count += 1
-
-            self.output.value = result
-            if not component_input:
-                self._remember_result(structure_key, input_key, result)
-            self._last_input_key = input_key
-            self._last_structure_key = structure_key
-            self._evaluation_count += 1
-            self._last_error = None
-            self._refresh_output_states()
-            self._seed_priority_inputs_from_output()
-            self.dirty = False
+            self._evaluate_resolved(plain, args, kwargs)
         finally:
             object.__setattr__(self, "_is_evaluating", False)
+
+    def _evaluate_resolved(self, plain: bool, args: list[Any], kwargs: dict[str, Any]) -> None:
+        """Set the output for inputs that are already resolved."""
+        if plain:
+            component_input, input_key, structure_key = self._plain_keys(args, kwargs)
+        else:
+            component_input = not (_atomic(args) and _atomic(kwargs)) and (
+                next(Component._component_references((args, kwargs)), None) is not None)
+            input_key = self._input_key(args, kwargs)
+            structure_key = self._structure_key(args, kwargs)
+
+        if (
+            self.cache
+            and not component_input
+            and not self.dirty
+            and self.output.is_assigned
+            and input_key == self._last_input_key
+            and structure_key == self._last_structure_key
+        ):
+            self._cache_hits += 1
+            self._refresh_output_states()
+            self._seed_priority_inputs_from_output()
+            return
+
+        if self.cache and not component_input:
+            memoized_result = self._get_memoized(structure_key, input_key)
+            if memoized_result is not _MISSING:
+                self.output.value = memoized_result
+                self._last_input_key = input_key
+                self._last_structure_key = structure_key
+                self._cache_hits += 1
+                self._last_error = None
+                self._refresh_output_states()
+                self._seed_priority_inputs_from_output()
+                self.dirty = False
+                return
+
+        _release_owned(self, args, kwargs)
+        can_reuse = (
+            self.reuse_existing
+            and self.output.is_assigned
+            and structure_key == self._last_structure_key
+        )
+
+        if can_reuse:
+            try:
+                result = self._update_existing_output(args, kwargs)
+                self._reuse_count += 1
+            except NotImplementedError:
+                result = self._call_new(args, kwargs)
+                self._build_count += 1
+            except Exception:
+                result = self._call_new(args, kwargs)
+                self._build_count += 1
+        else:
+            result = self._call_new(args, kwargs)
+            self._build_count += 1
+
+        self.output.value = result
+        if not component_input:
+            self._remember_result(structure_key, input_key, result)
+        self._last_input_key = input_key
+        self._last_structure_key = structure_key
+        self._evaluation_count += 1
+        self._last_error = None
+        self._refresh_output_states()
+        self._seed_priority_inputs_from_output()
+        self.dirty = False
 
     def _plain_inputs(self) -> bool:
         """True when inputs resolve without priority groups or input fallbacks."""

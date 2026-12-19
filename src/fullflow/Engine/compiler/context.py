@@ -19,6 +19,7 @@ from fullflow.Engine import shared_arrays
 
 from .emit import D, DP, I64, Array, Scalar, Unsupported
 from .reader import LocalDict, LocalList, python_method, runtime
+from . import outside
 
 
 _KIND = {float: "f", bool: "b", int: "i"}
@@ -66,13 +67,22 @@ class Layout:
         self.writes = {}         # key -> how many stores the code has made to it so far
         self.step_log = None     # keys stored to by the step being compiled
         self.views = {}          # (id(owner), name) -> OptionalNumber
+        # Lookups whose function runs in Python: (id(component), how its inputs are built) -> Outside.
+        self.outside = {}
+        self.outside_list = []   # the same, by number
+        self.outside_outputs = {}    # id(output State) -> the Lookup
+        self.outside_reasons = {}    # id(Lookup) -> why its function could not be read
+        self.live_buffers = None     # gives the buffers in use, once there are any
         # Slots only extra entries use: one that no longer fits does not stop
         # the residual, it only marks those entries unusable.
         self.soft = set()
         self.soft_failed = False
 
-    def slot(self, owner, name, kind, shape, buffer=None):
-        """The slot of ``owner.name``; ``buffer`` "work" for arrays the solver itself fills and reads."""
+    def slot(self, owner, name, kind, shape, buffer=None, kept=False):
+        """The slot of ``owner.name``; ``buffer`` "work" for arrays the solver itself fills and reads.
+
+        A ``kept`` slot stays when the code that asked for it is discarded.
+        """
         key = (id(owner), name)
         slot = self.slots.get(key)
         if slot is not None:
@@ -81,7 +91,8 @@ class Layout:
         slot = Slot(buffer, self.sizes[buffer], kind, shape, owner, name)
         self.sizes[buffer] += slot.size
         self.slots[key] = slot
-        self.slot_log.append(key)
+        if not kept:
+            self.slot_log.append(key)
         self.owners[id(owner)] = owner
         return slot
 
@@ -96,6 +107,14 @@ class Layout:
 
     def find(self, owner, name):
         return self.slots.get((id(owner), name))
+
+    def forget_outside(self, record=None):
+        """Empty the memo of ``record``, or of every function that runs in Python."""
+        buffers = self.live_buffers() if self.live_buffers is not None else None
+        if buffers is None:
+            return
+        for item in (self.outside_list if record is None else (record,)):
+            item.forget(self, buffers)
 
     def buffers(self):
         return {name: np.zeros(max(size, 1)) for name, size in self.sizes.items()}
@@ -279,6 +298,7 @@ class Context:
         self.node = None
         self.known_values = {}          # (id(owner), name) -> value written while compiling
         self.memo = {}                  # id(State) -> (slots read, their store counts, arrays, block, value)
+        self.outside_done = {}          # id(Lookup) -> the same, for a function that runs in Python
         self.reading = []               # sets of slots read by the derived values being computed
         self.array_writes = 0
         self.branch_depth = 0
@@ -313,7 +333,12 @@ class Context:
         del layout.written_log[written:]
         self.known_values = dict(known)
         self.branch_depth = depth
+        self.forget_values()
+
+    def forget_values(self):
+        """Values computed so far are not used again: other code may have changed what they read."""
         self.memo.clear()
+        self.outside_done.clear()
 
     def enter_branch(self, test):
         self.branch_depth += 1
@@ -342,10 +367,15 @@ class Context:
             digest = _digest(value)
         elif isinstance(value, (list, dict, set, frozenset)) and not isinstance(value, (LocalList, LocalDict)):
             digest = _shallow(value)
+        elif type(value) is tuple and _holds_containers(value):
+            # A restored network holds equal copies of the lists and dictionaries inside.
+            digest = _shallow(value)
         self.guards[key] = Guard(owner, name, value, digest)
 
     # ---- Attributes ------------------------------------------------------------------
     def get_attribute(self, reader, owner, name):
+        if type(owner) is outside.Result:
+            return outside.output(self, reader, owner, name)
         key = (id(owner), name)
         if key in self.known_values:
             return self.known_values[key]
@@ -457,6 +487,9 @@ class Context:
     # ---- State slots --------------------------------------------------------------------
     def state_slot(self, reader, state, name):
         layout = self.layout
+        if name == "_value" and id(state) in layout.outside_outputs:
+            # What a function that runs in Python returned for its inputs here.
+            return outside.current(self, reader, layout.outside_outputs[id(state)])
         slot = layout.find(state, name)
         if slot is None and name == "_value" and id(state) in self.fixed:
             # Nothing changes this State while solving: its value is part of the code.
@@ -503,6 +536,9 @@ class Context:
     def store_state(self, reader, state, value):
         code = reader.code
         layout = self.layout
+        if type(value) is outside.Result:
+            # Kept in the memo of the function that returned it.
+            return
         slot = layout.find(state, "_value")
         found = None
         if runtime(value):
@@ -740,6 +776,17 @@ def check(guard):
             shared_arrays.mark_verified(guard, current)
         return holds
     return _same(current, guard.value)
+
+
+def _holds_containers(value, depth=0):
+    """True for a tuple with a list, dictionary or set somewhere inside."""
+    for item in value:
+        kind = type(item)
+        if kind in (list, dict, set, frozenset):
+            return True
+        if kind is tuple and depth < 8 and _holds_containers(item, depth + 1):
+            return True
+    return False
 
 
 def _shallow(value, depth=0):

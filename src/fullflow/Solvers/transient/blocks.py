@@ -82,7 +82,9 @@ def _maker(value, layout, written, clock, derived, depth):
     if isinstance(value, Component):
         return _CONST
     if is_state_like(value):
-        return None
+        # A Lookup output and the like: kept by compiled code as formula States are.
+        slot = derived.get(id(value))
+        return None if slot is None else _slot_maker(slot)
     if kind in (list, tuple):
         makers = [_maker(item, layout, written, clock, derived, depth + 1) for item in value]
         if any(make is None for make in makers):
@@ -118,8 +120,18 @@ def _clock_value(block, i):
     return float(block.times[i])
 
 
+def _number_view(value):
+    """True for a State-like value that is not a State and reads as one number, such as a Lookup output."""
+    if isinstance(value, Component) or not is_state_like(value):
+        return False
+    try:
+        return value.is_assigned and type(value.value) in (float, np.float64)
+    except Exception:
+        return False
+
+
 def derived_states(network):
-    """Formula States a run's records read, in a fixed order."""
+    """Formula States and number views a run's records read, in a fixed order."""
     found = {}
 
     def visit(value, depth):
@@ -137,6 +149,8 @@ def derived_states(network):
         elif kind is dict:
             for item in value.values():
                 visit(item, depth + 1)
+        elif _number_view(value):
+            found.setdefault(id(value), value)
 
     for owner, ignored in network._export_owners():
         for _, value, _ in network._export_items(owner, ignored):

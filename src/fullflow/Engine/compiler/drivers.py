@@ -46,14 +46,35 @@ def consistency_rows(cache, inputs, indices, references):
     return cache.collect_consistency_residuals(values, indices)
 
 
+def lookup_step(component):
+    """A Lookup at its place among the components.
+
+    A function that runs in Python is called where its outputs are read, so a
+    Lookup of one that keeps no output States has nothing to do here.
+    """
+    lookup(component)
+
+
 def lookup(component):
     """A Lookup's output as its function's value; a pure function needs no cache."""
-    if component._plain_inputs():
-        args, kwargs = component._resolve_plain()
-    else:
-        args, kwargs = component._resolve_args_kwargs()
-    component.output.value = component.callable(*args, **kwargs)
+    component.output.value = lookup_value(component)
     component._refresh_output_states()
+
+
+def lookup_inputs(component):
+    if component._plain_inputs():
+        return component._resolve_plain()
+    return component._resolve_args_kwargs()
+
+
+def lookup_value(component):
+    """What the Lookup's function gives for its inputs.
+
+    The compiler reads the function when it can. One it cannot read is called
+    in Python when the code runs, once for each new set of inputs.
+    """
+    args, kwargs = lookup_inputs(component)
+    return component.callable(*args, **kwargs)
 
 
 def map_outputs(component, corners):

@@ -271,6 +271,9 @@ class Reader:
                 frame.returns.append((self.code.position(), None))
             except Exit:
                 pass
+            if not frame.returns and len(self.frames) > 1:
+                # Every path raised: what the caller does after this call is never reached.
+                raise Exit
             return self.merge_returns(frame)
         except Unsupported as error:
             if not hasattr(error, "where"):

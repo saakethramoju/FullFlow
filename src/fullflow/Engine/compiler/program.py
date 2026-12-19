@@ -14,7 +14,7 @@ from .context import Context, Layout
 from .emit import DP, I32, I64, Array, Emitter, Scalar, Unsupported
 from .library import Library
 from .reader import Reader
-from . import dependence, drivers
+from . import dependence, drivers, outside
 
 # Directions differentiated together in one call.
 LANES = 8
@@ -51,7 +51,7 @@ def _driver(component):
 
     kind = type(component)
     if isinstance(component, Lookup) and kind.evaluate_states is Lookup.evaluate_states:
-        return drivers.lookup, (component,)
+        return drivers.lookup_step, (component,)
     if isinstance(component, Map) and kind.evaluate_states is Map.evaluate_states:
         corners = tuple(itertools.product((0, 1), repeat=len(component.input_names)))
         return drivers.map_outputs, (component, corners)
@@ -129,6 +129,7 @@ class CompiledTransient:
                 if driver is not None:
                     self.component_drivers[id(component)] = driver
         self.layout = Layout()
+        self.layout.live_buffers = lambda: self.__dict__.get("buffers")
         self.python_steps = {}      # step index -> reason it runs in Python
         self.python_branches = []   # why branches that return to Python when taken could not compile
         self.entry_contexts = []    # assumptions of extra entries, checked by their users
@@ -225,7 +226,7 @@ class CompiledTransient:
         try:
             for call in block.calls:
                 layout.step_log, context.read_log = set(), set()
-                context.memo.clear()
+                context.forget_values()
                 member_mark = code.mark()
                 reader.call(call, [])
                 reads, stores = frozenset(context.read_log), set(layout.step_log)
@@ -307,6 +308,7 @@ class CompiledTransient:
         library = Library(context)
         library.component_drivers = self.component_drivers
         library.pointers = pointers
+        library.work_index = _BUFFERS.index("work")
         reader = Reader(code, context, library)
         reader.python_branches = self.python_branches
         code.reader = reader
@@ -318,7 +320,7 @@ class CompiledTransient:
         library_code = jit.Library(module)
         for index, data in enumerate(context.constants):
             library_code.set_pointer(f"constant_{index}", data.ctypes.data)
-        if self.python_steps:
+        if "python_step" in module.globals:
             library_code.set_pointer("python_step", ctypes.cast(self._callback, ctypes.c_void_p).value)
         return Function(library_code, "run", context.constants)
 
@@ -394,6 +396,8 @@ class CompiledTransient:
                             for member in order:
                                 reader.call(arguments[0].calls[member], [])
                     except Unsupported as error:
+                        if width and isinstance(error, outside.NoDerivatives):
+                            raise CompileFailure(str(error)) from None
                         code.reset(mark)
                         context.reset(context_mark)
                         self.python_steps[index] = describe(error)
@@ -629,6 +633,10 @@ class CompiledTransient:
     # ---- Python steps ---------------------------------------------------------------------
     def _run_python_step(self, index, address):
         try:
+            if index >= outside.FIRST:
+                number, row = divmod(index - outside.FIRST, outside.ROWS)
+                self.layout.outside_list[number].fill(self.layout, self.buffers, row)
+                return 0
             if self._tangent_mode:
                 self._python_step_tangents(index)
             else:
@@ -802,7 +810,10 @@ class CompiledTransient:
         """(rows, d rows / d x) at ``x``, or None."""
         n, m, k = len(self.unknowns), self.rows, self.lanes
         # Compiling the derivatives can move the buffers: do it before taking them.
-        derivative = self.derivative
+        try:
+            derivative = self.derivative
+        except CompileFailure:
+            return None
         buffers = self.buffers
         buffers["x"][:n] = x
         seeds = buffers["x_t"]
@@ -832,6 +843,55 @@ class CompiledTransient:
                 rows = buffers["out"][:m].copy()
         return rows, jacobian
 
+    @property
+    def outside(self):
+        """The Lookups whose function runs in Python, called from the compiled code."""
+        return self.layout.outside_list
+
+    def forget_outside(self):
+        """Empty the memos of functions that run in Python: a new solve may find them changed."""
+        self.layout.forget_outside()
+
+    def refresh_caches(self):
+        """Evaluate each compiled Lookup and Map in Python at the values the network holds now.
+
+        Compiled code follows the values without the caches these components
+        keep, and without the objects that functions run in Python return.
+        Both are brought up to date here; the values stay the compiled ones.
+        """
+        if self.python_steps or self.load_steps:
+            # Python has evaluated every component at the last point already.
+            return
+        found = self.__dict__.get("_cached")
+        if found is None:
+            components = [component for index in range(len(self.steps))
+                          for component in self._step_components(index)
+                          if self.component_drivers.get(id(component), (drivers.sequence,))[0]
+                          is not drivers.sequence]
+            found = self._cached = (tuple(components), len(self.layout.written), None)
+        components, written, keys = found
+        if not components:
+            return
+        if keys is None or written != len(self.layout.written):
+            # The values Python may write while evaluating them.
+            from fullflow.System.State import State
+
+            owned = set()
+            for component in components:
+                for value in list(vars(component).values()) + list(getattr(component, "_output_states", {}).values()):
+                    if isinstance(value, State):
+                        owned.add(id(value))
+            keys = tuple(key for key in self.layout.written if key[0] in owned and key[1] == "_value")
+            self._cached = (components, len(self.layout.written), keys)
+        for component in components:
+            try:
+                component.evaluate_states()
+            except Exception:
+                # Reading the component reports the error.
+                pass
+        if keys:
+            self.layout.scatter(self.buffers, keys)
+
     def changed_states(self):
         """Ids of States compiled as known values that no longer have those values."""
         from fullflow.System.State import State
@@ -858,6 +918,7 @@ class CompiledTransient:
             self.cache.__dict__.setdefault("_varying_states", set()).update(changed)
             return False
         self.layout.scatter(self.buffers)
+        self.refresh_caches()
         # Compiled Sequences leave their bookkeeping to one Python evaluation here.
         for index in self.compiled_sequence_steps:
             for component in self._step_components(index):

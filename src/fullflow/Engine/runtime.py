@@ -39,7 +39,7 @@ def _share_fixed_arrays(cache, compiled):
     from fullflow.System.Component import Component
     from fullflow.System.Components.Sequence import Sequence
 
-    if compiled is None or compiled.python_steps or compiled.load_steps:
+    if compiled is None or compiled.python_steps or compiled.load_steps or compiled.outside:
         stop_sharing(cache)
         return
     hooks = cache.__dict__.get("_solver_hooks")
@@ -140,6 +140,9 @@ def _reschedule(cache, program, missed):
 def check_compiled_again(cache):
     """Check every assumption of the compiled code at its next use, as model code may have run."""
     cache.__dict__.pop("_checked_compiled", None)
+    entry = cache.__dict__.get("_compiled_transient")
+    if entry is not None and entry[1] is not None:
+        entry[1].forget_outside()
 
 
 def evaluation_program(cache, max_passes: int, tolerance: float):

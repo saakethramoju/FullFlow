@@ -20,9 +20,10 @@ import types
 import numpy as np
 from llvmlite import ir
 
-from .emit import D, DP, I1, I64, Array, Scalar, Unsupported
-from .context import value_kind
+from .emit import D, DP, I1, I32, I64, Array, Scalar, Unsupported
+from .context import _same, value_kind
 from .reader import OPAQUE, LocalDict, LocalList, Unbound, contains_runtime, runtime
+from . import outside
 
 
 _PLAIN = (type(None), bool, int, float, complex, str, bytes, np.generic, np.ndarray, range, slice,
@@ -153,9 +154,12 @@ class Library:
     # ---- Dispatch ------------------------------------------------------------
     def handler(self, function):
         try:
-            return self.handlers.get(function)
+            found = self.handlers.get(function)
         except TypeError:
             return None
+        if found is None and isinstance(function, np.ufunc) and _is_special(function):
+            found = self.handlers[function] = self._special(function)
+        return found
 
     def known_result(self, function, args, kwargs):
         """``function(*args)`` computed now, for NumPy and math functions of known values.
@@ -341,6 +345,10 @@ class Library:
         h[drivers.accept_rate] = self.accept_rate
         h[drivers.restart_rate] = self.restart_rate
         h[drivers.end_trial] = self.end_trial
+        from fullflow.System.Components.Lookup import Lookup
+        h[drivers.lookup_step] = self.lookup_step
+        h[drivers.lookup_value] = self.lookup_value
+        h[Lookup._extract_output_value] = self.lookup_output
         h[drivers.record] = self.record
         h[drivers.start_derivatives] = self.start_derivatives
         h[drivers.derivative_change] = self.derivative_change
@@ -1788,6 +1796,111 @@ class Library:
                                    reader.call(module._current, [node.source]), direct=True)
         return None
 
+    # ---- SciPy special functions ----------------------------------------------------------
+    def _special(self, function):
+        """A ``scipy.special`` function of real numbers, computed by SciPy's own routine."""
+        name = function.__name__
+
+        def handler(reader, args, kwargs):
+            if kwargs or not any(runtime(value) for value in args):
+                return self.known_call(reader, function, args, kwargs)
+            if any(isinstance(value, Array) for value in args):
+                raise Unsupported(f"{name} of an array")
+            address = _special_address(name, len(args))
+            if address is None:
+                raise Unsupported(f"call of {name!r}")
+            code = reader.code
+            b = code.builder
+            values = [code.as_float(self.number(reader, value)) for value in args]
+            kind = ir.FunctionType(D, [D] * len(values) + [I32])
+            routine = b.inttoptr(I64(address), kind.as_pointer())
+
+            def call(numbers):
+                return b.call(routine, list(numbers) + [I32(0)])
+
+            numbers = [value.value for value in values]
+            result = call(numbers)
+            tangent = None
+            for index, value in enumerate(values):
+                moving = code.tangent(value)
+                if moving is None:
+                    continue
+                if name == "wrightomega":
+                    # w + log(w) = z gives dw/dz = w / (1 + w).
+                    slope = b.fdiv(result, b.fadd(result, D(1.0)))
+                else:
+                    # SciPy gives no derivative: a centred difference in this argument.
+                    size = b.call(code.intrinsic("llvm.maxnum", [D]),
+                                  [code.call_math("fabs", numbers[index]), D(1.0)])
+                    step = b.fmul(D(_SPECIAL_STEP), size)
+                    above, below = list(numbers), list(numbers)
+                    above[index] = b.fadd(numbers[index], step)
+                    below[index] = b.fsub(numbers[index], step)
+                    slope = b.fdiv(b.fsub(call(above), call(below)), b.fsub(above[index], below[index]))
+                tangent = code._add_t(tangent, code._scale(moving, slope))
+            return Scalar("f", result, tangent, numpy=True)
+
+        return handler
+
+    # ---- Lookups ------------------------------------------------------------------------
+    def lookup_step(self, reader, args, kwargs):
+        """A Lookup at its place among the components; see ``drivers.lookup_step``."""
+        from . import drivers
+
+        (component,) = args
+        code, context = reader.code, self.context
+        mark, context_mark = code.mark(), context.mark()
+        reader.call(drivers.lookup, [component])
+        if id(component.output) in context.layout.outside_outputs and not component._output_states:
+            # Readers call the function where they read it; nothing here needs it.
+            code.reset(mark)
+            context.reset(context_mark)
+        return None
+
+    def lookup_value(self, reader, args, kwargs):
+        """What a Lookup's function gives for its inputs; see ``drivers.lookup_value``."""
+        from . import drivers
+
+        (component,) = args
+        code, context = reader.code, self.context
+        layout = context.layout
+        keys = set()
+        context.reading.append(keys)
+        try:
+            call_args, call_kwargs = reader.call(drivers.lookup_inputs, [component])
+        finally:
+            context.reading.pop()
+        for outer in context.reading:
+            outer.update(keys)
+        if id(component.output) not in layout.outside_outputs:
+            mark, context_mark = code.mark(), context.mark()
+            guards = len(context.guards)
+            try:
+                result = reader.call(component.callable, list(call_args), dict(call_kwargs))
+                if runtime(result) or (not contains_runtime(result) and (
+                        value_kind(result) is not None or _same(component.output._value, result))):
+                    return result
+                reason = "its function returns an object, not a number"
+            except Unsupported as error:
+                reason = str(error)
+            if not component._plain_inputs():
+                raise Unsupported(f"{reason}, in a Lookup with input priorities")
+            code.reset(mark)
+            context.reset(context_mark)
+            # What the function itself reads is Python's business from here on.
+            for key in list(context.guards)[guards:]:
+                del context.guards[key]
+            layout.outside_reasons[id(component)] = reason
+        return outside.evaluate(self, reader, component, call_args, call_kwargs, keys)
+
+    def lookup_output(self, reader, args, kwargs):
+        """``Lookup._extract_output_value``: a function that runs in Python keeps its outputs by name."""
+        from fullflow.System.Components.Lookup import Lookup
+
+        if len(args) == 3 and not kwargs and type(args[1]) is outside.Result:
+            return outside.output(self.context, reader, args[1], args[2])
+        return reader.inline(Lookup._extract_output_value, list(args), kwargs)
+
     def record(self, reader, args, kwargs):
         """One tracked value into its slot on the recorder."""
         recorder, index, source = args
@@ -1807,6 +1920,8 @@ class Library:
         kind = ir.FunctionType(ir.IntType(32), [DP.as_pointer()])
         address = ctypes.cast(function.call, ctypes.c_void_p).value
         status = b.call(b.inttoptr(I64(address), kind.as_pointer()), [reader.code.function.args[0]])
+        # The other function may store to anything.
+        self.context.forget_values()
         return Scalar("i", b.sext(status, I64))
 
     def new_zeros(self, reader, args, kwargs):
@@ -3131,6 +3246,48 @@ def _divide(builder, index, size):
 
 
 _LAPACK = {}
+_SPECIAL = {}
+# Relative step of a centred difference of a special function.
+_SPECIAL_STEP = 2.220446049250313e-16 ** (1.0 / 3.0)
+
+
+def _is_special(function):
+    """True for a function of ``scipy.special``."""
+    try:
+        from scipy import special
+    except ImportError:
+        return False
+    return getattr(special, getattr(function, "__name__", ""), None) is function
+
+
+def _capsule_names():
+    api = ctypes.pythonapi
+    api.PyCapsule_GetName.restype = ctypes.c_char_p
+    api.PyCapsule_GetName.argtypes = [ctypes.py_object]
+    api.PyCapsule_GetPointer.restype = ctypes.c_void_p
+    api.PyCapsule_GetPointer.argtypes = [ctypes.py_object, ctypes.c_char_p]
+    return api
+
+
+def _special_address(name, count):
+    """Address of SciPy's routine for special function ``name`` of ``count`` real numbers, or None."""
+    key = (name, count)
+    if key not in _SPECIAL:
+        address = None
+        try:
+            from scipy.special import cython_special
+            routines = cython_special.__pyx_capi__
+        except (ImportError, AttributeError):
+            routines = {}
+        api = _capsule_names()
+        wanted = "double (" + "double, " * count + "int __pyx_skip_dispatch)"
+        for candidate in [name] + [f"__pyx_fuse_{index}{name}" for index in range(8)]:
+            capsule = routines.get(candidate)
+            if capsule is not None and api.PyCapsule_GetName(capsule).decode() == wanted:
+                address = api.PyCapsule_GetPointer(capsule, api.PyCapsule_GetName(capsule))
+                break
+        _SPECIAL[key] = address
+    return _SPECIAL[key]
 
 
 def _lapack(name):
@@ -3140,10 +3297,6 @@ def _lapack(name):
         from scipy.linalg import cython_lapack
 
         capsule = cython_lapack.__pyx_capi__[name]
-        api = ctypes.pythonapi
-        api.PyCapsule_GetName.restype = ctypes.c_char_p
-        api.PyCapsule_GetName.argtypes = [ctypes.py_object]
-        api.PyCapsule_GetPointer.restype = ctypes.c_void_p
-        api.PyCapsule_GetPointer.argtypes = [ctypes.py_object, ctypes.c_char_p]
+        api = _capsule_names()
         address = _LAPACK[name] = api.PyCapsule_GetPointer(capsule, api.PyCapsule_GetName(capsule))
     return address
