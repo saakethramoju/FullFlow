@@ -31,14 +31,15 @@ Ratios only. Each flight was compared with 5.0.1 track by track.
 
 | Flight | Repeat speedup | First solve speedup, later runs | First solve speedup, first run ever | Worst track difference | Repeat equals first |
 | --- | --- | --- | --- | --- | --- |
-| a. As it is, 35 s | 102x | 3.7x | 1.3x | 1.5e-7 | exactly |
+| a. As it is, 35 s | 97x to 103x | 3.7x | 1.3x | 1.5e-7 | exactly |
 | b. 300 s, through shutdown and past apogee | 174x | 16x | 5.3x | 3.1e-7 | exactly |
-| c. Steady wind and tilted rail | 106x | 4.2x | 1.3x | 2.3e-8 | exactly |
+| c. Steady wind and tilted rail | 99x to 111x | 4.2x | 1.3x | 2.3e-8 | exactly |
 | d. `event=True` on both tank valves | 171x | 30x | 10x | 2.9e-7 | exactly |
 | e. 10 Hz `sample_rate` on both tank valves | 117x | 10x | 3.4x | 2.6e-7 | exactly |
 | g. As it is, to apogee | 154x | 11x | 3.2x | 1.6e-7 | exactly |
 
 - Every component runs compiled. No step is handed back to Python in any of the six flights.
+- Flights a and c were timed several times over the day, each against 5.0.1 timed in the same hour. The machine's speed moved by a few percent between those hours, and these two sit at the 100x mark, so a range is given.
 - The 300 s flight has 8.6 times the steps of the 35 s one and takes 2.6 times as long, so the time for a step does not grow.
 - Flight f, `accuracy` against a very small `dt`, is under "The `accuracy` argument" below.
 - A Monte Carlo sample (restore a snapshot, set inputs, `initialize()`, `solve()`) is 81 times faster than in 5.0.1, whether the snapshot was taken before or after the first `initialize()`. The first sample with a changed input compiles once. No later sample does.
