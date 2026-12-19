@@ -1428,6 +1428,7 @@ the problem and the output you want, not how to solve it.
 | --- | --- | --- | ---: |
 | `dt`, `t_final` | `Transient`, steady sweeps | Nominal timestep and end time. | required |
 | `rtol` | both | Acceptance test on `max(abs(scaled_residual))`. | steady `1e-2`, transient `1e-8` |
+| `accuracy` | `Transient` | Largest estimated error of each step, as a fraction of each value. FullFlow then chooses its own steps, and `dt` sets how often results are kept. | none: backward Euler steps of `dt` |
 | `ignore_balances` | both | Names of user `Balance` objects to leave out, or `"all"`. | none |
 | `static` | `SteadyState` | Evaluate the components once without solving. | `False` |
 | `exceptions` | steady sweeps | Components that keep their transient equations. | none |

@@ -440,11 +440,12 @@ class Lane:
 
     # ---- Running ------------------------------------------------------------------
     def run(self, t_final, nominal_dt, rtol, breakpoints, summary, history, settings=None,
-            state_settings=None, plain=True, statistics=False):
+            state_settings=None, plain=True, statistics=False, accuracy=None):
         """Solve steps from the network's time on the buffers; returns how many were accepted.
 
         ``plain`` False starts with a single step instead of a run of plain ones.
         ``statistics`` prints the progress line of each accepted step when the run ends.
+        ``accuracy`` takes every step with its error held below that fraction of each value.
         ``unfinished``, ``events_in_interval``, ``last_issue`` and ``sensor_events``
         then hold what the general loop carries from one step to the next.
         """
@@ -465,7 +466,15 @@ class Lane:
                        and settings is not None and state_settings is not None)
             if self.sampled and not special:
                 return 0
-            if plain and self._ready(nominal_dt):
+            if accuracy is not None:
+                if saved is not None:
+                    context.trial = saved[0]
+                if special:
+                    self.accuracy_reason = self.special.prepare_accuracy()
+                    if self.accuracy_reason is None and self._ready_special(nominal_dt, state_settings):
+                        taken = self._compiled_steps(t_final, nominal_dt, rtol, breakpoints, summary, history,
+                                                     plain=False, accuracy=accuracy)
+            elif plain and self._ready(nominal_dt):
                 steps = self._compiled_steps if self.stepper is not None else self._steps
                 taken = steps(t_final, nominal_dt, rtol, breakpoints, summary, history)
             elif special:
@@ -718,7 +727,8 @@ class Lane:
                      accepted_controls, older, summary, history)
         return len(steps)
 
-    def _compiled_steps(self, t_final, nominal_dt, rtol, breakpoints, summary, history, plain=True):
+    def _compiled_steps(self, t_final, nominal_dt, rtol, breakpoints, summary, history, plain=True,
+                        accuracy=None):
         """``_steps`` with the step loop in compiled code, and the steps between its runs taken singly."""
         from fullflow.Engine.newton import JacobianModel
         from . import stepping
@@ -823,6 +833,9 @@ class Lane:
         special = self.special if self.settings is not None else None
         if special is not None:
             special.begin(full)
+            if accuracy is not None and not special.start_accuracy(accuracy):
+                special.reason = "the first commands need Python"
+                return 0
         by_special = False
         while True:
             if plain:
@@ -866,7 +879,7 @@ class Lane:
             if full and special.changed:
                 # A full history keeps this point with its note, as the last of the run.
                 break
-            plain = self._plain_next(float(row[0]), nominal_dt, breakpoints)
+            plain = accuracy is None and self._plain_next(float(row[0]), nominal_dt, breakpoints)
         if not rows:
             return 0
         elapsed = (time.perf_counter() - began) / sum(len(part) for part in rows)
@@ -907,6 +920,8 @@ class Lane:
                                   in zip(self.controls, get("controls")))
         older = (get("oldest"), float(inputs[6])) if flags[stepping.HAS_OLDER] else None
         adjust = (lambda: self._after_special(flags, by_special)) if special is not None else None
+        if special is not None:
+            special.end_accuracy()
         return self._finish(steps, model, scale_step, get("prior"), get("last"), float(inputs[4]),
                             float(inputs[5]), accepted_controls, older, summary, history,
                             guards=not by_special, adjust=adjust)

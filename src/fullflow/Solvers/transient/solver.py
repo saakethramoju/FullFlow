@@ -5,11 +5,12 @@ from __future__ import annotations
 from typing import Any
 import math
 import time
+import warnings
 
 from rich.console import Console
 
 from fullflow.Solvers.steady_state.settings import LeastSquaresSettings, StateEvaluationSettings
-from fullflow.Exceptions import SensorDataStop, TransientStepError
+from fullflow.Exceptions import FullFlowConfigurationError, SensorDataStop, TransientStepError
 from fullflow.Exports.HDF5 import run_group_path
 
 from .diagnostics import TransientPrinter
@@ -234,8 +235,15 @@ class Transient:
         rtol: float = 1e-8,
         ignore_balances=None,
         group: str | None = None,
+        accuracy: float | None = None,
     ):
-        """Advance the network from its current time to ``t_final``."""
+        """Advance the network from its current time to ``t_final``.
+
+        With ``accuracy``, FullFlow chooses its own steps and keeps the estimated
+        error of each one below that fraction of each value. ``dt`` then sets
+        only how often results are kept and commands held through a step are
+        updated.
+        """
         return self._solve_once(
             dt=dt,
             t_final=t_final,
@@ -249,6 +257,7 @@ class Transient:
             force_steady=None,
             force_steady_exceptions=None,
             metadata={"solve_type": "transient"},
+            accuracy=accuracy,
         )
 
     def initialize(
@@ -494,6 +503,16 @@ class Transient:
             # Not tried again at the start of every solve.
             cache._early_steps = compiled
 
+    def _require_accuracy(self, lane):
+        """Stop with the reason when steps of a chosen accuracy cannot be taken on this network."""
+        from fullflow.Engine.runtime import python_notes
+
+        if lane is None or lane.special is None:
+            notes = python_notes(self._cache()) if self._runtime_cache is not None else []
+            why = f" {notes[0][0]}: {notes[0][1]}." if notes else ""
+            raise FullFlowConfigurationError(
+                "accuracy needs the whole network to run as compiled code, and this one does not." + why)
+
     def _plain_steps(self, switches):
         """What solves runs of plain steps on the compiled code, or None."""
         cache = self._cache()
@@ -557,11 +576,19 @@ class Transient:
         force_steady_exceptions=None,
         group_path: str = "transient",
         metadata: dict[str, Any] | None = None,
+        accuracy: float | None = None,
     ):
         """Advance the network from its current time to ``t_final``."""
+        if accuracy is not None:
+            accuracy = float(accuracy)
+            if not 0.0 < accuracy < 1.0:
+                raise ValueError("accuracy must be a fraction between 0 and 1, such as 1e-6.")
+            if force_steady is not None:
+                raise ValueError("accuracy applies to transient solves, not to quasi-steady sweeps.")
         self._linearization_source = None
         self._last_result = None
         self._linearization_issue = None
+        self._accuracy_warned = False
         self._ignore_balances = ignore_balances
         self._force_steady = force_steady
         self._force_steady_exceptions = force_steady_exceptions
@@ -643,6 +670,8 @@ class Transient:
         run_metadata = dict(metadata or {})
         run_metadata.update(cache.dynamic_mode_summary())
         run_metadata["history"] = history
+        if accuracy is not None:
+            run_metadata["accuracy"] = accuracy
         stop_reason = None
         self.event_records = switches.records
         self.event_probes = 0
@@ -683,6 +712,33 @@ class Transient:
                     if verbose:
                         self.printer.print_sequence_abort(abort_record)
                 break
+
+            if accuracy is not None:
+                lane = self._plain_steps(switches)
+                self._require_accuracy(lane)
+                began = time.perf_counter()
+                lane.verbose = verbose
+                taken = lane.run(t_final, transient_settings.dt, least_squares_settings.rtol,
+                                 sequence_breakpoints, summary_stats, self.history, transient_settings,
+                                 state_settings, plain=False, statistics=statistics, accuracy=accuracy)
+                if not taken:
+                    if getattr(lane, "accuracy_reason", None):
+                        raise FullFlowConfigurationError(f"accuracy is not available here: {lane.accuracy_reason}.")
+                    reason = lane.special.reason or "the compiled steps could not start"
+                    raise TransientStepError(
+                        f"The transient could not continue with accuracy={accuracy:g} "
+                        f"at t = {current_time:.9g}: {reason}.")
+                step_seconds += time.perf_counter() - began
+                self._linearization_issue = lane.last_issue
+                if lane.special.missed is not None and not self._accuracy_warned:
+                    # Said once for each solve, where it first happens.
+                    self._accuracy_warned = True
+                    warnings.warn(
+                        f"accuracy={accuracy:g} could not be reached near t = {lane.special.missed:.6g}: "
+                        "no step small enough could be solved there. Such stretches are followed less "
+                        "closely; work_statistics['accuracy_missed_steps'] counts them.",
+                        RuntimeWarning, stacklevel=4)
+                continue
 
             if unfinished_endpoint is None and pending_abort_time is None:
                 lane = self._plain_steps(switches)

@@ -23,7 +23,7 @@ Every number in the tables was measured. Where the text estimates something that
 | Monte Carlo sample: no compiling from the second sample on, within 10% of a plain repeat | First part met | One compilation, at the first sample whose inputs differ. A sample takes 27% longer than a plain repeat |
 | `verbose=True`, `statistics=True`: same solve time plus printing | Met | Compiled steps are used. 8% longer with a line for each of 350 steps written to a file |
 | Linearization exact to rounding | Unchanged | Still done by the 5.0.1 code |
-| `accuracy` argument | Not started | |
+| With `accuracy`, the actual error falls as the setting is tightened | Met on the models with a known answer | Four models, settings 1e-3 to 1e-9: every error is within 20 times the setting, and each is at least 5 times smaller than the one before |
 
 ## A private vehicle model
 
@@ -40,7 +40,7 @@ Ratios only. Each flight was compared with 5.0.1 track by track.
 
 - Every component runs compiled. No step is handed back to Python in any of the six flights.
 - The 300 s flight has 8.6 times the steps of the 35 s one and takes 2.6 times as long, so the time for a step does not grow.
-- Flight f needs the `accuracy` argument, which does not exist yet.
+- Flight f, `accuracy` against a very small `dt`, is under "The `accuracy` argument" below.
 - A Monte Carlo sample (restore a snapshot, set inputs, `initialize()`, `solve()`) is 81 times faster than in 5.0.1, whether the snapshot was taken before or after the first `initialize()`. The first sample with a changed input compiles once. No later sample does.
 - Where the 35 s repeat goes: compiled code 63%, Python around it 37%.
 
@@ -55,6 +55,47 @@ What is left inside this method: of the 320 ms, 184 ms is compiled code and 136 
 ### Why `initialize()` is not 100 times faster
 
 In 5.0.1 it takes 42 ms from a consistent network and 72 ms from one with no history. It now takes 10 ms and 16.5 ms. The arithmetic in it takes 0.1 ms. The rest is bookkeeping that 5.0.1's rules require at the start of every solve: every component is evaluated once in Python to find its equations (about 5 ms when nothing is cached), every assumption of the compiled code is checked against 18 MB of tables (2.5 ms), a point to return to is saved (2 ms), and values are copied in and out (1.4 ms). The target of 100x was set before these were measured and cannot be met without dropping one of those checks.
+
+## The `accuracy` argument
+
+Each step is worked out with 1, 2, 3 and more backward Euler substeps and the answers are combined so that their errors cancel (extrapolation). It is built from the same compiled step as everything else, so switches, samples, Sensors and algebraic equations need nothing new.
+
+**Models with a known answer** (worst error of the tracked value against the exact one, over the run):
+
+| Model | Plain steps | `1e-3` | `1e-5` | `1e-7` | `1e-9` |
+| --- | --- | --- | --- | --- | --- |
+| Decay, `dt=0.1` | 4.9e-2 | 3.0e-4 | 3.8e-6 | 3.9e-8 | 3.8e-10 |
+| Oscillator, `dt=0.1`, 10 time units | 3.7e-1 | 3.8e-4 | 6.3e-6 | 1.3e-7 | 1.6e-9 |
+| Step solves, decay | 20 | 87 | 200 | 354 | 534 |
+| Step solves, oscillator | 100 | 600 | 1,000 | 1,506 | 2,100 |
+
+**`33predator_prey`**, 60 years. The example's own plain steps (`dt=0.01`, 6,000 steps) end 69% away from the converged answer. With results kept every half year:
+
+| Setting | Step solves | Solve time | Final values against the `1e-11` run |
+| --- | --- | --- | --- |
+| `accuracy=1e-5` | 3,080 | 0.033 s | 2.6e-4 |
+| `accuracy=1e-7` | 4,795 | 0.045 s | 3.1e-7 |
+| `accuracy=1e-9` | 8,180 | 0.074 s | 1.5e-8 |
+
+5.0.1 takes 1.5 s for the answer that is 69% off.
+
+**Flight f on a private vehicle model**, 35 s with its valves sampled at 10 Hz, so that the controller is the same at every step size. Every track is compared with the `accuracy=1e-6` run at the 351 times all runs keep, against the track's largest value:
+
+| Run | Step solves | Repeat time, against plain `dt` | Median track difference | Tracks more than 1e-3 away |
+| --- | --- | --- | --- | --- |
+| Plain steps, `dt` | 600 | 1.0 | 2.3e-3 | 45 of 75 |
+| Plain steps, `dt/16` | 6,082 | 3.0 | 1.8e-4 | 29 |
+| Plain steps, `dt/32` | 11,804 | 4.8 | 4.5e-5 | 8 |
+| `accuracy=1e-4` | 3,223 | 4.2 | 3.1e-6 | 4 |
+| `accuracy=1e-5` | 4,738 | 5.8 | 2.9e-6 | 2 |
+| `accuracy=1e-6` | 34,504 | 38 | the reference | |
+
+- Plain steps approach the `accuracy` runs as `dt` falls, at the rate of a first-order method. At `dt/32` they are still 14 times further away than `accuracy=1e-4`, for more time. The run at `dt/64` did not finish within 280 s and was stopped.
+- The tracks that stay 1e-3 apart are valve commands and what follows them closely: a decision at a sample time that falls the other way moves them by their whole range.
+- At `1e-6`, 65 of the 350 stretches could not be followed that closely. Right after a valve moves, the model changes faster than any step that could be solved. Those stretches are followed less closely, and the solve gives a warning. That is why `1e-6` costs so much more than `1e-5`.
+- A repeat equals the first solve exactly at every setting.
+
+Not done for `accuracy`: it needs the whole network compiled (there is no Python route), and the substeps are directed from Python. A step solve takes about 0.18 ms on this model, of which about 0.08 ms is compiled code.
 
 ## Examples: transient solves
 
@@ -214,7 +255,6 @@ Imports are now most of a short script: FullFlow 0.20 s, FullPlot 0.35 s, Thermo
 
 ## Not done
 
-- The `accuracy` argument, and flight f.
 - Steady solves and linearization on compiled code.
 - Hand-written C versions in `context/limits`.
 - A step loop compiled once for all models.

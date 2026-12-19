@@ -39,10 +39,48 @@ solving the consistency equations.
 ## Accuracy
 
 `rtol` controls nonlinear residual acceptance; it does not estimate integration
-error. Backward Euler is first order in time. Repeat a run from the same initial
-snapshot with `dt` halved and compare the outputs, extrema, and event times that
-matter for the model. Continue refining until those changes are acceptable.
+error. Backward Euler is first order in time: halving `dt` only halves the error.
+Without `accuracy`, repeat a run from the same initial snapshot with `dt` halved
+and compare the outputs, extrema, and event times that matter for the model.
 Reducing `rtol` alone cannot remove timestep error.
+
+### The `accuracy` argument
+
+```python
+Transient(network).solve(dt=0.1, t_final=35.0, accuracy=1e-6)
+```
+
+With `accuracy`, FullFlow chooses its own steps and keeps the estimated error of
+each one below that fraction of each unknown. `dt` then sets only how often
+results are kept. A looser setting such as `1e-3` already removes most of the
+timestep error; a tighter one takes more work.
+
+Each step is worked out several times, with 1, 2, 3 and more backward Euler
+substeps, and the answers are combined so that their errors cancel. The last two
+combinations show how large the remaining error is. If it is too large the step
+is taken again, shorter. Every substep is an ordinary backward Euler step, so
+algebraic equations, bounds, switches, samples and Sensor events work as they
+do without `accuracy`.
+
+What to know:
+
+- Results are kept at the same times as without `accuracy`: every `dt`, and at
+  switches and command boundaries.
+- "That fraction of each unknown" is measured against the largest size the
+  unknown has had in the run. An unknown that stays below 0.001 is held to an
+  absolute error of 0.001 times `accuracy`.
+- A `Sequence` function that acts on the last accepted values of its inputs,
+  with neither `event=True` nor `sample_rate`, acts once for each `dt`, and its
+  command is held in between. Without `accuracy` it acts once for each step,
+  which is the same thing.
+- `.derivative` values are combined in the same way but are not part of the
+  error estimate, because a rate jumps wherever its quantity has a kink.
+- Right after a switch, a model can change faster than any step FullFlow is
+  able to solve. Such a stretch is followed less closely, down to one backward
+  Euler step of `dt`. The solve then gives a `RuntimeWarning` that names the
+  first such time, and `work_statistics["accuracy_missed_steps"]` counts them.
+- The whole network has to run as compiled code. If it does not, the solve
+  stops with a `FullFlowConfigurationError` that names what runs in Python.
 
 ## Equations
 

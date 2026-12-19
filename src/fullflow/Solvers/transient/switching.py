@@ -195,6 +195,13 @@ class Switching:
         self.mode_models = {}
         self.settle_ready = False
         self.settled = self.changed = self.sensor_events = False
+        # Steps of a chosen accuracy: the size the last one suggests, and the largest value each
+        # judged number has had. None for ``accuracy`` takes plain backward Euler steps.
+        self.reach = None
+        self.peaks = None
+        self.accuracy = None
+        self.tight = None       # how closely substeps are solved
+        self.missed = None      # the first time the accuracy could not be reached
 
     # ---- Reading and writing the buffers ---------------------------------------------
     def _save(self):
@@ -281,8 +288,14 @@ class Switching:
         self.lane.put("flags", flags)
 
     # ---- One attempt -----------------------------------------------------------------
-    def _attempt(self, t_new, dt, rtol, guess=None):
-        """Solve an uncommitted step from the accepted point; False when it did not converge."""
+    def _attempt(self, t_new, dt, rtol, guess=None, plain=False):
+        """Solve an uncommitted step from the accepted point; False when it did not converge.
+
+        With an accuracy to keep, the step is taken as that needs, unless ``plain`` asks
+        for the one backward Euler step itself.
+        """
+        if self.accuracy is not None and not plain:
+            return self._accurate_attempt(t_new, dt, rtol)
         lane = self.lane
         compiled, step = lane.compiled, lane.step
         self._context(dt, False)
@@ -317,7 +330,8 @@ class Switching:
         lane = self.lane
         compiled = lane.compiled
         values = compiled.buffers["values"]
-        if not compiled.call_entry(self.commit):
+        # A step of a chosen accuracy has shifted its histories itself; only held commands are left.
+        if not compiled.call_entry(self.commit if self.accuracy is None else self.outputs):
             raise Leave("accepting the step needs Python")
         inputs, flags = lane.get("inputs"), lane.get("flags")
         prior, last = lane.get("prior"), lane.get("last")
@@ -479,7 +493,8 @@ class Switching:
             else:
                 # The matrix of the last probe of this size under the same commands.
                 self._recall_model(k)
-            if not self._attempt(t0 + dt, dt, rtol):
+            # A probe is a difference over backward Euler steps, whatever the accuracy of the run.
+            if not self._attempt(t0 + dt, dt, rtol, plain=True):
                 raise Leave("a rate probe did not converge: " + self.why)
             self.probe_models[k] = ((t0, h0), self._save_arrays(self._MODEL))
             self.mode_models[(self._mode(), k)] = self.probe_models[k][1]
@@ -918,6 +933,9 @@ class Switching:
         if not switches._requests_from(t_new, end_guards):
             return t_new, dt, x0, False, ()
         end_x = values[lane.unknown_slots].copy()
+        # Steps of a chosen accuracy are not taken the same way twice: the point that showed
+        # the switch is kept, since solving to it again may stop just short of it.
+        high_point = self._save() if self.accuracy is not None else None
         self._restore(saved)
         self._forget()
         low, high = t_start, t_new
@@ -947,6 +965,8 @@ class Switching:
             candidate_x = values[lane.unknown_slots].copy()
             if switches._requests_from(candidate, guards):
                 high, high_guards, high_x = candidate, guards, candidate_x
+                if high_point is not None:
+                    high_point = self._save()
             else:
                 low, low_guards, low_x = candidate, guards, candidate_x
             self._forget()
@@ -955,12 +975,257 @@ class Switching:
             return found[0], found[1], found[2], True, found[4]
         self._restore(saved)
         self._forget()
-        if not self._attempt(high, high - t_start, rtol, high_x):
+        if high_point is not None:
+            self._restore(high_point)
+        elif not self._attempt(high, high - t_start, rtol, high_x):
             raise Leave("the step to the switch did not converge: " + self.why)
         requested = switches._requests_from(high, self._guards())
         if not requested:
             raise Leave("could not reproduce a switch")
         return high, high - t_start, x0, True, requested
+
+    # ---- Steps of a chosen accuracy ------------------------------------------------------
+    # A step is worked out with 1, 2, 3 and 4 backward Euler substeps. The error of each
+    # answer falls in whole powers of the substep, so combining the answers cancels one
+    # power after another. The last two combinations differ by about the error that is left.
+    _SUBSTEPS = (1, 2, 3, 4, 5, 6, 7, 8)
+    # A value that stays below this is held to an absolute error, of this times the accuracy.
+    _SMALL = 1.0e-3
+    # The least closely a stretch is followed before it is taken as one backward Euler step.
+    _COARSEST = 1.0e-2
+
+    def prepare_accuracy(self):
+        """Compile what only steps of a chosen accuracy use; the reason when the network cannot take them.
+
+        The buffers may move: call before loading.
+        """
+        from fullflow.Engine.compiler import drivers
+
+        if self.__dict__.get("substep") is not None:
+            return None
+        lane = self.lane
+        compiled = lane.compiled
+        layout = compiled.layout
+        clock, context = lane.network.time, lane.rates
+        # A Sequence function that acts on the last accepted values of its inputs is a controller
+        # that acts once for each step. Here it acts once for each time results are kept at, and
+        # its command is held in between, as a Sequence that holds its command through a step does.
+        acting = [sequence for sequence in lane.sequences
+                  if getattr(sequence, "_function_sequence", False) and sequence._has_primary_sequence
+                  and not (sequence._event_enabled or sequence._continuous_feedback
+                           or sequence._sample_enabled or sequence._step_held)
+                  and any(type(item) is State for item in sequence._input_list)]
+        slots = [layout.find(sequence, "_step_held") for sequence in acting]
+        if any(slot is None or slot.buffer != "values" for slot in slots):
+            return "a Sequence acts on accepted values in a way the compiled code does not hold"
+        self.acting = np.array([slot.offset for slot in slots], dtype=np.intp)
+        # A substep shifts histories and rates, as an accepted step does, and nothing else.
+        self.substep = compiled.entry(drivers.accept_step, [
+            clock, (), lane.shifted, context, lane.nodes, (), (), (), lane.recorder])
+        self.contexts.append(compiled.entry_contexts[-1])
+        # The time results are kept at: commands held through a step take their new values.
+        self.outputs = compiled.entry(drivers.accept_step, [
+            clock, (), (), context, (), lane.sequences, (), (), lane.recorder])
+        self.contexts.append(compiled.entry_contexts[-1])
+        # The start of a run: the acting Sequences give their first command.
+        self.first_commands = compiled.entry(drivers.accept_step, [
+            clock, (), (), context, (), tuple(acting), (), (), lane.recorder]) if acting else None
+        if acting:
+            self.contexts.append(compiled.entry_contexts[-1])
+        smooth = np.zeros(layout.sizes["values"], dtype=bool)
+        for key in layout.written:
+            slot = layout.slots.get(key)
+            if slot is not None and slot.buffer == "values" and slot.kind == "f":
+                smooth[slot.offset:slot.offset + slot.size] = True
+        # Whole numbers and flags are not combined: they keep the finest answer.
+        self.smooth = smooth
+        # The error is judged on the unknowns. Rates that derivatives report jump where a
+        # quantity has a kink, and no step is small enough for a jump.
+        self.judged = np.asarray(lane.unknown_slots, dtype=np.intp)
+        return None
+
+    def start_accuracy(self, accuracy):
+        """Begin steps of a chosen accuracy on the loaded buffers; False when Python is needed."""
+        lane = self.lane
+        self.accuracy = accuracy
+        values = lane.compiled.buffers["values"]
+        values[self.acting] = 1.0
+        return self.first_commands is None or lane.compiled.call_entry(self.first_commands)
+
+    def end_accuracy(self):
+        """The network gets its Sequences back as they are: only the run held their commands."""
+        if self.accuracy is not None and len(self.acting):
+            self.lane.compiled.buffers["values"][self.acting] = 0.0
+
+    def _accuracy_error(self, fine, coarse, start, accuracy):
+        """How many times the allowed error two answers for the unknowns differ by."""
+        size = np.maximum(self.peaks, np.maximum(np.abs(fine), np.abs(start)))
+        scale = np.maximum(size, self._SMALL * np.maximum(size, 1.0))
+        error = np.abs(fine - coarse) / (accuracy * scale)
+        if not np.all(np.isfinite(error)):
+            return math.inf
+        return float(np.max(error, initial=0.0))
+
+    def _extrapolated(self, now, size, end, accuracy, rtol, most):
+        """One step from ``now`` to ``end``: (error against the allowed one, rows used), or None.
+
+        At most ``most`` rows of substeps are worked out; fewer when their answers already agree.
+
+        With an error of at most 1 the buffers hold the combined answer, made
+        consistent; otherwise they are as they were. None when a substep did not
+        converge. ``self.counts`` adds up what the attempts took.
+        """
+        lane = self.lane
+        compiled = lane.compiled
+        buffers = compiled.buffers
+        values = buffers["values"]
+        unknowns = self.judged
+        start = self._save()
+        smooth = self.smooth
+        if len(smooth) != len(values):
+            smooth = np.pad(smooth, (0, len(values) - len(smooth)))
+        table = []
+        error, used = math.inf, 0
+        total = [0, 0, 0]
+        matrices = self._save_arrays(self._MODEL)
+
+        def give_up():
+            self._restore(start)
+            self._restore_arrays(matrices)
+            self._forget()
+            self.counts = tuple(total)
+
+        for j, count in enumerate(self._SUBSTEPS[:most]):
+            if j:
+                self._restore(start)
+            h = size / count
+            for index in range(count):
+                self._forget()
+                t_sub = end if index == count - 1 else now + (index + 1) * h
+                before = self._save() if self.tight < rtol else None
+                solved = self._attempt(t_sub, h, self.tight, plain=True)
+                total = [a + b for a, b in zip(total, self.counts)]
+                while not solved and before is not None and self.tight < rtol \
+                        and self.why in (_WHY[stepping.NO_DESCENT], _WHY[stepping.NOT_CONVERGED]):
+                    # Newton stops where rounding stops it. Substeps are then solved as closely
+                    # as this model allows, for the rest of the run.
+                    self.tight = min(rtol, 10.0 * self.tight)
+                    self._restore(before)
+                    self._restore_arrays(matrices)
+                    self._forget()
+                    solved = self._attempt(t_sub, h, self.tight, plain=True)
+                    total = [a + b for a, b in zip(total, self.counts)]
+                if not solved:
+                    give_up()
+                    return None
+                if not compiled.call_entry(self.substep):
+                    raise Leave("accepting a substep needs Python")
+            row = [values.copy()]
+            for k in range(1, j + 1):
+                finer, coarser = row[k - 1], table[j - 1][k - 1]
+                with np.errstate(invalid="ignore", over="ignore"):
+                    change = (finer - coarser) / (count / self._SUBSTEPS[j - k] - 1.0)
+                row.append(np.where(smooth & np.isfinite(change), finer + change, finer))
+            table.append(row)
+            if j:
+                error = self._accuracy_error(row[j][unknowns], row[j - 1][unknowns], start[0][unknowns], accuracy)
+                used = j + 1
+                if error <= 1.0:
+                    break
+        if not error <= 1.0:
+            give_up()
+            return error, used
+        values[:] = table[-1][-1]
+        try:
+            # The combined answer meets the algebraic equations only to its own accuracy.
+            self._settle(end, rtol, self._references())
+        except Leave:
+            give_up()
+            return None
+        buffers["second"][self.second_slots] = math.nan
+        self.peaks = np.maximum(self.peaks, np.abs(values[unknowns]))
+        self.counts = tuple(total)
+        return error, used
+
+    def _accurate_attempt(self, t_new, dt, rtol):
+        """``_attempt`` with the error of every step held below ``self.accuracy``.
+
+        The way from the accepted point to ``t_new`` is taken in as many steps
+        as the accuracy needs. True leaves the buffers at ``t_new``, consistent,
+        with that point as their history.
+        """
+        lane = self.lane
+        values = lane.compiled.buffers["values"]
+        if self.peaks is None:
+            self.peaks = np.abs(values[self.judged])
+        allowed = self.accuracy
+        # Substeps are solved more closely than the error they are combined to reach.
+        if self.tight is None:
+            self.tight = max(min(rtol, 1.0e-3 * allowed), 1.0e-13)
+        smallest = 1.0e-6 * max(abs(dt), 1.0e-300)
+        reach = self.reach if self.reach is not None else dt
+        now = t_new - dt
+        counts = [0, 0, 0]
+        begun = self._save()
+        peaks = self.peaks
+        unsolved = 0
+        while now < t_new:
+            # More rows for a smaller error: each row cancels one more power of the step.
+            most = int(min(max(math.ceil(-0.75 * math.log10(allowed)) + 1, 3), len(self._SUBSTEPS)))
+            left = t_new - now
+            # The rest of the way in one step, or in two equal ones, rather than a sliver at the end.
+            whole = reach >= left * (1.0 - 1.0e-9)
+            size = left if whole else (0.5 * left if reach > 0.5 * left else reach)
+            found = self._extrapolated(now, size, t_new if whole else now + size, allowed, rtol, most)
+            counts = [a + b for a, b in zip(counts, self.counts)]
+            if found is None:
+                unsolved += 1
+                reach = 0.25 * size
+            elif found[0] > 1.0:
+                unsolved = 0
+                reach = size * max(0.1, 0.9 * found[0] ** (-1.0 / most))
+            else:
+                unsolved = 0
+                now = t_new if whole else now + size
+                if found[1] < most:
+                    # Fewer rows were enough: the step was smaller than this accuracy needs.
+                    grown = 4.0 * size
+                else:
+                    grown = size * min(4.0, max(0.5, 0.9 * max(found[0], 1.0e-12) ** (-1.0 / most)))
+                # A step cut short by where it has to end says nothing against the last size.
+                reach = max(grown, reach) if whole else grown
+                # Past a stretch that could not be followed closely, the accuracy asked for is tried again.
+                allowed = self.accuracy
+                continue
+            if reach < smallest or unsolved >= 2:
+                # No step small enough can be solved here, as where a switch starts a change too
+                # fast to follow. This stretch is taken ten times less closely, and the run says
+                # so when it ends; at the coarsest it is one backward Euler step.
+                if allowed == self.accuracy:
+                    work = lane.step.work_statistics
+                    work["accuracy_missed_steps"] = work.get("accuracy_missed_steps", 0) + 1
+                    if self.missed is None:
+                        self.missed = now
+                unsolved = 0
+                reach = left
+                if allowed < self._COARSEST:
+                    allowed = min(10.0 * allowed, self._COARSEST)
+                    continue
+                self._forget()
+                solved = self._attempt(t_new, left, rtol, plain=True)
+                counts = [a + b for a, b in zip(counts, self.counts)]
+                if not solved or not lane.compiled.call_entry(self.substep):
+                    self._restore(begun)
+                    self._forget()
+                    self.peaks = peaks
+                    self.counts = tuple(counts)
+                    return False
+                self.peaks = np.maximum(self.peaks, np.abs(values[self.judged]))
+                now = t_new
+                reach = dt
+        self.reach = reach
+        self.counts = tuple(counts)
+        return True
 
     # ---- One step of the general loop --------------------------------------------------
     def _keep(self):
