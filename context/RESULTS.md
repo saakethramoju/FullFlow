@@ -24,6 +24,7 @@ Every number in the tables was measured. Where the text estimates something that
 | Monte Carlo sample: no compiling from the second sample on, within 10% of a plain repeat | First part met | Nothing is read or compiled again at any sample. The faster code of a study is made once, at the fifth flight of the private model. A sample takes 27% longer than a plain repeat |
 | `verbose=True`, `statistics=True`: same solve time plus printing | Met | Compiled steps are used. 8% longer with a line for each step written to a file |
 | Linearization exact to rounding | Unchanged | Still done by the 5.0.1 code |
+| Steady solves: the same values, a first solve no slower | Met | 24 steady solves of the examples: every value the same to the last bit; first solves, timed once each, between 11% faster and 12% slower. In a long study 1.0x to 4.0x faster; see "Steady solves" |
 | With `accuracy`, the actual error falls as the setting is tightened | Met on the models with a known answer | Four models, settings 1e-3 to 1e-9, with compiled steps and with the general solver's: every error is within 20 times the setting, and each is at least 5 times smaller than the one before |
 
 ## A private vehicle model
@@ -196,7 +197,7 @@ Not done for `accuracy`: the substeps are directed from Python. On the private m
 
 **Sensors and Sequences (`testing/1`, `testing/2`, `testing/3`, `28reaction_control`).** Sensor balances, a step matrix that is not square, and command changes that need Python at the accepted point each send steps to the 5.0.1 code. `28reaction_control` is 1.8x to 2.0x faster: its steps with switches run on compiled code, and its remaining time is Python directing them.
 
-**`26engine_startup`.** The compiled loop takes its steps but one. That step does not converge with Newton, and the general solver finishes it with SciPy's least squares: 591 evaluations in Python at 5.7 ms each, two thirds of the repeat. Letting the general solver evaluate through the compiled code would remove most of that and has not been done. The example repeats now, with the same values and a different count of evaluations.
+**`26engine_startup`.** The compiled loop takes its steps but one. That step does not converge with Newton, and the general solver finishes it with SciPy's least squares. Its 591 evaluations ran in Python and took 1.0 s of a 1.78 s repeat. They now run through the compiled code wherever the order of the components holds at every point: the step takes 0.2 s, the repeat 0.95 s and the first solve 2.04 s in place of 3.36 s, with the same counts of steps and evaluations and tracks that are the same to the last bit. What is left of the repeat is the property package, which six of its Lookups call at every evaluation.
 
 ## Accuracy
 
@@ -245,44 +246,70 @@ A new model structure counts as a first run ever. Giving States other numbers do
 
 ## Steady solves
 
-Steady solves and linearization still run on the 5.0.1 code. Their results are identical and their times are the same.
+A steady solve of an example takes 0.5 ms to 0.9 s, and compiling a model takes 20 to 200 ms. So a network's first solve is always evaluated in Python, as in 5.0.1. FullFlow adds up the time Python spends on the network's rows over its solves. When that reaches what a build is expected to take, the code is made at the start of the next solve. The two solves after that are timed against the last solves in Python, and the code is kept when its solves are the faster ones. The code is kept with the network, so a loop that makes a new `SteadyState(network)` for each solve uses it too.
 
-| Model | 5.0.1 first / repeat (s) | Now first / repeat (s) |
+Every value below is the same to the last bit as 5.0.1's, at every repeat. Times are for one solve, in milliseconds.
+
+| Model | 5.0.1 first / repeat | Now first / early repeat | Code made at solve | Kept | In a long study | Against 5.0.1's repeat |
+| --- | --- | --- | --- | --- | --- | --- |
+| `general/2balance_basic` | 2.27 / 0.556 | 2.38 / 0.504 | 613 | no | 0.467 | 1.2x |
+| `general/3balance_multiple` | 2.74 / 1.00 | 2.88 / 0.984 | 182 | yes | 0.842 | 1.2x |
+| `general/4composition_mixer` | 2.68 / 1.04 | 2.77 / 0.957 | 331 | no | 0.886 | 1.2x |
+| `general/5composition_splitter` | 2.75 / 1.08 | 2.95 / 1.08 | 254 | no | 0.986 | 1.1x |
+| `general/8map_manual` | 2.85 / 0.899 | 2.64 / 0.815 | 373 | yes | 0.719 | 1.2x |
+| `steady_state/0function_lookup` | 3.04 / 1.48 | 3.23 / 1.35 | 170 | yes | 1.20 | 1.2x |
+| `steady_state/1simple_pipe` | 4.82 / 3.74 | 4.63 / 2.19 | 135 | yes | 1.67 | 2.2x |
+| `steady_state/2compressible_flow` | 323 / 327 | 345 / 326 | 2 | yes | 329 | 1.0x |
+| `steady_state/3custom_component` | 14.2 / 13.1 | 14.0 / 10.8 | 20 | yes | 8.92 | 1.5x |
+| `steady_state/4cavitating_venturi` | 28.0 / 24.9 | 26.4 / 24.0 | 9 | yes | 17.4 | 1.4x |
+| `steady_state/5heat_exchanger` | 51.7 / 64.5 | 51.9 / 45.0 | 15 | yes | 16.1 | 4.0x |
+| `steady_state/6flow_splitter` | 16.5 / 14.6 | 17.0 / 13.9 | 14 | yes | 6.12 | 2.4x |
+| `steady_state/7flow_mixer` | 4.51 / 2.74 | 4.49 / 2.30 | 96 | yes | 1.86 | 1.5x |
+| `steady_state/8turbopump` | 5.02 / 2.57 | 4.82 / 2.26 | 83 | yes | 1.83 | 1.4x |
+| `steady_state/9equilibrium_nozzle` | 31.3 / 26.3 | 29.0 / 21.9 | 6 | yes | 9.45 | 2.8x |
+| `transient/13heat_exchanger` | 56.9 / 50.1 | 53.3 / 47.0 | 16 | yes | 16.3 | 3.1x |
+| `transient/19combustion_nozzle` | 892 / 887 | 872 / 937 | 2 | no | 876 | 1.0x |
+| `transient/20cavitating_venturi` | 46.8 / 46.1 | 48.2 / 44.3 | 14 | yes | 31.4 | 1.5x |
+| `transient/23water_hammer` | 42.1 / 11.1 | 37.4 / 6.30 | 128 | yes | 5.43 | 2.0x |
+| `transient/26engine_startup` | 12.6 / 10.2 | 11.6 / 8.15 | - | not tried | 7.59 | 1.3x |
+| `transient/2node_inertia` | 8.75 / 6.54 | 9.77 / 5.70 | 58 | yes | 5.08 | 1.3x |
+| `transient/7pump_transient` | 5.01 / 2.80 | 4.89 / 2.41 | 119 | yes | 2.05 | 1.4x |
+| `transient/8flow_mixer` | 17.4 / 15.1 | 16.3 / 13.3 | 21 | yes | 9.09 | 1.7x |
+| `transient/9flow_splitter` | 18.6 / 17.0 | 17.9 / 14.3 | 22 | yes | 8.38 | 2.0x |
+
+"Early repeat" is the second to sixth solve, in Python. It is faster than 5.0.1's repeat where the order of the components, which 5.0.1 works out again at every solve, is now kept from one solve to the next. The rows for `transient/...` are the steady solve those scripts make before their transient run. `19combustion_nozzle` spends 97% of a solve in the property package: its code was made at the second solve, found no faster, and dropped; the 876 ms is Python again, against 882 ms for 5.0.1 timed in the same hour. `26engine_startup` starts at its answer and evaluates no rows.
+
+### Why a steady solve is not 100 times faster
+
+The equations are a small part of a steady solve. The rest is the solver's own work in Python, which is still the 5.0.1 code. Timed with compiled rows in use, each part without the parts inside it:
+
+| Share of a solve | `1simple_pipe` (1.7 ms) | `5heat_exchanger` (16 ms) |
 | --- | --- | --- |
-| `general/2balance_basic` | 0.0020 / 0.0006 | 0.0021 / 0.0006 |
-| `general/3balance_multiple` | 0.0028 / 0.0010 | 0.0026 / 0.0010 |
-| `general/4composition_mixer` | 0.0026 / 0.0011 | 0.0027 / 0.0010 |
-| `general/5composition_splitter` | 0.0027 / 0.0010 | 0.0029 / 0.0011 |
-| `general/8map_manual` | 0.0025 / 0.0009 | 0.0027 / 0.0009 |
-| `linearization/1steady_state` | 0.0109 / - | 0.0119 / - |
-| `linearization/2transient` | 0.0062 / - | 0.0066 / - |
-| `linearization/3steady_state_sweep` | 0.0467 / - | 0.0508 / - |
-| `steady_state/0function_lookup` | 0.0085 / 0.0053 | 0.0085 / 0.0057 |
-| `steady_state/1simple_pipe` | 0.0048 / 0.0024 | 0.0045 / 0.0024 |
-| `steady_state/2compressible_flow` | 0.308 / 0.304 | 0.312 / 0.304 |
-| `steady_state/3custom_component` | 0.0126 / 0.0104 | 0.0134 / 0.0114 |
-| `steady_state/4cavitating_venturi` | 0.0423 / 0.0401 | 0.0434 / 0.0395 |
-| `steady_state/5heat_exchanger` | 0.0494 / 0.0609 | 0.0500 / 0.0467 |
-| `steady_state/6flow_splitter` | 0.0158 / 0.0131 | 0.0162 / 0.0138 |
-| `steady_state/7flow_mixer` | 0.0052 / 0.0025 | 0.0044 / 0.0025 |
-| `steady_state/8turbopump` | 0.0047 / 0.0026 | 0.0047 / 0.0026 |
-| `steady_state/9equilibrium_nozzle` | 0.0280 / 0.0244 | 0.0275 / 0.0251 |
-| `transient/13heat_exchanger` | 0.0954 / 0.0974 | 0.0957 / 0.0924 |
-| `transient/14force_steady_heat_transfer` | 0.0100 / 0.0079 | 0.0107 / 0.0079 |
-| `transient/14force_steady_heat_transfer (solve 2)` | 0.0086 / 0.0076 | 0.0077 / 0.0078 |
-| `transient/14force_steady_heat_transfer (solve 3)` | 0.106 / 0.104 | 0.111 / 0.109 |
-| `transient/15force_steady_fluid` | 0.0167 / 0.0136 | 0.0184 / 0.0141 |
-| `transient/15force_steady_fluid (solve 2)` | 0.0136 / 0.0133 | 0.0144 / 0.0142 |
-| `transient/15force_steady_fluid (solve 3)` | 0.167 / 0.167 | 0.208 / 0.179 |
-| `transient/19combustion_nozzle` | 0.803 / 0.837 | 0.803 / 0.856 |
-| `transient/20cavitating_venturi` | 0.0721 / 0.0700 | 0.0746 / 0.0697 |
-| `transient/23water_hammer` | 0.0771 / 0.0337 | 0.0691 / 0.0309 |
-| `transient/26engine_startup` | 0.0401 / 0.0349 | 0.0421 / 0.0359 |
-| `transient/27pid_throttle` | 0.0385 / 0.0366 | 0.0415 / 0.0373 |
-| `transient/2node_inertia` | 0.0178 / 0.0152 | 0.0192 / 0.0157 |
-| `transient/7pump_transient` | 0.0201 / 0.0157 | 0.0202 / 0.0159 |
-| `transient/8flow_mixer` | 0.0164 / 0.0140 | 0.0170 / 0.0144 |
-| `transient/9flow_splitter` | 0.0380 / 0.0331 | 0.0383 / 0.0335 |
+| Newton's steps, matrices and the polish at the end, in Python | 33% | 13% |
+| Building the solver's view of the network, twice for each solve | 23% | 37% |
+| Saving the operating point for a later `linearize()` | 12% | 7% |
+| Evaluations Python still makes: at the start, at the answer, and to find which unknown each row reads | 11% | 13% |
+| Snapshots of the States, for a solve that fails | 4% | 4% |
+| Moving values into and out of the compiled code's memory | 4% | 3% |
+| The rows, compiled | 3% | 6% |
+| The property package the rows call | 0% | 11% |
+| Results, checks, the rest | 9% | 7% |
+
+Three models gain nothing or little from compiled rows for reasons of their own. `2compressible_flow` spends 11 ms of each evaluation inside three Lookup functions that change a set while they run, which the compiler does not read; they take the same time either way. `19combustion_nozzle` and the cavitating venturis spend most of each evaluation in the property package.
+
+Not done: the steady Newton loop in compiled code, with the solver's view of the network kept between solves, the way a transient run works. That would remove most of the first four lines of the table, which are 70% to 80% of what is left.
+
+Tried: timing compiled rows against Python's over the first eight evaluations. The first evaluations of a solve meet the caches of Lookups in another state than later ones, and the choice went wrong both ways (`1simple_pipe` dropped, `19combustion_nozzle` kept at 0.9x). Whole solves are timed now. Tried: making the code in the middle of a first solve that has become long. Both examples whose first solve is that long spend it in functions the compiler does not read, and their first solve got 24% slower (76 ms and 215 ms). The code is made at the start of a later solve now, and a first solve is never touched.
+
+### Linearization
+
+Linearization is still done by the 5.0.1 code, in Python. Each column of its matrices restores the operating point, sets one input, evaluates the network with the rates of the integrated States given as inputs, and restores again. Compiled code reads a rate as zero, as a stored value or as a difference, not as an input, so it cannot evaluate these columns yet.
+
+| Model | 5.0.1 (ms) | Now (ms) |
+| --- | --- | --- |
+| `linearization/1steady_state` | 10.9 | 11.9 |
+| `linearization/2transient` | 6.2 | 6.6 |
+| `linearization/3steady_state_sweep` | 46.7 | 50.8 |
 
 ## Whole scripts
 
@@ -314,7 +341,8 @@ Imports are now most of a short script: FullFlow 0.20 s, FullPlot 0.35 s, Thermo
 ## Not done
 
 - For located switches: an iteration matrix that moves exactly between step sizes, and a curved model to place the trial steps. The faster method the owner approved turned out not to hold for the private model; see "Why events cost what they cost".
-- Steady solves and linearization on compiled code.
+- The steady Newton loop in compiled code, and the solver's view of a steady network kept between solves: see "Why a steady solve is not 100 times faster".
+- Linearization on compiled code: see "Linearization".
 - Four of the five hand-written C versions. `context/limits` has `33predator_prey`: FullFlow's repeat takes 8 to 10 times as long as the C program, not twice.
 - A step loop compiled once for all models, a leaner writer of program text, a whole model kept between runs, and the faster code built in the background: see "First solve".
 - Objects built inside compiled code, for functions that return one.

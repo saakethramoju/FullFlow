@@ -12,7 +12,9 @@
 - A solve repeated after `Network.restore()` now gives exactly the first result. Four examples that failed or took different steps on the second solve now repeat.
 - After a rejected step, a `Lookup` could keep the result it had worked out for the rejected inputs. It is now brought back to the restored inputs. Models with a property package and steps that are rejected can give slightly different results.
 - `Transient.initialize()` is about four times faster, and a network restored to a snapshot taken before its first solve starts as quickly as any other.
-- Steady solves, quasi-steady sweeps and `linearize()` work as before.
+- A network that is solved for its steady state many times, as in a sweep, has its equations compiled on the way. The first solve runs as before, and the answers are the same to the last digit. Repeated solves of the examples are 1.0 to 4.0 times faster, depending on how much of a solve is the equations.
+- A transient step that Newton cannot finish is solved by a slower method that evaluates the model hundreds of times. Those evaluations now use the compiled code, with the same result.
+- Quasi-steady sweeps and `linearize()` work as before.
 
 ## 5.0.1
 
