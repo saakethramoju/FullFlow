@@ -57,6 +57,19 @@ What is left inside this method: of the 320 ms, 184 ms is compiled code and 136 
 
 In 5.0.1 it takes 42 ms from a consistent network and 72 ms from one with no history. It now takes 10 ms and 16.5 ms. The arithmetic in it takes 0.1 ms. The rest is bookkeeping that 5.0.1's rules require at the start of every solve: every component is evaluated once in Python to find its equations (about 5 ms when nothing is cached), every assumption of the compiled code is checked against 18 MB of tables (2.5 ms), a point to return to is saved (2 ms), and values are copied in and out (1.4 ms). The target of 100x was set before these were measured and cannot be met without dropping one of those checks.
 
+## `vehicle.py`, four ways
+
+The patterns that were slow on the private model and that `vehicle.py` lacked are now ways to run it (see the top of the file). Times are the solve after `initialize()`, 200 steps.
+
+| Way | 5.0.1 | Now | Speedup |
+| --- | --- | --- | --- |
+| `python vehicle.py` | 2.92 s | 0.023 s | 127x |
+| `located`: the pressure control finds each switch (`event=True`), 3,050 step solves | 53.1 s | 0.36 s | 148x |
+| `sampled`: the pressure control acts at 10 Hz, 560 step solves | 14.9 s | 0.100 s | 149x |
+| `study`: each sample restores, changes the wind, calls `initialize()` and `solve()` | 3.24 s a sample | 0.026 s a sample | 127x |
+
+In the study, `initialize()` takes 0.19 s in 5.0.1 and 0.0036 s now. The second sample compiles once more, because the wind had been compiled as a constant until it changed; no later sample compiles. Final heights agree with 5.0.1 to 6e-9.
+
 ## The `accuracy` argument
 
 Each step is worked out with 1, 2, 3 and more backward Euler substeps and the answers are combined so that their errors cancel (extrapolation). It is built from the same compiled step as everything else, so switches, samples, Sensors and algebraic equations need nothing new.

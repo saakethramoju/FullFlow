@@ -13,10 +13,20 @@ one file, so a speed change can be judged on something bigger than the examples:
 - a nozzle that finds its exit Mach number by bisection
 - on/off pressure control with accepted-step feedback, and one located switch
 
-Run ``python vehicle.py`` for the solve time and final values.
+Run ``python vehicle.py`` for the solve time and final values. Three more ways
+to run it put other patterns of large models on the same vehicle:
+
+- ``python vehicle.py located``: the pressure control finds the instant of each
+  switch (``event=True``), so there are many located switches instead of one
+- ``python vehicle.py sampled``: the pressure control acts ten times a second
+  (``sample_rate=10``)
+- ``python vehicle.py study``: a study of 20 samples, each of which restores the
+  network as it was built, changes the wind, and calls ``initialize()`` and
+  ``solve()``
 """
 
 import math
+import sys
 import time
 
 import numpy as np
@@ -26,6 +36,7 @@ from fullflow import *
 
 dt = 0.1
 t_final = 20.0
+MODE = sys.argv[1] if __name__ == "__main__" and len(sys.argv) > 1 else "flight"
 
 STATIONS = 200
 LENGTH = 6.0
@@ -290,7 +301,8 @@ def on_off(t, pressure, command):
     return command
 
 
-Sequence("Tank Pressure Control", Craft, target=valve, function=on_off, inputs=[tank_pressure, valve])
+Sequence("Tank Pressure Control", Craft, target=valve, function=on_off, inputs=[tank_pressure, valve],
+         **{"located": {"event": True}, "sampled": {"sample_rate": 10.0}}.get(MODE, {}))
 Sequence("High Flow", Craft, target=high_flow, event=True,
          function=lambda t, pressure: 1.0 if pressure < 1.2e7 else 0.0, inputs=[bottle_pressure])
 
@@ -308,7 +320,27 @@ Craft.track("Thrust [N]", thrust)
 Craft.track("Station Loads [N]", Loads.load)
 
 
-if __name__ == "__main__":
+def study(samples=20):
+    """Restore, change an input, ``initialize()`` and ``solve()``, as a Monte Carlo study does."""
+    solver = Transient(Craft)
+    built = Craft.snapshot()
+    draws = np.random.default_rng(1).uniform(-1.0, 1.0, samples)
+    for sample, draw in enumerate(draws):
+        began = time.perf_counter()
+        Craft.restore(built)
+        wind[0].value = 4.0 + draw
+        solver.initialize()
+        ready = time.perf_counter()
+        result = solver.solve(dt=dt, t_final=t_final, history="summary")
+        done = time.perf_counter()
+        height = result["tracked"]["Position [m]"]["final"][2]
+        print(f"sample {sample:2d}: initialize {ready - began:.4f} s, solve {done - ready:.4f} s, "
+              f"final height {height:.6f} m")
+
+
+if __name__ == "__main__" and MODE == "study":
+    study()
+elif __name__ == "__main__":
     Solver = Transient(Craft)
     Solver.initialize()
     start = time.perf_counter()
