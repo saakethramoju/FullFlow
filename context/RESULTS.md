@@ -309,7 +309,7 @@ Linearization is still done by the 5.0.1 code, in Python. Each column of its mat
 | `linearize()`, all calls of the script | 5.0.1 (ms) | Now (ms) |
 | --- | --- | --- |
 | `linearization/1steady_state` | 6.3 | 5.2 |
-| `linearization/2transient` | 63.6 | 64 to 89 |
+| `linearization/2transient` | 63.6 | 55 to 81 |
 | `linearization/3steady_state_sweep` | 18.5 | 17.4 |
 
 Where the time inside `linearize()` goes in these three scripts, each part without the parts inside it:
@@ -324,7 +324,7 @@ Where the time inside `linearize()` goes in these three scripts, each part witho
 
 Compiled code would replace the first line only, a sixth to a quarter of the time for models of this size. A model whose evaluation takes milliseconds in Python would gain much more, because the first line is then nearly all of it. Not done.
 
-The first `linearize()` after a transient solve can take 20 to 30 ms longer than in 5.0.1 (`2transient`: 64 ms in 5.0.1, 64 to 89 ms now for its five calls). That is one full pass of Python's garbage collector, which a build makes due and which falls wherever the process is at the time. It happens once.
+The five calls of `2transient` take 55 ms on the first run of the script and 81 ms on later runs. The 25 ms between them is one full pass of Python's garbage collector, which a build makes due and which falls wherever the process is at the time; on later runs that is inside the first `linearize()`. It happens once in a process.
 
 ## Whole scripts
 
