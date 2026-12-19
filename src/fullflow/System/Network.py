@@ -618,11 +618,28 @@ class Network:
         owner_type = owner.__class__.__name__
         safe_value = self._safe_value
         append = records.append
-        for attr_name, attr_value, _ in self._export_items(owner, ignored_attributes):
+        # The loop of ``_export_items``, written out: this runs for every step that Python takes.
+        for attr_name, attr_value in tuple(owner.__dict__.items()):
+            if attr_name in ignored_attributes or attr_name.startswith("_"):
+                continue
             append({
                 "component_name": owner_name,
                 "component_type": owner_type,
                 "attribute": attr_name,
+                "value": safe_value(attr_value),
+            })
+
+        export_attributes = getattr(owner, "export_attributes", {})
+        if callable(export_attributes):
+            export_attributes = export_attributes()
+
+        for attr_name, attr_value in dict(export_attributes).items():
+            if attr_name in ignored_attributes or attr_name.startswith("_"):
+                continue
+            append({
+                "component_name": owner_name,
+                "component_type": owner_type,
+                "attribute": str(attr_name),
                 "value": safe_value(attr_value),
             })
 

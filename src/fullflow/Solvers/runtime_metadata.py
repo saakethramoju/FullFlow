@@ -13,8 +13,20 @@ from fullflow.System.StateArray import StateArray
 from .equations import component_balances
 
 
+# What a cache keeps about compiled code. The code holds memory of this process, so a copy of
+# a cache, as a copy of its network makes one, starts without it and makes its own when it pays.
+_COMPILED = ("_compiled_transient", "_compiled_reason", "_compiled_rebuilds", "_checked_compiled",
+             "_plain_steps", "_plain_steps_reason", "_early_steps", "_varying_states")
+
+
 class RuntimeMetadata:
     """Shared network metadata and sensor balance handling."""
+
+    def __getstate__(self):
+        state = dict(self.__dict__)
+        for name in _COMPILED:
+            state.pop(name, None)
+        return state
 
     def is_current(self) -> bool:
         """Return ``True`` if the cache matches the current network version."""

@@ -57,6 +57,17 @@ def test_repeat_matches_first(workspace, name):
 
 
 @pytest.mark.slow
+@pytest.mark.parametrize("name", ["transient/6bang_bang_control", "transient/25sudden_valve_opening",
+                                  "transient/18relief_valve", "transient/10custom_component"])
+def test_repeat_is_close_to_a_first_solve_that_python_took_part_of(workspace, name):
+    # Left to itself FullFlow starts a network's first solve in Python and makes code when
+    # that pays, so a first solve and its repeat may run on different code.
+    script = workspace / f"{name}.py"
+    done = run(script, str(REPEAT_CHECK), "close")
+    assert done.returncode == 0, (done.stdout + done.stderr)[-3000:]
+
+
+@pytest.mark.slow
 @pytest.mark.parametrize("name", RUNS_AGAIN)
 def test_repeat_runs_to_the_end(workspace, name):
     script = workspace / f"{name}.py"

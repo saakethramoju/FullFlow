@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import gc
+import sys
+import time
 from contextlib import contextmanager
 
 from fullflow.Solvers.equations import _is_unassigned_state_error
@@ -21,6 +23,13 @@ def engine_enabled() -> bool:
 # Residuals and Jacobians as machine code where llvmlite is installed. When
 # False, the scheduled evaluation runs in Python.
 COMPILED = True
+
+# Evaluations in Python that are timed for each cache; the shortest one counts.
+_TIMED = 8
+
+# Code for a transient network is made once that is expected to pay; see ``worth.Worth``.
+# When True it is made at the first solve of every network, however short.
+EAGER = False
 
 
 def compiled_program(cache, max_passes: int, tolerance: float, dt: float):
@@ -41,7 +50,8 @@ def _share_fixed_arrays(cache, compiled):
     from . import shared_arrays
 
     if compiled is None or compiled.python_steps or compiled.load_steps or compiled.outside:
-        stop_sharing(cache)
+        if shared_arrays._active["owner"] is not None:
+            stop_sharing(cache)
         return
     if solver_hooks(cache):
         return
@@ -153,14 +163,10 @@ def building():
 
 def forget_sources() -> None:
     """Let go of the source files that were parsed to make code; called when a solve ends."""
-    if not COMPILED:
-        return
-    from .compiler import jit
-
-    if jit.available():
-        from .compiler.reader import forget_sources as forget
-
-        forget()
+    # Nothing was parsed where the compiler was never loaded.
+    reader = sys.modules.get("fullflow.Engine.compiler.reader")
+    if reader is not None:
+        reader.forget_sources()
 
 
 def built_program(cache, max_passes: int, tolerance: float):
@@ -171,6 +177,12 @@ def built_program(cache, max_passes: int, tolerance: float):
         # A quasi-steady sweep is a row of steady solves, each with its own solver and
         # tolerances: compiling it for one pass would cost more than the pass.
         return None
+    if not EAGER and cache.__dict__.get("_compiled_transient") is None and hasattr(cache, "transient_items"):
+        # Python takes a transient network's steps until making code for them is expected to pay.
+        from .worth import worth_of
+
+        if not worth_of(cache.network).open:
+            return None
     from .compiler import jit
 
     if not jit.available():
@@ -304,7 +316,15 @@ def run_evaluation(cache, max_passes: int, tolerance: float) -> bool:
         return False
     try:
         program = evaluation_program(cache, max_passes, tolerance)
-        program.run_current()
+        timed = cache.__dict__.get("_evaluation_seconds")
+        if timed is None or timed[0] < _TIMED:
+            # How long the first evaluations take in Python says how long a solve would.
+            began = time.perf_counter()
+            program.run_current()
+            seconds = time.perf_counter() - began
+            cache._evaluation_seconds = (1, seconds) if timed is None else (timed[0] + 1, min(timed[1], seconds))
+        else:
+            program.run_current()
     except Exception as error:
         if _is_unassigned_state_error(error):
             cache.__dict__.pop("_engine_evaluation", None)

@@ -18,6 +18,7 @@ from .evaluation import TransientStateEvaluator
 from .operations import StepDiagnostics, TransientStepSolve
 from fullflow.Solvers.results import DeferredList
 from fullflow.Solvers.state_copy import copy_state_value
+from fullflow.Engine.worth import worth_of
 from .results import TransientHistory, DiagnosticSummary
 from .runtime import TransientRuntimeCache
 from .settings import TransientSettings
@@ -297,6 +298,9 @@ class Transient:
             rates.finish(self.network)
             forget_sources()
         elapsed = time.perf_counter() - started
+        if self._compiled_code() is None:
+            # Python did it: its time counts towards making code for this network.
+            worth_of(self.network).spent(elapsed)
         self._consistent_initialization = True
         self._last_result = None
         self._linearization_source = None
@@ -313,7 +317,7 @@ class Transient:
             )
             self.printer.print_network_solution()
 
-    def _initialize_consistent(self, settings, state_settings, ignore_balances, *, statistics=False):
+    def _initialize_consistent(self, settings, state_settings, ignore_balances, *, statistics=False, left=None):
         cache = self._runtime_cache
         if (cache is not None and cache.is_current() and cache.ignore_balances == ignore_balances
                 and cache.force_steady is None and cache.__dict__.get("_checkpoint_state_version")
@@ -360,6 +364,8 @@ class Transient:
                 and item.state in original_values and original_values[item.state][0] is not None
                 and snapshot.state_configuration.get(item.state, (None,))[0] is None
             }
+            # With ``left`` steps to come, this is where a solve that will be long gets its code.
+            worth_of(self.network).begin(cache, left)
             special = self._single_steps(cache, switches, state_settings) if not statistics else None
             started = special is not None and special.initialize(t, settings.rtol, pinned)
             if not started and special is not None and special.unfit:
@@ -476,9 +482,13 @@ class Transient:
 
     def _compile_at_start(self, cache, switches, state_settings):
         """Compile the residual and the step entries before the first step, with what they read in place."""
+        from fullflow.Engine import runtime
         from fullflow.Engine.runtime import built_program
         from fullflow.Solvers import rates
 
+        if not runtime.EAGER and not worth_of(self.network).open:
+            # Python takes this network's steps for now; see ``Worth``.
+            return
         context = rates.context_for(self.network)
         saved = None
         if context is not None:
@@ -534,6 +544,11 @@ class Transient:
             f"solved there. {'It was' if single else 'They were'} followed less closely, {how}. "
             "work_statistics['accuracy_missed_steps'] counts them.",
             RuntimeWarning, stacklevel=5)
+
+    def _steps_left(self, t_final, dt):
+        """About how many steps of ``dt`` remain to ``t_final``."""
+        left = (float(t_final) - float(self.network.time.value)) / float(dt)
+        return max(int(math.ceil(left - 1e-9)), 0) if math.isfinite(left) else None
 
     def _plain_steps(self, switches):
         """What solves runs of plain steps on the compiled code, or None."""
@@ -689,7 +704,8 @@ class Transient:
         initial_consistency_seconds = 0.0
         initial_consistency_calls = 0
         if self._consistent_initialization and force_steady is None:
-            switches, reused = self._initialize_consistent(least_squares_settings, state_settings, ignore_balances)
+            switches, reused = self._initialize_consistent(least_squares_settings, state_settings, ignore_balances,
+                                                           left=self._steps_left(t_final, dt))
             cache = self._cache()
             initial_consistency_seconds = switches.consistency.reconciliation_seconds
             initial_consistency_calls = switches.consistency.reconciliation_residual_calls
@@ -702,6 +718,7 @@ class Transient:
             self.network.reset_sensor_events()
             self.network.reset_sequence_aborts()
             self.network.initialize_sensor_conditions(float(self.network.time.value))
+            worth_of(self.network).begin(self._cache(), self._steps_left(t_final, dt))
             # Compiled here, the first solve takes its first steps as every later one does.
             self._single_steps(self._cache(), switches, state_settings)
         rate_context.configure(cache)
@@ -741,6 +758,10 @@ class Transient:
         initialization_seconds = time.perf_counter() - initialization_started
         step_seconds = 0.0
         general_step = False
+        # Python takes the steps until making code for them is expected to pay.
+        worth = worth_of(self.network)
+        if self._compiled_code() is None:
+            worth.spent(initialization_seconds)
         history_seconds = 0.0
         abort_record = None
         unfinished_endpoint = None
@@ -911,6 +932,8 @@ class Transient:
                 finally:
                     step_seconds += time.perf_counter() - step_started
                     general_step = True
+                    if not worth.open:
+                        worth.stepped(time.perf_counter() - step_started, self._steps_left(t_final, dt))
 
             if diagnostics is None:
                 break

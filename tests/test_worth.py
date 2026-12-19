@@ -1,0 +1,142 @@
+"""A transient solve starts in Python, and code is made for its network once that pays."""
+
+import copy
+
+import numpy as np
+import pytest
+
+pytest.importorskip("llvmlite")
+
+from fullflow import Transient
+from fullflow.Engine import runtime, worth
+
+import models
+
+
+@pytest.fixture(autouse=True)
+def as_fullflow_runs_by_itself():
+    """Here FullFlow decides when code is made, as it does for a user."""
+    before = runtime.EAGER
+    runtime.EAGER = False
+    yield
+    runtime.EAGER = before
+
+
+def tracks(result):
+    return {name: np.array(entry["values"], dtype=float) for name, entry in result["tracked"].items()}
+
+
+def code(solver):
+    entry = solver._cache().__dict__.get("_compiled_transient")
+    return entry[1] if entry is not None else None
+
+
+def close(first, second, tolerance=1e-9):
+    assert first.keys() == second.keys()
+    for name in first:
+        peak = float(np.max(np.abs(first[name])))
+        assert np.max(np.abs(first[name] - second[name])) <= tolerance * peak, name
+
+
+def eager_answer(build, **solve):
+    """What a solve gives when code is made before its first step."""
+    runtime.EAGER = True
+    try:
+        network = build()[0]
+        solver = Transient(network)
+        found = tracks(solver.solve(history="tracked", verbose=False, **solve))
+        assert code(solver) is not None
+        return found
+    finally:
+        runtime.EAGER = False
+
+
+def test_a_short_first_solve_runs_in_python_and_makes_no_code():
+    network = models.coupled_tanks()[0]
+    solver = Transient(network)
+    found = tracks(solver.solve(dt=0.1, t_final=2.0, history="tracked", verbose=False))
+    record = worth.worth_of(network)
+    assert code(solver) is None and not record.open
+    assert 0.0 < record.python_seconds < record.cost
+    close(found, eager_answer(models.coupled_tanks, dt=0.1, t_final=2.0))
+
+
+def test_a_solve_with_many_steps_to_come_makes_code_after_its_first_steps(monkeypatch):
+    # A build that is taken to cost very little pays after the first steps that are timed.
+    monkeypatch.setattr(worth, "_BUILD_SECONDS", 1e-4)
+    monkeypatch.setattr(worth, "_BUILD_SECONDS_AN_ITEM", 0.0)
+    network = models.oscillator()[0]
+    solver = Transient(network)
+    found = tracks(solver.solve(dt=0.01, t_final=4.0, history="tracked", verbose=False))
+    record = worth.worth_of(network)
+    assert record.open and code(solver) is not None
+    # Python took a few steps one at a time; the compiled loop took the rest.
+    assert len(found["x"]) == 401
+    close(found, eager_answer(models.oscillator, dt=0.01, t_final=4.0))
+
+
+def test_short_solves_add_up_to_a_build(monkeypatch):
+    network = models.decay()[0]
+    solver = Transient(network)
+    start = network.snapshot()
+    first = tracks(solver.solve(dt=0.01, t_final=1.0, history="tracked", verbose=False))
+    record = worth.worth_of(network)
+    assert not record.open and code(solver) is None
+    # A build is taken to cost what two and a half of these solves took in Python.
+    monkeypatch.setattr(worth, "_BUILD_SECONDS", 2.5 * record.python_seconds)
+    monkeypatch.setattr(worth, "_BUILD_SECONDS_AN_ITEM", 0.0)
+    answers = []
+    made_at = None
+    for number in range(2, 7):
+        network.restore(start)
+        answers.append(tracks(solver.solve(dt=0.01, t_final=1.0, history="tracked", verbose=False)))
+        if made_at is None and code(solver) is not None:
+            made_at = number
+    assert made_at in (3, 4)
+    for found in answers:
+        close(first, found)
+    # Once there is code, every solve runs on it from its start: the last two are the same to the last bit.
+    assert all(np.array_equal(answers[-1][name], answers[-2][name]) for name in first)
+
+
+def test_initialize_alone_makes_no_code_and_runs_on_it_once_it_is_there(monkeypatch):
+    network = models.coupled_tanks()[0]
+    solver = Transient(network)
+    start = network.snapshot()
+    solver.initialize()
+    assert code(solver) is None
+    monkeypatch.setattr(worth, "_BUILD_SECONDS", 1e-6)
+    monkeypatch.setattr(worth, "_BUILD_SECONDS_AN_ITEM", 0.0)
+    solver.solve(dt=0.1, t_final=2.0, history="tracked", verbose=False)
+    assert worth.worth_of(network).open and code(solver) is not None
+    network.restore(start)
+    solver.initialize()
+    assert code(solver) is not None
+
+
+def test_a_copy_of_a_network_starts_as_a_new_one(monkeypatch):
+    monkeypatch.setattr(worth, "_BUILD_SECONDS", 1e-6)
+    monkeypatch.setattr(worth, "_BUILD_SECONDS_AN_ITEM", 0.0)
+    network = models.decay()[0]
+    start = network.snapshot()
+    solver = Transient(network)
+    first = tracks(solver.solve(dt=0.01, t_final=1.0, history="tracked", verbose=False))
+    record = worth.worth_of(network)
+    assert record.open and code(solver) is not None
+    # The code holds memory of this process and cannot be copied: the copy is made without it.
+    network.restore(start)
+    twin = copy.deepcopy(network)
+    assert worth.worth_of(twin) is not record and not worth.worth_of(twin).open
+    again = Transient(twin)
+    close(first, tracks(again.solve(dt=0.01, t_final=1.0, history="tracked", verbose=False)))
+    assert code(again) is not None
+    # The network that was copied still has its code.
+    assert code(solver) is not None
+
+
+def test_eager_makes_code_before_the_first_step():
+    runtime.EAGER = True
+    network = models.decay()[0]
+    solver = Transient(network)
+    solver.solve(dt=0.01, t_final=0.1, history="tracked", verbose=False)
+    assert code(solver) is not None

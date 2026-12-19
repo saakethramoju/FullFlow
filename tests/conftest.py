@@ -21,3 +21,14 @@ def code_folder(tmp_path_factory):
     cache.FOLDER = tmp_path_factory.mktemp("code")
     yield cache.FOLDER
     cache.FOLDER = before
+
+
+@pytest.fixture(autouse=True)
+def eager():
+    """Tests make code at a network's first solve, however short, unless they say otherwise."""
+    from fullflow.Engine import runtime
+
+    before = runtime.EAGER
+    runtime.EAGER = True
+    yield
+    runtime.EAGER = before
