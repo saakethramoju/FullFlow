@@ -400,3 +400,34 @@ def test_the_statistics_name_what_ran_in_python(capsys):
     solver.solve(dt=0.02, t_final=0.4, verbose=True)
     assert "Evaluated in Python" not in capsys.readouterr().out
     assert python_notes(solver._cache()) == []
+
+
+@pytest.mark.parametrize("kind", ["object", "plain"])
+def test_a_quasi_steady_sweep_gives_the_python_answer(kind):
+    """``SteadyState.solve(dt=..., t_final=...)`` is a row of steady solves, not a run of time steps."""
+    from fullflow import Sequence, SteadyState
+
+    answers = {}
+    for compiled in (False, True):
+        saved = runtime.COMPILED
+        runtime.COMPILED = compiled
+        try:
+            network = Network(f"Sweep {kind}")
+            pressure, opening, leak = State(1.0), State(1.0), State(0.1)
+            Sequence("Opening", network, target=opening, times=[0.0, 1.0], values=[1.0, 0.2])
+            if kind == "object":
+                gas = Lookup("Gas", network, Gas, "air", pressure=pressure, temperature=300.0)
+                vent = gas.density * 2000.0
+            else:
+                vent = State(0.05)
+            Bottle("Bottle", network, pressure=pressure, opening=opening, leak=leak, vent=vent)
+            network.track("pressure", pressure)
+            answers[compiled] = SteadyState(network).solve(dt=0.05, t_final=1.0, verbose=False)
+        finally:
+            runtime.COMPILED = saved
+    old = np.asarray(answers[False]["tracked"]["pressure"]["values"], dtype=float)
+    new = np.asarray(answers[True]["tracked"]["pressure"]["values"], dtype=float)
+    assert np.max(np.abs(new - old)) <= 1e-9 * np.max(np.abs(old))
+    if kind == "plain":
+        # At the last time the bottle is at rest: filling balances the leak and the vent.
+        assert new[-1] == pytest.approx(10.0 * 0.2 / (0.2 + 0.1 + 0.05), rel=1e-6)

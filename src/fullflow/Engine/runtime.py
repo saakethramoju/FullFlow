@@ -127,6 +127,10 @@ def built_program(cache, max_passes: int, tolerance: float):
     """The compiled residual of the scheduled evaluation, made when it can be; no values are read."""
     if not (SCHEDULED and COMPILED) or cache.__dict__.get("_engine_suspended"):
         return None
+    if getattr(cache, "force_steady", None) is not None:
+        # A quasi-steady sweep is a row of steady solves, each with its own solver and
+        # tolerances: compiling it for one pass would cost more than the pass.
+        return None
     from .compiler import jit
 
     if not jit.available():
