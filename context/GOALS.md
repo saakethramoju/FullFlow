@@ -10,6 +10,12 @@
 - If a large speedup is not possible somewhere, give a measured reason and show that it was attempted.
 - If another package is the limit, that is fine. Show it by timing the same model without that package.
 
+## Added by the owner while the work was under way
+
+- **Events must be fast in general.** A `Sequence` with `event=True` locates the instant its function changes value. That must cost little for any model, not only for one controller, so that event detection can be left on.
+- **`Transient.initialize()` must be fast in general.** A Monte Carlo study restores a snapshot, sets its sampled inputs, calls `initialize()` and then `solve()` for every sample. None of those four may compile again from the second sample on, and `initialize()` must cost a small part of the solve that follows.
+- **Scripts as they are really run.** A flight run with `verbose=True` and `statistics=True` must get the same speed as a quiet one, apart from the printing itself.
+
 ## Decisions
 
 | Question | Decision |
@@ -44,6 +50,10 @@ These are the least to reach, not the point to stop. Compare with 5.0.1 using `c
 | First solve | Never more than 10% or 0.2 s slower than 5.0.1, whichever is larger |
 | First solve of `vehicle.py`, compilation included | 1 s or less (3.7 s today) |
 | Linearization | Derivatives exact to rounding, except through outside code |
+| Repeat solve with `event=True` Sequences | At least 100x faster, and no more than twice the time of the same model with the events off |
+| `Transient.initialize()`, repeated | At least 100x faster, and under a tenth of the solve that follows |
+| Monte Carlo sample (restore, set inputs, `initialize()`, `solve()`) | No compilation from the second sample on; within 10% of a plain repeat |
+| `verbose=True`, `statistics=True` | Same solve time as a quiet run, plus printing |
 | With `accuracy` | The actual error falls as the setting is tightened, on every model with a known answer |
 
 The targets come from an experiment, so they are realistic, but they are not all proven.

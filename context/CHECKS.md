@@ -69,6 +69,9 @@ Compare every track with 5.0.1 for the plain run, a long run, and the variations
 - Each target in `GOALS.md`
 - Time against size for 10, 100, 1000 and 5000 unknowns
 - Time per step constant from the start to the end of a long run
+- A model with `event=True` Sequences against the same model with the events off
+- `initialize()` on its own, and a loop of restore, new inputs, `initialize()` and `solve()`, with no compilation after the first pass
+- The same solve quiet, with `statistics=True`, and with `verbose=True`
 - For each example with outside code, the time with that code and the time without it. To take it out, record its inputs and outputs in one run and replay them in the next.
 
 Time one thing at a time on a quiet machine, and report the median of at least three runs.
