@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
+import os
+import sys
+
 # A build is expected to take this long on the first run of a model, and this much longer
 # for each State and attribute its components read or write; measured over the examples.
 _BUILD_SECONDS = 0.22
@@ -22,6 +26,26 @@ _EVALUATIONS = 3
 _MATRIX_SHARE = 0.15
 # Step times the forecast is made from.
 _RECENT = 8
+
+
+# What a script's earlier runs showed is kept with the compiled code, under a name for the
+# model. A solve in Python is worth adding up between runs when it took this share of a build:
+_KEEP = 0.5
+# and a run on compiled code is repeated when it took less than this share of a run in Python.
+_FASTER = 0.9
+
+
+def _mark(cache):
+    """A name for the model of ``cache`` that is the same at every run of its script.
+
+    It is made of the script and of the kinds of the components, so that it stays
+    the same when numbers in the script are edited.
+    """
+    main = getattr(sys.modules.get("__main__"), "__file__", None)
+    kinds = [type(component).__module__ + "." + type(component).__qualname__ for component in cache.component_list]
+    text = repr((os.path.abspath(main) if main else "", kinds, len(cache.iteration_variables),
+                 len(cache.transient_items)))
+    return hashlib.sha256(text.encode()).hexdigest()
 
 
 def worth_of(network):
@@ -47,6 +71,11 @@ class Worth:
       as a build: more of them are then likely to follow.
 
     A first solve is so never made slower by a build that does not pay for itself.
+
+    A script that is run again and again makes one solve each time. What its runs took is
+    therefore kept with the compiled code: the time in Python adds up from run to run as
+    it does from solve to solve, and once a run on compiled code and a run in Python have
+    both been timed, later runs take the faster way from their start.
     """
 
     # Network snapshots need not look inside.
@@ -59,6 +88,11 @@ class Worth:
         self.left = None            # steps this solve still has to take, when that is known
         self.cost = _BUILD_SECONDS  # seconds a build is expected to take
         self.version = None         # the network's structure when the time was added up
+        self.mark = None            # the model's name among what earlier runs left
+        self.note = {}              # what they left
+        self.noted = False          # this run has left its own
+        self.started = None         # whether this run's first solve started on compiled code
+        self.kept_before = 0        # programs kept on disk when it started
 
     def __reduce__(self):
         # A copy of a network starts as a new one.
@@ -80,6 +114,8 @@ class Worth:
             # The solves so far took as long as a build: this one starts on compiled code.
             self.open = True
             return
+        if left is not None and not self.noted and self._earlier_runs(cache):
+            return
         timed = cache.__dict__.get("_evaluation_seconds")
         # The first evaluations of a network also fill caches and read data: only the shortest
         # of several says what one costs.
@@ -89,6 +125,53 @@ class Worth:
                 # The steps to come take several times as long in Python as a build, by their
                 # evaluations alone. Where it is closer than that, the first steps are timed.
                 self.open = True
+
+    def _earlier_runs(self, cache):
+        """Start on compiled code where earlier runs of the script showed that it pays; True when so."""
+        try:
+            from .compiler import cache as kept
+        except ImportError:
+            return False
+        if self.mark is None:
+            self.mark = _mark(cache)
+            self.note = kept.note(self.mark) or {}
+            self.kept_before = kept.saved
+        python, compiled = self.note.get("python"), self.note.get("compiled")
+        if python and compiled:
+            # Both ways were timed: the faster one is taken.
+            self.open = compiled < _FASTER * python
+        elif self.note.get("spent", 0.0) >= self.cost:
+            # The runs so far took as long in Python as a build.
+            self.open = True
+        self.started = "compiled" if self.open else "python"
+        return self.open
+
+    def ended(self, cache, seconds, compiled):
+        """A solve ended after ``seconds``; ``compiled`` says whether it ended on compiled code.
+
+        The first solve of a run is what a later run of the script will make again.
+        """
+        if self.noted or self.mark is None:
+            return
+        self.noted = True
+        try:
+            from .compiler import cache as kept
+        except ImportError:
+            return
+        note = dict(self.note)
+        if self.started == "python" and not compiled:
+            note["python"] = seconds
+            if seconds >= _KEEP * self.cost:
+                note["spent"] = note.get("spent", 0.0) + seconds
+        elif self.started == "python" and compiled:
+            # Code was made part of the way: a later run starts on it.
+            note["spent"] = max(note.get("spent", 0.0), self.cost)
+        elif compiled and kept.saved == self.kept_before:
+            # The code was loaded from disk, as it will be at later runs.
+            note["compiled"] = seconds
+        if note != self.note:
+            self.note = note
+            kept.keep_note(self.mark, note)
 
     def stepped(self, seconds, left):
         """Python took one step in ``seconds``; about ``left`` are still to come."""

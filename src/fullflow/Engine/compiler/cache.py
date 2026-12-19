@@ -132,6 +132,46 @@ def save(key, code):
     _prune(where)
 
 
+def note(key):
+    """What ``keep_note`` kept under ``key``: a dictionary of numbers, or None."""
+    where = folder()
+    if where is None:
+        return None
+    try:
+        found = json.loads((where / "notes" / key).read_text())
+    except (OSError, ValueError):
+        return None
+    return found if isinstance(found, dict) else None
+
+
+def keep_note(key, record):
+    """Keep the small dictionary ``record`` under ``key``. Failing to is not an error."""
+    where = folder()
+    if where is None:
+        return
+    directory = where / "notes"
+    temporary = None
+    try:
+        if not where.is_dir():
+            where.mkdir(parents=True, exist_ok=True)
+            for name, words in _NOTES.items():
+                (where / name).write_text(words)
+        directory.mkdir(exist_ok=True)
+        handle, temporary = tempfile.mkstemp(dir=directory, prefix=".new-")
+        with os.fdopen(handle, "w") as file:
+            json.dump(record, file)
+        os.replace(temporary, directory / key)
+        temporary = None
+    except OSError:
+        pass
+    finally:
+        if temporary is not None:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+
+
 def remove(key):
     """Stop keeping the code saved as ``key``."""
     where = folder()

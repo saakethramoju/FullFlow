@@ -591,9 +591,16 @@ class Transient:
             compiled = self._compiled_code()
             if compiled is not None:
                 compiled.begins(float(self.network.time.value))
+        began = time.perf_counter()
+        finished = False
         try:
-            return self._advance(*args, **kwargs)
+            result = self._advance(*args, **kwargs)
+            finished = True
+            return result
         finally:
+            if finished and self._runtime_cache is not None:
+                worth_of(self.network).ended(self._runtime_cache, time.perf_counter() - began,
+                                             self._compiled_code() is not None)
             accurate = self.__dict__.pop("_accurate", None)
             if accurate is not None:
                 accurate.end()

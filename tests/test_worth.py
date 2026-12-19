@@ -14,12 +14,16 @@ import models
 
 
 @pytest.fixture(autouse=True)
-def as_fullflow_runs_by_itself():
-    """Here FullFlow decides when code is made, as it does for a user."""
-    before = runtime.EAGER
+def as_fullflow_runs_by_itself(tmp_path):
+    """Here FullFlow decides when code is made, as it does for a user, in a folder nothing ran in before."""
+    from fullflow.Engine.compiler import cache
+
+    before, folder = runtime.EAGER, cache.FOLDER
     runtime.EAGER = False
+    cache.FOLDER = tmp_path
     yield
     runtime.EAGER = before
+    cache.FOLDER = folder
 
 
 def tracks(result):
@@ -140,3 +144,58 @@ def test_eager_makes_code_before_the_first_step():
     solver = Transient(network)
     solver.solve(dt=0.01, t_final=0.1, history="tracked", verbose=False)
     assert code(solver) is not None
+
+
+def run_of_a_script(build, **solve):
+    """What one run of a script does: build the model, solve it once. Returns (tracks, whether it has code, its record)."""
+    network = build()[0]
+    solver = Transient(network)
+    found = tracks(solver.solve(history="tracked", verbose=False, **solve))
+    return found, code(solver) is not None, worth.worth_of(network)
+
+
+def runs_until_both_ways_are_timed(monkeypatch):
+    """Runs of one script, each a new model in a new solver, as far as the first run on code loaded from disk."""
+    solve = dict(dt=0.01, t_final=4.0)
+    # However long a build is taken to take, a solve of this model counts between runs.
+    monkeypatch.setattr(worth, "_KEEP", 0.0)
+    first, has_code, record = run_of_a_script(models.oscillator, **solve)
+    assert not has_code and record.note["python"] > 0.0
+    # A build is taken to cost what one and a half of these solves took: the second run's time adds up to it.
+    monkeypatch.setattr(worth, "_BUILD_SECONDS", 1.5 * record.note["python"])
+    monkeypatch.setattr(worth, "_BUILD_SECONDS_AN_ITEM", 0.0)
+    second, has_code, record = run_of_a_script(models.oscillator, **solve)
+    assert not has_code and record.note["spent"] >= record.cost
+    # The third run starts on compiled code, which it has to make.
+    third, has_code, record = run_of_a_script(models.oscillator, **solve)
+    assert has_code and record.started == "compiled" and "compiled" not in record.note
+    # The fourth loads it, and its time is what a later run on compiled code takes.
+    fourth, has_code, record = run_of_a_script(models.oscillator, **solve)
+    assert has_code and record.started == "compiled" and record.note["compiled"] > 0.0
+    for found in (second, third, fourth):
+        close(first, found)
+    return first, solve
+
+
+def test_runs_of_a_script_add_up_to_a_build_and_keep_the_faster_way(monkeypatch):
+    first, solve = runs_until_both_ways_are_timed(monkeypatch)
+    # Compiled runs that are the faster ones are what later runs make.
+    monkeypatch.setattr(worth, "_FASTER", float("inf"))
+    found, has_code, record = run_of_a_script(models.oscillator, **solve)
+    assert has_code and record.started == "compiled"
+    close(first, found)
+
+
+def test_runs_of_a_script_go_back_to_python_where_compiled_code_was_no_faster(monkeypatch):
+    first, solve = runs_until_both_ways_are_timed(monkeypatch)
+    monkeypatch.setattr(worth, "_FASTER", 0.0)
+    found, has_code, record = run_of_a_script(models.oscillator, **solve)
+    assert not has_code and record.started == "python"
+    close(first, found)
+
+
+def test_a_solve_too_short_to_matter_is_not_added_up_between_runs():
+    for _ in range(3):
+        found, has_code, record = run_of_a_script(models.decay, dt=0.1, t_final=1.0)
+        assert not has_code
+        assert "spent" not in record.note and record.note["python"] < worth._KEEP * record.cost
