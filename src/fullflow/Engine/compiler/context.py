@@ -72,6 +72,7 @@ class Layout:
         self.outside_list = []   # the same, by number
         self.outside_outputs = {}    # id(output State) -> the Lookup
         self.outside_reasons = {}    # id(Lookup) -> why its function could not be read
+        self.network_readers = set() # ids of Lookups whose function can read States on its own
         self.live_buffers = None     # gives the buffers in use, once there are any
         # Slots only extra entries use: one that no longer fits does not stop
         # the residual, it only marks those entries unusable.

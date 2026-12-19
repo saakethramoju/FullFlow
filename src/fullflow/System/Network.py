@@ -87,7 +87,27 @@ class _NetworkSnapshot:
             state._upper_bound = upper
             state._keep_feasible = feasible
         network.sensor_event_list = _copy(self.sensor_events)
+        self._refresh_uncopied_results(network)
         network.validate_component_references()
+
+    def _refresh_uncopied_results(self, network):
+        """Have each Lookup whose result could not be copied work it out again.
+
+        A snapshot holds such a result as the object itself, so the object is as
+        its last update left it, while the Lookup's restored memory says it holds
+        what the restored inputs gave. Marked as moved, it is updated to them.
+        """
+        from fullflow.Solvers.state_copy import _deep_copied
+
+        values = self.operating_point.states.values
+        for component in network.component_list:
+            moved = getattr(type(component), "_result_moved", None)
+            output = component.__dict__.get("output")
+            if moved is None or not isinstance(output, State):
+                continue
+            kept = values.get(output)
+            if kept is not None and kept[0] is output._value and _deep_copied(kept[0]):
+                moved(component)
 
 
 class Network:
@@ -112,10 +132,6 @@ class Network:
         if not isinstance(snapshot, _NetworkSnapshot):
             raise TypeError("Network.restore() expects a snapshot from Network.snapshot().")
         snapshot.restore(self)
-        for component in self.component_list:
-            restored = getattr(type(component), "_after_restore", None)
-            if restored is not None:
-                restored(component)
         rates = self.__dict__.get("_rate_context")
         if rates is not None:
             rates.invalidate()

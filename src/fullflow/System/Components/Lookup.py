@@ -133,20 +133,6 @@ def _release_owned(lookup: Any, args: list[Any], kwargs: dict[str, Any]) -> None
             release_pins(value)
 
 
-def start_from_inputs(network: Any) -> None:
-    """Have each Lookup whose result was updated in place build it anew at its next evaluation.
-
-    A property package may keep what it last worked out as the starting point
-    of its next update, so a result that has been updated depends a little on
-    the updates before. Built anew at the start of each solve, it depends only
-    on the solve, and a repeated solve gives the same numbers.
-    """
-    for component in network.component_list:
-        if isinstance(component, Lookup) and component._updated:
-            component.clear_cache()
-            component._updated = False
-
-
 def _resolve_lookup_value(x: Any) -> Any:
     kind = type(x)
     if kind in _ATOMS:
@@ -511,7 +497,6 @@ class Lookup(Component, Generic[T]):
         "_last_error",
         "_is_evaluating",
         "_attribute_cache",
-        "_updated",
     }
 
     def __init__(
@@ -587,8 +572,6 @@ class Lookup(Component, Generic[T]):
         object.__setattr__(self, "_last_error", None)
         object.__setattr__(self, "_is_evaluating", False)
         object.__setattr__(self, "_attribute_cache", {})
-        # Whether a result has been changed in place since the last solve started.
-        object.__setattr__(self, "_updated", False)
 
         output_guesses = output_guesses or {}
         input_guesses = input_guesses or {}
@@ -1416,9 +1399,14 @@ class Lookup(Component, Generic[T]):
         self._memo.clear()
         self.dirty = True
 
-    def _after_restore(self) -> None:
-        # A snapshot cannot hold what a result keeps inside itself: it is built anew.
-        self._updated = True
+    def _result_moved(self) -> None:
+        """The result holds what other inputs gave it: update it at the next evaluation.
+
+        The structure it was built for is kept, so it is updated, not built again.
+        """
+        self._last_input_key = None
+        self._memo.clear()
+        self.dirty = True
 
     def mark_dirty(self) -> None:
         """Mark cached data as stale after an external mutation."""
@@ -1565,7 +1553,6 @@ class Lookup(Component, Generic[T]):
             try:
                 result = self._update_existing_output(args, kwargs)
                 self._reuse_count += 1
-                self._updated = True
             except NotImplementedError:
                 result = self._call_new(args, kwargs)
                 self._build_count += 1

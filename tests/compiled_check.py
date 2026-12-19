@@ -3,6 +3,7 @@
 import numpy as np
 
 import fullflow.Engine.newton as engine_newton
+import fullflow.Solvers.transient.lane as lane
 from fullflow import Transient
 from fullflow.Engine.runtime import evaluation_program
 from fullflow.Engine.compiler.program import compiled_transient
@@ -56,10 +57,13 @@ def compare(network, dt, t_final, points=3):
         return original(fun, start, **options)
 
     engine_newton.newton_solve = newton_solve
+    # The general loop takes the steps, so that each of its Newton solves can be looked at.
+    enabled, lane.ENABLED = lane.ENABLED, False
     try:
         Transient(network).solve(dt=dt, t_final=t_final)
     finally:
         engine_newton.newton_solve = original
+        lane.ENABLED = enabled
     assert found["checks"], "no Newton solve ran"
     return found
 

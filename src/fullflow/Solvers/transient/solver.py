@@ -264,9 +264,7 @@ class Transient:
         if statistics:
             self.console.print("Transient initialization started.")
         from fullflow.Solvers import rates
-        from fullflow.System.Components.Lookup import start_from_inputs
 
-        start_from_inputs(self.network)
         if self._runtime_cache is not None:
             from fullflow.Engine.runtime import check_compiled_again
 
@@ -524,9 +522,6 @@ class Transient:
         from fullflow.Solvers import rates
         from fullflow.Engine.runtime import check_compiled_again, stop_sharing
 
-        from fullflow.System.Components.Lookup import start_from_inputs
-
-        start_from_inputs(self.network)
         # Building the cache here would read rates before the run prepares them.
         if self._runtime_cache is not None:
             check_compiled_again(self._runtime_cache)
@@ -636,6 +631,8 @@ class Transient:
             self.network.reset_sensor_events()
             self.network.reset_sequence_aborts()
             self.network.initialize_sensor_conditions(float(self.network.time.value))
+            # Compiled here, the first solve takes its first steps as every later one does.
+            self._single_steps(self._cache(), switches, state_settings)
         rate_context.configure(cache)
         rate_context.adopt()
         if rate_context.nodes:

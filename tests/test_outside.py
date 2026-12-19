@@ -283,3 +283,94 @@ def test_linearize_at_a_saved_time_with_a_lookup_input():
         first, second = answers[False][time_value], answers[True][time_value]
         for name in ("A", "B", "C", "D"):
             assert np.allclose(getattr(first, name), getattr(second, name), rtol=1e-6, atol=1e-9), name
+
+
+class Sticky:
+    """A model that starts each update from its last answer, so the answer keeps a trace of the path."""
+
+    def __init__(self, pressure=1.0):
+        self.root = 1.0
+        self.update(pressure=pressure)
+
+    def update(self, pressure=None):
+        # Two Newton steps toward root**2 = pressure, from wherever the last update ended.
+        root = self.root
+        for _ in range(2):
+            root = 0.5 * (root + pressure / root)
+        self.root = root
+
+    @property
+    def density(self):
+        return self.root
+
+
+@pytest.mark.parametrize("compiled", [False, True])
+def test_a_result_with_memory_repeats_exactly_when_it_can_be_copied(compiled):
+    """A snapshot holds a copy of the result, so a repeat starts from the same memory."""
+    saved = runtime.COMPILED
+    runtime.COMPILED = compiled
+    try:
+        network = Network("Sticky")
+        pressure, opening, leak = State(1.0), State(1.0), State(0.1)
+        gas = Lookup("Gas", network, Sticky, pressure=pressure)
+        Bottle("Bottle", network, pressure=pressure, opening=opening, leak=leak, vent=gas.density * 0.05)
+        network.track("density", gas.density)
+        solver = Transient(network)
+        solver.solve(dt=0.02, t_final=0.2, verbose=False)
+        start = network.snapshot()
+        # The first solve goes on with the object itself; the others start from the copy.
+        results = [solver.solve(dt=0.02, t_final=1.0, verbose=False)]
+        for _ in range(2):
+            network.restore(start)
+            results.append(solver.solve(dt=0.02, t_final=1.0, verbose=False))
+        for other in results[1:]:
+            assert np.array_equal(results[0]["tracked"]["density"]["values"], other["tracked"]["density"]["values"])
+            assert np.array_equal(results[0]["components"]["Bottle"]["pressure"]["values"],
+                                  other["components"]["Bottle"]["pressure"]["values"])
+    finally:
+        runtime.COMPILED = saved
+
+
+WARMTH = State(300.0)
+
+
+def warmed(pressure):
+    """Builds its result from a State the Lookup was not given."""
+    from types import SimpleNamespace
+
+    return SimpleNamespace(density=pressure / (287.0 * WARMTH.value))
+
+
+def test_a_function_that_reads_a_state_on_its_own_runs_as_a_python_step():
+    from fullflow import Sequence
+    from fullflow.Engine.compiler import outside
+
+    assert outside.reads_network(warmed)
+    assert outside.reads_network(lambda p: warmed(p))
+    assert not outside.reads_network(Gas) and not outside.reads_network(several)
+    assert not outside.reads_network(math.sqrt)
+    results = {}
+    for compiled in (False, True):
+        saved = runtime.COMPILED
+        runtime.COMPILED = compiled
+        try:
+            WARMTH.value = 300.0
+            network = Network("Warmed")
+            pressure, opening, leak = State(1.0), State(1.0), State(0.1)
+            Sequence("Warming", network, target=WARMTH, times=[0.0, 1.0], values=[300.0, 450.0])
+            gas = Lookup("Gas", network, warmed, pressure=pressure)
+            Bottle("Bottle", network, pressure=pressure, opening=opening, leak=leak, vent=gas.density * 2000.0)
+            network.track("density", gas.density)
+            solver = Transient(network)
+            results[compiled] = solver.solve(dt=0.02, t_final=1.0, verbose=False)
+            if compiled:
+                program = solver._cache()._compiled_transient[1]
+                # The memo of inputs cannot stand in for a function that reads more than its inputs.
+                assert program.python_steps and not program.outside
+                assert any("not among its inputs" in reason for reason in program.python_steps.values())
+        finally:
+            runtime.COMPILED = saved
+    close(results[False], results[True])
+    # The last density is the one for the State's last value, not for the value it started with.
+    last = results[True]["components"]["Bottle"]["pressure"]["values"][-1]
+    assert results[True]["tracked"]["density"]["values"][-1] == pytest.approx(last / (287.0 * 450.0), rel=1e-9)

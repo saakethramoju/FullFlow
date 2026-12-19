@@ -105,6 +105,11 @@ class Lane:
         self.sampled = tuple(c for c in components if getattr(c, "_sample_enabled", False))
         if any(type(c).__name__ == "Sequence" and id(c) not in compiled.component_drivers for c in components):
             raise _NoLane("a Sequence runs in Python")
+        from fullflow.Engine.runtime import solver_hooks
+
+        if solver_hooks(cache):
+            # The general loop calls such code after each step; a run of compiled steps cannot.
+            raise _NoLane("a component has its own code for the solver to call between steps")
         if getattr(cache, "_active_sensor_balance_owner_ids", ()) or getattr(cache, "_direct_sensor_balance_owner_ids", ()):
             raise _NoLane("Sensor balances")
         self.events = tuple(switches.sequences)

@@ -74,11 +74,12 @@ class OutputPin:
     Lookup, so an unmaterialized pin still holds the captured contents.
     """
 
-    __slots__ = ("target", "copy", "__weakref__")
+    __slots__ = ("target", "copy", "owner", "__weakref__")
 
     def __init__(self, target: Any) -> None:
         self.target = target
         self.copy = _UNSET
+        self.owner = None
 
     def materialize(self) -> None:
         if self.copy is _UNSET:
@@ -89,6 +90,13 @@ class OutputPin:
 
     def captured(self) -> Any:
         return self.target if self.copy is _UNSET else self.copy
+
+    def lost(self) -> bool:
+        """True when the object changed in place after the snapshot and could not be copied first.
+
+        The snapshot then holds the object as it is now, not as it was.
+        """
+        return self.copy is self.target
 
 
 # Unmaterialized pins by id(target). A pin holds its target, so the id is not reused
@@ -112,6 +120,7 @@ def _pin(value: Any, owner: Any = None) -> OutputPin:
     pin = _find_pin(value)
     if owner is not None:
         _members(_OWNED, id(owner)).add(pin)
+        pin.owner = owner
     return pin
 
 
@@ -199,6 +208,21 @@ def restore_state(state, value, previous, second_previous) -> None:
     copy = shared_arrays.restore_copies(state, copy_state_value) if shared_arrays.active() else copy_state_value
     state._value, state._previous, state._second_previous = snapshot_triplet(
         value, previous, second_previous, copy)
+
+
+def stale_owners(values) -> list:
+    """Lookups whose result a restore of ``values`` (State -> triplet) could not put back.
+
+    Such a result changed in place after the snapshot and cannot be copied, so it
+    holds what later inputs gave it, while the Lookup's restored memory of its
+    inputs says otherwise.
+    """
+    found = []
+    for triplet in values.values():
+        pin = triplet[0]
+        if type(pin) is OutputPin and pin.owner is not None and pin.lost():
+            found.append(pin.owner)
+    return found
 
 
 def copy_state_value(value: Any) -> Any:

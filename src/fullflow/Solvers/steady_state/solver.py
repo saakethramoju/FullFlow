@@ -410,9 +410,6 @@ class SteadyState:
         group: str | None = None,
     ):
         """Solve the network steady state."""
-        from fullflow.System.Components.Lookup import start_from_inputs
-
-        start_from_inputs(self.network)
         solver = _SOLVER_SETTINGS
         self._linearization_source = None
         self._solution_records = SolutionRecords()

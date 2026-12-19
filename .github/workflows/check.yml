@@ -2,7 +2,7 @@ name: Check package
 
 on:
   push:
-    branches: [main]
+    branches: [main, performance]
   pull_request:
 
 jobs:

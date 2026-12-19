@@ -8,7 +8,9 @@ the memo, and the outputs are read from the memo by name.
 
 from __future__ import annotations
 
+import functools
 import math
+import types
 
 import numpy as np
 from llvmlite import ir
@@ -28,6 +30,121 @@ _ATOMS = (float, int, bool, str, bytes, type(None))
 
 class NoDerivatives(Unsupported):
     """Derivatives through a function that runs in Python are taken by differences of the rows."""
+
+
+class NetworkReader(Unsupported):
+    """The function can read the network on its own, so its inputs do not decide its result."""
+
+
+def _holds_network(value, depth=0):
+    """True when ``value`` is, or holds, a State, a Component or a Network."""
+    from fullflow.System.Component import Component
+    from fullflow.System.Network import Network
+    from fullflow.System.State import is_state_like
+
+    if isinstance(value, (Component, Network)) or is_state_like(value):
+        return True
+    kind = type(value)
+    if kind in _ATOMS or depth >= 3 or isinstance(value, (
+            np.ndarray, np.generic, types.ModuleType, types.FunctionType, types.BuiltinFunctionType, type)):
+        return False
+    if kind in (list, tuple, set, frozenset):
+        return any(_holds_network(item, depth + 1) for item in value)
+    if kind is dict:
+        return any(_holds_network(item, depth + 1) for item in value.values())
+    held = getattr(value, "__dict__", None)
+    if type(held) is dict and depth < 2:
+        return any(_holds_network(item, depth + 1) for item in held.values())
+    return False
+
+
+def _names(code):
+    """Every name the code object and the functions written inside it refer to."""
+    names = set(code.co_names)
+    for constant in code.co_consts:
+        if isinstance(constant, types.CodeType):
+            names |= _names(constant)
+    return names
+
+
+_READERS = {}
+
+
+def reads_network(function, depth=0, seen=None):
+    """True when ``function`` can reach a State without being given it.
+
+    A State, Component or Network in one of its globals or closure cells, or in
+    those of the functions and classes it names, is one it may read whenever it
+    runs. Functions without Python code have none.
+    """
+    seen = set() if seen is None else seen
+    if id(function) in seen or depth > 3:
+        return False
+    seen.add(id(function))
+    if isinstance(function, functools.partial):
+        return (_holds_network(function.args) or _holds_network(function.keywords)
+                or reads_network(function.func, depth, seen))
+    if isinstance(function, types.MethodType):
+        return _holds_network(function.__self__) or reads_network(function.__func__, depth, seen)
+    if isinstance(function, type):
+        for klass in function.__mro__:
+            if klass is object:
+                continue
+            for member in vars(klass).values():
+                if isinstance(member, property):
+                    member = member.fget
+                elif isinstance(member, (staticmethod, classmethod)):
+                    member = member.__func__
+                if isinstance(member, types.FunctionType) and reads_network(member, depth + 1, seen):
+                    return True
+        return False
+    if not isinstance(function, types.FunctionType):
+        call = getattr(type(function), "__call__", None)
+        if isinstance(call, types.FunctionType):
+            return _holds_network(function) or reads_network(call, depth, seen)
+        return False
+    for cell in function.__closure__ or ():
+        try:
+            held = cell.cell_contents
+        except ValueError:
+            continue
+        if _holds_network(held):
+            return True
+        if isinstance(held, (types.FunctionType, types.MethodType, functools.partial, type)) \
+                and reads_network(held, depth + 1, seen):
+            return True
+    names = _names(function.__code__)
+    scope = function.__globals__
+    for name in names:
+        if name not in scope:
+            continue
+        held = scope[name]
+        if _holds_network(held):
+            return True
+        if isinstance(held, types.ModuleType):
+            members = vars(held)
+            if any(other in members and _holds_network(members[other]) for other in names):
+                return True
+        elif isinstance(held, (types.FunctionType, types.MethodType, functools.partial, type)) \
+                and reads_network(held, depth + 1, seen):
+            return True
+    return False
+
+
+def reads_alone(function):
+    """``reads_network(function)``, found once for each function."""
+    try:
+        return _READERS[function]
+    except (KeyError, TypeError):
+        pass
+    found = reads_network(function)
+    try:
+        if len(_READERS) > 1024:
+            _READERS.clear()
+        _READERS[function] = found
+    except TypeError:
+        pass
+    return found
 
 
 class Outside:
@@ -259,6 +376,9 @@ def _plan(code, value, numbers):
                 ("d", tuple((name, part[1]) for name, part in parts)))
     if kind in _ATOMS:
         return ("k", value), ("k", kind, value)
+    if _holds_network(value):
+        # The function would read it where the code's values are not: Python must run this step.
+        raise NetworkReader("one of its arguments holds a State or a Component")
     return ("k", value), ("k", id(value))
 
 
@@ -356,6 +476,8 @@ def evaluate(library, reader, component, args, kwargs, keys):
     layout = context.layout
     if code.width:
         raise NoDerivatives("derivatives through a function that runs in Python")
+    if reads_alone(component.callable):
+        raise NetworkReader("its function can read a State that is not among its inputs")
     numbers = []
     plan_args, key_args = _plan(code, list(args), numbers)
     plan_kwargs, key_kwargs = _plan(code, dict(kwargs), numbers)

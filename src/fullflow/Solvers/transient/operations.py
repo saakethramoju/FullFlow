@@ -125,9 +125,6 @@ class TransientStepSolve:
         self._invalid_residual_directional_gain = 10.0
         self._active_equation_scaling: EquationScaling | None = None
         self._reset_prediction_history()
-        self._jacobian_structure = JacobianStructure()
-        self._jacobian_structure_version = None
-        self._engine_colored = None
         self._pending_trial = None
         self.last_newton_failure = None
         self.work_statistics = {}
@@ -169,6 +166,11 @@ class TransientStepSolve:
 
     def _reset_prediction_history(self) -> None:
         """Forget prior accepted steps at the beginning of a new solve."""
+        # What the last solve learned about the Jacobian goes too, so that a repeated solve
+        # takes the steps of the first one, evaluation for evaluation.
+        self._jacobian_structure = JacobianStructure()
+        self._jacobian_structure_version = None
+        self._engine_colored = None
         self._engine_jacobian = None
         self._older_step = None
         self._clear_newton_jacobian()

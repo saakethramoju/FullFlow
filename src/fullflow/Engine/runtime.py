@@ -36,12 +36,23 @@ def _share_fixed_arrays(cache, compiled):
     Python step, or a component with its own solver hooks, turns sharing off.
     """
     from . import shared_arrays
-    from fullflow.System.Component import Component
-    from fullflow.System.Components.Sequence import Sequence
 
     if compiled is None or compiled.python_steps or compiled.load_steps or compiled.outside:
         stop_sharing(cache)
         return
+    if solver_hooks(cache):
+        return
+    if shared_arrays._active["owner"] is compiled:
+        shared_arrays.start(compiled, ())
+        return
+    shared_arrays.start(compiled, compiled.unchanging(cache.all_state_refs))
+
+
+def solver_hooks(cache) -> bool:
+    """True when a component other than a Sequence has its own code for the solver to call between steps."""
+    from fullflow.System.Component import Component
+    from fullflow.System.Components.Sequence import Sequence
+
     hooks = cache.__dict__.get("_solver_hooks")
     if hooks is None or hooks[0] != cache.version:
         hooks = cache._solver_hooks = (cache.version, any(
@@ -49,12 +60,7 @@ def _share_fixed_arrays(cache, compiled):
                 getattr(type(component), name, None) is not getattr(Component, name, None)
                 for name in ("set_transient_context", "apply_commands", "commit_commands", "clear_command_pending"))
             for component in cache.component_list))
-    if hooks[1]:
-        return
-    if shared_arrays._active["owner"] is compiled:
-        shared_arrays.start(compiled, ())
-        return
-    shared_arrays.start(compiled, compiled.unchanging(cache.all_state_refs))
+    return hooks[1]
 
 
 def stop_sharing(cache):

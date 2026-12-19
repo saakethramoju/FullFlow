@@ -12,14 +12,12 @@ from fullflow.System.State import State, _is_state_like_type, is_state_like
 from fullflow.System.Component import Component
 from fullflow.Solvers.state_copy import (
     NetworkStateSnapshot, _SCALAR_TYPES, field_names as _field_names, output_owners, release_pins,
+    stale_owners,
 )
 
 
 _DIAGNOSTIC_ATTRIBUTES = {
     "_attribute_cache",
-    # Which object holds a Lookup's result is not part of the point: its inputs are.
-    "_memo",
-    "_updated",
     "_output_states",
     "_build_count",
     "_cache_hits",
@@ -355,6 +353,10 @@ class OperatingCheckpoint:
                     object.__setattr__(obj, name, _copy(value))
                 else:
                     setattr(obj, name, _copy(value))
+        # A result that could not be copied is still as its last update left it: the Lookup
+        # brings it to the restored inputs at its next evaluation.
+        for owner in stale_owners(self.states.values):
+            owner._result_moved()
 
 
 def discrete_signature(cache):

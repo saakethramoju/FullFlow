@@ -1891,7 +1891,14 @@ class Library:
             for key in list(context.guards)[guards:]:
                 del context.guards[key]
             layout.outside_reasons[id(component)] = reason
-        return outside.evaluate(self, reader, component, call_args, call_kwargs, keys)
+        try:
+            return outside.evaluate(self, reader, component, call_args, call_kwargs, keys)
+        except outside.NetworkReader as error:
+            # Python runs it as a step of its own, with every State holding its value.
+            layout.network_readers.add(id(component))
+            layout.outside_outputs.pop(id(component.output), None)
+            raise Unsupported(f"{layout.outside_reasons.get(id(component), 'its function runs in Python')}, "
+                              f"and {error}") from None
 
     def lookup_output(self, reader, args, kwargs):
         """``Lookup._extract_output_value``: a function that runs in Python keeps its outputs by name."""

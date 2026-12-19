@@ -647,8 +647,11 @@ class CompiledTransient:
             return 1
 
     def _python_inputs(self, index):
-        reads, _ = self.python_io[index]
         slots = self.layout.slots
+        if self.layout.network_readers:
+            # A function that reads States on its own may read any of them.
+            return [key for key in self.layout.written if key in slots]
+        reads, _ = self.python_io[index]
         return [key for key in reads if key in slots and key in self.layout.written]
 
     def _python_step_values(self, index):
