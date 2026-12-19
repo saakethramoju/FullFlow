@@ -119,15 +119,15 @@ def _module_index(filename):
 
 
 def forget_sources():
-    """Let go of the parsed source files.
+    """Let go of the parsed source files; the functions that were read stay.
 
-    A parsed file is tens of thousands of objects. Kept for good, they make every
-    later pass of Python's garbage collector longer. A file is parsed again when
-    code is next made from one of its functions.
+    A parsed file is tens of thousands of objects, of which the functions a model
+    uses are a small part. Kept for good, they make every later pass of Python's
+    garbage collector longer. A model that is read again finds its functions; a
+    file is parsed again when another of its functions is wanted.
     """
     _modules.clear()
     _indexes.clear()
-    _trees.clear()
 
 
 def function_tree(function):

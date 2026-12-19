@@ -177,11 +177,11 @@ def test_parsed_source_is_let_go_when_a_solve_ends(folder):
     start = network.snapshot()
     first = solve(solver)
     # The files that were parsed to make the code are tens of thousands of objects: none stay.
-    assert not reader._modules and not reader._indexes and not reader._trees
-    # Code made later, here for another network of the same components, parses what it needs again.
+    assert not reader._modules and not reader._indexes
+    # Code made later, here for another network of the same components, finds the functions it read.
     other = swing()
     again = solve(Transient(other))
     assert same(first, again)
-    assert not reader._modules and not reader._trees
+    assert not reader._modules and not reader._indexes
     network.restore(start)
     assert same(first, solve(solver))
