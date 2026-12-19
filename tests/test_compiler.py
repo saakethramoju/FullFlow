@@ -839,3 +839,16 @@ def test_a_number_the_code_needs_while_it_is_read_is_made_part_of_it():
     assert compiled is not None and not compiled.python_steps and compiled.fold_numbers
     assert solver._cache()._plain_steps[1] is not None
     assert result["tracked"]["x"]["values"][-1] == pytest.approx(1.0 / 1.03 ** 50, rel=1e-9)
+
+
+def test_a_loop_carries_its_names_in_the_order_they_were_bound():
+    """The names a loop assigns come as a set, in another order at every run; its code must not follow that."""
+    from fullflow.Engine.compiler import emit
+
+    names = {"total": 0.0, "count": 0, "other": "text", "largest": -1.0, "flag": False}
+    for assigned in ({"flag", "largest", "count", "total"}, {"total", "count", "largest", "flag"},
+                     frozenset(["largest", "flag", "total", "count", "missing"])):
+        assert list(emit._guess(names, assigned)) == ["total", "count", "largest", "flag"]
+    # A name whose type a pass has to find leaves the guess to that pass.
+    assert emit._guess(names, {"total", "other"}) is None
+    assert emit._guess(names, None) is None

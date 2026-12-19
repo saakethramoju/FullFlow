@@ -1344,10 +1344,12 @@ def _guess(names, assigned):
     if assigned is None:
         return None
     carried = {}
-    for key in assigned:
-        if key not in names:
+    # In the order the names were first bound, which is the same at every run; a set of
+    # names comes in another order each time, and the code would differ with it.
+    for key, value in names.items():
+        if key not in assigned:
             continue
-        plan = _type_plan(names[key])
+        plan = _type_plan(value)
         if plan is None:
             return None
         carried[key] = plan

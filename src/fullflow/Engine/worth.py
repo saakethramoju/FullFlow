@@ -120,7 +120,8 @@ class Worth:
             # The solves so far took as long as a build: this one starts on compiled code.
             self.open = True
             return
-        if left is not None and not self.noted and self._earlier_runs(cache):
+        if not self.noted and self._earlier_runs(cache):
+            # Also for ``initialize()``, which a script calls before the solve those runs timed.
             return
         timed = cache.__dict__.get("_evaluation_seconds")
         # The first evaluations of a network also fill caches and read data: only the shortest

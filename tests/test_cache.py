@@ -158,3 +158,21 @@ def test_packed_program_comes_back_whole():
     assert all(np.array_equal(a, b) and a.shape == b.shape for a, b in zip(arrays, constants))
     assert cache.unpack(b"") is None
     assert cache.unpack(cache.pack("x", constants, [])[:-3]) is None
+
+
+def test_a_model_is_the_same_code_at_every_run_of_its_script():
+    """Sets of names and of States come in another order in each process; the code must not follow them."""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    script = Path(__file__).with_name("same_text_check.py")
+    found = []
+    for seed in ("1", "2", "3"):
+        done = subprocess.run([sys.executable, str(script)], capture_output=True, text=True,
+                              env=dict(os.environ, PYTHONHASHSEED=seed), cwd=str(script.parent))
+        assert done.returncode == 0, done.stderr[-2000:]
+        found.append(done.stdout.strip().splitlines()[-1])
+    assert found[0].startswith("programs ") and int(found[0].split()[1]) >= 2
+    assert found[0] == found[1] == found[2]
