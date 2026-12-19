@@ -1,0 +1,241 @@
+"""Steady solves: Python evaluates the rows until compiled code pays, and both give the same numbers."""
+
+import copy
+import math
+
+import numpy as np
+import pytest
+
+from fullflow import Balance, Component, Network, State, SteadyState
+from fullflow.Engine import runtime, steady
+
+
+class Orifices(Component):
+    """Three orifices in a row; the two pressures between them make the flows equal."""
+
+    def __init__(self, name, network, inlet, outlet, first, second, areas, bore, loss,
+                 flows=None, area=None, head=None):
+        self.setup()
+
+    def evaluate_states(self):
+        if not self.area.is_assigned:
+            # Bound at the first evaluation, and again after each restore to a point before it.
+            self.area <<= math.pi / 4.0 * self.bore ** 2
+        pressures = (self.inlet.value, self.first.value, self.second.value, self.outlet.value)
+        scale = self.area.value
+        flows = []
+        for index in range(3):
+            drop = pressures[index] - pressures[index + 1]
+            flows.append(scale * self.areas.value[index] * math.copysign(math.sqrt(abs(drop) + 1e-12), drop))
+        self.flows.value = np.array(flows)
+        self.head.value = float(np.interp(flows[0], self.loss.value[0], self.loss.value[1]))
+
+    @property
+    def balances(self):
+        flows = self.flows.value
+        return [(self.first, flows[0] - flows[1]), (self.second, flows[1] - flows[2])]
+
+
+def orifices():
+    network = Network("Orifices")
+    parts = dict(
+        inlet=State(9.0e5), outlet=State(1.0e5), first=State(6.0e5), second=State(3.0e5),
+        areas=State(np.array([1.0, 0.6, 0.8])), bore=State(0.02),
+        loss=State(np.array([[0.0, 0.1, 0.5, 2.0], [0.0, 3.0, 20.0, 90.0]])),
+    )
+    Orifices("Orifices", network, **parts)
+    # A Balance of the user's on top of the component's own: the outlet pressure gives a wanted head.
+    target = State(12.0)
+    component = network.component_list[0]
+    Balance("Head", network, variable=parts["outlet"], function=(component.head - target) / 10.0)
+    return network, parts, component
+
+
+def solve(network, compiled=True):
+    """Solve; the values that came out."""
+    before = runtime.COMPILED
+    runtime.COMPILED = compiled
+    try:
+        SteadyState(network).solve(verbose=False)
+    finally:
+        runtime.COMPILED = before
+    component = network.component_list[0]
+    return np.concatenate([[component.first.value, component.second.value, component.outlet.value,
+                            component.head.value, component.area.value], component.flows.value])
+
+
+@pytest.fixture
+def early(monkeypatch):
+    """Make compiled rows after the first evaluation in Python, as a long study would by then."""
+    pytest.importorskip("llvmlite")
+    monkeypatch.setattr(steady, "_BUILD_SECONDS", 1e-9)
+    monkeypatch.setattr(steady, "_BUILD_SECONDS_AN_ITEM", 0.0)
+    # The rows of so small a model take microseconds either way: keep the compiled ones.
+    monkeypatch.setattr(steady, "_FASTER", math.inf)
+
+
+def test_one_short_solve_compiles_nothing():
+    network, _, _ = orifices()
+    solve(network)
+    rows = steady.rows_for(network)
+    assert rows.compiled is None and rows.choice is None
+    assert rows.python_calls > 0
+
+
+def test_compiled_rows_give_the_numbers_python_gives(early):
+    network, parts, _ = orifices()
+    start = network.snapshot()
+    expected = solve(network, compiled=False)
+    for _ in range(4):
+        network.restore(start)
+        found = solve(network)
+        assert np.array_equal(found, expected)
+    rows = steady.rows_for(network)
+    assert rows.compiled is not None and rows.choice is True
+    # The formula bound again after each restore did not ask for new code.
+    assert rows.rebuilds == 0
+    assert not rows.compiled.python_steps
+
+
+def test_changed_inputs_are_solved_with_the_code_at_hand(early):
+    network, parts, _ = orifices()
+    start = network.snapshot()
+    solve(network)
+    solve(network)
+    rows = steady.rows_for(network)
+    code = rows.compiled
+    assert code is not None
+    for inlet, bore in ((8.0e5, 0.021), (1.2e6, 0.018), (7.5e5, 0.025)):
+        network.restore(start)
+        parts["inlet"].value = inlet
+        parts["bore"].value = bore
+        found = solve(network)
+        network.restore(start)
+        parts["inlet"].value = inlet
+        parts["bore"].value = bore
+        expected = solve(network, compiled=False)
+        assert np.array_equal(found, expected)
+    assert rows.compiled is code and rows.rebuilds == 0
+
+
+def test_a_table_changed_in_place_is_the_table_that_is_solved_with(early):
+    network, parts, _ = orifices()
+    start = network.snapshot()
+    solve(network)
+    solve(network)
+    assert steady.rows_for(network).compiled is not None
+    network.restore(start)
+    parts["loss"].value[1, 2] = 35.0
+    parts["areas"].value[1] = 0.9
+    found = solve(network)
+    network.restore(start)
+    parts["loss"].value[1, 2] = 35.0
+    parts["areas"].value[1] = 0.9
+    expected = solve(network, compiled=False)
+    assert np.array_equal(found, expected)
+    # And it is not the answer of the tables as they were.
+    network.restore(start)
+    parts["loss"].value[1, 2] = 20.0
+    parts["areas"].value[1] = 0.6
+    assert not np.array_equal(solve(network, compiled=False), expected)
+
+
+def test_another_balance_is_another_model(early):
+    network, parts, component = orifices()
+    start = network.snapshot()
+    solve(network)
+    solve(network)
+    rows = steady.rows_for(network)
+    assert rows.compiled is not None
+    # One more unknown and one more equation: the inlet pressure gives a wanted first pressure.
+    wanted = State(5.0e5)
+    Balance("First", network, variable=parts["inlet"], function=(parts["first"] - wanted) / 1.0e5)
+    start = network.snapshot()
+    found = solve(network)
+    network.restore(start)
+    expected = solve(network, compiled=False)
+    assert np.array_equal(found, expected)
+    assert abs(parts["first"].value - 5.0e5) < 1e-3
+
+
+class Root(Component):
+    """A square root that stops with an error below zero, as a property package does."""
+
+    def __init__(self, name, network, x, target, y=None):
+        self.setup()
+
+    def evaluate_states(self):
+        x = self.x.value
+        if x < 0.0:
+            raise ValueError("no root below zero")
+        self.y.value = math.sqrt(x) + 0.1 * x
+
+    @property
+    def balances(self):
+        return [(self.x, self.y.value - self.target.value)]
+
+
+def test_a_point_that_stops_with_an_error_is_handled_as_python_handles_it(early):
+    def build():
+        network = Network("Root")
+        x = State(40.0)
+        Root("Root", network, x=x, target=State(0.3))
+        return network, x
+
+    network, x = build()
+    start = network.snapshot()
+    SteadyState(network).solve(verbose=False)
+    for _ in range(3):
+        network.restore(start)
+        SteadyState(network).solve(verbose=False)
+    found = x.value
+    assert steady.rows_for(network).compiled is not None
+    network, x = build()
+    before = runtime.COMPILED
+    runtime.COMPILED = False
+    try:
+        SteadyState(network).solve(verbose=False)
+    finally:
+        runtime.COMPILED = before
+    assert found == x.value
+    assert abs(math.sqrt(found) + 0.1 * found - 0.3) < 1e-9
+
+
+def test_a_copy_of_a_network_starts_without_code(early):
+    network, _, _ = orifices()
+    start = network.snapshot()
+    solve(network)
+    network.restore(start)
+    solve(network)
+    rows = steady.rows_for(network)
+    assert rows.compiled is not None
+    # The code holds this network's own objects and cannot be copied; a copy is made without it.
+    twin = copy.deepcopy(network)
+    assert steady.rows_for(twin) is not rows
+    assert steady.rows_for(twin).compiled is None
+    assert steady.rows_for(network).compiled is not None
+
+
+def test_rows_that_are_no_faster_compiled_stay_in_python(early, monkeypatch):
+    monkeypatch.setattr(steady, "_FASTER", 0.0)
+    network, _, _ = orifices()
+    start = network.snapshot()
+    expected = solve(network, compiled=False)
+    for _ in range(3):
+        network.restore(start)
+        assert np.array_equal(solve(network), expected)
+    rows = steady.rows_for(network)
+    assert rows.choice is False and rows.compiled is None
+    assert "against" in rows.notes()[0][1]
+
+
+def test_the_summary_names_what_python_evaluates(early, capsys):
+    network, _, _ = orifices()
+    start = network.snapshot()
+    solve(network)
+    rows = steady.rows_for(network)
+    # Nothing was tried in a first solve, and nothing is said.
+    assert rows.notes() == [] or rows.compiled is not None
+    network.restore(start)
+    solve(network)
+    assert rows.compiled is not None and rows.notes() == []

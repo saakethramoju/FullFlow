@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -16,6 +17,7 @@ from fullflow.Solvers.results import SolutionRecords, steady_result
 from fullflow.Exports.HDF5 import run_group_path
 from .statistics import SolverStatistics, statistics_path
 from fullflow.Exceptions import SensorDataStop, SolverSetupError
+from fullflow.Engine.steady import rows_for
 
 if TYPE_CHECKING:
     from fullflow.System import Network
@@ -144,9 +146,27 @@ class SteadyState:
     def residual(self, x: np.ndarray) -> np.ndarray:
         """Residual function passed to SciPy ``least_squares``."""
         cache = self._cache()
+        settings = self._active_state_settings
+        residual = rows_for(self.network).rows(cache, x, settings.max_passes, settings.tolerance)
+        if residual is None:
+            return self.residual_in_python(x)
+        self._last_debug_x = np.array(x, dtype=float)
+        self._last_debug_residual = residual
+        self._last_debug_error = None
+        self._last_valid_x = np.array(x, dtype=float)
+        self._last_valid_residual = np.array(residual, dtype=float)
+        self.statistics.record(x, residual, cache, phase="solver")
+        return residual
+
+    def residual_in_python(self, x: np.ndarray) -> np.ndarray:
+        """The residual with every component evaluated in Python, which leaves the network at ``x``."""
+        cache = self._cache()
+        rows = rows_for(self.network)
+        rows.to_python()
         self._last_debug_x = np.array(x, dtype=float)
         self._last_debug_residual = None
         self._last_debug_error = None
+        began = time.perf_counter()
         cache.assign_iteration_values(x)
 
         try:
@@ -155,6 +175,7 @@ class SteadyState:
                 tolerance=self._active_state_settings.tolerance,
             )
             residual = cache.collect_residuals()
+            rows.python(time.perf_counter() - began)
             self._last_debug_residual = residual
             self._last_valid_x = np.array(x, dtype=float)
             self._last_valid_residual = np.array(residual, dtype=float)
@@ -162,6 +183,7 @@ class SteadyState:
             return residual
 
         except Exception as error:
+            rows.touched()
             if isinstance(error, SensorDataStop):
                 raise
 

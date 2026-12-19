@@ -1,0 +1,318 @@
+"""Rows of a steady solve: evaluated in Python until compiled code pays for itself."""
+
+from __future__ import annotations
+
+import time
+
+# A build is expected to take this long, and this much longer for each State and
+# attribute a component reads or writes; measured over the steady examples.
+_BUILD_SECONDS = 0.03
+_BUILD_SECONDS_AN_ITEM = 0.0005
+# Compiled rows are timed over this many evaluations before they are kept or dropped.
+_TRIAL = 8
+# They are kept when they take less than this share of the time Python takes.
+_FASTER = 0.75
+# Compiled code made for values that keep changing between solves is made again this often.
+_REBUILDS = 4
+
+
+def _structure(cache, max_passes, tolerance):
+    """What the rows of ``cache`` are made of: the code made for one structure fits no other."""
+    return (
+        tuple(call.__self__ for call in cache.evaluate_state_callables),
+        tuple(cache.iteration_variables),
+        tuple(cache.active_component_list),
+        tuple(cache.balance_list),
+        frozenset(cache._active_sensor_balance_owner_ids),
+        frozenset(cache._direct_sensor_balance_owner_ids),
+        max_passes,
+        tolerance,
+    )
+
+
+def _same_structure(a, b) -> bool:
+    if a is None or b is None or len(a) != len(b):
+        return False
+    for left, right in zip(a, b):
+        if type(left) is tuple:
+            if type(right) is not tuple or len(left) != len(right) \
+                    or any(x is not y for x, y in zip(left, right)):
+                return False
+        elif left != right:
+            return False
+    return True
+
+
+def rows_for(network):
+    """The ``SteadyRows`` of ``network``, made when first asked for."""
+    rows = network.__dict__.get("_steady_rows")
+    if rows is None:
+        rows = network._steady_rows = SteadyRows()
+    return rows
+
+
+class SteadyRows:
+    """How the rows of one steady network are evaluated, kept from one solve to the next.
+
+    Compiled code gives the numbers Python gives, and making it takes longer than
+    a short solve. The rows are therefore evaluated in Python until that has taken
+    as long as a build is expected to take. The code is then made, timed against
+    Python, and kept when it is the faster of the two.
+    """
+
+    # Network snapshots need not look inside.
+    _holds_no_states = True
+
+    def __init__(self):
+        self.compiled = None        # the compiled rows, once made
+        self.program = None         # the schedule they were made from
+        self.structure = None       # what the network was made of at its last solve
+        self.choice = None          # True: compiled rows are used; False: Python stays; None: not known yet
+        self.reason = None          # why Python stays
+        self.python_seconds = 0.0   # time Python has spent on rows of this structure
+        self.python_calls = 0
+        self.compiled_seconds = 0.0
+        self.compiled_calls = 0
+        self.trials = 0             # compiled evaluations since the code was made
+        self.build_seconds = 0.0
+        self.rebuilds = 0
+        self.varying = set()        # ids of States whose values changed after code was made for them
+        self.loaded = False         # the buffers hold the network's values
+        self.checked = False        # every assumption was checked in this solve
+        self.ahead = False          # the buffers hold values the network does not
+        self.solves = 0
+
+    def __reduce__(self):
+        # A copy of a network starts without code: the code holds this network's own objects.
+        return SteadyRows, ()
+
+    # ---- Between solves --------------------------------------------------------------
+    def serve(self, cache, max_passes, tolerance):
+        """Start on a new cache of the network; the schedule the code was made from goes with it."""
+        self.loaded = self.checked = self.ahead = False
+        structure = _structure(cache, max_passes, tolerance)
+        if self.structure is not None and not _same_structure(self.structure, structure):
+            # Another network than was solved before: what was learned about that one is dropped.
+            self.forget()
+        self.structure = structure
+        if self.compiled is None or self.choice is False:
+            return
+        key = (cache.version, tuple(map(id, cache.evaluate_state_callables)),
+               tuple(map(id, cache.iteration_variables)), max_passes, tolerance)
+        cache._engine_evaluation = (key, self.program)
+        if self.varying:
+            cache.__dict__.setdefault("_varying_states", set()).update(self.varying)
+
+    def forget(self):
+        """Drop the code and what was learned about it."""
+        self.compiled = self.program = self.structure = None
+        self.choice = self.reason = None
+        self.python_seconds = self.compiled_seconds = self.build_seconds = 0.0
+        self.python_calls = self.compiled_calls = self.trials = self.rebuilds = 0
+        self.loaded = self.checked = self.ahead = False
+        self.varying = set()
+
+    def finished(self):
+        """A solve ended: count the time quick code ran towards its thorough build."""
+        self.solves += 1
+        compiled = self.compiled
+        if compiled is not None and self.choice is not False and compiled.quick:
+            # A network that is solved again is likely to be solved many times.
+            compiled.repeated = compiled.repeated or self.solves > 1
+            compiled.ran()
+
+    # ---- Python's share --------------------------------------------------------------
+    def python(self, seconds):
+        """Python evaluated the rows once, in ``seconds``."""
+        if self.compiled is None:
+            # Counted until code is made: later Python only evaluates points it was at before.
+            self.python_seconds += seconds
+            self.python_calls += 1
+        # Python changed what the buffers were loaded from.
+        self.loaded = False
+
+    def touched(self):
+        """Python evaluated or changed the network: the buffers no longer hold its values."""
+        self.loaded = False
+
+    def to_python(self):
+        """Give the network the values compiled code left, before Python reads or evaluates it."""
+        if self.ahead:
+            self.ahead = False
+            self.loaded = False
+            if not self.compiled.store():
+                # A value the code holds as fixed changed while it ran: the next load makes new code.
+                self.varying |= self.compiled.changed_states()
+                self.checked = False
+
+    # ---- Compiled rows ---------------------------------------------------------------
+    def expected(self, program):
+        """Seconds a build for ``program`` is expected to take."""
+        trace = program.trace
+        items = sum(map(len, trace.reads.values())) + sum(map(len, trace.writes.values()))
+        return _BUILD_SECONDS + _BUILD_SECONDS_AN_ITEM * items
+
+    def rows(self, cache, x, max_passes, tolerance):
+        """The rows at ``x`` from compiled code, or None when Python evaluates this point."""
+        from . import runtime
+
+        if self.choice is False or not (runtime.SCHEDULED and runtime.COMPILED) \
+                or cache.__dict__.get("_engine_suspended"):
+            return None
+        entry = cache.__dict__.get("_engine_evaluation")
+        program = entry[1] if entry is not None else None
+        if program is None:
+            return None
+        if self.compiled is not None and program is not self.program:
+            # The components were put in another order since the code was made.
+            self._drop("its components were put in a new order each time code was made for it")
+            if self.choice is False:
+                return None
+        if self.compiled is None:
+            if self.python_seconds < self.expected(program):
+                return None
+            if self._build(cache, max_passes, tolerance) is None:
+                return None
+        if not self.loaded and not self._load(cache, max_passes, tolerance):
+            return None
+        compiled = self.compiled
+        began = time.perf_counter()
+        rows = compiled.residual(x)
+        seconds = time.perf_counter() - began
+        if rows is None:
+            # A point the code cannot evaluate, such as one where a component stops with an error.
+            self.ahead = True
+            return None
+        self.ahead = True
+        if self.choice is None:
+            self.trials += 1
+            if self.trials > 1:
+                # The first call also brings the code into memory.
+                self.compiled_seconds += seconds
+                self.compiled_calls += 1
+            if self.compiled_calls >= _TRIAL:
+                self._choose()
+        return rows
+
+    def _build(self, cache, max_passes, tolerance):
+        from . import runtime
+        from .compiler import jit
+
+        if not jit.available():
+            self.choice = False
+            self.reason = "llvmlite is not installed, so nothing is compiled"
+            return None
+        began = time.perf_counter()
+        if self.varying:
+            cache.__dict__.setdefault("_varying_states", set()).update(self.varying)
+        compiled = runtime.built_program(cache, max_passes, tolerance)
+        self.build_seconds += time.perf_counter() - began
+        if compiled is None:
+            self.choice = False
+            self.reason = cache.__dict__.get("_compiled_reason") or "it could not be compiled"
+            return None
+        self.compiled = compiled
+        self.program = cache._engine_evaluation[1]
+        self.structure = _structure(cache, max_passes, tolerance)
+        self.compiled_seconds = 0.0
+        self.compiled_calls = self.trials = 0
+        self.loaded = self.checked = False
+        return compiled
+
+    def _load(self, cache, max_passes, tolerance):
+        """Read the network's values into the buffers; False when Python evaluates instead."""
+        from . import runtime
+        from .compiler.program import compiled_transient
+
+        compiled = self.compiled
+        if compiled.cache is not cache:
+            compiled.serve(cache, self.program)
+        if compiled.load(0.0, every=not self.checked):
+            self.loaded = self.checked = True
+            return True
+        # A value the code was made for has changed. States that change are read as
+        # values by the next code; other changes make new code a few times at most.
+        changed = compiled.changed_states()
+        if changed:
+            self.varying |= changed
+            cache.__dict__.setdefault("_varying_states", set()).update(changed)
+        else:
+            self.rebuilds += 1
+            if self.rebuilds > _REBUILDS:
+                self.choice = False
+                self.reason = "the model changed between solves each time code was made for it"
+                return False
+        cache.__dict__.pop("_compiled_transient", None)
+        began = time.perf_counter()
+        with runtime.building():
+            compiled = compiled_transient(cache, self.program)
+        self.build_seconds += time.perf_counter() - began
+        if compiled is None or not compiled.load(0.0):
+            self.choice = False
+            self.reason = cache.__dict__.get("_compiled_reason") or "its values changed while they were read"
+            return False
+        self.compiled = compiled
+        self.compiled_seconds = 0.0
+        self.compiled_calls = self.trials = 0
+        self.choice = None
+        self.loaded = self.checked = True
+        return True
+
+    def _drop(self, reason):
+        """Let go of code that no longer fits; after a few times Python stays, for ``reason``."""
+        self.to_python()
+        self.compiled = self.program = None
+        self.choice = None
+        self.loaded = self.checked = False
+        self.rebuilds += 1
+        if self.rebuilds > _REBUILDS:
+            self.choice = False
+            self.reason = reason
+
+    def _choose(self):
+        """Keep the compiled rows when they take less time than Python's."""
+        if not self.python_calls:
+            self.choice = True
+            return
+        python = self.python_seconds / self.python_calls
+        compiled = self.compiled_seconds / self.compiled_calls
+        if compiled < _FASTER * python:
+            self.choice = True
+            return
+        self.to_python()
+        self.compiled = self.program = None
+        self.choice = False
+        self.reason = (f"compiled, its rows take {1e6 * compiled:.0f} us against "
+                       f"{1e6 * python:.0f} us in Python")
+
+    def proven(self) -> bool:
+        """True when the code in use shows that the components' order holds at every point."""
+        return self.compiled is not None and self.choice is not False and bool(self.compiled.schedule_holds)
+
+    def notes(self) -> list:
+        """(what, why) lines for the solver summary about what Python evaluated instead of compiled code.
+
+        Empty while the solves are too short for a build to pay: nothing was tried then.
+        """
+        from . import runtime
+
+        if not (runtime.SCHEDULED and runtime.COMPILED):
+            return []
+        if self.choice is False:
+            return [("The whole model", str(self.reason))]
+        compiled = self.compiled
+        if compiled is None:
+            return []
+        notes = []
+        for index, reason in compiled.python_steps.items():
+            names = ", ".join(component.name for component in compiled._step_components(index))
+            notes.append((names or f"step {index}", str(reason)))
+        seen = set()
+        for record in compiled.outside:
+            component = record.component
+            if id(component) in seen:
+                continue
+            seen.add(id(component))
+            reason = compiled.layout.outside_reasons.get(id(component), "its function could not be read")
+            notes.append((component.name, f"its function runs in Python ({reason})"))
+        return notes

@@ -360,17 +360,10 @@ class RuntimeCache(RuntimeMetadata):
         """Evaluate and flatten all component and balance residuals."""
         residuals: list[float] = []
         append = residuals.append
-        append_residuals = self._append_residuals
 
         for component in self.active_component_list:
             try:
-                # Steady state drives dynamic derivatives to zero.
-                for entry in _dynamic_entries(component):
-                    append_residuals(entry[-1], append)
-
-                # Algebraic balances are non-storage equations.
-                for _, residual in self._component_balance_equations(component, _balance_entries):
-                    append_residuals(residual, append)
+                self._component_rows(component, append)
             except Exception as error:
                 original = str(error).splitlines()[0]
                 raise SolverSetupError(
@@ -385,6 +378,23 @@ class RuntimeCache(RuntimeMetadata):
                     f"Original error: {original}"
                 ) from None
 
+        self._balance_rows(append)
+        return np.array(residuals, dtype=float)
+
+    def _component_rows(self, component, append) -> None:
+        """Append the rows of one component."""
+        append_residuals = self._append_residuals
+        # Steady state drives dynamic derivatives to zero.
+        for entry in _dynamic_entries(component):
+            append_residuals(entry[-1], append)
+
+        # Algebraic balances are non-storage equations.
+        for _, residual in self._component_balance_equations(component, _balance_entries):
+            append_residuals(residual, append)
+
+    def _balance_rows(self, append) -> None:
+        """Append the rows of the user's Balance objects."""
+        append_residuals = self._append_residuals
         for balance in self.balance_list:
             # Retain the normalizer's variable read before retrieving the residual.
             _variable, residual = balance.variable, balance._residual
@@ -393,5 +403,3 @@ class RuntimeCache(RuntimeMetadata):
                     append_residuals(equation.residual, append)
             else:
                 append_residuals(residual, append)
-
-        return np.array(residuals, dtype=float)

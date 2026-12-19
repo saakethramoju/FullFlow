@@ -40,6 +40,16 @@ def rows(cache, dt):
     return cache.collect_residuals(dt if dt > 0.0 else 1.0)
 
 
+def steady_rows(cache):
+    """Rows of a steady solve, as ``collect_residuals`` of its cache gives them."""
+    residuals = []
+    append = residuals.append
+    for component in cache.active_component_list:
+        cache._component_rows(component, append)
+    cache._balance_rows(append)
+    return np.asarray(residuals, dtype=float)
+
+
 def consistency_rows(cache, inputs, indices, references):
     """Rows of a consistency solve; integrated States are held at ``inputs.references``."""
     values = numbers(inputs, "references") if references else None

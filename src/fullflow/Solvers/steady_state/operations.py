@@ -14,6 +14,7 @@ from scipy import sparse
 from .settings import LeastSquaresSettings, StateEvaluationSettings
 from .statistics import SolverStatistics, statistics_path
 from fullflow.Engine.runtime import engine_enabled, resume, suspend
+from fullflow.Engine.steady import rows_for
 from fullflow.Exports.HDF5 import HDF5Target, run_group_path, safe_group_name, write_tables
 from fullflow.Exceptions import SolverConvergenceError, SolverSetupError
 from fullflow.Solvers.equation_scaling import EquationScaling
@@ -131,6 +132,9 @@ class NonlinearSolve:
             cache = self.refresh_cache()
             if hasattr(cache, "configure_sensor_balances"):
                 cache.configure_sensor_balances(float(self.network.time.value), stop_on_missing=True)
+            # Compiled rows made in an earlier solve of this network are used again.
+            compiled_rows = rows_for(self.network)
+            compiled_rows.serve(cache, state_settings.max_passes, state_settings.tolerance)
 
             x0 = np.array(cache.iteration_values, dtype=float)
             statistics.reset()
@@ -256,6 +260,9 @@ class NonlinearSolve:
                 raise
 
             # Apply the accepted vector and refresh derived outputs.
+            compiled_rows.to_python()
+            compiled_rows.touched()
+            compiled_rows.finished()
             cache.assign_iteration_values(sol.x)
             self.evaluator.run(
                 max_passes=state_settings.max_passes,
@@ -320,11 +327,16 @@ class NonlinearSolve:
         lower = np.asarray(cache.lower_bounds, dtype=float)
         upper = np.asarray(cache.upper_bounds, dtype=float)
         fun = self.residual_function
+        # The converged point is evaluated in Python, which leaves the network at it.
+        in_python = getattr(getattr(fun, "__self__", None), "residual_in_python", fun)
+        compiled_rows = rows_for(self.network)
         calls = [0]
         builds = [0]
         attempts = 3
         for attempt in range(attempts):
             points = []
+            compiled_rows.to_python()
+            compiled_rows.touched()
 
             def counted(x):
                 calls[0] += 1
@@ -361,11 +373,16 @@ class NonlinearSolve:
                     upper=upper, r_start=start, max_iterations=50, rebuild_cost=len(colored.colors),
                 )
                 x, r, _ = polish(counted, x, r, model_getter=model_getter, lower=lower, upper=upper)
-                r = counted(x)
+                calls[0] += 1
+                r = in_python(x)
+                if compiled_rows.proven():
+                    cache._schedule_proven = True
                 verify_evaluation(cache)
             except ScheduleChanged:
                 continue
             except NewtonFailure:
+                compiled_rows.to_python()
+                compiled_rows.touched()
                 if attempt + 1 < attempts and retrace(cache, points):
                     continue
                 return None

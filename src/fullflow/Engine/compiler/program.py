@@ -137,7 +137,7 @@ class Function:
 
 
 class CompiledTransient:
-    """Residual rows of an implicit step and their derivatives, as machine code."""
+    """Residual rows of an implicit step, or of a steady solve, and their derivatives, as machine code."""
 
     # Network snapshots need not look inside.
     _holds_no_states = True
@@ -182,8 +182,10 @@ class CompiledTransient:
         self._in_python = 0         # Python steps that compiled code is waiting for
         self._python_seconds = 0.0  # time in those steps since quick code was last timed
         self._entry_seconds = 0.0   # time in compiled entries since then
+        # A steady solve has no steps in time: its cache keeps no storage equations.
+        self.steady = not hasattr(cache, "transient_items")
         # Consistency rows: integrated States held at references, as ConsistencySolver solves them.
-        items = cache.transient_items
+        items = () if self.steady else cache.transient_items
         fixed = {id(item.variable) for item in items if not item.force_steady and item.variable is item.state}
         self.consistency_indices = tuple(i for i, item in enumerate(items)
                                          if id(item.variable) not in fixed or item.force_steady)
@@ -228,6 +230,24 @@ class CompiledTransient:
             and any(self.component_drivers.get(id(component), (None,))[0] is drivers.sequence
                     for component in self._step_components(index)))
         self._allocate()
+
+    def serve(self, cache, program):
+        """Evaluate for ``cache``, another view of the network this code was made for.
+
+        ``program`` is the schedule the code was made from. What the code assumed
+        about the cache it was read with is checked on this one from now on.
+        """
+        old = self.cache
+        for context in self.contexts + tuple(self.entry_contexts):
+            for guard in context.guards.values():
+                if guard.owner is old:
+                    guard.owner = cache
+            context._every = context._changing = None
+        for name in ("_assumptions", "_value_guards"):
+            self.__dict__.pop(name, None)
+        self.cache = cache
+        self.program = program
+        cache._compiled_transient = (program, self)
 
     @property
     def derivative(self):
@@ -591,7 +611,10 @@ class CompiledTransient:
                 if not width:
                     self.step_io[index] = (context.read_log, self.layout.step_log)
                     self.layout.step_log, context.read_log = None, None
-            rows = library.operand(reader, reader.call(drivers.rows, [self.cache, dt]))
+            if self.steady:
+                rows = library.operand(reader, reader.call(drivers.steady_rows, [self.cache]))
+            else:
+                rows = library.operand(reader, reader.call(drivers.rows, [self.cache, dt]))
             if not isinstance(rows, Array) or len(rows.shape) != 1:
                 raise Unsupported("residual rows are not one array")
             if self.rows is None:
@@ -600,7 +623,7 @@ class CompiledTransient:
                 raise Unsupported("the number of residual rows changed")
             out = Array("f", (self.rows,), pointers["out"], pointers["out_t"] if tangents else None)
             library.setitem(reader, out, Ellipsis, rows)
-            if not width:
+            if not width and not self.steady:
                 self._consistency(code, context, library, reader, pointers)
         except Unsupported as error:
             raise CompileFailure(describe(error)) from None

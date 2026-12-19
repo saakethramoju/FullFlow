@@ -222,6 +222,23 @@ class SteadyStatePrinter:
         self.console.print(table)
         self.console.print()
 
+    def print_python_notes(self) -> None:
+        """Name what compiled code left to Python, and why."""
+        from fullflow.Engine.steady import rows_for
+
+        try:
+            notes = rows_for(self.network).notes()
+        except Exception:
+            return
+        if not notes:
+            return
+        table = Table(title="Evaluated in Python", box=box.SIMPLE, show_header=True, header_style="bold")
+        table.add_column("What", style="bold")
+        table.add_column("Why")
+        for what, why in notes:
+            table.add_row(_plain(what), _plain(why))
+        self.console.print(table)
+
     def print_solve(
         self,
         sol: Any,
@@ -316,6 +333,7 @@ class SteadyStatePrinter:
 
         self.console.print()
         self.console.print(summary)
+        self.print_python_notes()
         self.console.print(variables)
         self.console.print(residuals)
         self.console.print()

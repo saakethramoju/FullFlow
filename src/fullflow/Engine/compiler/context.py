@@ -16,6 +16,7 @@ from llvmlite import ir
 
 from fullflow.System.State import State
 from fullflow.Engine import shared_arrays
+from fullflow.Engine.expressions import BinaryExpression, ValueReference
 
 from .emit import D, DP, I64, Array, Scalar, Unsupported
 from .reader import LocalDict, LocalList, python_method, runtime
@@ -379,11 +380,17 @@ def _matches(value, digest, depth=0):
     return type(digest) is int and digest == id(value)
 
 
-def _same(a, b):
+def _same(a, b, depth=0):
     if a is b:
         return True
     if type(a) is not type(b):
         return False
+    if type(a) is ValueReference:
+        # ``state <<= formula`` makes the formula again each time a component runs in Python.
+        return _same_source(a.source, b.source, depth)
+    if isinstance(a, BinaryExpression):
+        return (a.operation is b.operation and _same_source(a.left, b.left, depth)
+                and _same_source(a.right, b.right, depth))
     if isinstance(a, float):
         return a == b or (a != a and b != b)
     if isinstance(a, (int, str, bool, bytes, type(None))):
@@ -395,6 +402,26 @@ def _same(a, b):
         return (a.shape == b.shape and a.dtype == b.dtype and not a.dtype.hasobject
                 and bool(np.array_equal(a, b, equal_nan=a.dtype.kind in "fc")))
     return False
+
+
+def _same_source(a, b, depth):
+    """Whether two States of a formula stand for the same value.
+
+    They do when they are one State, when both are formulas of the same shape,
+    or when both are a number written in the formula, which is a State of its
+    own that is made again with the formula.
+    """
+    if a is b:
+        return True
+    if type(a) is not State or type(b) is not State or depth > 64:
+        return False
+    if a._expr is not None and b._expr is not None:
+        return _same(a._expr, b._expr, depth + 1)
+    if a._expr is not None or b._expr is not None:
+        return False
+    return (type(a._value) in (float, int) and type(b._value) is type(a._value) and a._value == b._value
+            and a._lower_bound == b._lower_bound and a._upper_bound == b._upper_bound
+            and a._keep_feasible == b._keep_feasible)
 
 
 class Context:
