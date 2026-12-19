@@ -1365,7 +1365,8 @@ class Lane:
         owner = network.name
         types = self.types
         scaled = steps.scaled()
-        costs = [0.5 * float(np.dot(row, row)) for row in scaled]
+        # Half the sum of squares of each step's scaled rows, for all steps at once.
+        costs = (0.5 * np.einsum("ij,ij->i", scaled, scaled)).tolist()
         worst = (np.max(np.abs(steps.residuals), axis=1) if steps.residuals.shape[1]
                  else np.zeros(count)).tolist()
         last_step = steps.diagnostics(count - 1, costs[-1], scaled[-1])

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import functools
+import operator
+
 import numpy as np
 
 from fullflow.Exports.HDF5 import write_summary_solution, write_transient_solution
@@ -160,10 +163,10 @@ class DiagnosticSummary:
         self.min_dt = low if self.min_dt is None else min(self.min_dt, low)
         self.max_dt = high if self.max_dt is None else max(self.max_dt, high)
         self.worst_residual = max(self.worst_residual, max(worst))
-        self.function_evaluations += sum(int(value) for value in nfev)
-        self.jacobian_evaluations += sum(int(value) for value in njev)
-        for cost in costs:
-            self.cost += cost
+        # Counts are whole numbers, and the costs are added in step order as ``append`` would.
+        self.function_evaluations += int(sum(nfev))
+        self.jacobian_evaluations += int(sum(njev))
+        self.cost = functools.reduce(operator.add, costs, self.cost)
         self.last = last
 
     def result(self, *, final_time, elapsed, start_time, work, stop_reason):

@@ -12,20 +12,25 @@ import numpy as np
 _ATOMIC = frozenset((str, int, bool, type(None), bytes))
 
 
-class _Deferred:
-    __slots__ = ("block", "index")
-
-    def __init__(self, block, index):
-        self.block = block
-        self.index = index
+# A step of a block is kept as one whole number until it is read: the block's place in
+# ``OperatingPoints.blocks`` above this many bits, the step below.
+_STEP_BITS = 32
 
 
 class OperatingPoints(dict):
     """Operating points by time; those of compiled steps are made when first read."""
 
+    def add_block(self, block):
+        """The steps of ``block`` at their times, none of them made yet."""
+        blocks = self.__dict__.setdefault("blocks", [])
+        first = len(blocks) << _STEP_BITS
+        blocks.append(block)
+        dict.update(self, zip(block.times.tolist(), range(first, first + len(block.times))))
+
     def _made(self, key, item):
-        if type(item) is _Deferred:
-            item = (item.block.checkpoint(item.index), None)
+        if type(item) is int:
+            block = self.blocks[item >> _STEP_BITS]
+            item = (block.checkpoint(item & ((1 << _STEP_BITS) - 1)), None)
             dict.__setitem__(self, key, item)
         return item
 
@@ -126,9 +131,7 @@ class SolutionRecords(DeferredList):
 
     def add_block(self, block):
         self.defer(block)
-        points = self.operating_points
-        for index, time_value in enumerate(block.times.tolist()):
-            dict.__setitem__(points, time_value, _Deferred(block, index))
+        self.operating_points.add_block(block)
 
     def add_records(self, records, time_value=None):
         from .linearization.checkpoints import _copy
@@ -268,7 +271,31 @@ def _organize_block(block, grouped, series):
             if "max" not in entry or column[high] > entry["max"]:
                 entry["max"], entry["time_max"] = float(column[high]), float(times[high])
             values = column
-        elif type(column) is list and column and block.sources[j][0] == "const" and type(column[0]) in _ATOMIC:
+        elif type(column) is list and column and block.sources[j][0] != "tracked" \
+                and type(column[0]) is int:
+            # Whole numbers a slot holds: the extremes are found as for floats.
+            numbers = np.asarray(column, dtype=float)
+            if key not in parent:
+                parent[key] = _initial(column[0], float(times[0]))
+                parent[key]["initial"] = column[0]
+            entry = parent[key]
+            entry["final"] = column[-1]
+            low, high = int(np.argmin(numbers)), int(np.argmax(numbers))
+            if "min" not in entry or numbers[low] < entry["min"]:
+                entry["min"], entry["time_min"] = float(numbers[low]), float(times[low])
+            if "max" not in entry or numbers[high] > entry["max"]:
+                entry["max"], entry["time_max"] = float(numbers[high]), float(times[high])
+            values = column
+        elif type(column) is list and column and block.sources[j][0] != "tracked" \
+                and block.sources[j][0] != "const" and _scalar(column[0]) is None:
+            # Values of one kind that is not a number: only the first and the last count.
+            if key not in parent:
+                parent[key] = _initial(column[0], float(times[0]))
+                parent[key]["initial"] = column[0]
+            parent[key]["final"] = column[-1]
+            values = column
+        elif type(column) is list and column and block.sources[j][0] == "const" \
+                and (type(column[0]) in _ATOMIC or _scalar(column[0]) is None):
             # The same value at every step counts once, at the first.
             value = column[0]
             if key not in parent:

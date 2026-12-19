@@ -91,8 +91,7 @@ def _maker(value, layout, written, clock, derived, depth):
             return None
         if all(make is _CONST for make in makers):
             return _CONST
-        parts = [_fixed_part(item) if make is _CONST else make for item, make in zip(value, makers)]
-        return lambda block, i: kind(part(block, i) for part in parts)
+        return _Items(kind, [_Fixed(item) if make is _CONST else make for item, make in zip(value, makers)])
     if kind is dict:
         keys = list(value)
         makers = [_maker(value[key], layout, written, clock, derived, depth + 1) for key in keys]
@@ -100,24 +99,114 @@ def _maker(value, layout, written, clock, derived, depth):
             return None
         if all(make is _CONST for make in makers):
             return _CONST
-        parts = [_fixed_part(value[key]) if make is _CONST else make for key, make in zip(keys, makers)]
-        return lambda block, i: {key: part(block, i) for key, part in zip(keys, parts)}
+        return _Entries(keys, [_Fixed(value[key]) if make is _CONST else make for key, make in zip(keys, makers)])
     return _CONST
 
 
-def _fixed_part(value):
-    from fullflow.System.Network import Network
+# What a record holds during a run, when it is not one slot or one fixed value. Each gives
+# the value at one step, as Python would hold it, and the values of all steps at once.
 
-    fixed = Network._safe_value(value)
-    return lambda block, i: _copy(fixed)
+class _Fixed:
+    """A part that stays as it is."""
+
+    def __init__(self, value):
+        from fullflow.System.Network import Network
+
+        self.fixed = Network._safe_value(value)
+
+    def __call__(self, block, i):
+        return _copy(self.fixed)
+
+    def column(self, block):
+        return fixed_column(self.fixed, len(block.times))
+
+
+class _Slot:
+    """A part compiled code keeps in a slot."""
+
+    def __init__(self, slot):
+        self.slot = slot
+
+    def __call__(self, block, i):
+        slot = self.slot
+        return slot_value(slot, block.stored[i], block.columns[(slot.buffer, slot.offset)])
+
+    def column(self, block):
+        return slot_column(self.slot, block)
+
+
+class _Clock:
+    """The network's time."""
+
+    def __call__(self, block, i):
+        return float(block.times[i])
+
+    def column(self, block):
+        return block.times.tolist()
+
+
+class _Items:
+    """A list or tuple of parts."""
+
+    def __init__(self, kind, parts):
+        self.kind = kind
+        self.parts = parts
+
+    def __call__(self, block, i):
+        return self.kind(part(block, i) for part in self.parts)
+
+    def column(self, block):
+        kind = self.kind
+        return [kind(items) for items in zip(*(part.column(block) for part in self.parts))]
+
+
+class _Entries:
+    """A dict of parts."""
+
+    def __init__(self, keys, parts):
+        self.keys = keys
+        self.parts = parts
+
+    def __call__(self, block, i):
+        return {key: part(block, i) for key, part in zip(self.keys, self.parts)}
+
+    def column(self, block):
+        keys = self.keys
+        return [dict(zip(keys, items)) for items in zip(*(part.column(block) for part in self.parts))]
 
 
 def _slot_maker(slot):
-    return lambda block, i: slot_value(slot, block.stored[i], block.columns[(slot.buffer, slot.offset)])
+    return _Slot(slot)
 
 
-def _clock_value(block, i):
-    return float(block.times[i])
+_clock_value = _Clock()
+
+
+def fixed_column(value, count):
+    """``count`` copies of ``value`` as records hold them: one object where it cannot change."""
+    if type(value) is float or type(value) in _ATOMIC or count == 0:
+        return [value] * count
+    if type(value) is np.ndarray and value.dtype.kind in "fiub" and value.ndim:
+        return list(np.repeat(value[None], count, axis=0))
+    first = _copy(value)
+    if first is value:
+        return [value] * count
+    return [first] + [_copy(value) for _ in range(count - 1)]
+
+
+def slot_column(slot, block):
+    """``slot_value`` at every step of ``block``, as a list."""
+    column = block.columns[(slot.buffer, slot.offset)]
+    stored = block.stored
+    if slot.shape:
+        whole = stored[:, column:column + slot.size].astype(_TYPES[slot.kind])
+        return list(whole.reshape((len(stored),) + tuple(slot.shape)))
+    numbers = stored[:, column]
+    if slot.kind == "f":
+        return numbers.tolist()
+    if slot.kind == "b":
+        return (numbers != 0.0).tolist()
+    return numbers.astype(np.int64).tolist()
 
 
 def _number_view(value):
@@ -269,13 +358,16 @@ class StepBlock:
             value = self.rows[j]["value"]
             if type(value) is float:
                 return np.full(len(self.times), value)
-            if type(value) in _ATOMIC:
-                return [value] * len(self.times)
+            return fixed_column(value, len(self.times))
         if kind == "tracked" and len(self.times) and type(self.tracked[source[1]][0]) is float:
             return np.array(self.tracked[source[1]], dtype=float)
-        if kind == "slot" and not source[1].shape and source[1].kind == "f":
+        if kind == "slot":
             slot = source[1]
-            return self.stored[:, self.columns[(slot.buffer, slot.offset)]].copy()
+            if not slot.shape and slot.kind == "f":
+                return self.stored[:, self.columns[(slot.buffer, slot.offset)]].copy()
+            return slot_column(slot, self)
+        if kind == "make":
+            return source[1].column(self)
         return [self.value(j, i) for i in range(len(self.times))]
 
     def items(self):
