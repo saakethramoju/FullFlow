@@ -4,8 +4,8 @@ from __future__ import annotations
 
 # A build is expected to take this long on the first run of a model, and this much longer
 # for each State and attribute its components read or write; measured over the examples.
-_BUILD_SECONDS = 0.40
-_BUILD_SECONDS_AN_ITEM = 0.0007
+_BUILD_SECONDS = 0.22
+_BUILD_SECONDS_AN_ITEM = 0.0006
 # Steps timed in Python before the rest of a solve is forecast from them.
 _PROBE = 2
 # A step evaluates the network at least this often, so a solve takes at least this many

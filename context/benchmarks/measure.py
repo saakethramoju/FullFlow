@@ -46,6 +46,17 @@ def numbers(value, name="", out=None):
     return out
 
 
+def _code(solver, network):
+    """Whether a transient solve ended on compiled code, and what Python's share of it was."""
+    worth = network.__dict__.get("_transient_worth")
+    cache = getattr(solver, "_runtime_cache", None)
+    if worth is None or cache is None or not hasattr(cache, "transient_items"):
+        return {}
+    entry = cache.__dict__.get("_compiled_transient")
+    return {"compiled": entry is not None and entry[1] is not None, "python_seconds": worth.python_seconds,
+            "build_expected": worth.cost}
+
+
 def run_one(script, destination):
     """Run one script, timing each solve it makes."""
     from fullflow import SteadyState, Transient
@@ -58,8 +69,10 @@ def run_one(script, destination):
     perturb = float(os.environ.get("MEASURE_PERTURB", "0"))
     if os.environ.get("MEASURE_THOROUGH"):
         # The code a long study ends up on, from the first solve: what its repeats cost.
+        from fullflow.Engine import runtime
         from fullflow.Engine.compiler import jit
         jit.QUICK = False
+        runtime.EAGER = True
 
     def wrap(cls):
         original = cls.solve
@@ -83,6 +96,7 @@ def run_one(script, destination):
                 began = time.perf_counter()
                 result = original(self, *args, **quiet)
                 record["first"] = time.perf_counter() - began
+                record.update(_code(self, network))
                 work = getattr(self, "work_statistics", None) or {}
                 record.update(evaluations=work.get("residual_calls"), steps=work.get("implicit_step_calls"))
                 saved.update({f"{len(solves)}{key}": value for key, value in numbers(result).items()})
