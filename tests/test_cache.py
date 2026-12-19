@@ -69,6 +69,23 @@ def test_other_numbers_in_the_model_make_other_code(folder):
     assert np.allclose(other[-1], 2.0 / (1.0 + 0.9 * 0.01) ** 100, rtol=1e-9)
 
 
+def test_other_numbers_in_states_are_the_same_code(folder):
+    """A script whose input States get other numbers is run again without compiling anything."""
+    import models
+
+    def run(rate):
+        network, x = models.decay(x0=2.0, rate=rate)
+        result = Transient(network).solve(dt=0.01, t_final=1.0, history="tracked", verbose=False)
+        return float(result["tracked"]["x"]["values"][-1])
+
+    first = run(3.0)
+    saved, loaded = cache.saved, cache.loaded
+    other = run(2.5)
+    assert cache.saved == saved and cache.loaded > loaded
+    assert first == pytest.approx(2.0 / (1.0 + 3.0 * 0.01) ** 100, rel=1e-9)
+    assert other == pytest.approx(2.0 / (1.0 + 2.5 * 0.01) ** 100, rel=1e-9)
+
+
 def test_damaged_files_are_made_again(folder):
     first, _ = solve()
     for index, path in enumerate(files(folder)):

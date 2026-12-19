@@ -63,7 +63,7 @@ def test_continue_a_solve():
     np.testing.assert_allclose(x.value, 1.0 / 1.1 ** 10, rtol=1e-8)
 
 
-def test_samples_with_new_inputs_compile_once():
+def test_samples_with_new_inputs_compile_nothing():
     """Restore, set an input, initialize and solve, as a Monte Carlo study does for each sample."""
     pytest = __import__("pytest")
     pytest.importorskip("llvmlite")
@@ -102,8 +102,8 @@ def test_samples_with_new_inputs_compile_once():
     finally:
         program.CompiledTransient.__init__ = program.CompiledTransient.__init__.__kwdefaults__["_original"]
         lane.Lane.__init__ = lane.Lane.__init__.__kwdefaults__["_original"]
-    # The input changes for the first time in the second sample; nothing is compiled after it.
-    assert counts[0] == 0 and counts[2:] == [0, 0, 0]
+    # The number of an input State is read when the code runs: no sample compiles anything.
+    assert counts == [0, 0, 0, 0, 0]
 
 
 def test_statistics_lines_come_from_the_compiled_steps(capsys):

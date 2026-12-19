@@ -15,6 +15,11 @@
 - **Events must be fast in general.** A `Sequence` with `event=True` locates the instant its function changes value. That must cost little for any model, not only for one controller, so that event detection can be left on.
 - **`Transient.initialize()` must be fast in general.** A Monte Carlo study restores a snapshot, sets its sampled inputs, calls `initialize()` and then `solve()` for every sample. None of those four may compile again from the second sample on, and `initialize()` must cost a small part of the solve that follows.
 - **Scripts as they are really run.** A flight run with `verbose=True` and `statistics=True` must get the same speed as a quiet one, apart from the printing itself.
+- **First solves must be fast too.** Many scripts are run once: they build a model, look at the results and use them to design something. The first solve of a script, with everything it has to compile, must be as fast as possible: 10x, 100x, 1000x or more. What cannot be reached needs an attempt, what each attempt gained, and a measured reason.
+- **An edited script is not a new model.** Changing the numbers of States between runs, without changing the wiring, must not compile anything again.
+- **`accuracy` stays, and finished.** Nothing experimental: it has to work on every model, also one that does not compile.
+- **As few dependencies as the speed allows.**
+- **The aim of this version is never to need another one.**
 
 ## Decisions
 

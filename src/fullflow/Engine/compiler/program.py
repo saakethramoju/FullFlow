@@ -23,6 +23,9 @@ _DIFFERENCE = 2.220446049250313e-16 ** (1.0 / 3.0)
 
 _STEP_TYPE = ctypes.CFUNCTYPE(ctypes.c_int32, ctypes.c_int64, ctypes.c_void_p)
 
+# Values of a State that are one number.
+_NUMBERS = (float, np.float64)
+
 _BUFFERS = ("values", "values_t", "previous", "second", "x", "x_t", "out", "out_t", "scalars",
             "held_out", "keep_values", "keep_previous", "keep_second", "work")
 
@@ -115,8 +118,13 @@ class CompiledTransient:
     # Network snapshots need not look inside.
     _holds_no_states = True
 
-    def __init__(self, cache, program, reorder=False):
-        """``reorder`` stops with ``ScheduleMissed`` as soon as the steps show a better order."""
+    def __init__(self, cache, program, reorder=False, fold_numbers=False):
+        """``reorder`` stops with ``ScheduleMissed`` as soon as the steps show a better order.
+
+        ``fold_numbers`` makes the numbers of input States part of the code, for a
+        model that cannot be compiled with them read as it runs.
+        """
+        self.fold_numbers = fold_numbers
         self.cache = cache
         self.program = program
         self.unknowns = tuple(program.unknowns)
@@ -514,12 +522,18 @@ class CompiledTransient:
         return changing
 
     def _fixed_states(self):
-        """Ids of the States the code reads that nothing changes while solving."""
+        """Ids of the States whose values are part of the code: nothing changes them while solving.
+
+        A State that holds one number is left out unless ``fold_numbers`` is set.
+        Its number is read when the code runs, so a model whose inputs get other
+        numbers is still the same code.
+        """
         from fullflow.System.State import State
 
         changing = self._changing()
         return {id(item) for items in self.program.trace.reads.values() for item in items
-                if type(item) is State and item._expr is None and id(item) not in changing}
+                if type(item) is State and item._expr is None and id(item) not in changing
+                and (self.fold_numbers or type(item._value) not in _NUMBERS)}
 
     def unchanging(self, states):
         """The States of ``states`` that nothing changes while solving, read or not."""
@@ -997,6 +1011,19 @@ def describe(error):
     return f"{owner} ({code.co_filename.rsplit('/', 1)[-1]}, line {line}): {error}"
 
 
+def _compiled(cache, program, reorder, fold_numbers):
+    """(compiled program or None, why not); ``ScheduleMissed`` leaves here."""
+    try:
+        return CompiledTransient(cache, program, reorder, fold_numbers), None
+    except ScheduleMissed:
+        raise
+    except CompileFailure as failure:
+        return None, str(failure)
+    except Exception as error:
+        # Compiling must never stop a solve: Python evaluates instead.
+        return None, f"{type(error).__name__}: {error}"
+
+
 def compiled_transient(cache, program, reorder=False):
     """The compiled residual for ``program``, or None; failures are remembered.
 
@@ -1010,17 +1037,15 @@ def compiled_transient(cache, program, reorder=False):
     limit = sys.getrecursionlimit()
     sys.setrecursionlimit(max(limit, 30000))
     try:
-        compiled = CompiledTransient(cache, program, reorder)
-        reason = None
-    except ScheduleMissed:
-        raise
-    except CompileFailure as failure:
-        compiled = None
-        reason = str(failure)
-    except Exception as error:
-        # Compiling must never stop a solve: Python evaluates instead.
-        compiled = None
-        reason = f"{type(error).__name__}: {error}"
+        compiled, reason = _compiled(cache, program, reorder, False)
+        if compiled is None or compiled.python_steps:
+            # Some code needs an input's number while it is read, as the size of an array does:
+            # with the numbers as part of the code, more of the model may compile.
+            folded, why = _compiled(cache, program, reorder, True)
+            if folded is not None and (compiled is None or len(folded.python_steps) < len(compiled.python_steps)):
+                compiled, reason = folded, why
+            elif compiled is None:
+                reason = why
     finally:
         sys.setrecursionlimit(limit)
     cache._compiled_transient = (program, compiled)

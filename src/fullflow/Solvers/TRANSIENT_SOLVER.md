@@ -160,7 +160,9 @@ Nothing has to be switched on, and there is no setting. What the compiler cannot
 
 With `verbose=True` the summary ends with a table, "Evaluated in Python", that names each of these and gives the reason.
 
-FullFlow checks its compiled code rather than trusting it. Every constant the code was built around is compared with the network at the start of each solve. If one has changed, for example a plain number on a component, the model is compiled again. In a study that changes inputs for every case, this happens once, at the first case that differs.
+The number a State holds is read when the code runs. Give a State another number, in a study or by editing the script, and the same compiled code is used again.
+
+FullFlow checks its compiled code rather than trusting it. Everything else the code was built around is compared with the network at the start of each solve: which objects are connected, options, tables, and plain numbers kept on a component instead of in a State. If one of those has changed, the model is compiled again.
 
 Each timestep is solved by Newton's method with Broyden updates. The Jacobian is built by finite differences of the compiled equations. The matrix is reused across steps, adjusted when `dt` changes, and rebuilt when convergence slows. A step that this cannot close is handed to the general solver below, which uses the same acceptance test.
 
@@ -174,7 +176,7 @@ Compiling takes from a fraction of a second to a few seconds. The result is kept
 | macOS | `~/Library/Caches/fullflow/code` |
 | Linux | `~/.cache/fullflow/code` |
 
-The folder holds at most 256 MB; the files used longest ago are removed first. It is safe to delete at any time. If it cannot be written, FullFlow compiles on every run. Changing numbers in a script does not compile again. Adding, removing or rewiring components does.
+The folder holds at most 256 MB; the files used longest ago are removed first. It is safe to delete at any time. If it cannot be written, FullFlow compiles on every run. Changing the numbers of States in a script does not compile again. Adding, removing or rewiring components does.
 
 #### Without a compiler
 

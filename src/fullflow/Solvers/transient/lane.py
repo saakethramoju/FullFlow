@@ -161,8 +161,9 @@ class Lane:
         # A State nothing changes during the run, whose history the code never reads, is
         # shifted in Python after the run: copying a large table every step changes nothing.
         layout = compiled.layout
+        still = {id(state) for state in compiled.unchanging(history)}
         shifted = tuple(state for state in history
-                        if id(state) not in compiled.fixed or layout.find(state, "_previous") is not None
+                        if id(state) not in still or layout.find(state, "_previous") is not None
                         or layout.find(state, "_second_previous") is not None)
         self.shifted = shifted
         try:

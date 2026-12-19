@@ -745,3 +745,32 @@ def test_fixed_tables_are_shared_between_snapshots(monkeypatch):
         else:
             assert not any(shared)
     assert np.array_equal(runs[512], runs[10 ** 12])
+
+
+class Sized(Component):
+    """Uses the number of an input State as the size of an array."""
+
+    def __init__(self, name, network, x, cells, x_dot=None):
+        self.setup()
+
+    def evaluate_states(self):
+        weights = np.ones(int(self.cells.value))
+        self.x_dot.value = -float(np.sum(weights)) * self.x.value
+
+    @property
+    def dynamics(self):
+        return [(self.x, self.x_dot)]
+
+
+def test_a_number_the_code_needs_while_it_is_read_is_made_part_of_it():
+    """Read as it runs, the size of an array cannot be compiled; as part of the code it can."""
+    network = Network("Sized")
+    x = State(1.0)
+    Sized("Sized", network, x=x, cells=State(3.0))
+    network.track("x", x)
+    solver = Transient(network)
+    result = solver.solve(dt=0.01, t_final=0.5, history="tracked")
+    compiled = solver._cache()._compiled_transient[1]
+    assert compiled is not None and not compiled.python_steps and compiled.fold_numbers
+    assert solver._cache()._plain_steps[1] is not None
+    assert result["tracked"]["x"]["values"][-1] == pytest.approx(1.0 / 1.03 ** 50, rel=1e-9)
