@@ -81,6 +81,16 @@ def _maker(value, layout, written, clock, derived, depth):
         return _maker(inner, layout, written, clock, derived, depth + 1)
     if isinstance(value, Component):
         return _CONST
+    if getattr(kind, "_fullflow_state_array", False):
+        # A group of States is recorded as the array of its members' values.
+        members = list(value._flat_members)
+        makers = [_maker(member, layout, written, clock, derived, depth + 1) for member in members]
+        if any(make is None for make in makers):
+            return None
+        if all(make is _CONST for make in makers):
+            return _CONST
+        return _Group(value.shape, [_Fixed(member) if make is _CONST else make
+                                    for member, make in zip(members, makers)])
     if is_state_like(value):
         # A Lookup output and the like: kept by compiled code as formula States are.
         slot = derived.get(id(value))
@@ -158,6 +168,21 @@ class _Items:
     def column(self, block):
         kind = self.kind
         return [kind(items) for items in zip(*(part.column(block) for part in self.parts))]
+
+
+class _Group:
+    """The array a group of States gives: one number from each part."""
+
+    def __init__(self, shape, parts):
+        self.shape = tuple(shape)
+        self.parts = parts
+
+    def __call__(self, block, i):
+        return np.asarray([part(block, i) for part in self.parts]).reshape(self.shape)
+
+    def column(self, block):
+        whole = np.asarray([part.column(block) for part in self.parts])
+        return list(whole.T.reshape((whole.shape[1],) + self.shape))
 
 
 class _Entries:

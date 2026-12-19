@@ -299,3 +299,38 @@ def test_a_tracked_list_is_left_to_the_general_solver():
     both = result["tracked"]["both"]["values"][-1]
     assert both[0] == pytest.approx(result["tracked"]["x"]["values"][-1])
     assert both[1] == pytest.approx(result["tracked"]["v"]["values"][-1])
+
+
+class Cells(Component):
+    """Two cooling cells whose temperatures are one group of States."""
+
+    def __init__(self, name, network, cells, first_dot=None, second_dot=None):
+        self.setup()
+
+    def evaluate_states(self):
+        self.first_dot.value = -1.0 * self.cells[0].value
+        self.second_dot.value = -2.0 * self.cells[1].value
+
+    @property
+    def dynamics(self):
+        return [(self.cells[0], self.first_dot), (self.cells[1], self.second_dot)]
+
+
+def test_a_group_of_states_is_recorded_as_its_array_at_every_step(monkeypatch):
+    from fullflow import StateArray
+
+    results = {}
+    for enabled in (False, True):
+        monkeypatch.setattr(lane, "ENABLED", enabled)
+        network = Network("Cells")
+        Cells("Cells", network, cells=StateArray([State(3.0), State(5.0)]))
+        results[enabled] = Transient(network).solve(dt=0.05, t_final=1.0, history="full")
+    old = results[False]["components"]["Cells"]["cells"]
+    new = results[True]["components"]["Cells"]["cells"]
+    assert len(old["values"]) == len(new["values"]) == 21
+    for a, b in zip(old["values"], new["values"]):
+        assert isinstance(b, np.ndarray) and b.shape == (2,)
+        assert np.allclose(a, b, rtol=1e-12, atol=0.0)
+    assert np.array_equal(old["initial"], new["initial"]) and np.allclose(old["final"], new["final"], rtol=1e-12)
+    # Backward Euler of T' = -k T.
+    assert new["values"][-1] == pytest.approx([3.0 / 1.05 ** 20, 5.0 / 1.1 ** 20], rel=1e-9)
