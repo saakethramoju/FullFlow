@@ -156,13 +156,17 @@ class SteadyRows:
         """The rows at ``x`` from compiled code, or None when Python evaluates this point."""
         from . import runtime
 
-        if self.choice is False or not (runtime.SCHEDULED and runtime.COMPILED) \
-                or cache.__dict__.get("_engine_suspended"):
+        if self.choice is False or not (runtime.SCHEDULED and runtime.COMPILED):
             return None
         entry = cache.__dict__.get("_engine_evaluation")
         program = entry[1] if entry is not None else None
         if program is None:
             return None
+        if cache.__dict__.get("_engine_suspended"):
+            # The solver that takes over from Newton evaluates with component settling. Code
+            # whose components are in an order that holds at every point ends at the same values.
+            if self.compiled is None or program is not self.program or not self.compiled.schedule_holds:
+                return None
         if self.compiled is not None and program is not self.program:
             # The components were put in another order since the code was made.
             self._drop("its components were put in a new order each time code was made for it")
