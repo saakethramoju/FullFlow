@@ -93,6 +93,9 @@ class Worth:
         self.noted = False          # this run has left its own
         self.started = None         # whether this run's first solve started on compiled code
         self.kept_before = 0        # programs kept on disk when it started
+        self.before = 0.0           # time in Python before this solve
+        self.estimate = None        # what this solve was expected to take in Python, when code was made for it
+        self.declined = False       # earlier runs showed this solve to be no faster on compiled code
 
     def __reduce__(self):
         # A copy of a network starts as a new one.
@@ -108,6 +111,9 @@ class Worth:
         self.left = left
         self.recent = []
         self.cost = self.expected(cache)
+        self.before = self.python_seconds
+        self.estimate = None
+        self.declined = False
         if self.open:
             return
         if self.python_seconds >= self.cost:
@@ -125,6 +131,7 @@ class Worth:
                 # The steps to come take several times as long in Python as a build, by their
                 # evaluations alone. Where it is closer than that, the first steps are timed.
                 self.open = True
+                self.estimate = left * evaluations * timed[1]
 
     def _earlier_runs(self, cache):
         """Start on compiled code where earlier runs of the script showed that it pays; True when so."""
@@ -138,8 +145,9 @@ class Worth:
             self.kept_before = kept.saved
         python, compiled = self.note.get("python"), self.note.get("compiled")
         if python and compiled:
-            # Both ways were timed: the faster one is taken.
+            # Both ways were timed: the faster one is taken, for the whole of this solve.
             self.open = compiled < _FASTER * python
+            self.declined = not self.open
         elif self.note.get("spent", 0.0) >= self.cost:
             # The runs so far took as long in Python as a build.
             self.open = True
@@ -164,11 +172,17 @@ class Worth:
             if seconds >= _KEEP * self.cost:
                 note["spent"] = note.get("spent", 0.0) + seconds
         elif self.started == "python" and compiled:
-            # Code was made part of the way: a later run starts on it.
+            # Code was made part of the way: a later run starts on it. What the solve was expected
+            # to take in Python stands for a run in Python until one is timed.
             note["spent"] = max(note.get("spent", 0.0), self.cost)
-        elif compiled and kept.saved == self.kept_before:
-            # The code was loaded from disk, as it will be at later runs.
-            note["compiled"] = seconds
+            if self.estimate is not None and "python" not in note:
+                note["python"] = self.estimate
+        elif compiled:
+            if kept.saved == self.kept_before or note.get("made"):
+                # The code was loaded from disk, as it will be at later runs; or it was made
+                # again although an earlier run made it, which later runs will do too.
+                note["compiled"] = seconds
+            note["made"] = True
         if note != self.note:
             self.note = note
             kept.keep_note(self.mark, note)
@@ -181,8 +195,11 @@ class Worth:
         recent.append(seconds)
         if len(recent) > _RECENT:
             del recent[0]
-        if not self.open and self.forecast() >= _TWICE * self.cost:
-            self.open = True
+        if not self.open and not self.declined:
+            forecast = self.forecast()
+            if forecast >= _TWICE * self.cost:
+                self.open = True
+                self.estimate = self.python_seconds - self.before + forecast
 
     def spent(self, seconds):
         """Python spent ``seconds`` on this network outside its steps, as at the start of a solve."""

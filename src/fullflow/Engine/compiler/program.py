@@ -776,6 +776,9 @@ class CompiledTransient:
         for component in self._step_components(index):
             reads |= self.program.trace.reads.get(id(component), set())
             writes |= self.program.trace.writes.get(id(component), set())
+        # Slots are given out in the order they are asked for, and a set of States comes in
+        # another order at every run of a script: the code would differ from run to run.
+        reads, writes = self._in_network_order(reads), self._in_network_order(writes)
         read_keys, write_slots = [], []
         for item in reads:
             if type(item) is Attribute:
@@ -800,6 +803,29 @@ class CompiledTransient:
             self.layout.write(slot)
             write_slots.append(slot)
         self.python_io[index] = (tuple(read_keys), tuple(write_slots))
+
+    def _in_network_order(self, items):
+        """States and attributes of a trace in the order the network holds them, the same at every run."""
+        from fullflow.Engine.trace import Attribute
+
+        found = self.__dict__.get("_network_order")
+        if found is None:
+            cache = self.cache
+            states = {}
+            for state in tuple(self.unknowns) + tuple(getattr(cache, "all_state_refs", None)
+                                                      or getattr(cache, "state_refs", ())):
+                states.setdefault(id(state), len(states))
+            owners = {id(owner): index for index, owner in
+                      enumerate(tuple(cache.component_list) + tuple(getattr(cache, "balance_list", ())))}
+            found = self._network_order = (states, owners)
+        states, owners = found
+
+        def place(item):
+            if type(item) is Attribute:
+                return (1, owners.get(id(item._owner()), len(owners)), item.name)
+            return (0, states.get(id(item), len(states)), "")
+
+        return sorted(items, key=place)
 
     def _step_components(self, index):
         call = self.steps[index][0]

@@ -189,8 +189,11 @@ def test_runs_of_a_script_add_up_to_a_build_and_keep_the_faster_way(monkeypatch)
 def test_runs_of_a_script_go_back_to_python_where_compiled_code_was_no_faster(monkeypatch):
     first, solve = runs_until_both_ways_are_timed(monkeypatch)
     monkeypatch.setattr(worth, "_FASTER", 0.0)
+    # Nor do the first steps of such a run make code, however long the rest of it looks.
+    monkeypatch.setattr(worth, "_TWICE", 0.0)
+    monkeypatch.setattr(worth, "_SURE", 0.0)
     found, has_code, record = run_of_a_script(models.oscillator, **solve)
-    assert not has_code and record.started == "python"
+    assert not has_code and record.started == "python" and record.declined
     close(first, found)
 
 
