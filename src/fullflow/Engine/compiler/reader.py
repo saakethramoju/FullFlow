@@ -160,12 +160,59 @@ def forget_sources():
     _indexes.clear()
 
 
+def _own_lines(code):
+    """The syntax tree of a ``def`` from its own lines of the file, or None.
+
+    Most functions are read from files of thousands of lines, of which they are a
+    few dozen. None for a lambda, and wherever the lines do not parse by themselves:
+    the function is then looked up in its whole file.
+    """
+    if code.co_name == "<lambda>":
+        return None
+    lines = linecache.getlines(code.co_filename)
+    first = code.co_firstlineno
+    if not 1 <= first <= len(lines):
+        return None
+    start = lines[first - 1]
+    indent = len(start) - len(start.lstrip())
+    stop = first
+    # A statement ends where a line that is neither blank nor a comment starts no further in.
+    # Such a line inside brackets or a string would end it too soon, and nothing would parse.
+    while stop < len(lines):
+        line = lines[stop]
+        text = line.strip()
+        if text and not text.startswith("#") and len(line) - len(line.lstrip()) <= indent:
+            if not (text.startswith("def ") or text.startswith("async def ") or text.startswith("@")) \
+                    or not lines[stop - 1].strip().startswith("@"):
+                break
+        stop += 1
+    source = "".join(lines[first - 1:stop])
+    try:
+        # Inside ``if 1:`` an indented statement parses with its columns as they are.
+        tree = ast.parse("if 1:\n" + source if indent else source)
+    except (SyntaxError, ValueError):
+        return None
+    body = tree.body[0].body if indent else tree.body
+    if len(body) != 1 or not isinstance(body[0], (ast.FunctionDef, ast.AsyncFunctionDef)) \
+            or body[0].name != code.co_name:
+        return None
+    node = body[0]
+    ast.increment_lineno(node, first - 2 if indent else first - 1)
+    return node
+
+
 def function_tree(function):
     """The syntax tree of ``function`` (a def or lambda), cached per code object."""
     code = function.__code__
     cached = _trees.get(code)
     if cached is not None:
         return cached
+    tree = _own_lines(code)
+    if tree is not None:
+        if isinstance(tree, ast.AsyncFunctionDef):
+            raise Unsupported("async function")
+        _trees[code] = tree
+        return tree
     index = _module_index(code.co_filename)
     if index is None:
         raise Unsupported(f"no source for {code.co_name}")
