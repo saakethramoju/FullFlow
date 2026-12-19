@@ -514,24 +514,53 @@ class TransientStepSolve:
         cache.apply_sequence_commands(t_new)
         return self.residual(x0)
 
+    def _settled_rows(self, cache):
+        """Compiled rows that give what component settling gives, or None.
+
+        A solve that Newton could not finish evaluates the rows hundreds of times.
+        Code whose components are in an order that holds at every point leaves
+        the values that settling ends at, so it can evaluate them.
+        """
+        entry = cache.__dict__.get("_compiled_transient")
+        compiled = entry[1] if entry is not None else None
+        if compiled is None or not compiled.schedule_holds:
+            return None
+        return compiled
+
     def _solve_with_early_acceptance(self, cache, x0: np.ndarray, settings):
         """Stop TRF/dogbox after a complete accepted iterate reaches rtol."""
+        compiled = self._settled_rows(cache)
+        if compiled is None:
+            return self._least_squares(cache, x0, settings, self.residual)
+        # The values are read from the network at the first call; the accepted point is
+        # evaluated in Python by the caller, which leaves the network at it.
+        self._active_compiled = compiled
+        self._compiled_stale = True
+        self._compiled_last = False
+        try:
+            return self._least_squares(cache, x0, settings, self._compiled_residual)
+        finally:
+            self._active_compiled = None
+            self._compiled_last = False
+
+    def _least_squares(self, cache, x0: np.ndarray, settings, residual):
         scaling = self._active_equation_scaling
         bounds = (cache.lower_bound_array(), cache.upper_bound_array())
         first_jac = None
         if scaling is not None and scaling.scales is None:
             self.work_statistics["scale_jacobian_builds"] += 1
             first_jac = scaling.initialize(
-                self.residual, x0, settings.jacobian_method, bounds=bounds,
+                residual, x0, settings.jacobian_method, bounds=bounds,
             )
         kwargs = self._least_squares_kwargs(cache, x0, settings)
+        kwargs["fun"] = (lambda x: scaling.residual(residual(x))) if scaling is not None else residual
         refinement_key = (id(cache), settings.solver_method, settings.jacobian_method)
         if first_jac is not None or (
             self._jacobian_structure.groups
             and not (np.any(np.isfinite(bounds[0])) or np.any(np.isfinite(bounds[1])))
         ):
             kwargs["jac"] = NumericalJacobian(
-                self.residual, settings.jacobian_method, bounds,
+                residual, settings.jacobian_method, bounds,
                 structure=self._jacobian_structure, x0=x0, first=first_jac, scaling=scaling,
             )
 

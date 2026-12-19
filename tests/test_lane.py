@@ -1,5 +1,7 @@
 """Plain steps solved on the compiled buffers give the steps of the general loop."""
 
+import math
+
 import numpy as np
 import pytest
 
@@ -334,3 +336,57 @@ def test_a_group_of_states_is_recorded_as_its_array_at_every_step(monkeypatch):
     assert np.array_equal(old["initial"], new["initial"]) and np.allclose(old["final"], new["final"], rtol=1e-12)
     # Backward Euler of T' = -k T.
     assert new["values"][-1] == pytest.approx([3.0 / 1.05 ** 20, 5.0 / 1.1 ** 20], rel=1e-9)
+
+
+class Latch(Component):
+    """A position that follows a command through a steep curve: a jump of the command is a hard step."""
+
+    def __init__(self, name, network, level, position, command, gain, level_dot=None, error=None):
+        self.setup()
+
+    def evaluate_states(self):
+        away = self.position.value - self.command.value
+        self.error.value = math.atan(self.gain.value * away) + 0.05 * away
+        self.level_dot.value = self.position.value - self.level.value
+
+    @property
+    def dynamics(self):
+        return [(self.level, self.level_dot)]
+
+    @property
+    def balances(self):
+        return [(self.position, self.error)]
+
+
+def test_a_step_newton_cannot_finish_is_evaluated_by_compiled_code_with_the_same_result(monkeypatch):
+    from fullflow.Solvers.transient.operations import TransientStepSolve
+
+    def run():
+        network = Network("Latch")
+        level, position, command = State(0.0), State(0.0), State(0.0)
+        Sequence("Command", network, target=command, times=[0.0, 0.3], values=[0.0, 40.0])
+        Latch("Latch", network, level=level, position=position, command=command, gain=State(3000.0))
+        network.track("level", level)
+        network.track("position", position)
+        solver = Transient(network)
+        result = solver.solve(dt=0.01, t_final=1.0, history="tracked", verbose=False)
+        tracks = {name: np.array(entry["values"], dtype=float) for name, entry in result["tracked"].items()}
+        return tracks, dict(solver.work_statistics)
+
+    used = []
+    original = TransientStepSolve._settled_rows
+
+    def settled_rows(self, cache):
+        compiled = original(self, cache)
+        used.append(compiled is not None)
+        return compiled
+
+    monkeypatch.setattr(TransientStepSolve, "_settled_rows", settled_rows)
+    found, work = run()
+    # The jump needs the solver that takes over from Newton, and compiled code evaluated for it.
+    assert work["scipy_solves"] > 0 and used and all(used)
+    assert found["position"][-1] == pytest.approx(40.0, abs=1e-6)
+    monkeypatch.setattr(TransientStepSolve, "_settled_rows", lambda self, cache: None)
+    expected, python_work = run()
+    assert all(np.array_equal(found[name], expected[name]) for name in expected)
+    assert work["residual_calls"] == python_work["residual_calls"]
