@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import gc
+from contextlib import contextmanager
+
 from fullflow.Solvers.equations import _is_unassigned_state_error
 
 
@@ -123,6 +126,23 @@ def stop_sharing(cache):
         cache.__dict__.setdefault("_varying_states", set()).update(id(state) for state in changed)
 
 
+@contextmanager
+def building():
+    """Hold the garbage collector while code is made.
+
+    Making code builds hundreds of thousands of small objects that all stay
+    alive until it is done; looking through them again and again for garbage
+    took about a fifth of the time.
+    """
+    held = gc.isenabled()
+    gc.disable()
+    try:
+        yield
+    finally:
+        if held:
+            gc.enable()
+
+
 def built_program(cache, max_passes: int, tolerance: float):
     """The compiled residual of the scheduled evaluation, made when it can be; no values are read."""
     if not (SCHEDULED and COMPILED) or cache.__dict__.get("_engine_suspended"):
@@ -138,12 +158,13 @@ def built_program(cache, max_passes: int, tolerance: float):
     from .compiler.program import ScheduleMissed, compiled_transient
 
     program = evaluation_program(cache, max_passes, tolerance)
-    for attempt in range(4):
-        try:
-            return compiled_transient(cache, program, reorder=attempt < 3)
-        except ScheduleMissed as missed:
-            # The compiled code reads or writes what the trace missed: order the components again.
-            program = _reschedule(cache, program, missed.trace)
+    with building():
+        for attempt in range(4):
+            try:
+                return compiled_transient(cache, program, reorder=attempt < 3)
+            except ScheduleMissed as missed:
+                # The compiled code reads or writes what the trace missed: order the components again.
+                program = _reschedule(cache, program, missed.trace)
     return None
 
 
@@ -170,7 +191,8 @@ def _compiled_program(cache, max_passes: int, tolerance: float, dt: float):
     cache.__dict__.pop("_compiled_transient", None)
     from .compiler.program import compiled_transient
 
-    compiled = compiled_transient(cache, program)
+    with building():
+        compiled = compiled_transient(cache, program)
     if compiled is None or not compiled.load(dt):
         return None
     cache._checked_compiled = compiled

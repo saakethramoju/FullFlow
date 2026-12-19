@@ -508,8 +508,11 @@ class Transient:
         if found is not None and found[0] is compiled:
             lane = found[1]
         else:
+            from fullflow.Engine.runtime import building
+
             try:
-                lane = Lane(self, cache, compiled, switches)
+                with building():
+                    lane = Lane(self, cache, compiled, switches)
             except _NoLane as reason:
                 lane = None
                 cache._plain_steps_reason = str(reason)
