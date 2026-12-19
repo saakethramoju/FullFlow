@@ -102,6 +102,33 @@ def test_damaged_files_are_made_again(folder):
     assert np.array_equal(first, third)
 
 
+def test_code_is_kept_in_one_folder_where_python_was_started(tmp_path, monkeypatch):
+    import shutil
+
+    monkeypatch.setattr(cache, "FOLDER", None)
+    monkeypatch.setattr(cache, "_started", None)
+    monkeypatch.chdir(tmp_path)
+    first, _ = solve()
+    kept = tmp_path / "fullflow_cache"
+    assert kept.is_dir() and cache.folder() == kept
+    # The folder says what it is, and keeps itself out of version control and backups.
+    assert "safe to delete" in (kept / "README.txt").read_text()
+    assert (kept / ".gitignore").read_text() == "*\n"
+    assert (kept / "CACHEDIR.TAG").read_text().startswith("Signature: 8a477f597d28d172789f06886806bc55")
+    assert any(path.is_dir() for path in kept.iterdir())
+    # A script that moves to another directory keeps the one folder.
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    second, _ = solve()
+    assert cache.folder() == kept and not (elsewhere / "fullflow_cache").exists()
+    assert np.array_equal(first, second)
+    # Deleting it only means compiling again.
+    shutil.rmtree(kept)
+    third, _ = solve()
+    assert kept.is_dir() and np.array_equal(first, third)
+
+
 def test_a_folder_that_cannot_be_used_changes_nothing(folder):
     blocked = folder / "file"
     blocked.write_text("not a folder")

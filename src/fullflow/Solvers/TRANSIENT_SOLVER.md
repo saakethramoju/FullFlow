@@ -152,6 +152,8 @@ network.restore(start)
 transient.solve(dt=0.01, t_final=10.0)      # only solves
 ```
 
+The code of a first solve is made quickly: next to no time goes into making it fast, so a script that runs once is not kept waiting for speed it will not use. FullFlow makes faster code from the same model when that will pay for itself: before the second solve of a study, which is a solve that starts again from an earlier time, or in the middle of one long solve. That takes from a fraction of a second to a few seconds, once, and the result is kept for later runs. Quick code and fast code give the same numbers to the last digit, so it does not matter to the results which one ran.
+
 Nothing has to be switched on, and there is no setting. What the compiler cannot read runs in Python and gives the same answer:
 
 - A `Lookup` whose function builds an object or comes from another package is called in Python, once for each new set of inputs. Everything that uses its outputs stays compiled.
@@ -168,13 +170,7 @@ Each timestep is solved by Newton's method with Broyden updates. The Jacobian is
 
 #### The cache folder
 
-Compiling takes from a fraction of a second to a few seconds. The result is kept so that the next run of the same model loads it instead:
-
-| System | Folder |
-| --- | --- |
-| Windows | `%LOCALAPPDATA%\fullflow\code` |
-| macOS | `~/Library/Caches/fullflow/code` |
-| Linux | `~/.cache/fullflow/code` |
+Compiling takes from a fraction of a second to a few seconds. The result is kept so that the next run of the same model loads it instead. Everything is in one folder, `fullflow_cache`, in the directory Python was started from. A note inside says what it is, and the folder keeps itself out of Git.
 
 The folder holds at most 256 MB; the files used longest ago are removed first. It is safe to delete at any time. If it cannot be written, FullFlow compiles on every run. Changing the numbers of States in a script does not compile again. Adding, removing or rewiring components does.
 

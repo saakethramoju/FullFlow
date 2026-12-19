@@ -1,9 +1,10 @@
 """Machine code kept between runs.
 
 Compiling a program takes far longer than loading it. Finished code is kept in
-the user's cache folder under a name made from everything that decides it: the
-program's text, the compiler and the processor. A folder that is missing,
-damaged or cannot be written only means the code is compiled again.
+one folder, ``fullflow_cache`` in the directory Python was started from, under
+a name made from everything that decides it: the program's text, the compiler
+and the processor. A folder that is missing, damaged or cannot be written only
+means the code is compiled again.
 """
 
 from __future__ import annotations
@@ -12,7 +13,6 @@ import hashlib
 import json
 import os
 import struct
-import sys
 import tempfile
 import zlib
 from pathlib import Path
@@ -21,6 +21,18 @@ import numpy as np
 
 # Tests point this at a folder of their own. False keeps no code between runs.
 FOLDER = None
+# The folder's name, in the directory Python was started from.
+NAME = "fullflow_cache"
+# What the folder says about itself, so that it is found, left out of version control
+# and backups, and deleted without worry.
+_NOTES = {
+    "README.txt": "Compiled code that FullFlow keeps between runs, so that a model is compiled once.\n"
+                  "It is safe to delete this folder at any time; it is made again when needed.\n",
+    ".gitignore": "*\n",
+    "CACHEDIR.TAG": "Signature: 8a477f597d28d172789f06886806bc55\n"
+                    "# This folder holds compiled code that FullFlow can make again.\n",
+}
+_started = None
 # The most the folder may hold. Past it, the files used longest ago are removed.
 LIMIT = 256 * 1024 * 1024
 
@@ -34,19 +46,18 @@ saved = 0
 
 def folder():
     """Where code is kept, or None when nothing is kept."""
+    global _started
     if FOLDER is False:
         return None
     if FOLDER is not None:
         return Path(FOLDER)
-    if sys.platform == "win32":
-        base = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local")
-    elif sys.platform == "darwin":
-        base = os.path.join(os.path.expanduser("~"), "Library", "Caches")
-    else:
-        base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
-    if not base or not os.path.isabs(base):
-        return None
-    return Path(base) / "fullflow" / "code"
+    if _started is None:
+        # Where Python was when code was first asked for: a script that moves on keeps one folder.
+        try:
+            _started = Path.cwd() / NAME
+        except OSError:
+            return None
+    return _started
 
 
 def name(text, machine):
@@ -96,7 +107,11 @@ def save(key, code):
     directory = where / key[:2]
     temporary = None
     try:
-        directory.mkdir(parents=True, exist_ok=True)
+        if not where.is_dir():
+            where.mkdir(parents=True, exist_ok=True)
+            for name, words in _NOTES.items():
+                (where / name).write_text(words)
+        directory.mkdir(exist_ok=True)
         handle, temporary = tempfile.mkstemp(dir=directory, prefix=".new-")
         with os.fdopen(handle, "wb") as file:
             file.write(_MARK)
