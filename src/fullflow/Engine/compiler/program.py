@@ -29,8 +29,10 @@ _NUMBERS = (float, np.float64)
 _SLOWER = 3.0
 # so this share of the time it runs is what a thorough build would save.
 _LOST = 1.0 - 1.0 / _SLOWER
-# A model that is solved again is taken to be at the start of a study of this many solves.
-_STUDY = 1000
+# A thorough build is made once quick code has lost the time the build takes. For a model
+# that is solved again, as a study solves it, more solves are likely to follow, and the
+# build is made once this share of its time has been lost.
+_STUDY = 0.2
 
 _BUFFERS = ("values", "values_t", "previous", "second", "x", "x_t", "out", "out_t", "scalars",
             "held_out", "keep_values", "keep_previous", "keep_second", "work")
@@ -175,8 +177,8 @@ class CompiledTransient:
         self.functions = []         # every compiled function made here
         self.quick = False          # whether any of them is a quick build
         self.quick_seconds = 0.0    # how long quick code has run, without the Python it called
-        self.solves = 0             # solves that ran on this code
         self.furthest = None        # the latest time a solve on this code has reached
+        self.repeated = False       # whether a solve started before that time, as in a study
         self._in_python = 0         # Python steps that compiled code is waiting for
         self._python_seconds = 0.0  # time in those steps since quick code was last timed
         self._entry_seconds = 0.0   # time in compiled entries since then
@@ -397,16 +399,15 @@ class CompiledTransient:
         """A solve on this code starts at the time ``now``.
 
         One that starts before where an earlier one ended is run again, as a study
-        runs a model, and more are likely to follow. The thorough build is made now
-        when a study would get its cost back.
+        runs a model, and more are likely to follow.
         """
-        if self.quick and self.solves and self.furthest is not None and now < self.furthest:
-            if _STUDY * _LOST * self.quick_seconds / self.solves >= self.thorough_cost():
-                self.build_thoroughly()
+        if self.furthest is not None and now < self.furthest:
+            self.repeated = True
+            if self.quick:
+                self.ran()
 
     def reached(self, now):
         """A solve on this code ended at the time ``now``."""
-        self.solves += 1
         if self.furthest is None or now > self.furthest:
             self.furthest = now
 
@@ -414,11 +415,13 @@ class CompiledTransient:
         """Count the time quick code ran since the last call, without the Python it called.
 
         Once the time lost to quick code is what its thorough build costs, the code
-        is likely to run as long again, and the build pays for itself.
+        is likely to run as long again, and the build pays for itself. In a study it
+        is made sooner; see ``_STUDY``.
         """
         self.quick_seconds += max(self._entry_seconds - self._python_seconds, 0.0)
         self._python_seconds = self._entry_seconds = 0.0
-        if _LOST * self.quick_seconds >= self.thorough_cost():
+        share = _STUDY if self.repeated else 1.0
+        if _LOST * self.quick_seconds >= share * self.thorough_cost():
             self.build_thoroughly()
 
     def build_thoroughly(self):

@@ -62,17 +62,19 @@ def folder(tmp_path):
 
 
 def test_the_first_solve_runs_quick_code_and_a_study_runs_thorough_code(folder, monkeypatch):
-    # So small a model would need a very long study to repay the build.
-    monkeypatch.setattr(program, "_STUDY", 10 ** 9)
+    # So small a model loses very little to quick code; here a study builds at its first repeat.
+    monkeypatch.setattr(program, "_STUDY", 0.0)
     network = swing()
     solver = Transient(network)
     start = network.snapshot()
     first = solve(solver)
     compiled = code(solver)
     assert compiled.quick and not all(function.library.thorough for function in compiled.functions)
+    assert not compiled.repeated
     # Solving again from the start is what a study does: the thorough build is made first.
     network.restore(start)
     second = solve(solver)
+    assert compiled.repeated
     assert not compiled.quick and all(function.library.thorough for function in compiled.functions)
     network.restore(start)
     third = solve(solver)
@@ -80,9 +82,7 @@ def test_the_first_solve_runs_quick_code_and_a_study_runs_thorough_code(folder, 
     assert first["angle"][-1] != first["angle"][0]
 
 
-def test_a_repeat_that_would_not_repay_the_build_stays_on_quick_code(folder, monkeypatch):
-    # A study of ten solves is too short to repay the build of even this small model.
-    monkeypatch.setattr(program, "_STUDY", 10)
+def test_a_few_repeats_that_lose_little_stay_on_quick_code(folder):
     network = swing()
     solver = Transient(network)
     start = network.snapshot()
@@ -92,9 +92,9 @@ def test_a_repeat_that_would_not_repay_the_build_stays_on_quick_code(folder, mon
         again = solve(solver)
         assert same(first, again)
     compiled = code(solver)
-    assert compiled.quick and compiled.solves == 4
-    # What the solves spent in quick code is far less than the build would take.
-    assert program._STUDY * program._LOST * compiled.quick_seconds / compiled.solves < compiled.thorough_cost()
+    # What four solves lost to quick code is far less than a fifth of what the build takes.
+    assert compiled.repeated and compiled.quick
+    assert program._LOST * compiled.quick_seconds < program._STUDY * compiled.thorough_cost()
 
 
 def test_going_on_from_where_a_solve_ended_is_not_a_repeat(folder):
