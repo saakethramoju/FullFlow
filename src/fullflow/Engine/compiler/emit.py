@@ -8,10 +8,18 @@ including the errors Python raises, which end the evaluation with a status.
 from __future__ import annotations
 
 import math
+import operator
 
 import numpy as np
 
 from llvmlite import ir
+
+from . import jit
+
+# Operations a processor gives exactly: the same result however the code is built.
+_EXACT = frozenset(("sqrt", "fabs", "floor", "ceil", "trunc", "roundeven", "copysign", "minnum", "maxnum"))
+# Functions LLVM also has as its own; used where the C library's cannot be found.
+_INTRINSICS = frozenset(("exp", "log", "sin", "cos", "pow", "log10", "log2", "exp2"))
 
 D = ir.DoubleType()
 I64 = ir.IntType(64)
@@ -73,6 +81,181 @@ class Array:
         return f"Array({self.dtype}, {self.shape})"
 
 
+_ORDER = {"eq": operator.eq, "ne": operator.ne, "lt": operator.lt, "le": operator.le,
+          "gt": operator.gt, "ge": operator.ge}
+_SIGNS = {"==": "eq", "!=": "ne", "<": "lt", "<=": "le", ">": "gt", ">=": "ge"}
+
+
+def _number(value):
+    """The number a constant of the double type holds, or None."""
+    if isinstance(value, ir.Constant) and isinstance(value.type, ir.DoubleType) \
+            and type(value.constant) in (float, int):
+        return float(value.constant)
+    return None
+
+
+def _whole(value, bits=64):
+    """The number a constant of an integer type ``bits`` wide holds, or None."""
+    if isinstance(value, ir.Constant) and isinstance(value.type, ir.IntType) and value.type.width == bits \
+            and type(value.constant) in (int, bool):
+        return int(value.constant)
+    return None
+
+
+def _wrapped(number):
+    """``number`` as 64 bits hold it."""
+    return (number + 2**63) % 2**64 - 2**63
+
+
+class _Builder(ir.IRBuilder):
+    """Works out here what known numbers give, in place of writing code for it.
+
+    A quick build runs the code as it is written, so what is left for an optimizer to work
+    out would be worked out again on every call there. Each result is the one the processor
+    gives for the same operation."""
+
+    def fadd(self, lhs, rhs, *more, **named):
+        x, y = _number(lhs), _number(rhs)
+        if x is None or y is None:
+            return super().fadd(lhs, rhs, *more, **named)
+        return D(x + y)
+
+    def fsub(self, lhs, rhs, *more, **named):
+        x, y = _number(lhs), _number(rhs)
+        if x is None or y is None:
+            return super().fsub(lhs, rhs, *more, **named)
+        return D(x - y)
+
+    def fmul(self, lhs, rhs, *more, **named):
+        x, y = _number(lhs), _number(rhs)
+        if x is None or y is None:
+            return super().fmul(lhs, rhs, *more, **named)
+        return D(x * y)
+
+    def fdiv(self, lhs, rhs, *more, **named):
+        x, y = _number(lhs), _number(rhs)
+        if x is None or y is None or y == 0.0:
+            return super().fdiv(lhs, rhs, *more, **named)
+        return D(x / y)
+
+    def fneg(self, arg, *more, **named):
+        x = _number(arg)
+        if x is None:
+            return super().fneg(arg, *more, **named)
+        return D(-x)
+
+    def sitofp(self, value, typ, *more, **named):
+        n = _whole(value)
+        if n is None or not isinstance(typ, ir.DoubleType):
+            return super().sitofp(value, typ, *more, **named)
+        return D(float(n))
+
+    def uitofp(self, value, typ, *more, **named):
+        n = _whole(value, 1)
+        if n is None or not isinstance(typ, ir.DoubleType):
+            return super().uitofp(value, typ, *more, **named)
+        return D(float(n))
+
+    def zext(self, value, typ, *more, **named):
+        n = _whole(value, 1)
+        if n is None or typ != I64:
+            return super().zext(value, typ, *more, **named)
+        return I64(n)
+
+    @staticmethod
+    def _compared(cmpop, lhs, rhs, unordered):
+        x, y = _number(lhs), _number(rhs)
+        if x is None or y is None:
+            return None
+        apart = x != x or y != y
+        op = _SIGNS.get(cmpop) or cmpop
+        if op in ("ord", "uno"):
+            return I1(int(apart == (op == "uno")))
+        if op[:1] in ("o", "u") and op[1:] in _ORDER:
+            unordered, op = op[0] == "u", op[1:]
+        if op not in _ORDER:
+            return None
+        return I1(int(unordered if apart else _ORDER[op](x, y)))
+
+    def fcmp_ordered(self, cmpop, lhs, rhs, *more, **named):
+        known = self._compared(cmpop, lhs, rhs, False)
+        return super().fcmp_ordered(cmpop, lhs, rhs, *more, **named) if known is None else known
+
+    def fcmp_unordered(self, cmpop, lhs, rhs, *more, **named):
+        known = self._compared(cmpop, lhs, rhs, True)
+        return super().fcmp_unordered(cmpop, lhs, rhs, *more, **named) if known is None else known
+
+    def icmp_signed(self, cmpop, lhs, rhs, *more, **named):
+        x, y = _whole(lhs), _whole(rhs)
+        if x is None or y is None or cmpop not in _SIGNS:
+            return super().icmp_signed(cmpop, lhs, rhs, *more, **named)
+        return I1(int(_ORDER[_SIGNS[cmpop]](x, y)))
+
+    def add(self, lhs, rhs, *more, **named):
+        x, y = _whole(lhs), _whole(rhs)
+        if x is None or y is None:
+            return super().add(lhs, rhs, *more, **named)
+        return I64(_wrapped(x + y))
+
+    def sub(self, lhs, rhs, *more, **named):
+        x, y = _whole(lhs), _whole(rhs)
+        if x is None or y is None:
+            return super().sub(lhs, rhs, *more, **named)
+        return I64(_wrapped(x - y))
+
+    def mul(self, lhs, rhs, *more, **named):
+        x, y = _whole(lhs), _whole(rhs)
+        if x is None or y is None:
+            return super().mul(lhs, rhs, *more, **named)
+        return I64(_wrapped(x * y))
+
+    def and_(self, lhs, rhs, *more, **named):
+        x, y = _whole(lhs, 1), _whole(rhs, 1)
+        if x is None or y is None:
+            return super().and_(lhs, rhs, *more, **named)
+        return I1(x & y)
+
+    def or_(self, lhs, rhs, *more, **named):
+        x, y = _whole(lhs, 1), _whole(rhs, 1)
+        if x is None or y is None:
+            return super().or_(lhs, rhs, *more, **named)
+        return I1(x | y)
+
+    def xor(self, lhs, rhs, *more, **named):
+        x, y = _whole(lhs, 1), _whole(rhs, 1)
+        if x is None or y is None:
+            return super().xor(lhs, rhs, *more, **named)
+        return I1(x ^ y)
+
+    def not_(self, value, *more, **named):
+        x = _whole(value, 1)
+        if x is None:
+            return super().not_(value, *more, **named)
+        return I1(1 - x)
+
+    def select(self, cond, lhs, rhs, *more, **named):
+        chosen = _whole(cond, 1)
+        if chosen is None:
+            return super().select(cond, lhs, rhs, *more, **named)
+        return lhs if chosen else rhs
+
+
+def _exactly(name, numbers):
+    """What the processor's operation ``name`` gives for ``numbers``, or None to leave it to the code."""
+    x = numbers[0]
+    if name == "sqrt":
+        return math.sqrt(x) if x >= 0.0 else None
+    if name == "fabs":
+        return abs(x)
+    if name == "copysign":
+        return math.copysign(x, numbers[1])
+    if name in ("floor", "ceil", "trunc"):
+        return float(getattr(np, name)(np.float64(x)))
+    if name == "roundeven":
+        return float(np.rint(np.float64(x)))
+    return None
+
+
 ERRORS = {
     "ZeroDivisionError": 2, "ValueError": 3, "OverflowError": 4, "IndexError": 5,
     "error": 6, "loop": 7, "python": 8,
@@ -89,7 +272,7 @@ class Emitter:
         self.vector = ir.VectorType(D, width) if width else None
         self.entry = function.append_basic_block("entry")
         self.body = function.append_basic_block("body")
-        self.builder = ir.IRBuilder(self.body)
+        self.builder = _Builder(self.body)
         self._tree = {self.body: (0, ())}
         self.error_block = function.append_basic_block("error")
         with self.builder.goto_block(self.entry):
@@ -230,9 +413,34 @@ class Emitter:
             return existing
         return ir.Function(self.module, ir.FunctionType(D, [D] * count), name)
 
+    def routine(self, symbol, count):
+        """The C library's routine that ``jit.routine`` named ``symbol``."""
+        existing = self.module.globals.get(symbol)
+        if existing is not None:
+            return existing
+        function = ir.Function(self.module, ir.FunctionType(D, [D] * count), symbol)
+        # It changes nothing and always returns, so a call nobody reads can go, two calls with
+        # the same number are one, and a call can move out of a loop. llvmlite checks names
+        # against a list of its own that lacks the last two.
+        for attribute in ("nounwind", "readnone", "willreturn", "speculatable"):
+            set.add(function.attributes, attribute)
+        return function
+
     def call_math(self, name, *args):
-        if name in ("sqrt", "exp", "log", "sin", "cos", "pow", "fabs", "floor", "ceil", "trunc",
-                    "roundeven", "log10", "log2", "copysign", "minnum", "maxnum", "exp2"):
+        numbers = [_number(arg) for arg in args]
+        known = None not in numbers
+        if name in _EXACT:
+            value = _exactly(name, numbers) if known else None
+            if value is not None:
+                return D(value)
+            return self.builder.call(self.intrinsic(f"llvm.{name}", [D]), list(args))
+        symbol = jit.routine(name)
+        if symbol is not None:
+            if known:
+                # Known numbers get their value here, from the routine the code would call.
+                return D(jit.math_value(name, *numbers))
+            return self.builder.call(self.routine(symbol, len(args)), list(args))
+        if name in _INTRINSICS:
             return self.builder.call(self.intrinsic(f"llvm.{name}", [D]), list(args))
         return self.builder.call(self.libm(name, len(args)), list(args))
 
@@ -409,6 +617,9 @@ class Emitter:
             return result
         a, c, numpy = self.floats(a, c)
         x, y = a.value, c.value
+        if constant_exponent is None:
+            # A known exponent that reached here as a value, as for each number of an array.
+            constant_exponent = _number(y)
         if constant_exponent == 2:
             value = b.fmul(x, x)
         elif constant_exponent == 1:

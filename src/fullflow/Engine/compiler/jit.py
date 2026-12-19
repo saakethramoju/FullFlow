@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import re
 
 try:
     import llvmlite.binding as llvm
@@ -16,6 +17,74 @@ from . import cache
 
 _ready = False
 _machine_name = None
+
+
+# Compiled code calls the C library's math routines by names of its own. An optimizer that
+# knows a call is ``pow`` or ``sin`` may get the value another way, a square root in place of
+# a power or a sine and cosine as one call, and then a quick build and a thorough one would
+# differ in the last digit. Under these names every build makes the same calls.
+ROUTINE = "fullflow_"
+_NAMED = re.compile(r'@"?' + ROUTINE + r"(\w+)")
+_addresses = {}
+_calls = {}
+_known = set()
+
+
+def _math_libraries():
+    """The C libraries that hold the math routines Python itself calls."""
+    import ctypes.util
+    import sys
+
+    names = ("ucrtbase", "msvcrt") if sys.platform == "win32" else (None, ctypes.util.find_library("m"))
+    found = []
+    for name in names:
+        try:
+            found.append(ctypes.CDLL(name))
+        except (OSError, TypeError):
+            pass
+    return found
+
+
+def math_address(name):
+    """Address of the C library's ``name`` for numbers, or None."""
+    if name not in _addresses:
+        address = None
+        if "" not in _addresses:
+            _addresses[""] = _math_libraries()
+        for library in _addresses[""]:
+            try:
+                address = ctypes.cast(getattr(library, name), ctypes.c_void_p).value
+            except AttributeError:
+                continue
+            if address:
+                break
+        _addresses[name] = address or None
+    return _addresses[name]
+
+
+def routine(name):
+    """The name compiled code calls the C library's ``name`` by, or None where it has none."""
+    return ROUTINE + name if math_address(name) is not None else None
+
+
+def math_value(name, *numbers):
+    """What the C library's ``name`` gives for ``numbers``: what compiled code would get."""
+    key = (name, len(numbers))
+    call = _calls.get(key)
+    if call is None:
+        kind = ctypes.CFUNCTYPE(ctypes.c_double, *[ctypes.c_double] * len(numbers))
+        call = _calls[key] = kind(math_address(name))
+    return call(*numbers)
+
+
+def _name_routines(text):
+    """Tell the linker where each routine a program names is."""
+    for name in set(_NAMED.findall(text)) - _known:
+        address = math_address(name)
+        if address is None:
+            raise LookupError(f"no math routine {name!r} in the C library")
+        llvm.add_symbol(ROUTINE + name, address)
+        _known.add(name)
 
 
 def available():
@@ -65,6 +134,7 @@ class Library:
         """``module`` is an ``ir.Module`` or its text."""
         tm = machine()
         text = module if isinstance(module, str) else str(module)
+        _name_routines(text)
         key = cache.name(text, f"{identity()}|{speed}")
         kept = cache.load(key)
         parsed = llvm.parse_assembly(text)

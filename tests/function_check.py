@@ -11,8 +11,11 @@ from fullflow.Engine.compiler.library import Library
 from fullflow.Engine.compiler.reader import Reader
 
 
-def compiled(function, inputs, shape=()):
-    """``function`` of ``inputs`` numbers as machine code; returns call(*numbers) -> (status, result)."""
+def compiled(function, inputs, shape=(), text=None):
+    """``function`` of ``inputs`` numbers as machine code; returns call(*numbers) -> (status, result).
+
+    A list given as ``text`` gets the program's text added to it.
+    """
     from llvmlite import ir
 
     module = jit.new_module("check")
@@ -35,6 +38,8 @@ def compiled(function, inputs, shape=()):
     else:
         code.store(out, 0, result if isinstance(result, Scalar) else library.scalar_constant(reader, result))
     code.finish()
+    if text is not None:
+        text.append(str(module))
     machine = jit.Library(module)
     for index, data in enumerate(context.constants):
         machine.set_pointer(f"constant_{index}", data.ctypes.data)

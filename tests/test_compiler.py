@@ -146,6 +146,35 @@ def test_functions_match_python(function, inputs, shape):
         np.testing.assert_array_equal(result, np.asarray(function(*numbers), dtype=float))
 
 
+def routines(x, y):
+    squares = np.array([x, y, 3.0]) ** 2
+    return np.array([
+        squares.sum(), x ** y, math.sin(x) + math.cos(x), math.exp(-x) * math.log(x + 2.0),
+        math.atan2(y, x), math.tanh(x) - math.atan(y), math.pow(x, 1.5), x ** 3,
+        # Nothing here depends on the inputs.
+        2.0 ** 0.5 + math.sin(0.3) * math.exp(1.25) - math.atan2(1.0, 3.0) + 7.0 ** 2.5,
+    ])
+
+
+def test_math_is_what_python_gives():
+    """Compiled code calls the routines Python calls, so the last digit is the same."""
+    from function_check import compiled
+
+    text = []
+    call = compiled(routines, 2, (9,), text)
+    for numbers in [(1.5, 0.7), (0.3, 2.9), (12.25, 1e-3), (1e-9, 1.0), (0.999999, 123.456)]:
+        status, result = call(*numbers)
+        assert status == 0
+        np.testing.assert_array_equal(result, routines(*numbers))
+    text = text[0]
+    # The routines go by names an optimizer does not know, so it cannot swap one for another.
+    assert "fullflow_sin" in text and "fullflow_pow" in text
+    assert "@llvm.pow" not in text and "@llvm.sin" not in text and "@llvm.exp" not in text
+    # Squares are products, and known numbers were worked out while the code was written.
+    assert text.count("@\"fullflow_pow\"(") == 4      # x ** y, x ** 1.5, x ** 3 and the declaration
+    assert "fullflow_atan2\"(double 0x" not in text and "fullflow_exp\"(double 0x" not in text
+
+
 def test_changed_parameter_is_used():
     from fullflow import Transient
     from models import decay
