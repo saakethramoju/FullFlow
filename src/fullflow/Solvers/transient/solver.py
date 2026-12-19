@@ -290,6 +290,10 @@ class Transient:
             if context.nodes:
                 self._initialize_rates(context, self._cache(), switches, settings, state_settings)
         finally:
+            from fullflow.Engine.runtime import stop_sharing
+
+            # The caller may change an array in place before the solve: nothing stays shared.
+            stop_sharing(self._runtime_cache)
             rates.finish(self.network)
         elapsed = time.perf_counter() - started
         self._consistent_initialization = True
@@ -313,6 +317,13 @@ class Transient:
         if (cache is not None and cache.is_current() and cache.ignore_balances == ignore_balances
                 and cache.force_steady is None and cache.__dict__.get("_checkpoint_state_version")
                 == self.network.version):
+            entry = cache.__dict__.get("_compiled_transient")
+            if entry is not None and entry[1] is not None:
+                # Arrays that nothing changes are shared from here on, so that the point to
+                # return to holds them without copying them.
+                from fullflow.Engine.runtime import _share_fixed_arrays
+
+                _share_fixed_arrays(cache, entry[1])
             snapshot = _StartingPoint(self.network, cache)
         else:
             snapshot = self.network.snapshot()

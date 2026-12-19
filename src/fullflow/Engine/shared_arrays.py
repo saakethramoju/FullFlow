@@ -190,9 +190,16 @@ def start(owner, states) -> None:
 def finish():
     """Stop sharing. Returns the States whose values changed in place after all."""
     changed = []
+    # A State's three time levels are often one array, and States may share one: each is compared once.
+    same = {}
     for state, frozen in _active["states"].items():
         for item in (state._value, state._previous, state._second_previous):
-            if _frozen(item) is frozen and not _equal(item, frozen):
+            if _frozen(item) is not frozen:
+                continue
+            key = (id(item), id(frozen))
+            if key not in same:
+                same[key] = _equal(item, frozen)
+            if not same[key]:
                 changed.append(state)
                 break
     _registry.clear()

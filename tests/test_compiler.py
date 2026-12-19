@@ -777,6 +777,41 @@ def test_fixed_tables_are_shared_between_snapshots(monkeypatch):
     assert np.array_equal(runs[512], runs[10 ** 12])
 
 
+@pytest.mark.parametrize("when", ["before initialize", "after initialize", "between solves"])
+def test_a_table_changed_in_place_is_the_table_that_is_solved_with(when):
+    def build():
+        network, level, weights, flow = _weighted_network()
+        network.track("level", level)
+        return network, weights
+
+    def final(result):
+        return float(result["tracked"]["level"]["values"][-1])
+
+    network, weights = build()
+    weights.value[:] *= 3.0
+    expected = final(Transient(network).solve(dt=0.01, t_final=1.0, history="tracked"))
+
+    network, weights = build()
+    solver = Transient(network)
+    start = network.snapshot()
+    if when == "before initialize":
+        weights.value[:] *= 3.0
+        solver.initialize()
+    elif when == "after initialize":
+        solver.initialize()
+        weights.value[:] *= 3.0
+    else:
+        solver.solve(dt=0.01, t_final=1.0, history="tracked")
+        network.restore(start)
+        weights.value[:] *= 3.0
+    assert final(solver.solve(dt=0.01, t_final=1.0, history="tracked")) == pytest.approx(expected, rel=1e-12)
+    # A snapshot taken after the change holds the changed table.
+    kept = network.snapshot()
+    weights.value[:] = 0.0
+    network.restore(kept)
+    assert float(weights.value[0]) != 0.0
+
+
 class Sized(Component):
     """Uses the number of an input State as the size of an array."""
 
