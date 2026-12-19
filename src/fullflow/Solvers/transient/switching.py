@@ -933,9 +933,10 @@ class Switching:
         if not switches._requests_from(t_new, end_guards):
             return t_new, dt, x0, False, ()
         end_x = values[lane.unknown_slots].copy()
-        # Steps of a chosen accuracy are not taken the same way twice: the point that showed
-        # the switch is kept, since solving to it again may stop just short of it.
-        high_point = self._save() if self.accuracy is not None else None
+        # The point that showed the switch is kept, so that the step to it is not solved again.
+        # Steps of a chosen accuracy are not even taken the same way twice: solving to it again
+        # may stop just short of it.
+        high_point = self._save()
         self._restore(saved)
         self._forget()
         low, high = t_start, t_new
@@ -965,20 +966,15 @@ class Switching:
             candidate_x = values[lane.unknown_slots].copy()
             if switches._requests_from(candidate, guards):
                 high, high_guards, high_x = candidate, guards, candidate_x
-                if high_point is not None:
-                    high_point = self._save()
+                high_point = self._save()
             else:
                 low, low_guards, low_x = candidate, guards, candidate_x
             self._forget()
         if high - t_start <= resolution and self._boundary(saved, t_start, high, rtol):
             found = self._event_step(t_start, t_new, dt, rtol, passes + 1)
             return found[0], found[1], found[2], True, found[4]
-        self._restore(saved)
         self._forget()
-        if high_point is not None:
-            self._restore(high_point)
-        elif not self._attempt(high, high - t_start, rtol, high_x):
-            raise Leave("the step to the switch did not converge: " + self.why)
+        self._restore(high_point)
         requested = switches._requests_from(high, self._guards())
         if not requested:
             raise Leave("could not reproduce a switch")
