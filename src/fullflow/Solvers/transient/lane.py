@@ -416,15 +416,17 @@ class Lane:
 
     # ---- Running ------------------------------------------------------------------
     def run(self, t_final, nominal_dt, rtol, breakpoints, summary, history, settings=None,
-            state_settings=None, plain=True):
+            state_settings=None, plain=True, statistics=False):
         """Solve steps from the network's time on the buffers; returns how many were accepted.
 
         ``plain`` False starts with a single step instead of a run of plain ones.
+        ``statistics`` prints the progress line of each accepted step when the run ends.
         ``unfinished``, ``events_in_interval``, ``last_issue`` and ``sensor_events``
         then hold what the general loop carries from one step to the next.
         """
         self.settings = settings
         self.unfinished, self.events_in_interval, self.last_issue = None, 0, None
+        self.statistics = statistics
         self.sensor_events = False
         if not ENABLED:
             return 0
@@ -1344,6 +1346,10 @@ class Lane:
                  else np.zeros(count)).tolist()
         last_step = steps.diagnostics(count - 1, costs[-1], scaled[-1])
         summary.extend(steps.dts.tolist(), worst, steps.nfev.tolist(), steps.builds.tolist(), costs, last_step)
+        if self.statistics:
+            errors = (np.max(np.abs(scaled), axis=1) if scaled.shape[1] else np.zeros(count)).tolist()
+            solver.printer.print_steps(steps.times.tolist(), steps.dts.tolist(), errors, steps.elapsed.tolist(),
+                                       steps.nfev.tolist(), steps.builds.tolist())
         if full:
             if count > 1:
                 solver.step_diagnostics.defer(_DiagnosticPart(steps, costs, scaled))

@@ -897,10 +897,12 @@ class CompiledTransient:
         from fullflow.System.State import State
         from .context import check, guards_hold, split_guards
 
-        count = sum(len(context.guards) for context in self.contexts)
+        # The step entries read States too.
+        contexts = self.contexts + tuple(self.entry_contexts)
+        count = sum(len(context.guards) for context in contexts)
         saved = self.__dict__.get("_value_guards")
         if saved is None or saved[0] != count:
-            guards = [guard for context in self.contexts for guard in context.guards.values()
+            guards = [guard for context in contexts for guard in context.guards.values()
                       if isinstance(guard.owner, State) and guard.name == "_value"]
             saved = self._value_guards = (count, guards, split_guards(guards))
         if guards_hold(saved[2]):

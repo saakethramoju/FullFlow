@@ -132,6 +132,19 @@ class TransientPrinter:
         plain = console.color_system is None and not console.record and not console.is_jupyter
         console.print("  ".join(parts), highlight=False if plain else None)
 
+    def print_steps(self, times, dts, errors, seconds, evaluations, builds) -> None:
+        """Print the progress lines of a run of accepted steps, as ``print_step`` prints each."""
+        lines = []
+        for t, dt, error, wall, calls, built in zip(times, dts, errors, seconds, evaluations, builds):
+            lines.append("  ".join((
+                f"t={t:.9g}", f"dt={dt:.9g}", f"error={error:.1e}", f"{wall:.3f} s",
+                _count(calls, "eval", "evals"), _count(built, "Jacobian", "Jacobians"))))
+        if not lines:
+            return
+        console = self.console
+        plain = console.color_system is None and not console.record and not console.is_jupyter
+        console.print("\n".join(lines), highlight=False if plain else None)
+
     def print_summary(
         self,
         *,

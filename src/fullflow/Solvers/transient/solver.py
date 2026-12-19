@@ -372,8 +372,21 @@ class Transient:
         With ``state_settings`` the code is compiled here when there is none yet, so
         that the first solve starts as every later one does.
         """
-        if cache.__dict__.get("_compiled_transient") is None and state_settings is not None:
-            self._compile_at_start(cache, switches, state_settings)
+        if state_settings is not None:
+            entry = cache.__dict__.get("_compiled_transient")
+            compiled = entry[1] if entry is not None else None
+            if compiled is not None and cache.__dict__.get("_checked_compiled") is not compiled \
+                    and compiled.changed_states():
+                # A State the code was made around has a new value since the last solve: the code
+                # is made again here, with that State read when it runs, as the first code was.
+                from fullflow.Engine.runtime import forget_compiled
+
+                if forget_compiled(cache, compiled):
+                    entry = None
+            found = cache.__dict__.get("_plain_steps")
+            if entry is None or (compiled is not None and (found is None or found[0] is not compiled)
+                                 and cache.__dict__.get("_early_steps") is not compiled):
+                self._compile_at_start(cache, switches, state_settings)
         entry = cache.__dict__.get("_compiled_transient")
         if entry is None or entry[1] is None:
             return None
@@ -420,6 +433,8 @@ class Transient:
             cache.__dict__.pop("_compiled_reason", None)
         elif lane is None:
             cache.__dict__.pop("_plain_steps", None)
+            # Not tried again at the start of every solve.
+            cache._early_steps = compiled
 
     def _plain_steps(self, switches):
         """What solves runs of plain steps on the compiled code, or None."""
@@ -606,7 +621,7 @@ class Transient:
                         self.printer.print_sequence_abort(abort_record)
                 break
 
-            if unfinished_endpoint is None and pending_abort_time is None and not statistics:
+            if unfinished_endpoint is None and pending_abort_time is None:
                 lane = self._plain_steps(switches)
                 # Runs of plain steps follow two general steps; steps of every kind can start a solve.
                 if lane is not None and (summary_stats.steps >= 2 or lane.special is not None):
@@ -614,7 +629,7 @@ class Transient:
                     lane.verbose = verbose
                     taken = lane.run(t_final, transient_settings.dt, least_squares_settings.rtol,
                                      sequence_breakpoints, summary_stats, self.history, transient_settings,
-                                     state_settings, plain=summary_stats.steps >= 2)
+                                     state_settings, plain=summary_stats.steps >= 2, statistics=statistics)
                     if taken:
                         step_seconds += time.perf_counter() - began
                         self._linearization_issue = lane.last_issue

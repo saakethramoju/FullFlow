@@ -116,6 +116,26 @@ def _compiled_program(cache, max_passes: int, tolerance: float, dt: float):
     return compiled
 
 
+def forget_compiled(cache, compiled):
+    """Drop compiled code whose assumptions no longer hold; False when it is kept instead.
+
+    States that changed are read as values by the next code. Other changes
+    make new code a few times at most, after which Python evaluates.
+    """
+    changed = compiled.changed_states()
+    if changed:
+        cache.__dict__.setdefault("_varying_states", set()).update(changed)
+    else:
+        rebuilds = cache.__dict__.get("_compiled_rebuilds", 0)
+        if rebuilds >= 4:
+            return False
+        cache._compiled_rebuilds = rebuilds + 1
+    for name in ("_compiled_transient", "_compiled_reason", "_plain_steps", "_plain_steps_reason",
+                 "_checked_compiled", "_early_steps"):
+        cache.__dict__.pop(name, None)
+    return True
+
+
 def _reschedule(cache, program, missed):
     """A program whose schedule also follows the reads and writes in ``missed``."""
     from .program import EvaluationProgram

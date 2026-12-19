@@ -61,3 +61,76 @@ def test_continue_a_solve():
     solver.solve(dt=0.1, t_final=0.5)
     solver.solve(dt=0.1, t_final=1.0)
     np.testing.assert_allclose(x.value, 1.0 / 1.1 ** 10, rtol=1e-8)
+
+
+def test_samples_with_new_inputs_compile_once():
+    """Restore, set an input, initialize and solve, as a Monte Carlo study does for each sample."""
+    pytest = __import__("pytest")
+    pytest.importorskip("llvmlite")
+    from fullflow.Engine.compiler import program
+    from fullflow.Solvers.transient import lane
+
+    network, x = models.decay(x0=2.0, rate=3.0)
+    rate = network.component_list[0].rate
+    # A derivative that the steps keep a rate for.
+    network.track("slope", (2.0 * x).derivative)
+    solver = Transient(network)
+    solver.initialize()
+    start = network.snapshot()
+    built = []
+    for cls in (program.CompiledTransient, lane.Lane):
+        original = cls.__init__
+
+        def counted(self, *args, _original=original, _name=cls.__name__, **kwargs):
+            built.append(_name)
+            return _original(self, *args, **kwargs)
+
+        cls.__init__ = counted
+    try:
+        counts = []
+        for sample, value in enumerate((3.0, 2.5, 2.0, 3.5, 1.5)):
+            before = len(built)
+            network.restore(start)
+            rate.value = value
+            solver.initialize()
+            result = solver.solve(dt=0.01, t_final=1.0, history="tracked")
+            counts.append(len(built) - before)
+            # Backward Euler of x' = -rate x.
+            expected = 2.0 / (1.0 + value * 0.01) ** 100
+            assert result["tracked"]["x"]["values"][-1] == pytest.approx(expected, rel=1e-9), sample
+            assert solver._cache()._plain_steps[1] is not None
+    finally:
+        program.CompiledTransient.__init__ = program.CompiledTransient.__init__.__kwdefaults__["_original"]
+        lane.Lane.__init__ = lane.Lane.__init__.__kwdefaults__["_original"]
+    # The input changes for the first time in the second sample; nothing is compiled after it.
+    assert counts[0] == 0 and counts[2:] == [0, 0, 0]
+
+
+def test_statistics_lines_come_from_the_compiled_steps(capsys):
+    pytest = __import__("pytest")
+    pytest.importorskip("llvmlite")
+    from fullflow.Solvers.transient import lane
+
+    results, taken = {}, []
+    run = lane.Lane.run
+
+    def counted(self, *args, **kwargs):
+        steps = run(self, *args, **kwargs)
+        taken.append(steps)
+        return steps
+
+    lane.Lane.run = counted
+    try:
+        for statistics in (False, True):
+            network, x = models.decay()
+            capsys.readouterr()
+            results[statistics] = Transient(network).solve(dt=0.01, t_final=1.0, statistics=statistics)
+            lines = [line for line in capsys.readouterr().out.splitlines() if line.startswith("t=")]
+            assert len(lines) == (100 if statistics else 0)
+            if statistics:
+                assert lines[-1].startswith("t=1  dt=0.01  error=") and " evals" in lines[-1] or " eval" in lines[-1]
+    finally:
+        lane.Lane.run = run
+    # Both runs took their steps on the compiled code.
+    assert len(taken) >= 2 and sum(taken) >= 190
+    assert_same(results[False], results[True])
