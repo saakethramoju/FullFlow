@@ -20,6 +20,10 @@
 - **`accuracy` stays, and finished.** Nothing experimental: it has to work on every model, also one that does not compile.
 - **As few dependencies as the speed allows.**
 - **The aim of this version is never to need another one.**
+- **No physical component in the backend.** Every component that comes with FullFlow is treated as a custom component. Only `Sequence`, `Map`, `Sensor` and `Lookup` may be named in the backend, because they are FullFlow's own and stand for no physical part. A test keeps it so.
+- **One numerical engine.** Steady solves, transient solves, initialization and linearization should share one engine as far as they can.
+- **First solves before repeated solves.** A very fast first solve matters at least as much as a fast repeat: 10x, 100x, 1000x or more. Repeated solves, as in a Monte Carlo study where a few things change and the network stays the same, must stay fast too.
+- **Robust and general** comes before fast for one model.
 
 ## Decisions
 
