@@ -1813,7 +1813,7 @@ class Library:
             b = code.builder
             values = [code.as_float(self.number(reader, value)) for value in args]
             kind = ir.FunctionType(D, [D] * len(values) + [I32])
-            routine = b.inttoptr(I64(address), kind.as_pointer())
+            routine = self.context.linked(code, f"special_{name}_{len(values)}", address, kind)
 
             def call(numbers):
                 return b.call(routine, list(numbers) + [I32(0)])
@@ -1926,7 +1926,10 @@ class Library:
         b = reader.code.builder
         kind = ir.FunctionType(ir.IntType(32), [DP.as_pointer()])
         address = ctypes.cast(function.call, ctypes.c_void_p).value
-        status = b.call(b.inttoptr(I64(address), kind.as_pointer()), [reader.code.function.args[0]])
+        # Numbered in the order the code first calls them.
+        names = self.context.entry_names
+        name = names.setdefault(address, f"entry_{len(names)}")
+        status = b.call(self.context.linked(reader.code, name, address, kind), [reader.code.function.args[0]])
         # The other function may store to anything.
         self.context.forget_values()
         return Scalar("i", b.sext(status, I64))
@@ -1965,7 +1968,7 @@ class Library:
         ipiv = code.alloca(i32, max(n, 1))
         info = code.alloca(i32)
         kind = ir.FunctionType(ir.VoidType(), [pointer, pointer, DP, pointer, pointer, pointer])
-        b.call(b.inttoptr(I64(_lapack("dgetrf")), kind.as_pointer()),
+        b.call(self.context.linked(code, "lapack_dgetrf", _lapack("dgetrf"), kind),
                [size, size, matrix.pointer, size, ipiv, info])
 
         def store(i):
@@ -1999,7 +2002,7 @@ class Library:
         b.store(ir.IntType(8)(ord("N")), trans)
         kind = ir.FunctionType(ir.VoidType(), [ir.IntType(8).as_pointer(), pointer, pointer, DP, pointer,
                                                pointer, DP, pointer, pointer])
-        b.call(b.inttoptr(I64(_lapack("dgetrs")), kind.as_pointer()),
+        b.call(self.context.linked(code, "lapack_dgetrs", _lapack("dgetrs"), kind),
                [trans, size, one, factors.pointer, size, ipiv, rhs.pointer, size, info])
         return Scalar("i", b.sext(b.load(info), I64))
 

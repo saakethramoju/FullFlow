@@ -1,0 +1,116 @@
+"""Compiled code kept between runs: loaded when it fits, made again when it does not."""
+
+import numpy as np
+import pytest
+
+pytest.importorskip("llvmlite")
+
+from fullflow import Network, State, Transient
+from fullflow.Engine.compiler import cache
+from fullflow.System.Component import Component
+
+
+class Decay(Component):
+    def __init__(self, name, network, level, rate):
+        super().__init__(name, network)
+        self.level = level
+        self.rate = rate
+        self.flow = State(0.0)
+
+    def evaluate_states(self):
+        self.flow.value = -self.rate * self.level.value
+
+    @property
+    def dynamics(self):
+        return [(self.level, self.flow)]
+
+
+def solve(rate=0.7):
+    network = Network("Decay")
+    level = State(2.0)
+    Decay("Decay", network, level, rate)
+    network.track("level", level)
+    result = Transient(network).solve(dt=0.01, t_final=1.0, history="tracked", verbose=False)
+    return np.array(result["tracked"]["level"]["values"], dtype=float), Transient
+
+
+@pytest.fixture
+def folder(tmp_path):
+    before = (cache.FOLDER, cache.loaded, cache.saved)
+    cache.FOLDER = tmp_path
+    yield tmp_path
+    cache.FOLDER = before[0]
+
+
+def files(folder):
+    return sorted(path for path in folder.rglob("*") if path.is_file())
+
+
+def test_second_build_loads_what_the_first_saved(folder):
+    saved, loaded = cache.saved, cache.loaded
+    first, _ = solve()
+    assert cache.saved > saved and cache.loaded == loaded
+    kept = files(folder)
+    assert kept
+    saved, loaded = cache.saved, cache.loaded
+    second, _ = solve()
+    assert cache.saved == saved and cache.loaded > loaded
+    assert files(folder) == kept
+    assert np.array_equal(first, second)
+
+
+def test_other_numbers_in_the_model_make_other_code(folder):
+    first, _ = solve(0.7)
+    saved = cache.saved
+    other, _ = solve(0.9)
+    # The rate is a plain number on the component, so it is part of the code.
+    assert cache.saved > saved
+    assert not np.array_equal(first, other)
+    assert np.allclose(other[-1], 2.0 / (1.0 + 0.9 * 0.01) ** 100, rtol=1e-9)
+
+
+def test_damaged_files_are_made_again(folder):
+    first, _ = solve()
+    for index, path in enumerate(files(folder)):
+        data = path.read_bytes()
+        if index % 3 == 0:
+            path.write_bytes(data[:len(data) // 2])
+        elif index % 3 == 1:
+            path.write_bytes(data[:-1] + bytes([data[-1] ^ 0xFF]))
+        else:
+            path.write_bytes(b"")
+    again, _ = solve()
+    assert np.array_equal(first, again)
+    third, _ = solve()
+    assert np.array_equal(first, third)
+
+
+def test_a_folder_that_cannot_be_used_changes_nothing(folder):
+    blocked = folder / "file"
+    blocked.write_text("not a folder")
+    cache.FOLDER = blocked
+    saved, loaded = cache.saved, cache.loaded
+    first, _ = solve()
+    assert (cache.saved, cache.loaded) == (saved, loaded)
+    cache.FOLDER = False
+    second, _ = solve()
+    assert np.array_equal(first, second)
+
+
+def test_old_files_go_when_the_folder_is_full(folder, monkeypatch):
+    solve()
+    assert files(folder)
+    monkeypatch.setattr(cache, "LIMIT", 1)
+    monkeypatch.setattr(cache, "_pruned", False)
+    cache.save("ab" + "0" * 62, b"new code")
+    assert len(files(folder)) <= 1
+
+
+def test_packed_program_comes_back_whole():
+    constants = [np.arange(6.0).reshape(2, 3), np.array(3.5), np.zeros(0)]
+    text, arrays, links = cache.unpack(cache.pack("define void @run()", constants, ["lapack_dgetrf", "entry_plain"]))
+    assert text == "define void @run()"
+    assert links == ["lapack_dgetrf", "entry_plain"]
+    assert all(np.array_equal(a, b) and a.shape == b.shape for a, b in zip(arrays, constants))
+    assert cache.unpack(b"") is None
+    assert cache.unpack(cache.pack("x", constants, [])[:-3]) is None

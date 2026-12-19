@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import math
 from contextlib import contextmanager
+import itertools
 import weakref
 
 import numpy as np
@@ -35,6 +36,11 @@ def _trace_module():
 
 
 _nodes: "weakref.WeakSet[DerivativeNode]" = weakref.WeakSet()
+_serials = itertools.count()
+
+
+def _serial(node):
+    return node.serial
 _contexts: list = []
 _active = [None]
 
@@ -53,12 +59,14 @@ class RatesUnavailable(DerivativeError, UnassignedStateError):
 class DerivativeNode:
     """Expression of ``source.derivative``."""
 
-    __slots__ = ("source", "context", "__weakref__")
+    __slots__ = ("source", "context", "serial", "__weakref__")
     _fullflow_derivative = True
 
     def __init__(self, source):
         self.source = source
         self.context = None
+        # Derivatives are bound in the order they were made, the same in every run.
+        self.serial = next(_serials)
         _nodes.add(self)
 
     def __call__(self):
@@ -204,7 +212,7 @@ class RateContext:
 
     def adopt(self):
         """Bind every existing derivative of a quantity that reads this network."""
-        for node in list(_nodes):
+        for node in sorted(_nodes, key=_serial):
             if node.context is None and self.reads_network(node):
                 self.bind(node)
 

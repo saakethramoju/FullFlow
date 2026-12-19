@@ -46,6 +46,8 @@ class Plan:
     """What the compiled loop knows when it is built."""
 
     _holds_no_states = True
+    # Its numbers, with this file, decide the code completely.
+    _named_whole = True
 
 
 def _resolution(a, b):

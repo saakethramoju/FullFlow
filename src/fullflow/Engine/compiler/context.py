@@ -387,6 +387,8 @@ class Context:
         self.array_writes = 0
         self.branch_depth = 0
         self.constants = []             # arrays whose data the code reads
+        self.links = {}                 # routine name -> address, set when the code is loaded
+        self.entry_names = {}           # address of a compiled function this code calls -> its name here
         self.tangent_slots = None       # slot keys that may carry a tangent; None means all
         self.fixed = set()              # ids of States read as known values
         self._changing = None           # guards checked at every step
@@ -750,6 +752,21 @@ class Context:
         except KeyError:
             variable = ir.GlobalVariable(module, DP, name)
             variable.initializer = ir.Constant(DP, None)
+        return code.builder.load(variable)
+
+    def linked(self, code, name, address, kind):
+        """The routine at ``address`` as a pointer set when the code is loaded.
+
+        The code names the routine, never its address, so the same model gives
+        the same code in every process.
+        """
+        self.links[name] = address
+        module = code.module
+        try:
+            variable = module.get_global(name)
+        except KeyError:
+            variable = ir.GlobalVariable(module, kind.as_pointer(), name)
+            variable.initializer = ir.Constant(kind.as_pointer(), None)
         return code.builder.load(variable)
 
     def index_table(self, code, flat):
