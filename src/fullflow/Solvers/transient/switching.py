@@ -181,6 +181,8 @@ class Switching:
         self.events_in_interval = 0
         # How often each reason sent a step to the general solver.
         self.leaves = {}
+        self.fresh = False     # the assumptions were checked by the call just before
+        self.unfit = False     # the last start found the code made for other values
 
     def begin(self, full=False):
         """Start a run: nothing is carried over from the last one. ``full`` keeps a full history."""
@@ -526,12 +528,16 @@ class Switching:
         try:
             # Every assumption is checked once per solve; later only what the solver can change.
             first = cache.__dict__.get("_checked_compiled") is not compiled
-            if not compiled.assumptions_hold(every or first):
-                return False
+            # Nothing but the solver has run since ``initialize`` checked them.
+            fresh, self.fresh = self.fresh and not every and not first, False
             if first:
+                # Shared first: what is found unchanged below then stays so until the solve ends.
                 from fullflow.Engine.runtime import _share_fixed_arrays
 
                 _share_fixed_arrays(cache, compiled)
+            if not fresh and not compiled.assumptions_hold(every or first):
+                self.unfit = True
+                return False
             compiled.buffers["scalars"][0] = 0.0
             if not compiled.layout.gather(compiled.buffers) or compiled.layout.soft_failed:
                 return False
@@ -581,6 +587,7 @@ class Switching:
         values = compiled.buffers["values"]
         self.begin()
         kept = None
+        self.unfit = False
         try:
             if not self._load(True):
                 return False
@@ -612,6 +619,7 @@ class Switching:
                 self._put_back(kept)
             return False
         self._to_python(t)
+        self.fresh = True
         return True
 
     def initialize_rates(self, t, rtol):

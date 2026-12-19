@@ -260,13 +260,96 @@ class Guard:
 _COPIED_BYTES = 1 << 24
 
 
+# id(array) -> (array, its digest): one array read through several attributes keeps one copy.
+_digests = {}
+# Arrays found unchanged during the check under way: id(array) -> the copy it was compared with.
+_unchanged = {}
+
+
 def _digest(array):
+    if array.dtype.hasobject:
+        return (array.shape, tuple(map(id, array.ravel())))
+    known = _digests.get(id(array))
+    if known is not None and known[0] is array and _array_matches(array, known[1]):
+        return known[1]
+    data = np.ascontiguousarray(array)
+    if data.nbytes <= _COPIED_BYTES:
+        digest = (array.shape, array.dtype.str, data.tobytes())
+    else:
+        digest = (array.shape, array.dtype.str, hashlib.blake2b(data.view(np.uint8), digest_size=16).digest())
+    if array.nbytes >= 4096:
+        if len(_digests) > 4096:
+            _digests.clear()
+        _digests[id(array)] = (array, digest)
+    return digest
+
+
+def _array_matches(array, digest):
+    """``_digest(array) == digest`` without copying the array."""
+    if array.dtype.hasobject or type(digest) is not tuple or len(digest) != 3:
+        return _digest_now(array) == digest
+    if digest[0] != array.shape or digest[1] != array.dtype.str:
+        return False
+    held = digest[2]
+    size = array.nbytes
+    memcmp = shared_arrays.memcmp
+    if memcmp is None or size > _COPIED_BYTES or len(held) != size or not array.flags.c_contiguous:
+        return _digest_now(array) == digest
+    if size < 256:
+        return array.tobytes() == held
+    if _unchanged.get(id(array)) is held:
+        return True
+    if memcmp(array.__array_interface__["data"][0], held, size) != 0:
+        return False
+    _unchanged[id(array)] = held
+    return True
+
+
+def _digest_now(array):
     if array.dtype.hasobject:
         return (array.shape, tuple(map(id, array.ravel())))
     data = np.ascontiguousarray(array)
     if data.nbytes <= _COPIED_BYTES:
         return (array.shape, array.dtype.str, data.tobytes())
     return (array.shape, array.dtype.str, hashlib.blake2b(data.view(np.uint8), digest_size=16).digest())
+
+
+def _matches(value, digest, depth=0):
+    """``_shallow(value, depth) == digest`` without building the key again."""
+    kind = type(value)
+    if kind is float:
+        return type(digest) is str and value.hex() == digest
+    if kind in (int, str, bool, bytes, type(None)):
+        return type(digest) is tuple and digest == (kind, value)
+    if depth < 8:
+        if kind is list or kind is tuple:
+            if type(digest) is not tuple or len(digest) != 2 or digest[0] is not kind:
+                return False
+            items = digest[1]
+            if type(items) is not tuple or len(items) != len(value):
+                return False
+            for item, held in zip(value, items):
+                if not _matches(item, held, depth + 1):
+                    return False
+            return True
+        if kind is dict:
+            if type(digest) is not tuple or len(digest) != 2 or digest[0] is not kind:
+                return False
+            items = digest[1]
+            if type(items) is not tuple or len(items) != len(value):
+                return False
+            for (key, item), held in zip(value.items(), items):
+                if type(held) is not tuple or len(held) != 2 or not _matches(key, held[0], depth + 1) \
+                        or not _matches(item, held[1], depth + 1):
+                    return False
+            return True
+        if kind is set or kind is frozenset:
+            return _shallow(value, depth) == digest
+        if kind is np.ndarray:
+            return _array_matches(value, digest)
+        if isinstance(value, np.generic):
+            return type(digest) is tuple and digest == (kind, value.tobytes())
+    return type(digest) is int and digest == id(value)
 
 
 def _same(a, b):
@@ -713,6 +796,8 @@ def split_guards(guards):
 def guards_hold(split):
     """True while every guard of a ``split_guards`` result still holds."""
     owners, values, rest, objects = split
+    # An array reached through several attributes is compared once.
+    _unchanged.clear()
     if owners:
         current = [owner._value for owner in owners]
         if current != values or not set(map(type, current)) <= _FLOAT:
@@ -769,9 +854,9 @@ def check(guard):
         if shared_arrays.verified(guard, current):
             return True
         if isinstance(current, np.ndarray):
-            holds = _digest(current) == guard.digest
+            holds = _array_matches(current, guard.digest)
         else:
-            holds = _shallow(current) == guard.digest
+            holds = _matches(current, guard.digest)
         if holds:
             shared_arrays.mark_verified(guard, current)
         return holds

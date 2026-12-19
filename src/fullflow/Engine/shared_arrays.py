@@ -5,7 +5,46 @@ snapshots hold one read-only copy instead of copying them again, and restores
 put back values the States already hold with the same contents.
 """
 
+import ctypes
+import sys
+
 import numpy as np
+
+
+def _memory_compare():
+    """The C library's memcmp, or None where it cannot be reached."""
+    try:
+        library = ctypes.CDLL("msvcrt") if sys.platform == "win32" else ctypes.CDLL(None)
+        compare = library.memcmp
+        compare.argtypes = (ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t)
+        compare.restype = ctypes.c_int
+        return compare
+    except (OSError, AttributeError):
+        return None
+
+
+memcmp = _memory_compare()
+
+
+def same_arrays(value, other) -> bool:
+    """True when two arrays have the same shape, type and contents; NaN equals NaN.
+
+    Arrays laid out alike are compared byte by byte, which reads each once.
+    """
+    if value.shape != other.shape or value.dtype != other.dtype:
+        return False
+    if value is other:
+        return True
+    if (memcmp is not None and value.nbytes >= 256 and not value.dtype.hasobject
+            and value.flags.c_contiguous and other.flags.c_contiguous):
+        if memcmp(value.__array_interface__["data"][0], other.__array_interface__["data"][0],
+                  value.nbytes) == 0:
+            return True
+        if value.dtype.kind not in "fc":
+            return False
+        # -0.0 and 0.0 differ in bytes but not in value.
+    return bool(np.array_equal(value, other, equal_nan=value.dtype.kind in "fc"))
+
 
 # Values with fewer numbers than this are copied as before.
 SMALLEST = 512
@@ -80,8 +119,7 @@ def _equal(value, frozen):
     if kind is not type(frozen):
         return False
     if kind is np.ndarray:
-        return (value.shape == frozen.shape and value.dtype == frozen.dtype
-                and np.array_equal(value, frozen, equal_nan=value.dtype.kind in "fc"))
+        return same_arrays(value, frozen)
     if kind is dict:
         return value.keys() == frozen.keys() and all(_equal(value[key], frozen[key]) for key in value)
     if kind is list or kind is tuple:
@@ -113,12 +151,30 @@ def start(owner, states) -> None:
         kept = _active["states"]
         states = tuple(states)
         _active["fixed"] = {id(state) for state in states}
+        # The copies of the last time this owner shared are used again for values still the same.
+        before = getattr(owner, "_shared_copies", None) or {}
+        copies = {}
+        same = {}
         for state in states:
             value = state._value
             if type(value) is not tuple:
-                size = _size(value)
-                if size is not None and size >= SMALLEST:
-                    kept[state] = _freeze(value)
+                prior = before.get(id(state))
+                if prior is not None and prior[0] is state and type(value) is type(prior[1]) \
+                        and _equal(value, prior[1]):
+                    kept[state] = prior[1]
+                    same[id(value)] = (value, prior[1])
+                else:
+                    size = _size(value)
+                    if size is not None and size >= SMALLEST:
+                        kept[state] = _freeze(value)
+                        same[id(value)] = (value, kept[state])
+                if state in kept:
+                    copies[id(state)] = (state, kept[state])
+        try:
+            owner._shared_copies = copies
+        except AttributeError:
+            pass
+        _registry.update(same)
     held = {}
     for state, frozen in _active["states"].items():
         for item in (state._value, state._previous, state._second_previous):
@@ -154,7 +210,10 @@ def sharing(owner):
 
 
 def _unchanged(guard, value):
-    return _frozen(value) is not None or (id(guard.owner) in _active["fixed"] and guard.name == "_value")
+    if _frozen(value) is not None or (id(guard.owner) in _active["fixed"] and guard.name == "_value"):
+        return True
+    # While sharing, nothing changes in place what a component or another object holds either.
+    return _active["owner"] is not None and not hasattr(guard.owner, "_second_previous")
 
 
 def verified(guard, value) -> bool:

@@ -6,6 +6,8 @@ from collections import OrderedDict
 
 import numpy as np
 
+from fullflow.Engine import shared_arrays
+
 from fullflow.System.State import State, _is_state_like_type, is_state_like
 from fullflow.System.Component import Component
 from fullflow.Solvers.state_copy import (
@@ -80,9 +82,7 @@ def _copy(value, array_cache=None):
             prior = current.get(key, previous.get(key))
             if prior is not None and prior[0] is value:
                 try:
-                    equal = np.array_equal(prior[1], value)
-                    if not equal and value.dtype.kind in "fc":
-                        equal = np.array_equal(prior[1], value, equal_nan=True)
+                    equal = shared_arrays.same_arrays(prior[1], value)
                 except (TypeError, ValueError):
                     try:
                         equal = np.array_equal(prior[1], value)

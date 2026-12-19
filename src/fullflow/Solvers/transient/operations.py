@@ -710,8 +710,11 @@ class TransientStepSolve:
             residual *= target_norm / max(residual_norm, np.finfo(float).tiny)
         return residual
 
-    def initialize(self, state_settings: StateEvaluationSettings, *, store_history=True) -> None:
-        """Evaluate the initial network and store accepted transient history."""
+    def initialize(self, state_settings: StateEvaluationSettings, *, store_history=True, evaluate=True) -> None:
+        """Evaluate the initial network and store accepted transient history.
+
+        ``evaluate`` False leaves the evaluation to the compiled code that follows.
+        """
         state_settings.validate()
         self._reset_prediction_history()
         self._reset_work_statistics()
@@ -722,11 +725,12 @@ class TransientStepSolve:
         try:
             cache.set_transient_context(dt=0.0)
             cache.apply_sequence_commands(float(self.network.time.value))
-            self.evaluator.run(
-                max_passes=state_settings.max_passes,
-                tolerance=state_settings.tolerance,
-                cache=cache,
-            )
+            if evaluate:
+                self.evaluator.run(
+                    max_passes=state_settings.max_passes,
+                    tolerance=state_settings.tolerance,
+                    cache=cache,
+                )
             if store_history:
                 cache.store_previous_values()
             cache.commit_sequence_commands()

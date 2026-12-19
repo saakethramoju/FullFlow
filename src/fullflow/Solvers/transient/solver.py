@@ -23,6 +23,36 @@ from .settings import TransientSettings
 from .events import SequenceSwitches
 
 
+class _StartingPoint:
+    """What a failed initialization puts back, for a network whose layout the solver already knows.
+
+    It holds what ``Network.snapshot()`` holds of the values, without walking the
+    network again to find them.
+    """
+
+    def __init__(self, network, cache):
+        from fullflow.Solvers.linearization.checkpoints import OperatingCheckpoint, _copy
+
+        self.network = network
+        self.operating_point = OperatingCheckpoint(network, cache, capture_signature=False)
+        states = self.operating_point.states.states
+        self.expressions = [(state, state._expr) for state in states if hasattr(state, "_expr")]
+        self.state_configuration = {state: (expression,) for state, expression in self.expressions}
+        self.sensor_events = _copy(network.sensor_event_list)
+
+    def restore(self):
+        from fullflow.Solvers.linearization.checkpoints import _copy
+
+        network = self.network
+        for state, expression in self.expressions:
+            state._expr = expression
+        self.operating_point.restore()
+        network.sensor_event_list = _copy(self.sensor_events)
+        rates = network.__dict__.get("_rate_context")
+        if rates is not None:
+            rates.invalidate()
+
+
 class Transient:
     """Backward-Euler transient solver for FullFlow networks."""
 
@@ -266,7 +296,13 @@ class Transient:
             self.printer.print_network_solution()
 
     def _initialize_consistent(self, settings, state_settings, ignore_balances, *, statistics=False):
-        snapshot = self.network.snapshot()
+        cache = self._runtime_cache
+        if (cache is not None and cache.is_current() and cache.ignore_balances == ignore_balances
+                and cache.force_steady is None and cache.__dict__.get("_checkpoint_state_version")
+                == self.network.version):
+            snapshot = _StartingPoint(self.network, cache)
+        else:
+            snapshot = self.network.snapshot()
         try:
             self._ignore_balances = ignore_balances
             self._force_steady = self._force_steady_exceptions = None
@@ -279,7 +315,12 @@ class Transient:
             if statistics:
                 switches.consistency.progress = self.printer.print_initialization_progress
             switches.initialize()
-            self.step_solver.initialize(state_settings, store_history=False)
+            # Compiled steps made for this layout evaluate the network themselves.
+            found = cache.__dict__.get("_plain_steps") if reused and not statistics else None
+            entry = cache.__dict__.get("_compiled_transient") if found is not None else None
+            quick = (entry is not None and found[0] is entry[1] and found[1] is not None
+                     and found[1].special is not None)
+            self.step_solver.initialize(state_settings, store_history=False, evaluate=not quick)
             cache = self._cache()
             t = float(self.network.time.value)
             if not math.isfinite(t):
@@ -295,7 +336,12 @@ class Transient:
                 and snapshot.state_configuration.get(item.state, (None,))[0] is None
             }
             special = self._single_steps(cache, switches, state_settings) if not statistics else None
-            if special is None or not special.initialize(t, settings.rtol, pinned):
+            started = special is not None and special.initialize(t, settings.rtol, pinned)
+            if not started and special is not None and special.unfit:
+                # An input has a new value: code made for it starts the solve instead.
+                special = self._single_steps(cache, switches, state_settings, changed=True)
+                started = special is not None and special.initialize(t, settings.rtol, pinned)
+            if not started:
                 self.evaluator.run(max_passes=state_settings.max_passes,
                                    tolerance=state_settings.tolerance, cache=cache)
                 references = switches.consistency.references(cache)
@@ -318,7 +364,10 @@ class Transient:
                     component.initialize_sampling(t)
             return switches, reused
         except Exception:
-            self.network.restore(snapshot)
+            if isinstance(snapshot, _StartingPoint):
+                snapshot.restore()
+            else:
+                self.network.restore(snapshot)
             self._runtime_cache = None
             self.step_solver.discard_trial()
             self.step_solver.invalidate_equation_scales()
@@ -366,23 +415,28 @@ class Transient:
             group_path=path, metadata=self._run_metadata, result=self._last_result,
         )
 
-    def _single_steps(self, cache, switches, state_settings=None):
+    def _single_steps(self, cache, switches, state_settings=None, changed=False):
         """What takes single steps on the compiled buffers, or None.
 
         With ``state_settings`` the code is compiled here when there is none yet, so
-        that the first solve starts as every later one does.
+        that the first solve starts as every later one does. ``changed`` asks for new
+        code after the code at hand no longer fitted the network: None unless a
+        State's new value was the reason.
         """
         if state_settings is not None:
             entry = cache.__dict__.get("_compiled_transient")
             compiled = entry[1] if entry is not None else None
-            if compiled is not None and cache.__dict__.get("_checked_compiled") is not compiled \
-                    and compiled.changed_states():
+            if changed and compiled is not None and compiled.changed_states():
                 # A State the code was made around has a new value since the last solve: the code
                 # is made again here, with that State read when it runs, as the first code was.
                 from fullflow.Engine.runtime import forget_compiled
 
                 if forget_compiled(cache, compiled):
                     entry = None
+                else:
+                    return None
+            elif changed:
+                return None
             found = cache.__dict__.get("_plain_steps")
             if entry is None or (compiled is not None and (found is None or found[0] is not compiled)
                                  and cache.__dict__.get("_early_steps") is not compiled):
