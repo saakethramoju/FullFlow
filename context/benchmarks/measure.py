@@ -56,6 +56,10 @@ def run_one(script, destination):
     repeats = "linearize(" not in Path(script).read_text() and not os.environ.get("MEASURE_NO_REPEAT")
     # Scaling every number State by (1 + MEASURE_PERTURB) shows how far round-off alone moves the results.
     perturb = float(os.environ.get("MEASURE_PERTURB", "0"))
+    if os.environ.get("MEASURE_THOROUGH"):
+        # The code a long study ends up on, from the first solve: what its repeats cost.
+        from fullflow.Engine.compiler import jit
+        jit.QUICK = False
 
     def wrap(cls):
         original = cls.solve

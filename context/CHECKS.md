@@ -25,6 +25,17 @@ Name scripts after the output file to run only those. The comparison prints the 
 
 `measure.py --scripts` times whole scripts from start to finish, including imports, saving and printing.
 
+A first solve depends on what is kept from earlier runs, so measure it three ways, each in a new process:
+
+```bash
+find . -name fullflow_cache -type d -prune -exec rm -rf {} +                     # nothing kept: a first run ever
+~/work/bin/python context/benchmarks/measure.py first.npz
+~/work/bin/python context/benchmarks/measure.py later.npz                        # later runs
+MEASURE_THOROUGH=1 ~/work/bin/python context/benchmarks/measure.py study.npz     # repeats on the faster code of a long study
+```
+
+The three runs must save the same values to the last bit: the code of a first solve is made quickly, and the faster code that replaces it in a study has to give the same numbers. `repeat` is the fastest of three more solves; `second` is the first of them.
+
 Three examples cannot repeat a solve in 5.0.1, and a fourth repeats it differently (see `RISKS.md`). They show `REPEAT FAILED` or no repeat ratio.
 
 ## A private model
@@ -59,14 +70,18 @@ Compare every track with 5.0.1 for the plain run, a long run, and the variations
 
 - Two networks in turn, two solvers on one network, nested solves, separate processes
 - Snapshot, restore and repeat gives exactly the first result
+- Quick code, the faster code of a study, and code replaced in the middle of a run give exactly the same result
+- A script that solves two or three times does not pay for the faster code, and a study gets it
 - Switches at a step boundary, several at once, and fast sampling
 - History modes `full`, `tracked` and `summary`
-- No compiler, no writable cache, damaged cache
+- No compiler, no writable cache, damaged cache, a cache folder deleted between runs
+- The oldest and the newest `llvmlite` that `pyproject.toml` allows
 - Memory stays level over a million steps with summary history
 
 **Speed**
 
 - Each target in `GOALS.md`
+- The first solve of a model that was never run, of the same script run again, and of a script whose State values were edited; nothing may be compiled in the last two
 - Time against size for 10, 100, 1000 and 5000 unknowns
 - Time per step constant from the start to the end of a long run
 - A model with `event=True` Sequences against the same model with the events off
