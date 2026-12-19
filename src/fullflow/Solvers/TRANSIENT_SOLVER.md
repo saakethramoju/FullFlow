@@ -111,7 +111,7 @@ transient = Transient(network)
 start = network.snapshot()
 transient.solve(dt=0.01, t_final=10.0)      # reads and compiles, then solves
 network.restore(start)
-transient.solve(dt=0.01, t_final=10.0)      # solves; typically 50 to 350 times faster than 5.0.1
+transient.solve(dt=0.01, t_final=10.0)      # only solves
 ```
 
 Nothing has to be switched on, and there is no setting. What the compiler cannot read runs in Python and gives the same answer:

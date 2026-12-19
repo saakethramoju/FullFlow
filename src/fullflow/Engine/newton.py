@@ -202,7 +202,7 @@ class ColoredJacobian:
 
 # A single step, taken to find a switch or a rate, may iterate this long: its matrix costs one
 # evaluation for each unknown, so a few more iterations are cheaper than a new matrix. Runs of
-# plain steps keep the shorter limit, and with it the points 5.0.1 arrives at.
+# plain steps keep the shorter limit, and with it the points the general solver arrives at.
 SINGLE_ITERATIONS = 40
 
 
