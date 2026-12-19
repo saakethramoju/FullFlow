@@ -252,11 +252,12 @@ Imports are now most of a short script: FullFlow 0.20 s, FullPlot 0.35 s, Thermo
 - A stricter rule for when Newton has converged, to undo that: slower, and it did not fix it.
 - More steps for each call of the compiled loop (4,096 in place of 64): no change.
 - A memo of four inputs in place of two for outside calls: no fewer calls.
+- A step table of 1,024 steps in place of 64: 2% to 5%.
 
 ## Not done
 
 - Steady solves and linearization on compiled code.
-- Hand-written C versions in `context/limits`.
+- Four of the five hand-written C versions. `context/limits` has `33predator_prey`: FullFlow's repeat takes 8 to 10 times as long as the C program, not twice.
 - A step loop compiled once for all models.
 - Objects built inside compiled code, for functions that return one.
 - The old solver paths are still there. Networks the compiled loop cannot take use them.

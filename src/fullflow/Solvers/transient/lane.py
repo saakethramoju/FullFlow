@@ -146,6 +146,8 @@ class Lane:
             setattr(self.memory, f"samples_{index}", np.zeros(len(sequence._input_list)))
         for index, source in enumerate(self.tracked):
             value = network._safe_value(source)
+            if not isinstance(value, np.ndarray) and type(value) not in (float, int, bool, np.float64):
+                raise _NoLane("a tracked value that is not a number or an array")
             setattr(self.recorder, f"value_{index}",
                     np.array(value, dtype=float) if isinstance(value, np.ndarray) else float(value))
         clock = network.time
@@ -1404,10 +1406,7 @@ class Lane:
                        for column, kind in zip(tracked, types)]
             history.add_tracked(TrackedBlock(owner, names, columns, steps.times.copy()))
         else:
-            for i, time_value in enumerate(steps.times.tolist()):
-                history.append_records([{"component_name": owner, "component_type": "TrackedState",
-                                         "attribute": name, "value": _copy(column[i])}
-                                        for name, column in zip(names, tracked)], time_value)
+            history.summary.add_columns(names, tracked, steps.times)
         return count
 
     def _tracked_column(self, steps, index, stacked=False):

@@ -535,6 +535,10 @@ class Transient:
             except _NoLane as reason:
                 lane = None
                 cache._plain_steps_reason = str(reason)
+            except Exception as error:
+                # Making the step loop must never stop a solve: the general solver takes the steps.
+                lane = None
+                cache._plain_steps_reason = f"{type(error).__name__}: {error}"
             cache._plain_steps = (compiled, lane)
         if lane is not None:
             lane.switches = switches

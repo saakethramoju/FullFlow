@@ -434,3 +434,32 @@ class SummaryAccumulator:
             else:
                 update_entry(self.tracked[attr], value, time_value)
         self.samples += 1
+
+    def add_columns(self, names, columns, times) -> None:
+        """``add`` for many times at once: ``columns[j][i]`` is the value of ``names[j]`` at ``times[i]``."""
+        times = np.asarray(times, dtype=float)
+        for name, column in zip(names, columns):
+            numbers = np.asarray(column) if len(column) and type(column[0]) is float else None
+            if numbers is None or numbers.dtype != float or numbers.ndim != 1:
+                # Values that are not plain numbers are taken one at a time.
+                for value, time_value in zip(column, times.tolist()):
+                    if name not in self.tracked:
+                        self.tracked[name] = _initial(value, time_value)
+                    else:
+                        update_entry(self.tracked[name], value, time_value)
+                continue
+            if name not in self.tracked:
+                self.tracked[name] = _initial(float(numbers[0]), float(times[0]))
+            entry = self.tracked[name]
+            entry["final"] = float(numbers[-1])
+            finite = np.isfinite(numbers)
+            if not finite.any():
+                continue
+            # The first time each extreme is reached is the one that is kept.
+            low = int(np.argmin(np.where(finite, numbers, np.inf)))
+            high = int(np.argmax(np.where(finite, numbers, -np.inf)))
+            if "min" not in entry or numbers[low] < entry["min"]:
+                entry["min"], entry["time_min"] = float(numbers[low]), float(times[low])
+            if "max" not in entry or numbers[high] > entry["max"]:
+                entry["max"], entry["time_max"] = float(numbers[high]), float(times[high])
+        self.samples += len(times)

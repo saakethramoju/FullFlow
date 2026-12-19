@@ -272,3 +272,30 @@ def test_a_lookup_keeps_its_compiled_steps_for_the_next_solve():
     assert solver._cache()._compiled_transient[1] is compiled
     assert solver._cache()._plain_steps[1] is steps
     assert np.array_equal(first["tracked"]["density"]["values"], second["tracked"]["density"]["values"])
+
+
+def test_summary_history_of_compiled_steps_matches_the_general_solver(monkeypatch):
+    """Extremes, their times, and first and last values, found for all steps at once."""
+    import models
+
+    results = {}
+    for enabled in (False, True):
+        monkeypatch.setattr(lane, "ENABLED", enabled)
+        network, x, v = models.oscillator(frequency=2.0)
+        results[enabled] = Transient(network).solve(dt=0.01, t_final=5.0, history="summary")["tracked"]
+    for name, entry in results[False].items():
+        assert set(entry) == set(results[True][name])
+        for key, value in entry.items():
+            assert results[True][name][key] == pytest.approx(value, rel=1e-9, abs=1e-12), (name, key)
+
+
+def test_a_tracked_list_is_left_to_the_general_solver():
+    """A value the step loop cannot record does not stop the solve."""
+    import models
+
+    network, x, v = models.oscillator(frequency=2.0)
+    network.track("both", [x, v])
+    result = Transient(network).solve(dt=0.01, t_final=0.5, history="tracked")
+    both = result["tracked"]["both"]["values"][-1]
+    assert both[0] == pytest.approx(result["tracked"]["x"]["values"][-1])
+    assert both[1] == pytest.approx(result["tracked"]["v"]["values"][-1])
