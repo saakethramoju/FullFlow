@@ -138,6 +138,8 @@ class SteadyRows:
 
     def finished(self, cache):
         """A solve ended: keep its schedule and its time, and choose once both ways were timed."""
+        from . import runtime
+
         self.solves += 1
         entry = cache.__dict__.get("_engine_evaluation")
         self.schedule = entry[1] if entry is not None else None
@@ -151,6 +153,7 @@ class SteadyRows:
                 if len(self.compiled_solves) >= _TRIAL:
                     self._choose()
         self.began = None
+        runtime.forget_sources()
         compiled = self.compiled
         if compiled is not None and compiled.quick:
             # A network that is solved again is likely to be solved many times.

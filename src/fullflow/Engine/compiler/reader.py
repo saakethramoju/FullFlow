@@ -118,6 +118,18 @@ def _module_index(filename):
     return index
 
 
+def forget_sources():
+    """Let go of the parsed source files.
+
+    A parsed file is tens of thousands of objects. Kept for good, they make every
+    later pass of Python's garbage collector longer. A file is parsed again when
+    code is next made from one of its functions.
+    """
+    _modules.clear()
+    _indexes.clear()
+    _trees.clear()
+
+
 def function_tree(function):
     """The syntax tree of ``function`` (a def or lambda), cached per code object."""
     code = function.__code__

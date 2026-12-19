@@ -151,6 +151,18 @@ def building():
             gc.collect(2 if gc.get_count()[0] > _LARGE_BUILD else 0)
 
 
+def forget_sources() -> None:
+    """Let go of the source files that were parsed to make code; called when a solve ends."""
+    if not COMPILED:
+        return
+    from .compiler import jit
+
+    if jit.available():
+        from .compiler.reader import forget_sources as forget
+
+        forget()
+
+
 def built_program(cache, max_passes: int, tolerance: float):
     """The compiled residual of the scheduled evaluation, made when it can be; no values are read."""
     if not (SCHEDULED and COMPILED) or cache.__dict__.get("_engine_suspended"):

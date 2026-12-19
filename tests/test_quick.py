@@ -167,3 +167,21 @@ def test_quick_code_is_kept_for_the_next_run(folder):
     second = solve(solver)
     assert code(solver).quick and cache.loaded > loaded
     assert same(first, second)
+
+
+def test_parsed_source_is_let_go_when_a_solve_ends(folder):
+    from fullflow.Engine.compiler import reader
+
+    network = swing()
+    solver = Transient(network)
+    start = network.snapshot()
+    first = solve(solver)
+    # The files that were parsed to make the code are tens of thousands of objects: none stay.
+    assert not reader._modules and not reader._indexes and not reader._trees
+    # Code made later, here for another network of the same components, parses what it needs again.
+    other = swing()
+    again = solve(Transient(other))
+    assert same(first, again)
+    assert not reader._modules and not reader._trees
+    network.restore(start)
+    assert same(first, solve(solver))

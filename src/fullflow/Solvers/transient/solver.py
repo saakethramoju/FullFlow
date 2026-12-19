@@ -290,11 +290,12 @@ class Transient:
             if context.nodes:
                 self._initialize_rates(context, self._cache(), switches, settings, state_settings)
         finally:
-            from fullflow.Engine.runtime import stop_sharing
+            from fullflow.Engine.runtime import forget_sources, stop_sharing
 
             # The caller may change an array in place before the solve: nothing stays shared.
             stop_sharing(self._runtime_cache)
             rates.finish(self.network)
+            forget_sources()
         elapsed = time.perf_counter() - started
         self._consistent_initialization = True
         self._last_result = None
@@ -567,7 +568,7 @@ class Transient:
 
     def _solve_once(self, *args, **kwargs):
         from fullflow.Solvers import rates
-        from fullflow.Engine.runtime import check_compiled_again, stop_sharing
+        from fullflow.Engine.runtime import check_compiled_again, forget_sources, stop_sharing
 
         # Building the cache here would read rates before the run prepares them.
         if self._runtime_cache is not None:
@@ -586,6 +587,7 @@ class Transient:
                 compiled.reached(float(self.network.time.value))
             stop_sharing(self._runtime_cache)
             rates.finish(self.network)
+            forget_sources()
 
     def _compiled_code(self):
         """The compiled code this network's steps run on, or None."""
