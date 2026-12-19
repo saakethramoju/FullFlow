@@ -1095,7 +1095,7 @@ def attempt(plan, work):
             solved = False
             tally[3] = BAD_STEP
         if solved:
-            solved = _solve(plan, x, r, dt, t_new, rtol, lower, upper, mask, previous, base, model, matrix,
+            solved = _solve(plan.single, x, r, dt, t_new, rtol, lower, upper, mask, previous, base, model, matrix,
                             lu, piv, column, row, raw, tally)
         if not solved:
             status = NEWTON_FAILED

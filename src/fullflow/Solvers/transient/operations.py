@@ -1342,9 +1342,7 @@ class TransientStepSolve:
                 return self._compiled_residual(xv)
 
             if self._active_compiled is not None:
-                from fullflow.Solvers.transient.lane import matrix_cost
-
-                rebuild_cost = matrix_cost(self._active_compiled)
+                rebuild_cost = self._active_compiled.jacobian_cost
             elif self._engine_colored:
                 rebuild_cost = len(self._engine_colored[1].colors)
             else:

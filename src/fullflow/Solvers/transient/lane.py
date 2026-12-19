@@ -19,7 +19,7 @@ from fullflow.Engine.compiler.context import RUNTIME_ATTRIBUTES
 from fullflow.Solvers.linearization.checkpoints import _copy
 from fullflow.Solvers.state_copy import copy_state_value, field_names
 from fullflow.Engine import shared_arrays
-from fullflow.Engine.newton import STEP_ITERATIONS
+from fullflow.Engine.newton import SINGLE_ITERATIONS
 from fullflow.System.State import State, is_state_like
 
 from .blocks import StepBlock, TrackedBlock, derived_states, record_sources, slot_value
@@ -324,8 +324,8 @@ class Lane:
         plan.record_count = len(records)
         plan.capacity, plan.columns = capacity, columns
         plan.stop_count, plan.start_count = 4, 8
-        plan.max_iterations = STEP_ITERATIONS
-        plan.rebuild_cost = float(matrix_cost(compiled))
+        plan.max_iterations = 12
+        plan.rebuild_cost = float(compiled.jacobian_cost)
         # Only what compiled code stores to is kept to undo a failed step.
         for buffer in ("values", "previous", "second"):
             ranges = compiled.stored_ranges(buffer)
@@ -343,6 +343,10 @@ class Lane:
         if integrated is not None:
             plan.integrated_rows, plan.integrated_columns, plan.integrated_previous = integrated
         plan.settle = settle
+        # The same plan for single steps, which weigh a new matrix at what it costs.
+        plan.single = copy.copy(plan)
+        plan.single.max_iterations = SINGLE_ITERATIONS
+        plan.single.rebuild_cost = float(matrix_cost(compiled))
         sizes = dict(layout.sizes)
         stepper = compiled.entry(stepping.run, [plan, work])
         attempt = settler = None
@@ -651,7 +655,7 @@ class Lane:
             try:
                 x, r, iterations, builds = newton_solve(
                     fun, start, rtol=rtol, lower=lower, upper=upper, model_getter=model_getter,
-                    rebuild_cost=matrix_cost(compiled))
+                    rebuild_cost=compiled.jacobian_cost)
             except NewtonFailure:
                 work["residual_calls"], work["newton_jacobian_builds"], engine["compiled_jacobians"] = counts
                 model, scale_step = model_before, scale_before
@@ -1112,7 +1116,7 @@ class Lane:
         step._active_time, step._active_dt = t_new, dt
         try:
             newton_solve(fun, start, rtol=rtol, lower=lower, upper=upper,
-                         model_getter=model_getter, rebuild_cost=matrix_cost(compiled))
+                         model_getter=model_getter, rebuild_cost=compiled.jacobian_cost)
         except NewtonFailure:
             return False
         finally:
