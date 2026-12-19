@@ -186,9 +186,35 @@ class Layout:
                 # No second previous value yet: NaN until two steps have been accepted.
                 target[slot.offset:slot.offset + slot.size] = np.nan
                 continue
+            if value is None and slot.name == "_previous" and self._stand_in(target, slot):
+                continue
             if key not in soft:
                 return False
             self.soft_failed = True
+        return True
+
+    def _stand_in(self, target, slot):
+        """Before the first accepted point, a previous value stands in as the current one.
+
+        The code was read with the same stand-in. True when the State has a
+        value of the slot's kind to stand in.
+        """
+        owner = slot.owner
+        if not getattr(owner, "is_assigned", False):
+            return False
+        try:
+            value = owner.value
+        except (AttributeError, TypeError, ValueError):
+            return False
+        if slot.shape:
+            if not isinstance(value, np.ndarray) or value.shape != slot.shape:
+                return False
+            target[slot.offset:slot.offset + slot.size] = value.ravel()
+            return True
+        found = value_kind(value)
+        if found is None or found[0] != slot.kind or found[1]:
+            return False
+        target[slot.offset] = value
         return True
 
     def gather_slots(self, buffers, slots):
@@ -397,6 +423,16 @@ class Context:
         self.known_reads = set()        # attributes read as fixed values
         # Float and bool attributes that ``runtime_numbers(owner, name)`` names are read when the code runs.
         self.runtime_numbers = None
+        self.code = None
+
+    def release(self):
+        """Forget what only reading needed, so the objects of the program text can go."""
+        self.buffers = None
+        self.memo = {}
+        self.known_values = {}
+        self.outside_done = {}
+        self.reading = []
+        self.node = None
         self.code = None
 
     # ---- Reader hooks ------------------------------------------------------------

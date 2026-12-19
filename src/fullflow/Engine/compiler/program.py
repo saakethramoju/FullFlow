@@ -325,6 +325,9 @@ class CompiledTransient:
                 and all(isinstance(guard.owner, _Namespace) or getattr(type(guard.owner), "_named_whole", False)
                         for guard in context.guards.values()):
             cache.save(kept[0], cache.pack(text, context.constants, context.links))
+        # The text's objects are many and refer to each other: nothing may hold on to them.
+        context.release()
+        self._pointers = None
         return Function(library_code, "run", context.constants)
 
     def _link(self, library_code, constants, links, python):

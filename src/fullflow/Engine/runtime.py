@@ -126,6 +126,10 @@ def stop_sharing(cache):
         cache.__dict__.setdefault("_varying_states", set()).update(id(state) for state in changed)
 
 
+# Objects left by a build beyond which the collector looks through everything once.
+_LARGE_BUILD = 100_000
+
+
 @contextmanager
 def building():
     """Hold the garbage collector while code is made.
@@ -141,6 +145,10 @@ def building():
     finally:
         if held:
             gc.enable()
+            # Those objects are garbage now. Freed here, they are looked through once and
+            # not again in the middle of a later solve. After a large build what stays is
+            # settled among the long-lived objects at once, for the same reason.
+            gc.collect(2 if gc.get_count()[0] > _LARGE_BUILD else 0)
 
 
 def built_program(cache, max_passes: int, tolerance: float):

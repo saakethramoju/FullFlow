@@ -163,3 +163,67 @@ def test_repeat_when_a_rate_was_unset_at_the_snapshot():
     network.restore(start)
     second = solver.solve(dt=0.01, t_final=0.5)
     assert_same(first, second)
+
+
+def test_samples_from_a_snapshot_taken_before_any_solve(monkeypatch):
+    """A study may keep the network as it was built; each sample then starts with no history."""
+    pytest = __import__("pytest")
+    pytest.importorskip("llvmlite")
+    from fullflow.Solvers.transient import consistency, switching
+
+    network, x = models.decay(x0=2.0, rate=3.0)
+    network.track("slope", (2.0 * x).derivative)
+    start = network.snapshot()
+    solver = Transient(network)
+    started, python = [], []
+    original = switching.Switching.initialize
+
+    def initialize(self, *args):
+        started.append(original(self, *args))
+        return started[-1]
+
+    solve = consistency.ConsistencySolver.solve
+
+    def counted(self, *args, **kwargs):
+        python.append(1)
+        return solve(self, *args, **kwargs)
+
+    monkeypatch.setattr(switching.Switching, "initialize", initialize)
+    monkeypatch.setattr(consistency.ConsistencySolver, "solve", counted)
+    results = []
+    for sample in range(4):
+        network.restore(start)
+        solver.initialize()
+        results.append(solver.solve(dt=0.01, t_final=1.0, history="tracked"))
+    # Compiled code starts every solve, also where no previous value exists yet.
+    assert started and all(started)
+    assert not python
+    for again in results[1:]:
+        assert_same(results[0], again)
+    expected = 2.0 / (1.0 + 3.0 * 0.01) ** 100
+    assert results[0]["tracked"]["x"]["values"][-1] == pytest.approx(expected, rel=1e-9)
+
+
+def test_links_seen_before_and_after_a_solve_are_both_remembered():
+    """Restoring before each sample moves between two sets of links; neither is walked again."""
+    pytest = __import__("pytest")
+    pytest.importorskip("llvmlite")
+    network, x = models.decay(x0=2.0, rate=3.0)
+    start = network.snapshot()
+    solver = Transient(network)
+    walks = []
+    for sample in range(4):
+        network.restore(start)
+        solver.initialize()
+        solver.solve(dt=0.01, t_final=0.2, history="tracked")
+        cache = solver._cache()
+        if sample == 1:
+            original = type(cache)._collect_all_state_refs
+
+            def counted(self):
+                walks.append(1)
+                return original(self)
+
+            type(cache)._collect_all_state_refs = counted
+    type(cache)._collect_all_state_refs = original
+    assert not walks

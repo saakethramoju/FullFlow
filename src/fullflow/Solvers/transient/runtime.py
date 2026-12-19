@@ -73,6 +73,10 @@ class IterationItem:
     owner: Any
 
 
+# Sets of links a cache remembers as checked.
+_KEPT_LINKS = 4
+
+
 class TransientRuntimeCache(RuntimeMetadata):
     """Cached solver metadata for one transient ``Network`` instance."""
 
@@ -187,8 +191,11 @@ class TransientRuntimeCache(RuntimeMetadata):
 
         # While no component, balance or State has been given another object to hold, the
         # checks that walk every object the network reaches have nothing new to find.
+        # A study that restores a snapshot before each run moves between a few sets of
+        # links, such as the restored network and the one a solve leaves: each is kept.
         links = self._links()
-        linked = links == self.__dict__.get("_checked_links")
+        checked = self.__dict__.setdefault("_checked_links", [])
+        linked = links in checked
         if not linked:
             self.network.validate_component_references()
         self.set_transient_context(dt=0.0)
@@ -242,7 +249,10 @@ class TransientRuntimeCache(RuntimeMetadata):
                     or any(a is not b for a, b in zip(current_states, self.all_state_refs))):
                 return False
             # Evaluating may itself link States; what holds now is what the next run starts from.
-            self._checked_links = self._links()
+            for found in (links, self._links()):
+                if found not in checked:
+                    checked.append(found)
+            del checked[:-_KEPT_LINKS]
         if self._active_sensor_balance_owner_ids or self._direct_sensor_balance_owner_ids \
                 or not self._sensor_balance_configured:
             self._active_sensor_balance_owner_ids.clear()
