@@ -8,12 +8,10 @@ import time
 # attribute a component reads or writes; measured over the steady examples.
 _BUILD_SECONDS = 0.03
 _BUILD_SECONDS_AN_ITEM = 0.0005
-# Compiled rows are timed over this many evaluations before they are kept or dropped.
-_TRIAL = 8
-# They are kept when they take less than this share of the time Python takes. Rows that
-# take as long either way are kept: the code also shows that the components' order holds
-# at every point, which saves the evaluation that checks it at the end of each solve.
-_FASTER = 1.0
+# Solves with compiled rows are timed against solves in Python over this many solves,
+_TRIAL = 2
+# and the code is kept when its solves take less than this share of the time Python's take.
+_FASTER = 0.97
 # Compiled code made for values that keep changing between solves is made again this often.
 _REBUILDS = 4
 
@@ -45,6 +43,12 @@ def _same_structure(a, b) -> bool:
     return True
 
 
+def _rate(solves):
+    """Seconds for each evaluation of the rows over ``solves``, a list of (seconds, evaluations)."""
+    calls = sum(count for _, count in solves)
+    return sum(seconds for seconds, _ in solves) / calls if calls else None
+
+
 def rows_for(network):
     """The ``SteadyRows`` of ``network``, made when first asked for."""
     rows = network.__dict__.get("_steady_rows")
@@ -57,9 +61,11 @@ class SteadyRows:
     """How the rows of one steady network are evaluated, kept from one solve to the next.
 
     Compiled code gives the numbers Python gives, and making it takes longer than
-    a short solve. The rows are therefore evaluated in Python until that has taken
-    as long as a build is expected to take. The code is then made, timed against
-    Python, and kept when it is the faster of the two.
+    a short solve. A network's first solve is therefore always evaluated in Python,
+    and so are the next ones until Python has spent as long on its rows as a build
+    is expected to take. The code is made at the start of the solve after that.
+    Solves with it are then timed against the solves in Python, and it is kept
+    when they are the faster ones.
     """
 
     # Network snapshots need not look inside.
@@ -70,13 +76,12 @@ class SteadyRows:
         self.program = None         # the schedule they were made from
         self.schedule = None        # the schedule the last solve ended with
         self.structure = None       # what the network was made of at its last solve
-        self.choice = None          # True: compiled rows are used; False: Python stays; None: not known yet
+        self.choice = None          # True: compiled rows are kept; False: Python stays; None: not known yet
         self.reason = None          # why Python stays
         self.python_seconds = 0.0   # time Python has spent on rows of this structure
-        self.python_calls = 0
-        self.compiled_seconds = 0.0
-        self.compiled_calls = 0
-        self.trials = 0             # compiled evaluations since the code was made
+        self.python_solves = []     # (seconds, evaluations) of the last solves in Python
+        self.compiled_solves = []   # the same for the first solves with compiled rows
+        self.due = False            # the code is made at this solve's first evaluation
         self.build_seconds = 0.0
         self.rebuilds = 0
         self.varying = set()        # ids of States whose values changed after code was made for them
@@ -84,6 +89,10 @@ class SteadyRows:
         self.checked = False        # every assumption was checked in this solve
         self.ahead = False          # the buffers hold values the network does not
         self.solves = 0
+        self.began = None           # when this solve started
+        self.calls = 0              # evaluations of the rows in this solve
+        self.used = False           # compiled rows were evaluated in this solve
+        self.mixed = False          # this solve changed its way of evaluating part of the way through
 
     def __reduce__(self):
         # A copy of a network starts without code: the code holds this network's own objects.
@@ -91,8 +100,11 @@ class SteadyRows:
 
     # ---- Between solves --------------------------------------------------------------
     def serve(self, cache, max_passes, tolerance):
-        """Start on a new cache of the network; the schedule the code was made from goes with it."""
+        """Start a solve on a new cache of the network; the kept schedule goes with it."""
         self.loaded = self.checked = self.ahead = False
+        self.began = time.perf_counter()
+        self.calls = 0
+        self.mixed = self.used = False
         structure = _structure(cache, max_passes, tolerance)
         if self.structure is not None and not _same_structure(self.structure, structure):
             # Another network than was solved before: what was learned about that one is dropped.
@@ -106,36 +118,51 @@ class SteadyRows:
         key = (cache.version, tuple(map(id, cache.evaluate_state_callables)),
                tuple(map(id, cache.iteration_variables)), max_passes, tolerance)
         cache._engine_evaluation = (key, program)
-        if self.varying and self.compiled is not None:
-            cache.__dict__.setdefault("_varying_states", set()).update(self.varying)
+        if self.compiled is not None:
+            if self.varying:
+                cache.__dict__.setdefault("_varying_states", set()).update(self.varying)
+        elif self.choice is None and self.python_seconds >= self.expected(program):
+            self.due = True
 
     def forget(self):
         """Drop the code and what was learned about it."""
         self.compiled = self.program = self.structure = self.schedule = None
         self.choice = self.reason = None
-        self.python_seconds = self.compiled_seconds = self.build_seconds = 0.0
-        self.python_calls = self.compiled_calls = self.trials = self.rebuilds = 0
+        self.python_seconds = self.build_seconds = 0.0
+        self.python_solves = []
+        self.compiled_solves = []
+        self.rebuilds = 0
+        self.due = False
         self.loaded = self.checked = self.ahead = False
         self.varying = set()
 
     def finished(self, cache):
-        """A solve ended: keep its schedule, and count the time quick code ran towards its thorough build."""
+        """A solve ended: keep its schedule and its time, and choose once both ways were timed."""
         self.solves += 1
         entry = cache.__dict__.get("_engine_evaluation")
         self.schedule = entry[1] if entry is not None else None
+        self.due = False
+        if self.began is not None and self.calls and not self.mixed:
+            record = (time.perf_counter() - self.began, self.calls)
+            if not self.used:
+                self.python_solves = (self.python_solves + [record])[-3:]
+            elif self.choice is None:
+                self.compiled_solves.append(record)
+                if len(self.compiled_solves) >= _TRIAL:
+                    self._choose()
+        self.began = None
         compiled = self.compiled
-        if compiled is not None and self.choice is not False and compiled.quick:
+        if compiled is not None and compiled.quick:
             # A network that is solved again is likely to be solved many times.
-            compiled.repeated = compiled.repeated or self.solves > 1
+            compiled.repeated = True
             compiled.ran()
 
     # ---- Python's share --------------------------------------------------------------
     def python(self, seconds):
         """Python evaluated the rows once, in ``seconds``."""
+        self.calls += 1
         if self.compiled is None:
-            # Counted until code is made: later Python only evaluates points it was at before.
             self.python_seconds += seconds
-            self.python_calls += 1
         # Python changed what the buffers were loaded from.
         self.loaded = False
 
@@ -166,6 +193,8 @@ class SteadyRows:
 
         if self.choice is False or not (runtime.SCHEDULED and runtime.COMPILED):
             return None
+        if self.compiled is None and not self.due:
+            return None
         entry = cache.__dict__.get("_engine_evaluation")
         program = entry[1] if entry is not None else None
         if program is None:
@@ -178,32 +207,22 @@ class SteadyRows:
         if self.compiled is not None and program is not self.program:
             # The components were put in another order since the code was made.
             self._drop("its components were put in a new order each time code was made for it")
-            if self.choice is False:
-                return None
+            return None
         if self.compiled is None:
-            if self.python_seconds < self.expected(program):
-                return None
+            self.due = False
+            # The solve that makes the code also runs it for the first time: it is timed for neither way.
+            self.mixed = True
             if self._build(cache, max_passes, tolerance) is None:
                 return None
         if not self.loaded and not self._load(cache, max_passes, tolerance):
             return None
-        compiled = self.compiled
-        began = time.perf_counter()
-        rows = compiled.residual(x)
-        seconds = time.perf_counter() - began
+        rows = self.compiled.residual(x)
+        self.ahead = True
         if rows is None:
             # A point the code cannot evaluate, such as one where a component stops with an error.
-            self.ahead = True
             return None
-        self.ahead = True
-        if self.choice is None:
-            self.trials += 1
-            if self.trials > 1:
-                # The first call also brings the code into memory.
-                self.compiled_seconds += seconds
-                self.compiled_calls += 1
-            if self.compiled_calls >= _TRIAL:
-                self._choose()
+        self.calls += 1
+        self.used = True
         return rows
 
     def _build(self, cache, max_passes, tolerance):
@@ -225,9 +244,7 @@ class SteadyRows:
             return None
         self.compiled = compiled
         self.program = cache._engine_evaluation[1]
-        self.structure = _structure(cache, max_passes, tolerance)
-        self.compiled_seconds = 0.0
-        self.compiled_calls = self.trials = 0
+        self.compiled_solves = []
         self.loaded = self.checked = False
         return compiled
 
@@ -251,22 +268,18 @@ class SteadyRows:
         else:
             self.rebuilds += 1
             if self.rebuilds > _REBUILDS:
-                self.choice = False
-                self.reason = "the model changed between solves each time code was made for it"
+                self._stay("the model changed between solves each time code was made for it")
                 return False
         cache.__dict__.pop("_compiled_transient", None)
         began = time.perf_counter()
         with runtime.building():
             compiled = compiled_transient(cache, self.program)
         self.build_seconds += time.perf_counter() - began
+        self.mixed = True
         if compiled is None or not compiled.load(0.0):
-            self.choice = False
-            self.reason = cache.__dict__.get("_compiled_reason") or "its values changed while they were read"
+            self._stay(cache.__dict__.get("_compiled_reason") or "its values changed while they were read")
             return False
         self.compiled = compiled
-        self.compiled_seconds = 0.0
-        self.compiled_calls = self.trials = 0
-        self.choice = None
         self.loaded = self.checked = True
         return True
 
@@ -274,28 +287,34 @@ class SteadyRows:
         """Let go of code that no longer fits; after a few times Python stays, for ``reason``."""
         self.to_python()
         self.compiled = self.program = None
-        self.choice = None
         self.loaded = self.checked = False
+        self.mixed = True
         self.rebuilds += 1
         if self.rebuilds > _REBUILDS:
             self.choice = False
             self.reason = reason
+        elif self.choice is not False:
+            # Made again at the next solve.
+            self.choice = None
+            self.compiled_solves = []
 
-    def _choose(self):
-        """Keep the compiled rows when they take less time than Python's."""
-        if not self.python_calls:
-            self.choice = True
-            return
-        python = self.python_seconds / self.python_calls
-        compiled = self.compiled_seconds / self.compiled_calls
-        if compiled < _FASTER * python:
-            self.choice = True
-            return
+    def _stay(self, reason):
+        """Python evaluates this network from now on, for ``reason``."""
         self.to_python()
         self.compiled = self.program = None
+        self.loaded = self.checked = False
+        self.mixed = True
         self.choice = False
-        self.reason = (f"compiled, its rows take {1e6 * compiled:.0f} us against "
-                       f"{1e6 * python:.0f} us in Python")
+        self.reason = reason
+
+    def _choose(self):
+        """Keep the compiled rows when solves with them take less time than solves in Python."""
+        python, compiled = _rate(self.python_solves), _rate(self.compiled_solves)
+        if python is None or compiled is None or compiled < _FASTER * python:
+            self.choice = True
+            return
+        self._stay(f"with compiled rows a solve takes {1e6 * compiled:.0f} us for each evaluation, "
+                   f"against {1e6 * python:.0f} us in Python")
 
     def proven(self) -> bool:
         """True when the code in use shows that the components' order holds at every point."""

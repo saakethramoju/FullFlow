@@ -66,20 +66,20 @@ def solve(network, compiled=True):
 
 @pytest.fixture
 def early(monkeypatch):
-    """Make compiled rows after the first evaluation in Python, as a long study would by then."""
+    """Make compiled rows at a network's second solve, as a long study would somewhere on its way."""
     pytest.importorskip("llvmlite")
     monkeypatch.setattr(steady, "_BUILD_SECONDS", 1e-9)
     monkeypatch.setattr(steady, "_BUILD_SECONDS_AN_ITEM", 0.0)
-    # The rows of so small a model take microseconds either way: keep the compiled ones.
+    # Solves of so small a model take about as long either way: keep the compiled rows.
     monkeypatch.setattr(steady, "_FASTER", math.inf)
 
 
-def test_one_short_solve_compiles_nothing():
+def test_a_first_solve_compiles_nothing(early):
     network, _, _ = orifices()
     solve(network)
     rows = steady.rows_for(network)
     assert rows.compiled is None and rows.choice is None
-    assert rows.python_calls > 0
+    assert rows.python_seconds > 0.0
 
 
 def test_compiled_rows_give_the_numbers_python_gives(early):
