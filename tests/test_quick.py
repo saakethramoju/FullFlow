@@ -61,7 +61,9 @@ def folder(tmp_path):
     cache.FOLDER = before
 
 
-def test_the_first_solve_runs_quick_code_and_a_repeat_runs_thorough_code(folder):
+def test_the_first_solve_runs_quick_code_and_a_study_runs_thorough_code(folder, monkeypatch):
+    # So small a model would need a very long study to repay the build.
+    monkeypatch.setattr(program, "_STUDY", 10 ** 9)
     network = swing()
     solver = Transient(network)
     start = network.snapshot()
@@ -76,6 +78,23 @@ def test_the_first_solve_runs_quick_code_and_a_repeat_runs_thorough_code(folder)
     third = solve(solver)
     assert same(first, second) and same(first, third)
     assert first["angle"][-1] != first["angle"][0]
+
+
+def test_a_repeat_that_would_not_repay_the_build_stays_on_quick_code(folder, monkeypatch):
+    # A study of ten solves is too short to repay the build of even this small model.
+    monkeypatch.setattr(program, "_STUDY", 10)
+    network = swing()
+    solver = Transient(network)
+    start = network.snapshot()
+    first = solve(solver)
+    for _ in range(3):
+        network.restore(start)
+        again = solve(solver)
+        assert same(first, again)
+    compiled = code(solver)
+    assert compiled.quick and compiled.solves == 4
+    # What the solves spent in quick code is far less than the build would take.
+    assert program._STUDY * program._LOST * compiled.quick_seconds / compiled.solves < compiled.thorough_cost()
 
 
 def test_going_on_from_where_a_solve_ended_is_not_a_repeat(folder):
@@ -102,11 +121,11 @@ def test_code_replaced_in_the_middle_of_a_run_gives_the_same_numbers(folder, mon
     calls = []
     original = program.CompiledTransient.ran
 
-    def ran(self, seconds):
+    def ran(self):
         calls.append(self.quick)
         if len(calls) == 3:
             self.build_thoroughly()
-        return original(self, seconds)
+        return original(self)
 
     monkeypatch.setattr(program.CompiledTransient, "ran", ran)
     solver = Transient(swing())
@@ -116,8 +135,8 @@ def test_code_replaced_in_the_middle_of_a_run_gives_the_same_numbers(folder, mon
 
 
 def test_quick_code_that_ran_long_enough_is_built_thoroughly(folder, monkeypatch):
-    # No patience at all: the first look at the clock is already too long.
-    monkeypatch.setattr(program, "_PATIENCE", 0.0)
+    # As if a thorough build cost nothing: the first look at the clock is already too long.
+    monkeypatch.setattr(program.CompiledTransient, "thorough_cost", lambda self: 0.0)
     solver = Transient(swing())
     solve(solver)
     assert not code(solver).quick

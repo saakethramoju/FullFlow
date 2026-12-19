@@ -708,19 +708,19 @@ class Transient:
 
         initialization_seconds = time.perf_counter() - initialization_started
         step_seconds = 0.0
-        general_seconds = 0.0
+        general_step = False
         history_seconds = 0.0
         abort_record = None
         unfinished_endpoint = None
         events_in_interval = 0
 
         while float(self.network.time.value) < t_final:
-            if general_seconds:
+            if general_step:
                 # Steps taken one at a time also run compiled code, and this is where it can be replaced.
                 compiled = self._compiled_code()
                 if compiled is not None and compiled.quick:
-                    compiled.ran(general_seconds)
-                general_seconds = 0.0
+                    compiled.ran()
+                general_step = False
             current_time = float(self.network.time.value)
             if unfinished_endpoint is None or current_time >= unfinished_endpoint - 1e-12 * max(1.0, abs(current_time)):
                 unfinished_endpoint = None
@@ -879,9 +879,8 @@ class Transient:
                     self.network.time.value = current_time
                     self._cache()
                 finally:
-                    spent = time.perf_counter() - step_started
-                    step_seconds += spent
-                    general_seconds += spent
+                    step_seconds += time.perf_counter() - step_started
+                    general_step = True
 
             if diagnostics is None:
                 break

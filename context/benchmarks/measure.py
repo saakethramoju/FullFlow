@@ -10,7 +10,7 @@ The FullFlow that the running Python imports is the one measured. For a
 reference, use a separate environment with the released version installed.
 
 ``first`` is the first solve in a fresh process, including any compilation.
-``repeat`` is the faster of two more solves after ``Network.restore()``. Printing
+``repeat`` is the fastest of three more solves after ``Network.restore()``. Printing
 is not timed, and neither is saving a transient.
 """
 
@@ -87,12 +87,14 @@ def run_one(script, destination):
                 if repeats:
                     end = network.snapshot()
                     try:
-                        for _ in range(2 if record["first"] < 5.0 else 1):
+                        # The first repeat is where code a study runs is built thoroughly, once.
+                        for _ in range(3 if record["first"] < 20.0 else 1):
                             network.restore(start)
                             began = time.perf_counter()
                             original(self, *args, **quiet)
                             elapsed = time.perf_counter() - began
                             record["repeat"] = min(elapsed, record["repeat"] or elapsed)
+                            record.setdefault("second", elapsed)
                     except Exception as error:
                         record["repeat error"] = f"{type(error).__name__}: {error}".splitlines()[-1][:200]
                     network.restore(end)

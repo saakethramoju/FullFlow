@@ -25,9 +25,12 @@ _STEP_TYPE = ctypes.CFUNCTYPE(ctypes.c_int32, ctypes.c_int64, ctypes.c_void_p)
 
 # Values of a State that are one number.
 _NUMBERS = (float, np.float64)
-# Quick code is built thoroughly once it has run this many times as long as that build takes:
-# by then the time lost to slower code is what the build costs.
-_PATIENCE = 1.5
+# Quick code takes about this many times as long to run as thorough code,
+_SLOWER = 3.0
+# so this share of the time it runs is what a thorough build would save.
+_LOST = 1.0 - 1.0 / _SLOWER
+# A model that is solved again is taken to be at the start of a study of this many solves.
+_STUDY = 1000
 
 _BUFFERS = ("values", "values_t", "previous", "second", "x", "x_t", "out", "out_t", "scalars",
             "held_out", "keep_values", "keep_previous", "keep_second", "work")
@@ -171,9 +174,12 @@ class CompiledTransient:
         self._callback = _STEP_TYPE(self._run_python_step)
         self.functions = []         # every compiled function made here
         self.quick = False          # whether any of them is a quick build
-        self.quick_seconds = 0.0    # how long solves have run on quick code
+        self.quick_seconds = 0.0    # how long quick code has run, without the Python it called
+        self.solves = 0             # solves that ran on this code
         self.furthest = None        # the latest time a solve on this code has reached
         self._in_python = 0         # Python steps that compiled code is waiting for
+        self._python_seconds = 0.0  # time in those steps since quick code was last timed
+        self._entry_seconds = 0.0   # time in compiled entries since then
         # Consistency rows: integrated States held at references, as ConsistencySolver solves them.
         items = cache.transient_items
         fixed = {id(item.variable) for item in items if not item.force_steady and item.variable is item.state}
@@ -387,28 +393,32 @@ class CompiledTransient:
         """Seconds the thorough build of the quick code at hand is expected to take."""
         return sum(function.library.cost for function in self.functions if not function.library.thorough)
 
-    def begins(self, time):
-        """A solve on this code starts at ``time``.
+    def begins(self, now):
+        """A solve on this code starts at the time ``now``.
 
         One that starts before where an earlier one ended is run again, as a study
-        runs a model, and more are likely to follow: the thorough build is made now.
+        runs a model, and more are likely to follow. The thorough build is made now
+        when a study would get its cost back.
         """
-        if self.quick and self.furthest is not None and time < self.furthest:
-            self.build_thoroughly()
+        if self.quick and self.solves and self.furthest is not None and now < self.furthest:
+            if _STUDY * _LOST * self.quick_seconds / self.solves >= self.thorough_cost():
+                self.build_thoroughly()
 
-    def reached(self, time):
-        """A solve on this code ended at ``time``."""
-        if self.furthest is None or time > self.furthest:
-            self.furthest = time
+    def reached(self, now):
+        """A solve on this code ended at the time ``now``."""
+        self.solves += 1
+        if self.furthest is None or now > self.furthest:
+            self.furthest = now
 
-    def ran(self, seconds):
-        """Solving on quick code took ``seconds`` more.
+    def ran(self):
+        """Count the time quick code ran since the last call, without the Python it called.
 
-        Quick code that has run for longer than its thorough build takes is likely
-        to run as long again, and by then the build has paid for itself.
+        Once the time lost to quick code is what its thorough build costs, the code
+        is likely to run as long again, and the build pays for itself.
         """
-        self.quick_seconds += seconds
-        if self.quick_seconds >= _PATIENCE * self.thorough_cost():
+        self.quick_seconds += max(self._entry_seconds - self._python_seconds, 0.0)
+        self._python_seconds = self._entry_seconds = 0.0
+        if _LOST * self.quick_seconds >= self.thorough_cost():
             self.build_thoroughly()
 
     def build_thoroughly(self):
@@ -517,7 +527,17 @@ class CompiledTransient:
 
     def call_entry(self, entry):
         """Run a compiled entry; False when it stopped with a status."""
-        return entry.call(self.address) == 0
+        return self._call(entry) == 0
+
+    def _call(self, function):
+        """The status ``function`` stops with."""
+        if self.quick:
+            # Timed, to know when a thorough build would pay; see ``ran``.
+            began = time.perf_counter()
+            status = function.call(self.address)
+            self._entry_seconds += time.perf_counter() - began
+            return status
+        return function.call(self.address)
 
     def _build(self, width, tangent_slots=None):
         module, code, context = self._read(width, tangent_slots)
@@ -796,6 +816,7 @@ class CompiledTransient:
     # ---- Python steps ---------------------------------------------------------------------
     def _run_python_step(self, index, address):
         self._in_python += 1
+        began = time.perf_counter()
         try:
             if index >= outside.FIRST:
                 number, row = divmod(index - outside.FIRST, outside.ROWS)
@@ -811,6 +832,7 @@ class CompiledTransient:
             return 1
         finally:
             self._in_python -= 1
+            self._python_seconds += time.perf_counter() - began
 
     def _python_inputs(self, index):
         slots = self.layout.slots
@@ -935,7 +957,7 @@ class CompiledTransient:
     def residual(self, x):
         """Rows at ``x``, or None when Python must evaluate this point."""
         self.buffers["x"][:len(x)] = x
-        if self.plain.call(self.address):
+        if self._call(self.plain):
             return None
         return self.buffers["out"][:self.rows].copy()
 
@@ -946,7 +968,7 @@ class CompiledTransient:
         must hold the references.
         """
         self.buffers["x"][:len(x)] = x
-        if self.consistency_rows is None or self.plain.call(self.address):
+        if self.consistency_rows is None or self._call(self.plain):
             return None
         return self.buffers["held_out"][:self.consistency_rows].copy()
 
@@ -1001,7 +1023,7 @@ class CompiledTransient:
                     tangents[first * k:last * k] = 0.0
             self._tangent_mode = True
             try:
-                status = derivative.call(self.address)
+                status = self._call(derivative)
             finally:
                 self._tangent_mode = False
             if status:
