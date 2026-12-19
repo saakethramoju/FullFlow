@@ -431,3 +431,47 @@ def test_a_quasi_steady_sweep_gives_the_python_answer(kind):
     if kind == "plain":
         # At the last time the bottle is at rest: filling balances the leak and the vent.
         assert new[-1] == pytest.approx(10.0 * 0.2 / (0.2 + 0.1 + 0.05), rel=1e-6)
+
+
+def test_a_result_is_updated_at_once_for_new_inputs():
+    """Compiled code that finds inputs new updates the result itself; Python then finds it up to date."""
+    _, solver, gas, runs = solve("object", True)
+    assert solver._cache()._plain_steps[1] is not None
+    # One object was built, and every later run of the package updated it.
+    assert gas._build_count == 1
+    assert gas._reuse_count >= runs - 2 > 10
+    pressure = gas.kwargs["pressure"]
+    assert gas.output.value.pressure == pytest.approx(pressure.value, rel=1e-12)
+    before = Gas.runs
+    gas.evaluate_states()
+    assert Gas.runs == before
+    assert gas.density.value == pytest.approx(pressure.value / (287.0 * 300.0), rel=1e-12)
+    # Other inputs update it once more, with keys again.
+    pressure.value = 2.0 * pressure.value
+    gas.evaluate_states()
+    assert Gas.runs == before + 1
+    assert gas.output.value.pressure == pytest.approx(pressure.value, rel=1e-12)
+
+
+def test_a_result_that_cannot_update_comes_from_its_function():
+    """A function that returns a new object each time is called as before, with its memo."""
+    import types
+
+    def properties(pressure):
+        properties.runs += 1
+        return types.SimpleNamespace(density=pressure / 86100.0)
+
+    properties.runs = 0
+    network = Network("Outside namespace")
+    pressure, opening, leak = State(1.0), State(1.0), State(0.1)
+    gas = Lookup("Gas", network, properties, pressure=pressure)
+    Bottle("Bottle", network, pressure=pressure, opening=opening, leak=leak, vent=gas.density * 2000.0)
+    network.track("density", gas.density)
+    start = network.snapshot()
+    solver = Transient(network)
+    first = solver.solve(dt=0.02, t_final=1.0, history="tracked", verbose=False)
+    assert solver._cache()._plain_steps[1] is not None
+    assert gas._reuse_count == 0 and properties.runs > 10
+    network.restore(start)
+    again = solver.solve(dt=0.02, t_final=1.0, history="tracked", verbose=False)
+    close(first, again, 0.0)

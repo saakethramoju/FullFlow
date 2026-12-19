@@ -165,13 +165,18 @@ class Outside:
     def run(self, numbers, position=0):
         """Evaluate the Lookup for ``numbers``; (what its function returned, next position)."""
         component = self.component
+        start = position
         args, position = _build(self.plan[0], numbers, position)
+        # Positional inputs that hold no number of the code cannot have changed.
+        fixed = position == start
         kwargs, position = _build(self.plan[1], numbers, position)
         if component._is_evaluating:
             raise RuntimeError(f"{component.name} is evaluated while it is being evaluated.")
         object.__setattr__(component, "_is_evaluating", True)
         try:
-            component._evaluate_resolved(True, args, kwargs)
+            # The memo of the code has found these inputs new: the result is updated at once.
+            if not (fixed and component._update_again(kwargs)):
+                component._evaluate_resolved(True, args, kwargs)
         finally:
             object.__setattr__(component, "_is_evaluating", False)
         self.calls += 1

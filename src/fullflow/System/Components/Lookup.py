@@ -487,6 +487,7 @@ class Lookup(Component, Generic[T]):
         "_input_fallback_states",
         "_last_input_key",
         "_last_structure_key",
+        "_updated_for",
         "_last_priority",
         "_inactive_priority_inputs",
         "_evaluation_count",
@@ -562,6 +563,8 @@ class Lookup(Component, Generic[T]):
 
         object.__setattr__(self, "_last_input_key", None)
         object.__setattr__(self, "_last_structure_key", None)
+        # Keyword inputs ``_update_again`` left the result at, until an evaluation takes them up.
+        object.__setattr__(self, "_updated_for", None)
         object.__setattr__(self, "_last_priority", {})
         object.__setattr__(self, "_inactive_priority_inputs", set())
         object.__setattr__(self, "_evaluation_count", 0)
@@ -1398,6 +1401,41 @@ class Lookup(Component, Generic[T]):
         self._last_structure_key = None
         self._memo.clear()
         self.dirty = True
+        object.__setattr__(self, "_updated_for", None)
+
+    def _update_again(self, kwargs: dict[str, Any]) -> bool:
+        """Update the result in place for new keyword inputs; False when it cannot be.
+
+        For a caller that knows two things already: these inputs are not the
+        last ones, and the positional inputs are what the result was built for.
+        Keys and the memo are not worked out; they are marked as out of date,
+        so the next ordinary evaluation updates the result once more.
+        """
+        if not self.reuse_existing or self._last_structure_key is None or self._output_states \
+                or self.priority or self._input_fallback_states or not self.output.is_assigned:
+            return False
+        obj = self.output.value
+        if isinstance(obj, Mapping) or not callable(getattr(obj, "update", None)):
+            # A result with nothing to update comes from the function each time.
+            return False
+        _release_owned(self, (), kwargs)
+        try:
+            result = self._update_existing_output((), kwargs)
+        except Exception:
+            # The ordinary route decides what an update that fails means.
+            return False
+        if result is not obj:
+            self.output.value = result
+        self._last_input_key = None
+        if self._memo:
+            self._memo.clear()
+        self.dirty = True
+        # What the result now holds, for an ordinary evaluation of the same inputs.
+        object.__setattr__(self, "_updated_for", kwargs)
+        self._reuse_count += 1
+        self._evaluation_count += 1
+        self._last_error = None
+        return True
 
     def _result_moved(self) -> None:
         """The result holds what other inputs gave it: update it at the next evaluation.
@@ -1407,6 +1445,7 @@ class Lookup(Component, Generic[T]):
         self._last_input_key = None
         self._memo.clear()
         self.dirty = True
+        object.__setattr__(self, "_updated_for", None)
 
     def mark_dirty(self) -> None:
         """Mark cached data as stale after an external mutation."""
@@ -1515,6 +1554,19 @@ class Lookup(Component, Generic[T]):
                 next(Component._component_references((args, kwargs)), None) is not None)
             input_key = self._input_key(args, kwargs)
             structure_key = self._structure_key(args, kwargs)
+
+        updated_for = self._updated_for
+        if updated_for is not None:
+            object.__setattr__(self, "_updated_for", None)
+            if (plain and not component_input and updated_for == kwargs
+                    and structure_key == self._last_structure_key and self.output.is_assigned):
+                # ``_update_again`` left the result at these very inputs: only the keys are missing.
+                self._last_input_key = input_key
+                self._last_error = None
+                self._refresh_output_states()
+                self._seed_priority_inputs_from_output()
+                self.dirty = False
+                return
 
         if (
             self.cache
@@ -1879,6 +1931,8 @@ class Lookup(Component, Generic[T]):
             "_input_fallback_states",
             "_last_input_key",
             "_last_structure_key",
+            "_updated_for",
+        "_updated_for",
             "_last_priority",
             "_inactive_priority_inputs",
             "_evaluation_count",
