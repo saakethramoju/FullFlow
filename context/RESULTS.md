@@ -19,7 +19,7 @@ Every number in the tables was measured. Where the text estimates something that
 | Repeat solve with outside code: FullFlow's share 50x, fewer outside calls | Not met | FullFlow's share is 19x to 81x faster; outside calls are between 6% fewer and 7% more than 5.0.1's |
 | First solve never more than 10% or 0.2 s slower | Met on later runs for all but one example. Not met on the first run ever | Later runs: `13heat_exchanger` 0.33 s to 0.58 s, every other one within the allowance. First run ever: 15 of 40 transient solves are over it. A small model takes 0.37 to 0.57 s where 5.0.1 takes 0.02 to 0.27 s. See "First solve" |
 | First solve of `vehicle.py` 1 s or less | Met | 3.07 s in 5.0.1, 0.84 s on the first run ever, 0.43 s after |
-| Repeat with `event=True`: 100x, and at most twice the time with events off | First part met | 170x to 174x on a private vehicle model. It takes 5.8 times as long as the same flight with events off |
+| Repeat with `event=True`: 100x, and at most twice the time with events off | First part met | 170x to 178x on a private vehicle model. It takes 5.4 times as long as the same flight with events off |
 | `Transient.initialize()` 100x, and under a tenth of the solve | Not met | 4.2x to 4.4x faster. It is 20% to 30% of the solve that follows |
 | Monte Carlo sample: no compiling from the second sample on, within 10% of a plain repeat | First part met | Nothing is read or compiled again at any sample. The faster code of a study is made once, at the fifth flight of the private model. A sample takes 27% longer than a plain repeat |
 | `verbose=True`, `statistics=True`: same solve time plus printing | Met | Compiled steps are used. 8% longer with a line for each of 350 steps written to a file |
@@ -35,7 +35,7 @@ Ratios only. Each flight was compared with 5.0.1 track by track.
 | a. As it is, 35 s | 94x to 103x | 3.1x | 4.6x | 1.6e-7 | exactly |
 | b. 300 s, through shutdown and past apogee | 169x to 178x | 12x | 20x | 2.6e-7 | exactly |
 | c. Steady wind and tilted rail | 103x to 110x | 3.5x | 5.4x | 2.3e-8 | exactly |
-| d. `event=True` on both tank valves | 170x to 174x | 21x | 37x | 1.2e-7 | exactly |
+| d. `event=True` on both tank valves | 170x to 178x | 21x | 37x | 1.2e-7 | exactly |
 | e. 10 Hz `sample_rate` on both tank valves | 115x to 117x | 8.3x | 12x | 2.1e-7 | exactly |
 | g. As it is, to apogee | 149x to 154x | 8.0x | 13x | 1.3e-7 | exactly |
 
@@ -50,11 +50,19 @@ Ratios only. Each flight was compared with 5.0.1 track by track.
 
 ### Why events cost what they cost
 
-Flight d locates a switch in almost every third step. For each one, 5.0.1's method takes about 16 trial steps: one to see the switch, about 7 to find its instant to a millionth of the step, and 8 short ones to find the new slopes of the quantities that have a `.derivative`. That is nearly five trial steps for every ordinary one, so the flight does 5.8 times the step solves of flight a, and it takes 5.8 times as long. A trial step now costs what an ordinary step costs.
+Flight d locates a switch in almost every third step. For each one, 5.0.1's method takes about 15 trial steps: one to see the switch, 5.6 on average to find its instant to a millionth of the step, and 8 short ones, in four rounds of two, to find the new slopes of the quantities that have a `.derivative`. The trial step that found the switch is now kept, where it used to be solved once more; that changed no number. With nearly five trial steps for every ordinary one, the flight does 5.4 times the work of flight a and takes 5.4 times as long. A trial step costs what an ordinary step costs.
 
-Getting to twice the time of flight a means taking fewer trial steps, which is a different method with different numbers, not a faster way to run this one. The owner approved that method; it is not built yet.
+Where the evaluations of the model go in that flight: the short steps for the slopes 41%, the first step after each switch 28%, the trial steps that locate the instant 17%, consistency solves 10%, ordinary steps 4%.
 
-What is left inside this method: 58% of the flight is compiled code and 42% is the Python that directs the trial steps. The largest single piece of that Python is the prediction of the switch instant, which calls each Sequence's function about 18 times for each trial step.
+**The faster method the owner approved does not hold for this model.** The idea was to get the slopes after a switch from one linear solve. That is exact only when the rated quantities do not depend on the unknowns that the consistency solve at the switch finds, or the consistency equations do not depend on the rates. Tested at six switches of this model, both dependences are there: every one of its rated quantities moves when those unknowns move, and its consistency equations move when the rates move. For such a model the slopes come out of small implicit steps, which is what 5.0.1's method takes, and what general solvers for this kind of equation do at a start. So the method stays as it is.
+
+What is left inside this method, as estimates of things that were measured but not built:
+
+- *The first step after a switch builds a new iteration matrix nine times out of ten*, and those builds are a fifth of all evaluations. A kept matrix is moved to another step size by changing only the terms of the integrated States; where rates are in the equations, more terms depend on the step size, so a matrix moved from a short trial step to a long step is poor. Keeping the matrix in two parts, one that does not depend on the step size and one that does, would let it move exactly.
+- *Fewer trial steps to locate the instant.* The next trial is placed by a straight line through the guard's inputs at both ends. A curve through three points would take about four trials in place of 5.6. The instants would differ within the same tolerance, so the numbers would move.
+- *Starting each short step from where the last one of the same instant ended* halves their iterations, but a nearly solved point makes the solver build a new matrix a quarter of the time, and the evaluations go up by a fifth. Tried and taken out.
+
+58% of the flight is compiled code and 42% is the Python that directs the trial steps. The largest single piece of that Python is the prediction of the switch instant, which calls each Sequence's function about 18 times for each trial step.
 
 ### Why `initialize()` is not 100 times faster
 
@@ -67,7 +75,7 @@ The patterns that were slow on the private model and that `vehicle.py` lacked ar
 | Way | 5.0.1 | Now | Speedup |
 | --- | --- | --- | --- |
 | `python vehicle.py` | 2.92 s | 0.023 s | 127x |
-| `located`: the pressure control finds each switch (`event=True`), 3,050 step solves | 53.1 s | 0.36 s | 148x |
+| `located`: the pressure control finds each switch (`event=True`) | 53.1 s | 0.34 s | 158x |
 | `sampled`: the pressure control acts at 10 Hz, 560 step solves | 14.9 s | 0.100 s | 149x |
 | `study`: each sample restores, changes the wind, calls `initialize()` and `solve()` | 3.24 s a sample | 0.026 s a sample | 127x |
 
@@ -298,7 +306,7 @@ Imports are now most of a short script: FullFlow 0.20 s, FullPlot 0.35 s, Thermo
 
 ## Not done
 
-- The faster method for located switches, which the owner approved.
+- For located switches: an iteration matrix that moves exactly between step sizes, and a curved model to place the trial steps. The faster method the owner approved turned out not to hold for the private model; see "Why events cost what they cost".
 - `accuracy` on a network that does not compile, and the rest of making it finished.
 - Steady solves and linearization on compiled code.
 - Four of the five hand-written C versions. `context/limits` has `33predator_prey`: FullFlow's repeat takes 8 to 10 times as long as the C program, not twice.
@@ -308,7 +316,7 @@ Imports are now most of a short script: FullFlow 0.20 s, FullPlot 0.35 s, Thermo
 
 ## For the owner to decide
 
-Decided so far: the faster method for located switches is approved; compiled code is kept in one folder, `fullflow_cache`, where Python is started; `accuracy` stays and is to be finished; `uv.lock` waits. The lowest `llvmlite` stays at 0.44: the tests pass on 0.44, 0.46 and 0.50, and a higher minimum would leave Intel Macs without a wheel.
+Decided so far: a faster method for located switches was approved, and was then found not to hold for the private model (see "Why events cost what they cost"); compiled code is kept in one folder, `fullflow_cache`, where Python is started; `accuracy` stays and is to be finished; `uv.lock` waits. The lowest `llvmlite` stays at 0.44: the tests pass on 0.44, 0.46 and 0.50, and a higher minimum would leave Intel Macs without a wheel.
 
 Open:
 
