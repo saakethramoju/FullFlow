@@ -6,8 +6,14 @@ from __future__ import annotations
 # for each State and attribute its components read or write; measured over the examples.
 _BUILD_SECONDS = 0.22
 _BUILD_SECONDS_AN_ITEM = 0.0006
-# Steps timed in Python before the rest of a solve is forecast from them.
+# Steps timed in Python before the rest of a solve is forecast from them: this many where
+# the forecast is several times the cost of a build, and more where it is close.
 _PROBE = 2
+_SETTLED = 8
+_SURE = 4.0
+# Later steps are often shorter than the first ones, and a build that does not pay makes a
+# first solve slower than it was: the rest of a solve has to promise this many builds' time.
+_TWICE = 2.0
 # A step evaluates the network about this often, and once more for each unknown in this
 # share of the steps, where the matrix is made again. With the time of one evaluation, which
 # is known before the first step, that is what sends a large model's solve to compiled code
@@ -31,10 +37,16 @@ class Worth:
 
     Making code takes a few tenths of a second for a small model and more for a
     large one, which is longer than many solves take in Python. A solve therefore
-    starts in Python, as it always ran. Its first steps are timed, and code is made
-    as soon as the steps still to come would take longer in Python than the build.
-    A network whose solves are each too short for that gets its code once they have
-    added up to the time of a build, since more of them are then likely to follow.
+    starts in Python, as it always ran, and code is made
+
+    - before its first step, when the steps to come would take several times as long
+      in Python as the build, by the time of the evaluations they need alone;
+    - after its first steps, when their times show that the rest of the solve would take
+      twice as long in Python as the build;
+    - at the start of a later solve, once the solves so far have taken as long in Python
+      as a build: more of them are then likely to follow.
+
+    A first solve is so never made slower by a build that does not pay for itself.
     """
 
     # Network snapshots need not look inside.
@@ -62,13 +74,21 @@ class Worth:
         self.left = left
         self.recent = []
         self.cost = self.expected(cache)
+        if self.open:
+            return
+        if self.python_seconds >= self.cost:
+            # The solves so far took as long as a build: this one starts on compiled code.
+            self.open = True
+            return
         timed = cache.__dict__.get("_evaluation_seconds")
-        if left is not None and timed is not None:
+        # The first evaluations of a network also fill caches and read data: only the shortest
+        # of several says what one costs.
+        if left is not None and timed is not None and timed[0] >= _SETTLED:
             evaluations = _EVALUATIONS + _MATRIX_SHARE * (len(cache.iteration_variables) + 1)
-            if left * evaluations * timed[1] >= self.cost:
-                # The steps to come take longer in Python than a build, by their evaluations alone.
+            if left * evaluations * timed[1] >= _SURE * self.cost:
+                # The steps to come take several times as long in Python as a build, by their
+                # evaluations alone. Where it is closer than that, the first steps are timed.
                 self.open = True
-        self._decide()
 
     def stepped(self, seconds, left):
         """Python took one step in ``seconds``; about ``left`` are still to come."""
@@ -78,19 +98,23 @@ class Worth:
         recent.append(seconds)
         if len(recent) > _RECENT:
             del recent[0]
-        self._decide()
+        if not self.open and self.forecast() >= _TWICE * self.cost:
+            self.open = True
 
     def spent(self, seconds):
         """Python spent ``seconds`` on this network outside its steps, as at the start of a solve."""
         self.python_seconds += seconds
-        self._decide()
 
     def forecast(self):
         """Seconds the steps still to come are expected to take in Python; 0 while too few were timed."""
         if self.left is None or len(self.recent) < _PROBE:
             return 0.0
         # The first step of a solve also sets the solver up; the shortest of the rest stands for a step.
-        return self.left * min(self.recent[1:])
+        seconds = self.left * min(self.recent[1:])
+        if len(self.recent) < _SETTLED and seconds < _SURE * self.cost:
+            # One step in a few takes much longer than the others: wait for more of them.
+            return 0.0
+        return seconds
 
     def expected(self, cache):
         """Seconds a build for the network of ``cache`` is expected to take."""
@@ -100,8 +124,3 @@ class Worth:
             trace = entry[1].trace
             items = sum(map(len, trace.reads.values())) + sum(map(len, trace.writes.values()))
         return _BUILD_SECONDS + _BUILD_SECONDS_AN_ITEM * items
-
-    def _decide(self):
-        """Open once the time in Python so far, or the time still to come, is that of a build."""
-        if not self.open and (self.python_seconds >= self.cost or self.forecast() >= self.cost):
-            self.open = True
