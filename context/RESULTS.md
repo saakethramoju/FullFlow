@@ -87,9 +87,9 @@ In the study, `initialize()` takes 0.19 s in 5.0.1 and 0.0036 s now. No sample c
 
 | `initialize()` and `solve()`, first solve of the script | 5.0.1 | First run ever | Later runs |
 | --- | --- | --- | --- |
-| `python vehicle.py` | 3.07 s | 0.84 s (3.6x) | 0.43 s (7.1x) |
-| `located` | 51.7 s | 1.67 s (31x) | 1.26 s (41x) |
-| `sampled` | 14.6 s | 1.02 s (14x) | 0.61 s (24x) |
+| `python vehicle.py` | 3.17 s | 0.78 s (4.1x) | 0.40 s (7.9x) |
+| `located` | 51.7 s | 1.56 s (33x) | 1.17 s (44x) |
+| `sampled` | 14.6 s | 0.95 s (15x) | 0.55 s (27x) |
 
 ## The `accuracy` argument
 
@@ -138,50 +138,54 @@ Not done for `accuracy`: the substeps are directed from Python. On the private m
 
 ## Examples: transient solves
 
-| Model | Steps | 5.0.1 first / repeat (s) | First run ever (s) | Later runs, first (s) | Repeat, early / in a long study (s) | Repeat speedup, early / long study | Largest tracked difference | Where the repeat goes |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `arrays/1draining_tank` | 80 | 0.0303 / 0.0137 | 0.371 | 0.0822 | 0.0010 / 0.0008 | 14x / 16x | 3.0e-16 | other Python 97%, compiled code 3% |
-| `arrays/2thermal_cells` | 50 | 0.0208 / 0.0168 | 0.413 | 0.0989 | 0.0012 / 0.0011 | 14x / 15x | 0.0e+00 | other Python 99%, compiled code 1% |
-| `arrays/3vector_math` | 10 | 0.0059 / 0.0029 | 0.0424 | 0.0427 | 0.0036 / 0.0036 | 0.8x / 0.8x | 0.0e+00 |  |
-| `benchmarks/vehicle` | 204 | 2.988 / 2.972 | 0.0589 | 0.0598 | 0.0575 / 0.0201 | 52x / 148x | 1.2e-07 | compiled code 76%, other Python 24% |
-| `linearization/2transient` | 20 | 0.0240 / - | 0.546 | 0.165 | - / - | - |  |  |
-| `testing/1test_data_anchoring` | 325 | 0.425 / 0.405 | 0.331 | 0.335 | 0.231 / 0.226 | 1.8x / 1.8x | 0.0e+00 | other Python 99%, compiled code 1% |
-| `testing/2sensor_events` | 260 | 0.0624 / 0.0563 | 0.221 | 0.200 | 0.0558 / 0.0553 | 1.0x / 1.0x | 0.0e+00 | other Python 100% |
-| `testing/3sequences_and_commands` | 203 | 0.119 / 0.117 | 0.550 | 0.245 | 0.0851 / 0.0840 | 1.4x / 1.4x | 3.4e-11 | other Python 99%, compiled code 1% |
-| `10custom_component` | 400 | 0.0939 / 0.0866 | 0.459 | 0.101 | 0.0014 / 0.0012 | 62x / 74x | 0.0e+00 | other Python 95%, compiled code 5% |
-| `12heat_transfer` | 900 | 0.521 / 0.539 | 0.425 | 0.136 | 0.0131 / 0.0115 | 41x / 47x | 0.0e+00 | outside code 48%, FullFlow around outside calls 30%, other Python 18%, compiled code 3%. Without outside code: 0.528 s before, 0.0065 s now (81x) |
-| `13heat_exchanger` | 40 | 0.326 / 0.314 | 1.057 | 0.582 | 0.0341 / 0.0325 | 9.2x / 9.7x | 1.1e-09 | other Python 36%, outside code 34%, FullFlow around outside calls 28%, compiled code 3%. Without outside code: 0.426 s before, 0.0229 s now (19x) |
-| `14force_steady_heat_transfer` | 200 | 0.0991 / 0.0937 | 0.440 | 0.126 | 0.0039 / 0.0036 | 24x / 26x | 0.0e+00 | other Python 46%, FullFlow around outside calls 26%, outside code 25%, compiled code 3%. Without outside code: 0.112 s before, 0.0028 s now (39x) |
-| `15force_steady_fluid` | 200 | 0.102 / 0.1000 | 0.507 | 0.131 | 0.0025 / 0.0021 | 40x / 47x | 2.9e-10 | other Python 94%, compiled code 6% |
-| `16piston_cylinder` | 1002 | 0.762 / 0.734 | 0.564 | 0.192 | 0.0473 / 0.0436 | 16x / 17x | 1.9e-06 | outside code 54%, FullFlow around outside calls 33%, other Python 8%, compiled code 5%. Without outside code: 0.728 s before, 0.0219 s now (33x) |
-| `17balloon` | 1002 | 0.272 / 0.272 | 0.501 | 0.122 | 0.0033 / 0.0025 | 81x / 110x | 0.0e+00 | other Python 89%, compiled code 11% |
-| `18relief_valve` | 2500 | 0.791 / 0.805 | 0.495 | 0.135 | 0.0061 / 0.0040 | 133x / 199x | 4.4e-08 | other Python 97%, compiled code 3% |
-| `19combustion_nozzle` | 220 | 30.4 / 30.4 | 30.7 | 30.8 | 30.7 / 30.7 | 1.0x / 1.0x | 0.0e+00 | outside code 97%, other Python 2%, FullFlow around outside calls 1%. Without outside code: 1.067 s before, 0.988 s now (1.1x) |
-| `1simple_pipe` | 500 | 0.180 / 0.171 | 0.413 | 0.112 | 0.0020 / 0.0017 | 87x / 101x | 0.0e+00 | other Python 90%, compiled code 7%, outside code 4% |
-| `20cavitating_venturi` | 600 | 3.650 / 3.515 | 1.870 | 1.329 | 0.926 / 0.926 | 3.8x / 3.8x | 3.1e-12 | outside code 87%, FullFlow around outside calls 10%, other Python 1%, compiled code 1%. Without outside code: 3.512 s before, 0.121 s now (29x) |
-| `21gas_turbine` | 1500 | 1.073 / 1.047 | 0.485 | 0.141 | 0.0054 / 0.0037 | 193x / 281x | 8.2e-12 | other Python 88%, compiled code 12% |
-| `22heatsink_tca` | 100 | 1.215 / 0.884 | 1.196 | 0.662 | 0.0794 / 0.0753 | 11x / 12x | 6.0e-09 | outside code 46%, FullFlow around outside calls 30%, other Python 22%, compiled code 3%. Without outside code: 0.927 s before, 0.0470 s now (20x) |
-| `23water_hammer` | 250 | 0.418 / 0.407 | 0.701 | 0.264 | 0.0372 / 0.0372 | 11x / 11x | 1.4e-02 | outside code 50%, FullFlow around outside calls 29%, other Python 18%, compiled code 3%. Without outside code: 0.434 s before, 0.0193 s now (23x) |
-| `24closed_loop_control` | 360 | 0.0662 / 0.0639 | 0.391 | 0.0939 | 0.0010 / 0.0009 | 65x / 75x | 0.0e+00 | other Python 95%, compiled code 5% |
-| `25sudden_valve_opening` | 202 | 0.548 / 1.167 | 0.665 | 0.224 | 0.0832 / 0.0835 | 14x / 14x | 1.8e-06 | outside code 62%, FullFlow around outside calls 25%, other Python 9%, compiled code 3%. Without outside code: 1.173 s before, 0.0310 s now (38x) |
-| `26engine_startup` | 356 | 4.089 / - | 3.441 | 2.825 | 1.746 / 1.781 | no repeat in 5.0.1 | 1.1e-05 | other Python 56%, outside code 43%, compiled code 1% |
-| `27pid_throttle` | 500 | 2.755 / 2.785 | 2.618 | 2.559 | 2.351 / 2.367 | 1.2x / 1.2x | 9.4e-10 | other Python 49%, FullFlow around outside calls 32%, outside code 19% |
-| `28reaction_control` | 519 | 0.188 / 0.183 | 0.569 | 0.233 | 0.0928 / 0.102 | 2.0x / 1.8x | 2.2e-08 | other Python 98%, compiled code 2% |
-| `29thrust_vectoring_lqr` | 120 | 0.0368 / 0.0326 | 0.0944 | 0.0906 | 0.0357 / 0.0352 | 0.9x / 0.9x | 0.0e+00 | other Python 99%, compiled code 1% |
-| `2node_inertia` | 501 | 0.718 / 0.718 | 0.834 | 0.841 | 0.719 / 0.725 | 1.0x / 1.0x |  | other Python 73%, FullFlow around outside calls 18%, outside code 8%, compiled code 1% |
-| `31cruise_control` | 1602 | 0.813 / 0.789 | 0.448 | 0.131 | 0.0068 / 0.0044 | 116x / 179x | 2.8e-06 | other Python 81%, compiled code 19% |
-| `32stock_market` | 4002 | 1.992 / - | 0.458 | 0.158 | 0.0105 / 0.0064 | no repeat in 5.0.1 | 2.1e-17 | other Python 74%, compiled code 26% |
-| `33predator_prey` | 6000 | 1.550 / 1.493 | 0.407 | 0.101 | 0.0092 / 0.0043 | 162x / 348x | 0.0e+00 | other Python 58%, compiled code 42% |
-| `33predator_prey (solve 2)` | 6000 | 1.143 / 1.136 | 0.0080 | 0.0078 | 0.0075 / 0.0038 | 152x / 298x |  |  |
-| `3shock_tube` | 300 | 0.161 / 0.159 | 0.438 | 0.130 | 0.0020 / 0.0018 | 80x / 88x | 6.1e-15 | other Python 84%, outside code 8%, FullFlow around outside calls 7%, compiled code 1% |
-| `4copv_blowdown` | 3004 | 2.377 / 2.425 | 1.335 | 0.916 | 0.699 / 0.684 | 3.5x / 3.5x |  | outside code 83%, other Python 16%, compiled code 1%. Without outside code: 2.180 s before, 0.118 s now (19x) |
-| `5component_coupling` | 50 | 0.0175 / 0.0134 | 0.408 | 0.0914 | 0.0009 / 0.0008 | 15x / 16x | 7.6e-14 | other Python 97%, compiled code 3% |
-| `6bang_bang_control` | 2252 | 6.995 / - | 1.275 | 0.816 | 0.624 / 0.627 | no repeat in 5.0.1 | 1.0e+00 | FullFlow around outside calls 48%, outside code 41%, other Python 9%, compiled code 3% |
-| `7pump_transient` | 600 | 0.361 / 0.349 | 0.518 | 0.136 | 0.0041 / 0.0031 | 85x / 111x | 1.1e-07 | other Python 88%, compiled code 12% |
-| `8flow_mixer` | 2000 | 6.564 / 5.931 | 2.598 | 2.156 | 1.914 / 1.882 | 3.1x / 3.2x | 0.0e+00 | outside code 90%, FullFlow around outside calls 9%, other Python 1%, compiled code 1%. Without outside code: 4.565 s before, 0.196 s now (23x) |
-| `9flow_splitter` | 1504 | 3.116 / 2.964 | 1.227 | 0.869 | 0.191 / 0.190 | 15x / 16x | 3.9e-09 | FullFlow around outside calls 54%, other Python 36%, outside code 8%, compiled code 2% |
+"Code is made" says when, on the first run ever: at the start of the first solve, after its first steps, or in a later solve of a study once the solves in Python have added up to the time of a build ("in solve 4"). A script that is run again and again makes one solve each time; its runs add up in the same way, through a note kept with the compiled code, and the column "later runs" is the fourth run. The first row of `vehicle.py` times `initialize()` and `solve()` together, since later runs make the code in `initialize()`.
+
+| Model | Steps | 5.0.1 first / repeat (s) | First solve: first run ever / later runs (s) | First solve against 5.0.1 | Code is made | Repeat in a long study (s) | Repeat against 5.0.1 | Largest tracked difference | Where the repeat goes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `arrays/1draining_tank` | 80 | 0.0174 / 0.0134 | 0.0184 / 0.0192 | 0.9x / 0.9x | in solve 18 | 0.0009 | 15x | 3.0e-16 | other Python 97%, compiled code 3% |
+| `arrays/2thermal_cells` | 50 | 0.0192 / 0.0155 | 0.0214 / 0.0206 | 0.9x / 0.9x | in solve 15 | 0.0011 | 14x | 0.0e+00 | other Python 97%, compiled code 3% |
+| `arrays/3vector_math` | 10 | 0.0065 / 0.0030 | 0.0069 / 0.0070 | 0.9x / 0.9x | not made | 0.0037 | 0.8x | 0.0e+00 |  |
+| `benchmarks/vehicle` | 204 | 3.172 / 2.951 | 0.779 / 0.402 | 4.1x / 7.9x | at the start | 0.0201 | 147x | 1.2e-07 | compiled code 71%, other Python 29% |
+| `linearization/2transient` | 20 | 0.0265 / - | 0.0282 / 0.0282 | 0.9x / 0.9x | in solve 18 | - | - |  |  |
+| `testing/1test_data_anchoring` | 325 | 0.434 / 0.405 | 0.471 / 0.287 | 0.9x / 1.5x | in solve 2 | 0.233 | 1.7x | 0.0e+00 | other Python 99%, compiled code 1% |
+| `testing/2sensor_events` | 260 | 0.0608 / 0.0547 | 0.0647 / 0.0646 | 0.9x / 0.9x | in solve 6 | 0.0591 | 0.9x | 0.0e+00 | other Python 100% |
+| `testing/3sequences_and_commands` | 203 | 0.125 / 0.116 | 0.127 / 0.129 | 1.0x / 1.0x | in solve 3 | 0.0851 | 1.4x | 3.4e-11 | other Python 99%, compiled code 1% |
+| `10custom_component` | 400 | 0.0987 / 0.0874 | 0.102 / 0.104 | 1.0x / 1.0x | in solve 4 | 0.0012 | 74x | 0.0e+00 | other Python 94%, compiled code 6% |
+| `12heat_transfer` | 900 | 0.540 / 0.525 | 0.552 / 0.106 | 1.0x / 5.1x | in solve 2 | 0.0116 | 45x | 0.0e+00 | outside code 44%, FullFlow around outside calls 30%, other Python 22%, compiled code 4%. Without outside code: 0.528 s before, 0.0102 s now (52x) |
+| `13heat_exchanger` | 40 | 0.314 / 0.317 | 0.322 / 0.325 | 1.0x / 1.0x | in solve 4 | 0.0339 | 9.4x | 1.1e-09 | other Python 38%, outside code 33%, FullFlow around outside calls 27%, compiled code 3%. Without outside code: 0.426 s before, 0.0267 s now (16x) |
+| `14force_steady_heat_transfer` | 200 | 0.104 / 0.0964 | 0.110 / 0.109 | 0.9x / 1.0x | in solve 4 | 0.0036 | 27x | 0.0e+00 | other Python 49%, FullFlow around outside calls 24%, outside code 24%, compiled code 3%. Without outside code: 0.112 s before, 0.0038 s now (30x) |
+| `15force_steady_fluid` | 200 | 0.106 / 0.0994 | 0.112 / 0.0911 | 0.9x / 1.2x | in solve 4 | 0.0021 | 47x | 2.9e-10 | other Python 94%, compiled code 6% |
+| `16piston_cylinder` | 1002 | 0.784 / 0.749 | 0.409 / 0.154 | 1.9x / 5.1x | at the start | 0.0442 | 17x | 1.9e-06 | outside code 55%, FullFlow around outside calls 33%, other Python 8%, compiled code 4%. Without outside code: 0.728 s before, 0.0250 s now (29x) |
+| `17balloon` | 1002 | 0.288 / 0.274 | 0.326 / 0.0864 | 0.9x / 3.3x | in solve 2 | 0.0024 | 113x | 0.0e+00 | other Python 90%, compiled code 10% |
+| `18relief_valve` | 2500 | 0.973 / 0.875 | 0.291 / 0.0943 | 3.3x / 10x | at the start | 0.0040 | 220x | 4.4e-08 | other Python 90%, compiled code 10% |
+| `19combustion_nozzle` | 220 | 31.8 / 32.2 | 33.4 / 33.2 | 1.0x / 1.0x | at the start | 31.3 | 1.0x | 0.0e+00 | outside code 97%, other Python 2%, FullFlow around outside calls 1%. Without outside code: 1.067 s before, 1.056 s now (1.0x) |
+| `1simple_pipe` | 500 | 0.186 / 0.177 | 0.198 / 0.0890 | 0.9x / 2.1x | in solve 3 | 0.0017 | 106x | 0.0e+00 | other Python 89%, compiled code 7%, outside code 4% |
+| `20cavitating_venturi` | 600 | 3.781 / 3.745 | 1.794 / 1.303 | 2.1x / 2.9x | after its first steps | 0.920 | 4.1x | 3.1e-12 | outside code 87%, FullFlow around outside calls 11%, other Python 1%, compiled code 1%. Without outside code: 3.512 s before, 0.132 s now (27x) |
+| `21gas_turbine` | 1500 | 1.170 / 1.127 | 0.271 / 0.105 | 4.3x / 11x | at the start | 0.0038 | 297x | 8.2e-12 | other Python 85%, compiled code 15% |
+| `22heatsink_tca` | 100 | 1.236 / 0.944 | 1.244 / 0.639 | 1.0x / 1.9x | in solve 2 | 0.0754 | 13x | 6.0e-09 | outside code 45%, FullFlow around outside calls 30%, other Python 22%, compiled code 3%. Without outside code: 0.927 s before, 0.0506 s now (18x) |
+| `23water_hammer` | 250 | 0.445 / 0.438 | 0.449 / 0.227 | 1.0x / 2.0x | in solve 2 | 0.0362 | 12x | 1.4e-02 | outside code 50%, FullFlow around outside calls 30%, other Python 16%, compiled code 3%. Without outside code: 0.434 s before, 0.0207 s now (21x) |
+| `24closed_loop_control` | 360 | 0.0692 / 0.0636 | 0.102 / 0.0799 | 0.7x / 0.9x | in solve 4 | 0.0009 | 70x | 0.0e+00 | other Python 96%, compiled code 4% |
+| `25sudden_valve_opening` | 202 | 0.576 / 1.246 | 0.578 / 0.223 | 1.0x / 2.6x | in solve 2 | 0.0802 | 16x | 1.8e-06 | outside code 61%, FullFlow around outside calls 26%, other Python 10%, compiled code 3%. Without outside code: 1.173 s before, 0.0347 s now (34x) |
+| `26engine_startup` | 356 | 4.508 / - | 2.920 / 2.000 | 1.5x / 2.3x | after its first steps | 0.929 | no repeat in 5.0.1 | 1.1e-05 | outside code 73%, other Python 22%, FullFlow around outside calls 4%, compiled code 2% |
+| `27pid_throttle` | 500 | 2.843 / 2.829 | 2.597 / 2.602 | 1.1x / 1.1x | after its first steps | 2.371 | 1.2x | 9.4e-10 | other Python 48%, FullFlow around outside calls 32%, outside code 20% |
+| `28reaction_control` | 485 | 0.203 / 0.188 | 0.212 / 0.212 | 1.0x / 1.0x | in solve 2 | 0.102 | 1.8x | 2.2e-08 | other Python 98%, compiled code 2% |
+| `29thrust_vectoring_lqr` | 120 | 0.0382 / 0.0335 | 0.0404 / 0.0415 | 0.9x / 0.9x | in solve 9 | 0.0374 | 0.9x | 0.0e+00 | other Python 99%, compiled code 1% |
+| `2node_inertia` | 501 | 0.741 / 0.707 | 0.844 / 0.835 | 0.9x / 0.9x | after its first steps | 0.744 | 1.0x |  | other Python 73%, FullFlow around outside calls 19%, outside code 8%, compiled code 1% |
+| `31cruise_control` | 1602 | 0.810 / 0.817 | 0.240 / 0.0850 | 3.4x / 9.5x | at the start | 0.0043 | 190x | 2.8e-06 | other Python 79%, compiled code 21% |
+| `32stock_market` | 4002 | 2.084 / - | 0.264 / 0.118 | 7.9x / 18x | at the start | 0.0063 | no repeat in 5.0.1 | 2.1e-17 | other Python 68%, compiled code 32% |
+| `33predator_prey` | 6000 | 1.592 / 1.524 | 0.206 / 0.0694 | 7.7x / 23x | at the start | 0.0043 | 356x | 0.0e+00 | other Python 65%, compiled code 35% |
+| `33predator_prey (solve 2)` | 6000 | 1.223 / 1.196 | 0.0054 / 0.0057 | 227x / 215x | at the start | 0.0038 | 315x |  |  |
+| `3shock_tube` | 300 | 0.174 / 0.165 | 0.181 / 0.106 | 1.0x / 1.6x | in solve 3 | 0.0018 | 90x | 6.1e-15 | other Python 94%, compiled code 3%, outside code 3% |
+| `4copv_blowdown` | 3004 | 2.488 / 2.464 | 1.065 / 0.877 | 2.3x / 2.8x | at the start | 0.654 | 3.8x |  | outside code 88%, other Python 7%, FullFlow around outside calls 5%, compiled code 1%. Without outside code: 2.180 s before, 0.0869 s now (25x) |
+| `5component_coupling` | 50 | 0.0162 / 0.0131 | 0.0179 / 0.0193 | 0.9x / 0.8x | in solve 17 | 0.0009 | 15x | 7.6e-14 | other Python 96%, compiled code 4% |
+| `6bang_bang_control` | 2252 | 7.037 / - | 1.174 / 0.838 | 6.0x / 8.4x | at the start | 0.597 | no repeat in 5.0.1 | 1.0e+00 | FullFlow around outside calls 49%, outside code 40%, other Python 9%, compiled code 3% |
+| `7pump_transient` | 600 | 0.372 / 0.325 | 0.373 / 0.0937 | 1.0x / 4.0x | in solve 2 | 0.0031 | 106x | 1.1e-07 | other Python 89%, compiled code 11% |
+| `8flow_mixer` | 2000 | 5.809 / 5.803 | 2.344 / 2.147 | 2.5x / 2.7x | at the start | 1.914 | 3.0x | 0.0e+00 | outside code 89%, FullFlow around outside calls 9%, other Python 1%, compiled code 1%. Without outside code: 4.565 s before, 0.212 s now (22x) |
+| `9flow_splitter` | 1504 | 3.108 / 3.014 | 1.032 / 0.796 | 3.0x / 3.9x | after its first steps | 0.186 | 16x | 3.9e-09 | FullFlow around outside calls 56%, other Python 34%, outside code 8%, compiled code 2% |
 
 `32stock_market`, `26engine_startup` and `6bang_bang_control` could not repeat a solve in 5.0.1. They can now.
+
+Of the 40 transient solves, none is more than 10% or 0.2 s slower than 5.0.1 at its first solve, on the first run ever or later. Nineteen are at least twice as fast at their first solve on later runs, up to 23 times; the others run in Python, because the whole solve takes less time than loading compiled code. Timed against 5.0.1 in the same hour, a first solve in Python takes 3% to 9% longer than 5.0.1's: the solver's bookkeeping for compiled code is still there when no code is made. Single first solves of a few hundredths of a second scatter by a tenth or more from run to run in both versions.
 
 ### Under 100x, and why
 
@@ -218,34 +222,78 @@ The last two are at the level where 5.0.1 changes its own answer when its inputs
 
 ## First solve
 
-A script that is run once pays for everything on its first solve, so the first solve was worked on by itself. Three things now keep it short.
+A script that is run once pays for everything on its first solve, and the owner asked for first solves to come before repeated ones. Two things decide a first solve: whether code is made for it at all, and what making it costs.
 
-1. **A quick build first.** The first code of a model is made with next to no optimizing, and the faster code only when it will pay (see "Repeat" at the top). For this the two kinds of code must agree to the last bit, and at first they did not: an optimizer that knows a call is `pow` or `sin` may get the value another way, a sine and a cosine as one call for example. Compiled code now calls the C library's math routines, the ones Python's `math` calls, under names an optimizer does not know, and works out what known numbers give while the code is written. Every example gives the same saved values on quick code, on the faster code, and with the code replaced in the middle of a run.
-2. **Nothing left behind by a build.** A build kept about 230,000 objects alive for the life of the model, through the saved errors of branches that could not be compiled, and Python's garbage collector spent a fifth of a first solve of the private model looking through what a build made. Finished programs are now taken apart as they are written. The collector's share is a twentieth.
-3. **One discarded pass for a loop, not two.** A loop whose test is only known when the code runs is read once to find the names it changes, with that code thrown away. Whether those are all of them used to be confirmed by a second discarded pass; it is now seen on the pass that is kept. Loops inside loops multiplied the passes, so the step loop is read in 0.20 s in place of 0.35 s.
-4. **Parsed source let go when a solve ends.** The source files a build reads were kept parsed for the life of the process: 60,000 syntax nodes for a small example, of which a model uses a twentieth. Python's garbage collector looks through every object that is kept at each of its full passes. A first transient solve of `linearization/2transient` left 102,000 objects behind (5.0.1: 3,500) and now leaves 5,100; the private model left 182,000 and now leaves 31,000, and a full pass of the collector in that process takes 28 ms in place of 63 ms. Code made later parses the files it needs again, 25 to 35 ms for an example.
+### When code is made
 
-| First solve | 5.0.1 | This branch before | Quick build, nothing left behind | One discarded pass | Later runs |
-| --- | --- | --- | --- | --- | --- |
-| `33predator_prey`, first run ever | 1.55 s | 1.02 s | 0.58 s | 0.41 s | 0.10 s |
-| `21gas_turbine`, first run ever | 1.07 s | 0.96 s | 0.63 s | 0.49 s | 0.14 s |
-| `10custom_component`, first run ever | 0.094 s | 1.16 s | 0.67 s | 0.46 s | 0.10 s |
-| `vehicle.py`, `initialize()` and `solve()` | 3.07 s | 2.58 s | | 0.84 s | 0.43 s |
-| Private model, short flight, against 5.0.1 | 1x | 1.3x faster | 2.7x | 3.1x | 4.6x |
+Until this was changed, every model was compiled before its first step. That made a long first solve fast and a short one slow: a small example took 0.37 to 0.57 s the first time, where 5.0.1 takes 0.02 to 0.3 s, and 15 of 40 transient solves were over the allowance.
 
-A new model structure counts as a first run ever. Giving States other numbers does not: nothing is read into the code but the wiring, so an edited script is a later run.
+A solve now starts in Python, as it ran in 5.0.1, and code is made when that pays:
 
-**Where a first run ever goes now.** `33predator_prey`, 0.37 to 0.41 s: reading the step loop and the single step into programs 0.29 s, the other step entries 0.04 s, the model 0.02 s; of all that, LLVM takes 0.055 s and writing the programs' text 0.035 s. The solve itself takes 0.01 s. The private model: reading Python into programs 59% (the step entries 32%, the model 27%, which is read twice because the order of its components is corrected after the first reading), LLVM 14%, writing the programs' text 10%, the flight itself on quick code 9%, the garbage collector 5%.
+1. **Before the first step,** when the steps to come would take half as long again in Python as a build, by their evaluations alone: the shortest of the first eight evaluations, three of them for each step and one more for each unknown in 15% of the steps. This is a floor on the time in Python, so it only sends large models to compiled code. It is looked at when the solve starts and again when its start has been made consistent.
+2. **After the first steps,** when the shortest of them, times the steps still to come, is twice a build's time. Two steps are enough where that is four builds' time; eight are waited for where it is close.
+3. **In the middle of a solve** that has taken ten builds' time in Python whatever was forecast. A wrong forecast then costs a tenth at most.
+4. **At the start of a later solve,** once the solves so far have taken as long in Python as a build. This is what a study does.
+5. **At a later run of the script.** A script that is run again makes one solve each time, so a note is kept with the compiled code under a name made of the script and the kinds of its components: how long a run took in Python, how long a run took on compiled code, and the time in Python added up over the runs. Once that reaches a build's time, the next run starts on compiled code; once both ways have been timed, later runs take the faster one. Editing numbers in the script keeps the note.
 
-**Why this is not 10x or 100x for every model.** A first solve is reading and compiling, which depend on how much code there is and not on how long the solve is, followed by the solve on quick code, which is 30 to 100 times faster than 5.0.1. For a solve that takes 5.0.1 a time T, with S for the reading and compiling, the speedup is T / (S + T/50) or so. S is 0.4 s for a small model, and for the private model a third of what 5.0.1 takes for its shortest flight. So a solve that 5.0.1 finishes in 0.03 s is slower the first time (0.37 s), one of 1.5 s is 3.8x faster, the long flight of the private model is 12x and its flight with located switches 21x. Ten times needs a solve that takes 5.0.1 about ten times S.
+A build is expected to take 0.22 s and 0.0006 s more for each State and attribute the components read or write, which fits the builds of the examples as they are now.
 
-**What would lower S, and was not built.** These are estimates from the measurements above.
+Only measured times are kept in the note. A first version also kept the forecast of a solve that got its code part of the way, as its time in Python. On `vehicle.py located` that forecast was 1 s, the compiled run took 1.14 s, and the third run of the script was sent back to Python, where it took 61 s. A solve is now never sent to Python on a forecast, a solve that looks twice as long as the one that was timed gets code again, and rule 3 bounds what any wrong forecast can cost.
 
-- *One step loop for all models.* The step loop's logic is the same for every model, yet it is read for each one, because its sizes are part of the code. With sizes read when the code runs, it would be compiled once for a computer, and a small model's first run ever would take about 0.1 s. The compiler has no arrays whose size is unknown when code is made; that is the work.
-- *Writing program text without llvmlite's objects.* In a test program of 190,000 instructions, about what the private model's first solve makes, the objects take 0.42 s to make and 0.2 s to write out. A writer that keeps only text could save about a fifth of that model's first solve.
-- *Keeping a whole model between runs.* Later runs still read the model, because what the code depends on is only known by reading it. A name for a model made from its wiring would let later runs skip the reading: about half of a later run's first solve.
-- *The faster code built in the background.* A study waits once for its faster code. Building it on another thread while quick code runs would hide that wait. A thread still compiling when the script ends, or when a process forks, has to be waited for or it can crash the exit, so this was left out.
-- *Short solves in Python first.* Solving a short first solve the old way would cost nothing to start. Its numbers would differ in the last digits from the compiled repeats that follow, and single steps on compiled pieces (35 to 50 microseconds each) do not give the loop's numbers on every model either: 8e-12 and 5e-6 apart on two examples. It is listed under "For the owner to decide".
+First solve of a script, run after run (ms):
+
+| Script | 5.0.1 | Run 1 | Run 2 | Run 3 | Run 4 | Run 5 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `12heat_transfer` | 540 | 551 | 249 | 104 | 103 | 104 |
+| `7pump_transient` | 372 | 374 | 288 | 86 | 87 | 88 |
+| `17balloon` | 288 | 308 | 275 | 84 | 82 | 81 |
+| `1simple_pipe` | 186 | 191 | 194 | 230 | 86 | 85 |
+| `10custom_component` | 99 | 99 | 99 | 96 | 100 | 102 |
+| `2node_inertia` | 741 | 827 | 814 | 819 | 815 | 822 |
+
+`10custom_component` is over in less time than its code could be loaded, so it stays in Python. `2node_inertia` is the case the rules cannot see coming: its first steps promise a long solve, code is made, and the compiled loop then does not take this network (its Lookups choose their inputs while they run), so the build is lost at every run: a tenth of the solve, 0.08 s.
+
+A first solve and a later solve of the same network agree to rounding when one ran in Python and the other on compiled code: identical for most examples, 4e-9 for `6bang_bang_control`, 1.8e-6 for `25sudden_valve_opening`. Two solves on the same code are identical, as before.
+
+### What a build costs
+
+| First solve, first run ever, code made at the start | 5.0.1 | Compiled before the first step, as it first was | Quick build, nothing left behind, one discarded pass | Now |
+| --- | --- | --- | --- | --- |
+| `33predator_prey` | 1.59 s | 1.02 s | 0.41 s | 0.21 s |
+| `21gas_turbine` | 1.17 s | 0.96 s | 0.49 s | 0.27 s |
+| `18relief_valve` | 0.97 s | - | 0.50 s | 0.29 s |
+| `32stock_market` | 2.08 s | - | 0.46 s | 0.26 s |
+| A private vehicle model, against 5.0.1 | 1.0x | 1.3x | 3.1x | 3.3x to 3.5x |
+
+What was done, in order:
+
+1. **A quick build first.** The first code of a model is made with next to no optimizing, and the faster code only when it will pay. For this the two kinds of code must agree to the last bit, and at first they did not: an optimized build replaced `sin` and `cos` of one angle by one routine that gives other last digits. Compiled code now calls the C library's routines, the ones Python's `math` calls, under names of FullFlow's own that the optimizer knows nothing about.
+2. **Nothing left behind by a build.** A build kept hundreds of thousands of objects alive for the life of the model, through the saved errors of branches that could not be compiled, and Python's garbage collector spent a fifth of a first solve of the private model looking through them.
+3. **Parsed source let go when a solve ends.** The source files a build reads were kept parsed for the life of the process: 60,000 syntax nodes for a small example. A first transient solve of `linearization/2transient` left 102,000 objects behind (5.0.1: 3,500) and now leaves 27,000, the functions it read. On the private model what is left behind fell to under two fifths, and a full pass of Python's garbage collector in its process takes a little over half as long.
+4. **No range check for a loop's counter.** A counter that runs from 0 to the length of the array it indexes cannot be out of range. The step loop is written with such loops; its code went from 24,900 instructions to 5,000, and reading it from 0.21 s to 0.15 s.
+5. **A loop read once.** The names a loop changes, and their types, decide its code. They were found by a pass through the loop whose code was thrown away. Now the names the loop's statements assign are taken, each with the type it comes in with, and the pass made for them is kept when it shows that they were the right ones: 179 of the step loop's 187 loops. Reading the step loop went from 0.15 s to 0.09 s.
+6. **A function parsed from its own lines.** A function was looked up in the parsed file it lives in, and the step loop's files are thousands of lines. Its own lines are parsed now; only a lambda still needs the whole file. 0.03 s for a small model.
+7. **The same code at every run.** Two places took names or States in the order of a set, which is another order in every process, so the same model became other code at each run and its kept code was never found again: the slots of steps that run in Python, and, after change 5, the names a loop carries. Both follow the order of the network or of the function now, and a test compiles one model under three hash seeds.
+
+Where a small model's first build goes now, 0.20 s for `33predator_prey`:
+
+| Part | Share |
+| --- | --- |
+| Reading the loop of plain steps | 40% |
+| Reading the loop of special steps (a first step, a switch, a command) | 30% |
+| LLVM: parsing the text, checking it, making machine code | 20% |
+| Writing the text of the programs | 11% |
+| Reading the model | 7% |
+| Other small entries | 9% |
+
+The parts add up to more than the whole, since LLVM and the text are also inside the entries. On later runs the two loops are loaded without being read, and the first solve takes 0.07 s.
+
+### What is not done, and what it would give
+
+- **One step loop for all models.** The two loops are the same logic for every model, and are 70% of a small model's build. They are compiled for each model because the plan of a model, 65 numbers and tables, is written into their code as constants, and because the compiler makes arrays of a size it knows while it reads. One program for all models needs the plan's numbers and tables in memory that the code reads when it runs, and arrays whose size is read then. A small model's first solve would be about 0.05 s on the first run ever. This rewrites the 1,200 lines of the step loop and the 1,700 that prepare its plan, and was not started.
+- **The loop of special steps made when one is needed.** A first solve with no switch in it would save the 30% above. The loop is used at the start of every later solve, so it would be made then.
+- **The private model read once.** Its first reading shows an order of the components that the trace of one evaluation missed, and it is read again in that order: a fifth of its build. The extra dependencies could be kept in the note between runs; on a first run ever nothing would change.
+- **A leaner writer of program text, a whole model kept between runs, the faster code built in the background:** as before, not done. The second would let a later run skip reading the model, which is most of what is left of its first solve.
 
 ## Steady solves
 
@@ -330,15 +378,15 @@ The five calls of `2transient` take 55 ms on the first run of the script and 81 
 
 ## Whole scripts
 
-| Script, from start to finish | 5.0.1 | First run ever | Later runs | Of which imports |
+| Script, from start to finish | 5.0.1 | First run ever | Fourth run | Of which imports |
 | --- | --- | --- | --- | --- |
-| `33predator_prey` | 3.64 s | 1.82 s | 1.15 s | 0.55 s |
-| `24closed_loop_control` | 0.76 s | 1.04 s | 0.76 s | 0.56 s |
-| `10custom_component` | 0.39 s | 0.73 s | 0.37 s | 0.20 s |
-| `21gas_turbine` | 4.00 s | 3.38 s | 2.96 s | 2.2 s |
-| `vehicle.py` | 3.27 s | 1.06 s | 0.64 s | 0.20 s |
+| `33predator_prey` | 3.88 s | 1.41 s | 1.25 s | 0.55 s |
+| `24closed_loop_control` | 0.85 s | 0.89 s | 0.83 s | 0.56 s |
+| `10custom_component` | 0.40 s | 0.42 s | 0.38 s | 0.20 s |
+| `21gas_turbine` | 4.32 s | 3.25 s | 3.16 s | 2.2 s |
+| `vehicle.py` | 3.39 s | 1.06 s | 0.67 s | 0.20 s |
 
-Imports are now most of a short script: FullFlow 0.20 s, FullPlot 0.35 s, ThermoProp 1.7 s. `33predator_prey` solves twice with a different constant, so its second solve is read again, and both solves write a full history.
+Imports are now most of a short script: FullFlow 0.20 s, FullPlot 0.35 s, ThermoProp 1.7 s. `33predator_prey` solves twice with a different constant, so its second solve is read again, and both solves write a full history. The run at which a short script's code is made, the third for `24closed_loop_control` and `10custom_component`, takes 0.1 to 0.2 s longer once.
 
 ## Tried without gain
 
@@ -357,19 +405,21 @@ Imports are now most of a short script: FullFlow 0.20 s, FullPlot 0.35 s, Thermo
 
 ## Not done
 
+- One step loop for all models, the loop of special steps made only when one is needed, the private model read once, a leaner writer of program text, a whole model kept between runs, and the faster code built in the background: see "First solve".
 - For located switches: an iteration matrix that moves exactly between step sizes, and a curved model to place the trial steps. The faster method the owner approved turned out not to hold for the private model; see "Why events cost what they cost".
 - The steady Newton loop in compiled code, and the solver's view of a steady network kept between solves: see "Why a steady solve is not 100 times faster".
 - Linearization on compiled code: see "Linearization".
 - Four of the five hand-written C versions. `context/limits` has `33predator_prey`: FullFlow's repeat takes 8 to 10 times as long as the C program, not twice.
-- A step loop compiled once for all models, a leaner writer of program text, a whole model kept between runs, and the faster code built in the background: see "First solve".
 - Objects built inside compiled code, for functions that return one.
-- The old solver paths are still there. Networks the compiled loop cannot take use them.
+- The old solver paths are still there, and are now also what a short first solve runs on. Networks the compiled loop cannot take use them too.
+- A network with a Sensor that anchors a balance makes its code again at every solve, a fifth of its repeat (`testing/1test_data_anchoring`).
 
 ## For the owner to decide
 
-Decided so far: a faster method for located switches was approved, and was then found not to hold for the private model (see "Why events cost what they cost"); compiled code is kept in one folder, `fullflow_cache`, where Python is started; `accuracy` stays and is to be finished; `uv.lock` waits. The lowest `llvmlite` stays at 0.44: the tests pass on 0.44, 0.46 and 0.50, and a higher minimum would leave Intel Macs without a wheel.
+Decided so far: a faster method for located switches was approved, and was then found not to hold for the private model (see "Why events cost what they cost"); compiled code is kept in one folder, `fullflow_cache`, where Python is started; `accuracy` stays and is finished; `uv.lock` waits. The lowest `llvmlite` stays at 0.44: the tests pass on 0.44, 0.46 and 0.50, and a higher minimum would leave Intel Macs without a wheel. First solves come before repeated ones: a solve starts in Python and code is made when it pays, which settled the two questions that were open here (a short first solve is no longer compiled, and a model's code is made when a study or the script's runs have paid for it).
 
-Open:
+What follows from that decision, for the owner to know:
 
-1. **A short solve the first time a model is run.** It now takes 0.37 to 0.57 s for a small model, where 5.0.1 takes 0.02 to 0.3 s, because the model is compiled before it is solved. Solving short first solves the old way would remove that. The first solve's numbers would then differ from a repeat's in the last digits, about as far as this version differs from 5.0.1. Recommended: leave it as it is.
-2. **The second solve of the target "repeat".** `GOALS.md` calls a repeat "a second solve in the same process". The first repeats of a model now run quick code (33x for the private model's shortest flight, 52x for `vehicle.py`), and the 100x starts when the faster code is made: at the fifth flight of the private model the first time its code is seen on a computer, and from the first solve on later runs of a study. Making the faster code before the first solve, as before, gives 100x at the second solve and adds its build time to every first solve of a new model (0.3 to 0.6 s for an example, more than the whole first solve for the private model).
+1. **A first solve in Python and a later one on compiled code agree to rounding, not to the last bit.** Identical for most examples, up to 1.8e-6 of a track's largest value on one. Two solves on the same code are identical.
+2. **The "repeat" of the targets is a repeat in a study.** `GOALS.md` calls a repeat "a second solve in the same process". For a model whose solve is short, the second solve is still in Python; the 100x starts when the solves have added up to a build (the fourth solve of `10custom_component`, the second of `7pump_transient`), and when the faster code of a study is made after that.
+3. **The folder `fullflow_cache` now also holds a small note for each model,** in `notes/`: how long its runs took. Deleting the folder is still safe; the notes are made again.
