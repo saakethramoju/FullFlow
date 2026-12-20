@@ -86,6 +86,7 @@ class SteadyRows:
         self.rebuilds = 0
         self.varying = set()        # ids of States whose values changed after code was made for them
         self.varying_attributes = {}    # the same for plain attributes: (id(owner), name) -> owner
+        self.changes = None         # what the solves found that code must not take as fixed; see ``runtime.Changes``
         self.loaded = False         # the buffers hold the network's values
         self.checked = False        # every assumption was checked in this solve
         self.ahead = False          # the buffers hold values the network does not
@@ -111,6 +112,8 @@ class SteadyRows:
             # Another network than was solved before: what was learned about that one is dropped.
             self.forget()
         self.structure = structure
+        if self.changes is not None:
+            self.changes.checks += 1
         program = self.program if self.compiled is not None else self.schedule
         if program is None:
             return
@@ -136,6 +139,7 @@ class SteadyRows:
         self.loaded = self.checked = self.ahead = False
         self.varying = set()
         self.varying_attributes = {}
+        self.changes = None
 
     def finished(self, cache):
         """A solve ended: keep its schedule and its time, and choose once both ways were timed."""
@@ -219,6 +223,10 @@ class SteadyRows:
             self._drop("its components were put in a new order each time code was made for it")
             return None
         if self.compiled is None:
+            if not self.calls:
+                # Python evaluates this solve's first point. The code is then made from what the
+                # model's own code gives its States, not from what a restore left in them.
+                return None
             self.due = False
             # The solve that makes the code also runs it for the first time: it is timed for neither way.
             self.mixed = True
@@ -226,10 +234,18 @@ class SteadyRows:
                 return None
         if not self.loaded and not self._load(cache, max_passes, tolerance):
             return None
-        rows = self.compiled.residual(x)
+        compiled = self.compiled
+        rows = compiled.residual(x)
         self.ahead = True
         if rows is None:
             # A point the code cannot evaluate, such as one where a component stops with an error.
+            return None
+        if (compiled.python_steps or compiled.load_steps) and compiled.changed_while_running():
+            # A component that runs in Python gave a State another value than the code took as
+            # fixed: these rows are not the model's. Python evaluates the point, and new code is made.
+            self.ahead = False
+            self.loaded = self.checked = False
+            self.mixed = True
             return None
         self.calls += 1
         self.used = True
@@ -237,10 +253,15 @@ class SteadyRows:
 
     def _read_as_it_runs(self, cache):
         """Tell a cache what earlier solves saw change; a steady solve may start with a new cache."""
+        from . import runtime
+
         if self.varying:
             cache.__dict__.setdefault("_varying_states", set()).update(self.varying)
         if self.varying_attributes:
             cache.__dict__.setdefault("_varying_attributes", {}).update(self.varying_attributes)
+        if self.changes is None:
+            self.changes = runtime.Changes()
+        cache._changes = self.changes
 
     def _build(self, cache, max_passes, tolerance):
         from . import runtime
@@ -275,6 +296,10 @@ class SteadyRows:
         if compiled.load(0.0, every=not self.checked):
             self.loaded = self.checked = True
             return True
+        if not self.calls and not compiled.stale:
+            # The model's own code may put back what the code was made for, as it does after a
+            # restore: Python evaluates this solve's first point, and the code is asked again.
+            return False
         # A value the code was made for has changed. What changes is read by the next code
         # as it runs; changes of another kind make new code a few times at most.
         if runtime.read_what_changed(cache, compiled):

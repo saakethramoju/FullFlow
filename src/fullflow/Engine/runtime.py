@@ -5,6 +5,7 @@ from __future__ import annotations
 import gc
 import sys
 import time
+import types
 from contextlib import contextmanager
 
 from fullflow.Solvers.equations import _is_unassigned_state_error
@@ -393,7 +394,14 @@ def _compiled_program(cache, max_passes: int, tolerance: float, dt: float):
     checked = checked_this_solve(cache, compiled)
     if compiled.load(dt, every=not checked):
         cache._checked_compiled = compiled
+        cache.__dict__.pop("_asked_again", None)
         return compiled
+    if not compiled.stale and cache.__dict__.get("_asked_again") is not compiled:
+        # The model's own code may put back what the code was made for, as it does after a
+        # restore: Python evaluates this point, and the code is asked again at the next.
+        cache._asked_again = compiled
+        return None
+    cache.__dict__.pop("_asked_again", None)
     # A value the code was compiled for has changed. What changes is read as the code
     # runs from now on; changes of another kind compile again a few times at most.
     if not read_what_changed(cache, compiled):
@@ -414,13 +422,96 @@ def _compiled_program(cache, max_passes: int, tolerance: float, dt: float):
     return compiled
 
 
-def read_what_changed(cache, compiled):
-    """Have the next code read as it runs what ``compiled`` took as fixed and found changed.
+# A value that code cannot read as it runs gets new code at this many solves in a row; from the
+# next on, what reads it runs in Python.
+_IN_A_ROW = 3
+# Two solves count as following each other when at most this many full checks lie between
+# them: ``initialize`` and ``solve`` each make one.
+_APART = 2
 
-    That is States, and numbers and tables of floats that components hold as plain
-    attributes. True when there is something of the kind: code made now also fits the
-    values these take later. False when the change is of another kind, such as a list
-    or a whole number, which new code would take as fixed again.
+
+class Changes:
+    """What a network's solves found that compiled code must not take as fixed.
+
+    Code takes a name, a list or an object as fixed and is made again when it has
+    another value at the start of a solve. A study that gives one of them another
+    value at one solve after another would have code made at each: after
+    ``_IN_A_ROW`` such solves in a row the value is ``unreadable``, and the
+    components that read it run in Python while the others stay compiled. A State
+    that got another name or object while the model was solved is unreadable at once.
+    """
+
+    # Network snapshots need not look inside.
+    _holds_no_states = True
+
+    def __init__(self):
+        self.checks = 0         # full checks of the code so far: one where each solve starts
+        self.seen = {}          # key of an assumption -> (solves in a row at which it failed, the check of the last)
+        self.unreadable = {}    # key -> (why what reads it runs in Python, the object that holds it)
+
+    def __reduce__(self):
+        # The keys name this network's own objects: a copy of the network starts without them.
+        return Changes, ()
+
+    def failed(self, key, guard) -> None:
+        """The assumption ``guard`` did not hold at the start of a solve, or between two of its steps."""
+        if _program_text(guard):
+            # A function or a class written again, as in a notebook: new code each time.
+            return
+        row, last = self.seen.get(key, (0, None))
+        row = row + 1 if last is not None and self.checks - last <= _APART else 1
+        self.seen[key] = (row, self.checks)
+        if row > _IN_A_ROW:
+            self.unreadable.setdefault(key, (_why(guard), guard.owner))
+
+
+def changes_of(cache) -> Changes:
+    """The ``Changes`` of the network that ``cache`` serves, made when first asked for."""
+    changes = cache.__dict__.get("_changes")
+    if changes is None:
+        changes = cache._changes = Changes()
+    return changes
+
+
+def _program_text(guard) -> bool:
+    """Whether ``guard`` assumed a function, a method or a class that a module or a class holds."""
+    from .compiler.context import _Namespace
+
+    if isinstance(guard.owner, types.FunctionType):
+        # The code and the default values of a function.
+        return True
+    if not isinstance(guard.owner, (_Namespace, types.ModuleType, type)):
+        return False
+    return isinstance(guard.value, (types.FunctionType, types.MethodType, type, staticmethod,
+                                    classmethod, property))
+
+
+def _why(guard) -> str:
+    """Why code no longer takes as fixed what ``guard`` assumed, for the solver's notes."""
+    from fullflow.System.State import State
+    from .compiler.context import _Namespace
+
+    owner = guard.owner
+    if isinstance(owner, State):
+        what = "a State whose value is not a number"
+    elif isinstance(owner, _Namespace):
+        what = f"{guard.name}, which a module holds"
+    else:
+        # What a tuple's items are and whether an object holds a name itself are asked of a stand-in.
+        inner = getattr(owner, "owner", None)
+        name = getattr(owner, "name", None) if inner is not None else guard.name
+        what = f"{name} of a {type(owner if inner is None else inner).__name__}"
+    return f"it reads {what} that got another value at the start of one solve after another"
+
+
+def read_what_changed(cache, compiled):
+    """Deal with what ``compiled`` took as fixed and found changed, so that new code fits longer.
+
+    A State with a number, and a number or a table of floats that a component holds as a
+    plain attribute, are read by the next code as it runs. Anything else, such as a
+    name or a list, is taken as fixed again and counted by the network's ``Changes``.
+    True when something that changed was found. False when nothing was: the code is
+    then made again a few times at most.
     """
     states = compiled.changed_states()
     if states:
@@ -430,7 +521,12 @@ def read_what_changed(cache, compiled):
         cache.__dict__.setdefault("_varying_attributes", {}).update(attributes)
         # A later run of the script starts with these read as its code runs.
         _keep_reads(cache)
-    return bool(states or attributes)
+    others = compiled.changed_otherwise(attributes)
+    if others:
+        changes = changes_of(cache)
+        for key, guard in others.items():
+            changes.failed(key, guard)
+    return bool(states or attributes or others or compiled.stale)
 
 
 def forget_compiled(cache, compiled):
@@ -495,6 +591,10 @@ def check_compiled_again(cache):
     cache.__dict__.pop("_entries_checked", None)
     cache.__dict__.pop("_unfit_entries", None)
     cache.__dict__.pop("_unfit_solve", None)
+    cache.__dict__.pop("_asked_again", None)
+    changes = cache.__dict__.get("_changes")
+    if changes is not None:
+        changes.checks += 1
     entry = cache.__dict__.get("_compiled_transient")
     if entry is not None and entry[1] is not None:
         entry[1].forget_outside()

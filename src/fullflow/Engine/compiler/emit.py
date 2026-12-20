@@ -45,7 +45,7 @@ class Scalar:
     as the counter of a loop does inside its body; None when nothing is known.
     """
 
-    __slots__ = ("kind", "value", "tangent", "numpy", "within")
+    __slots__ = ("kind", "value", "tangent", "numpy", "within", "whole")
 
     def __init__(self, kind, value, tangent=None, numpy=False):
         self.kind = kind
@@ -53,6 +53,8 @@ class Scalar:
         self.tangent = tangent
         self.numpy = numpy
         self.within = None
+        # A float that Python may hold as a whole number: asking which it is cannot be compiled.
+        self.whole = False
 
     def __repr__(self):
         return f"Scalar({self.kind}{', np' if self.numpy else ''})"

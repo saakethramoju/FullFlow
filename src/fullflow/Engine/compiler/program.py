@@ -38,6 +38,12 @@ _BUFFERS = ("values", "values_t", "previous", "second", "x", "x_t", "out", "out_
             "held_out", "keep_values", "keep_previous", "keep_second", "work")
 
 
+# Why a step runs in Python that reads a State which got another name or object while the model was solved.
+_CHANGED = "it reads a State whose value is not a number and changes while the model is solved"
+# Why a step that reads what a step in Python gives a State runs in Python too.
+_GIVEN = "it reads a State whose value is not a number and is set by a component that runs in Python"
+
+
 class CompileFailure(Exception):
     """The network cannot be compiled; the reason names the place."""
 
@@ -175,9 +181,15 @@ class CompiledTransient:
         self.layout.live_buffers = lambda: self.__dict__.get("buffers")
         self.table_readers = {}     # (id(owner), name, index) of a table read in place -> [(function, its number for it)]
         self.python_steps = {}      # step index -> reason it runs in Python
+        # What this code must not take as fixed, as ``Context.unreadable`` has it: what the
+        # network's solves found so far, and what the steps that run in Python give to States.
+        changes = cache.__dict__.get("_changes")
+        self.unreadable = dict(changes.unreadable) if changes is not None else {}
+        self.stale = False          # found out of date while it ran: not loaded again
         self.python_branches = []   # why branches that return to Python when taken could not compile
         self.entry_contexts = []    # assumptions of extra entries, checked by their users
         self.python_io = {}         # step index -> (read slot keys, written slots)
+        self.python_writes = {}     # step index -> keys of all it writes, numbers or not
         self.step_writes = {}       # step index -> slot keys it writes
         self.step_io = {}           # step index -> (keys read before written, keys written)
         # Python steps whose inputs stay fixed while Newton iterates: run once per load.
@@ -222,6 +234,11 @@ class CompiledTransient:
             # or Python steps move out of the iteration.
             self._discard(read)
             read = self._read(0)
+        # A step read before a later one turned out to run in Python may have taken as fixed a
+        # name or an object which that one gives a State: it is read again, and runs in Python too.
+        while not self.unreadable.keys().isdisjoint(read[2].guards):
+            self._discard(read)
+            read = self._read(0)
         if reorder:
             try:
                 self._reorder()
@@ -236,6 +253,7 @@ class CompiledTransient:
         self.compile_seconds = time.perf_counter() - started
         self.contexts = (plain_context,)
         self.schedule_holds = self._schedule_holds()
+        self.differences = self._objects_passed()
         self.compiled_sequence_steps = tuple(
             index for index in range(len(self.steps))
             if index not in self.python_steps and index not in self.load_steps
@@ -382,6 +400,7 @@ class CompiledTransient:
         })
         context.tangent_slots = tangent_slots
         context.fixed = self.fixed
+        context.unreadable = self.unreadable
         context.marks = self.cache.__dict__.get("_varying_attributes") or {}
         context.varying = context.marks or None
         # Code of a component's own that runs between steps can give a table other numbers at any
@@ -628,10 +647,10 @@ class CompiledTransient:
                         context.reset(context_mark)
                         self.python_steps[index] = describe(error)
                         self._python_slots(index)
+                        self._given_in_python(index)
                         self._emit_python_step(code, function, context, index)
                 if index in self.python_steps:
-                    self.step_writes[index] = {(id(slot.owner), slot.name)
-                                               for slot in self.python_io[index][1]}
+                    self.step_writes[index] = set(self.python_writes[index])
                 else:
                     self.step_writes.setdefault(index, set()).update(self.layout.written - before)
                 if not width:
@@ -882,6 +901,44 @@ class CompiledTransient:
             self.layout.write(slot)
             write_slots.append(slot)
         self.python_io[index] = (tuple(read_keys), tuple(write_slots))
+        # Everything the step gives, also what is not a number and so has no slot.
+        given = {(id(slot.owner), slot.name) for slot in write_slots}
+        for item in writes:
+            if type(item) is Attribute:
+                owner = item._owner()
+                if owner is not None:
+                    given.add((id(owner), item.name))
+            elif isinstance(item, State):
+                given.add((id(item), "_value"))
+        self.python_writes[index] = given
+
+    def _given_in_python(self, index):
+        """Keep compiled steps from taking as fixed what step ``index``, which runs in Python, gives a State.
+
+        A number it gives is read from the buffers after it ran. A name, a list or
+        another object is not a number the buffers can hold, and the step gives
+        another one whenever it likes: a step that reads such a State runs in Python too.
+        """
+        from fullflow.System.State import State
+        from .context import value_kind
+
+        for component in self._step_components(index):
+            for item in self.program.trace.writes.get(id(component), ()):
+                if isinstance(item, State) and item._expr is None and value_kind(item._value) is None:
+                    self.unreadable.setdefault((id(item), "_value"), (_GIVEN, item))
+
+    def _objects_passed(self):
+        """Whether a step in Python reads a name or an object that another step in Python gives.
+
+        The derivatives the code works out follow numbers from step to step. What
+        goes from one step to another as an object they do not follow, so a
+        Jacobian is then made from differences of the rows, which do.
+        """
+        given = set()
+        for index in self.python_steps:
+            slots = {(id(slot.owner), slot.name) for slot in self.python_io[index][1]}
+            given |= self.python_writes.get(index, set()) - slots
+        return bool(given) and any(given.intersection(self.python_io[index][0]) for index in self.python_steps)
 
     def _in_network_order(self, items):
         """States and attributes of a trace in the order the network holds them, the same at every run."""
@@ -1041,7 +1098,7 @@ class CompiledTransient:
 
     # ---- Running -----------------------------------------------------------------------
     def guards_hold(self, every=True):
-        return all(context.guards_hold(every) for context in self.contexts)
+        return not self.stale and all(context.guards_hold(every) for context in self.contexts)
 
     def assumptions_hold(self, every=True):
         """``guards_hold`` for the program and every entry made from it, each assumption checked once.
@@ -1050,6 +1107,8 @@ class CompiledTransient:
         """
         from .context import _changes_between_steps, _same, guards_hold, split_guards
 
+        if self.stale:
+            return False
         contexts = self.contexts + tuple(self.entry_contexts)
         mark = (len(contexts), sum(len(context.guards) for context in contexts))
         saved = self.__dict__.get("_assumptions")
@@ -1241,7 +1300,7 @@ class CompiledTransient:
         left out: where the code still reads one of those as fixed, it cannot read
         it any other way.
         """
-        from .context import _OWN_NAMES, _READ_NUMBERS, _Namespace, check, item_kinds, lies_ready
+        from .context import _OWN_NAMES, _READ_NUMBERS, _Namespace, check, item_kinds, lies_ready, read_number
 
         known = self.cache.__dict__.get("_varying_attributes") or ()
         found = {}
@@ -1259,7 +1318,7 @@ class CompiledTransient:
                 except AttributeError:
                     continue
                 if type(before) in _READ_NUMBERS:
-                    if type(now) not in _READ_NUMBERS:
+                    if not read_number(now):
                         continue
                 elif type(before) is np.ndarray:
                     if not lies_ready(now):
@@ -1270,15 +1329,68 @@ class CompiledTransient:
                     found[key] = guard.owner
         return found
 
+    def changed_otherwise(self, attributes=()):
+        """The assumptions that no longer hold and that code cannot stop making, as {key: guard}.
+
+        Left out are those ``read_what_changed`` deals with: a State that holds a
+        number now, which the next code reads as it runs, and ``attributes``.
+        """
+        from fullflow.System.State import State
+        from .context import check, value_kind
+
+        found = {}
+        for context in self.contexts + tuple(self.entry_contexts):
+            for key, guard in context.guards.items():
+                if key in found or key in attributes:
+                    continue
+                try:
+                    if check(guard):
+                        continue
+                except Exception:
+                    pass
+                owner = guard.owner
+                if type(owner) is State and guard.name == "_value" and value_kind(owner._value) is not None:
+                    continue
+                found[key] = guard
+        return found
+
+    def changed_while_running(self):
+        """Whether a State that the code took as fixed got another value while the code ran.
+
+        A step that runs in Python can do that. The code is then out of date however the
+        State stands at the next step: it is not loaded again, and the code made in its
+        place reads the State as it runs, or leaves what reads it to Python where the
+        State holds a name or an object.
+        """
+        from fullflow.System.State import State
+        from .context import value_kind
+
+        changed = self.changed_states()
+        if not changed:
+            return False
+        cache = self.cache
+        cache.__dict__.setdefault("_varying_states", set()).update(changed)
+        changes = cache.__dict__.get("_changes")
+        for context in self.contexts + tuple(self.entry_contexts):
+            for key, guard in context.guards.items():
+                state = guard.owner
+                if (key[0] in changed and type(state) is State and guard.name == "_value"
+                        and value_kind(state._value) is None):
+                    if changes is None:
+                        from fullflow.Engine.runtime import changes_of
+
+                        changes = changes_of(cache)
+                    changes.unreadable.setdefault(key, (_CHANGED, state))
+        self.stale = True
+        return True
+
     def store(self):
         """Write the values of the last evaluation back into the States.
 
         False when a value compiled as fixed changed during the step; the
         step must then be solved again in Python.
         """
-        changed = self.changed_states()
-        if changed:
-            self.cache.__dict__.setdefault("_varying_states", set()).update(changed)
+        if self.changed_while_running():
             return False
         self.layout.scatter(self.buffers)
         self.refresh_caches()

@@ -376,6 +376,16 @@ class Transient:
             worth_of(self.network).begin(cache, left)
             special = self._single_steps(cache, switches, state_settings) if not statistics else None
             started = special is not None and special.initialize(t, settings.rtol, pinned)
+            if quick and not started and special is not None and special.unfit:
+                # The model's own code may put back what the code was made for, as it does after
+                # a restore: Python evaluates the network once, and the code is asked again.
+                try:
+                    self.evaluator.run(max_passes=state_settings.max_passes,
+                                       tolerance=state_settings.tolerance, cache=cache)
+                except Exception:
+                    pass
+                else:
+                    started = special.initialize(t, settings.rtol, pinned)
             if not started and special is not None and special.unfit:
                 # An input has a new value: code made for it starts the solve instead.
                 special = self._single_steps(cache, switches, state_settings, changed=True)

@@ -1177,7 +1177,7 @@ class Library:
     def select_item(self, reader, items, index):
         """``items[index]`` for a known sequence and a runtime index, by branches."""
         code = reader.code
-        index = code.as_int(index)
+        index = self.whole_number(code, index)
         n = len(items)
         b = code.builder
         position = b.select(b.icmp_signed("<", index.value, I64(0)), b.add(index.value, I64(n)), index.value)
@@ -1279,7 +1279,7 @@ class Library:
         total = I64(0)
         for axis, scalar in offsets:
             n = array.shape[axis]
-            value = code.as_int(scalar).value if scalar.kind != "b" else None
+            value = self.whole_number(code, scalar).value if scalar.kind != "b" else None
             if value is None:
                 raise Unsupported("boolean index")
             within = scalar.within if scalar.kind == "i" else None
@@ -1616,7 +1616,7 @@ class Library:
     def builtin_range(self, reader, args, kwargs):
         if not contains_runtime(args):
             return range(*[self._known_int(reader, a) for a in args])
-        values = [reader.code.as_int(self.number(reader, a)) for a in args]
+        values = [self.whole_number(reader.code, self.number(reader, a)) for a in args]
         if len(values) == 1:
             return _RuntimeRange(0, values[0], 1)
         if len(values) == 2:
@@ -1630,7 +1630,18 @@ class Library:
         value = self.value_of(reader, value)
         if not runtime(value):
             value = self.scalar_constant(reader, operator.index(value))
-        return reader.code.as_int(value)
+        return self.whole_number(reader.code, value)
+
+    def whole_number(self, code, value):
+        """A runtime number as an integer, where Python takes whole numbers only: a count or a position.
+
+        A number that is read as a float although Python may hold it as a whole
+        number is not taken: Python stops with an error when it is a float, which
+        the code could not tell from the whole number.
+        """
+        if getattr(value, "whole", False):
+            raise Unsupported("a number that changes between solves is used as a count or a position")
+        return code.as_int(value)
 
     def _known_int(self, reader, value):
         value = self.value_of(reader, value)
@@ -1689,13 +1700,18 @@ class Library:
     def builtin_isinstance(self, reader, args, kwargs):
         value, kind = args
         if runtime(value):
-            return isinstance(representative(value), kind)
+            found = isinstance(representative(value), kind)
+            if getattr(value, "whole", False) and found != isinstance(0, kind):
+                raise Unsupported("asking whether a number that changes between solves is a whole number")
+            return found
         return isinstance(value, kind)
 
     def builtin_type(self, reader, args, kwargs):
         if len(args) != 1:
             raise Unsupported("type() with three arguments")
         if runtime(args[0]):
+            if getattr(args[0], "whole", False):
+                raise Unsupported("asking for the type of a number that changes between solves")
             return type(representative(args[0]))
         return type(args[0])
 

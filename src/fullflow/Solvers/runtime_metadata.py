@@ -17,7 +17,8 @@ from .equations import component_balances
 # a cache, as a copy of its network makes one, starts without it and makes its own when it pays.
 _COMPILED = ("_compiled_transient", "_compiled_reason", "_compiled_rebuilds", "_checked_compiled",
              "_plain_steps", "_plain_steps_reason", "_lanes", "_early_steps", "_varying_states",
-             "_varying_attributes", "_entries_checked", "_unfit_entries", "_unfit_solve")
+             "_varying_attributes", "_entries_checked", "_unfit_entries", "_unfit_solve", "_changes",
+             "_asked_again")
 
 
 class RuntimeMetadata:

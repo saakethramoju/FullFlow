@@ -1210,7 +1210,7 @@ class TransientStepSolve:
         # Only a compiled program gets here, so the compiler is installed.
         from fullflow.Solvers.transient.lane import EXACT
 
-        if EXACT:
+        if EXACT and not compiled.differences:
             result = compiled.jacobian(x)
             jacobian = None if result is None else result[1]
         else:

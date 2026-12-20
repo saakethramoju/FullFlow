@@ -28,7 +28,12 @@ from . import outside
 _KIND = {float: "f", bool: "b", int: "i"}
 _FLOATS = frozenset((float,))
 # Numbers held as plain attributes that code can read as it runs, in place of taking them as fixed.
-_READ_NUMBERS = (bool, float, np.float64, np.bool_)
+# A whole number is read as a float, as a State holds it: a study can then give floats and
+# whole numbers in turn. One too large for a float to hold exactly is left out.
+_READ_NUMBERS = (bool, float, int, np.float64, np.bool_)
+_EXACT = 2 ** 53
+# Those of them that the solver changes at events.
+_EVENT_NUMBERS = (bool, float, np.float64, np.bool_)
 # Attributes the solver changes between steps; they are read from slots.
 RUNTIME_ATTRIBUTES = frozenset({"_transient_dt"})
 _SLOT_ATTRIBUTES = {"_value": "values", "_previous": "previous", "_second_previous": "second"}
@@ -187,6 +192,11 @@ class Layout:
                 if found is not None and found[0] == slot.kind and not found[1]:
                     target[slot.offset] = value
                     continue
+                if (found == ("i", ()) and slot.kind == "f" and not isinstance(slot.owner, State)
+                        and -_EXACT <= value <= _EXACT):
+                    # A whole number where the code reads a float: the same number.
+                    target[slot.offset] = value
+                    continue
             if value is None and slot.name == "_second_previous":
                 # No second previous value yet: NaN until two steps have been accepted.
                 target[slot.offset:slot.offset + slot.size] = np.nan
@@ -292,11 +302,20 @@ def lies_ready(value):
             and value.ndim > 0 and value.size > 0)
 
 
-def item_kinds(value):
+def read_number(value, whole=True):
+    """Whether code can read the plain number ``value`` as it runs; a whole number only with ``whole``."""
+    kind = type(value)
+    if kind is int:
+        return whole and -_EXACT <= value <= _EXACT
+    return kind in _READ_NUMBERS
+
+
+def item_kinds(value, whole=True):
     """What each item of a tuple of tables and numbers is, or None for anything else.
 
     Such a tuple is what a component keeps when it works something out once and uses
-    it until its inputs change. Code can read each item as it runs.
+    it until its inputs change. Code can read each item as it runs. A whole number
+    counts as a float, and only with ``whole``.
     """
     if type(value) is not tuple or not value:
         return None
@@ -304,6 +323,10 @@ def item_kinds(value):
     for item in value:
         if lies_ready(item):
             kinds.append("table")
+        elif type(item) is int:
+            if not (whole and -_EXACT <= item <= _EXACT):
+                return None
+            kinds.append("f")
         elif type(item) in _READ_NUMBERS:
             kinds.append(number_kind(item)[0])
         else:
@@ -709,6 +732,11 @@ class Context:
         self.marks = {}
         self.varying_reads = 0
         self.in_place = False
+        # What must not be taken as fixed, as (id(owner), name) -> why: a value that a component
+        # running in Python changes while the model is solved, or that got another value at the
+        # start of one solve after another and cannot be read as the code runs. Code that needs
+        # one of these is not compiled.
+        self.unreadable = {}
         self.code = None
 
     def release(self):
@@ -757,6 +785,23 @@ class Context:
     def is_view(self, owner, name):
         return None
 
+    def guard_code(self, function):
+        """Assume that ``function`` still runs the code that was read.
+
+        A tool that loads an edited file again can give the same function other
+        code and other default values, as a notebook's autoreload does.
+        """
+        key = (id(function), "__code__")
+        if key in self.guards:
+            return
+        self.guards[key] = Guard(function, "__code__", function.__code__, None)
+        self.source_reads.add(key)
+        for name in ("__defaults__", "__kwdefaults__"):
+            value = getattr(function, name, None)
+            if value:
+                self._guard(function, name, value)
+                self.source_reads.add((id(function), name))
+
     def guard_closure(self, cell, value):
         self._guard(cell, "cell_contents", value)
 
@@ -798,7 +843,14 @@ class Context:
         elif isinstance(value, tuple) and _holds_containers(value):
             # A restored network holds equal copies of the lists and dictionaries inside.
             digest = _shallow(value)
-        self.guards[key] = Guard(owner, name, value, digest)
+        self._assume(key, Guard(owner, name, value, digest))
+
+    def _assume(self, key, guard):
+        """Record an assumption the code is made on, unless it is one that cannot be made."""
+        why = self.unreadable.get(key) if self.unreadable else None
+        if why is not None:
+            raise Unsupported(why[0])
+        self.guards[key] = guard
 
     # ---- Attributes ------------------------------------------------------------------
     def get_attribute(self, reader, owner, name):
@@ -893,7 +945,7 @@ class Context:
             except AttributeError:
                 value = _MISSING
             if value is not _MISSING:
-                if (self.runtime_numbers is not None and type(value) in _READ_NUMBERS
+                if (self.runtime_numbers is not None and type(value) in _EVENT_NUMBERS
                         and self.runtime_numbers(owner, name)):
                     return self.attribute_slot(reader, owner, name)
                 if isinstance(owner, (LocalList, LocalDict)):
@@ -922,7 +974,7 @@ class Context:
         it found: the class that holds it can be given another, and so can a class nearer ``kind``."""
         key = (id(kind), name)
         if key not in self.guards:
-            self.guards[key] = Guard(kind, name, getattr(kind, name, _MISSING), None)
+            self._assume(key, Guard(kind, name, getattr(kind, name, _MISSING), None))
             self.source_reads.add(key)
 
     def _no_own(self, owner, name, instance):
@@ -938,7 +990,7 @@ class Context:
             return
         key = (id(owner), name, "own")
         if key not in self.guards:
-            self.guards[key] = Guard(Own(owner, name), "held", False, None)
+            self._assume(key, Guard(Own(owner, name), "held", False, None))
 
     def held(self, reader, owner, name, value, source=False):
         """The plain value ``owner.name``: taken as fixed and assumed, or read as the code runs.
@@ -952,11 +1004,11 @@ class Context:
         if source:
             self.source_reads.add(key)
         marked = bool(self.varying) and key in self.varying
-        if marked and number_kind(value) is not None and not isinstance(value, np.ndarray):
+        if marked and read_number(value):
             self.varying_reads += 1
-            return self.attribute_slot(reader, owner, name)
+            return self.number_slot(reader, owner, name, value)
         if marked or self.in_place:
-            kinds = None if lies_ready(value) else item_kinds(value)
+            kinds = None if lies_ready(value) else item_kinds(value, whole=marked)
             if kinds is not None or lies_ready(value):
                 self.varying_reads += 1
                 # Code that goes on to store the attribute is read again, from a slot.
@@ -1102,6 +1154,22 @@ class Context:
             code.store(target, 0, scalar)
         self.layout.write(slot)
 
+    def number_slot(self, reader, owner, name, value):
+        """The plain number ``owner.name``, read as the code runs.
+
+        A whole number is read as a float. What the code does with it is then what
+        Python does with the float, which differs only where the code asks which of
+        the two it has: that question is not compiled.
+        """
+        slot = self.layout.find(owner, name)
+        if slot is None:
+            kind = number_kind(value)[0]
+            slot = self.layout.slot(owner, name, "f" if kind == "i" else kind, ())
+        scalar = self.load_slot(reader, slot)
+        if slot.kind == "f":
+            scalar.whole = True
+        return scalar
+
     def attribute_slot(self, reader, owner, name, arrays=False):
         slot = self.layout.find(owner, name)
         if slot is None:
@@ -1203,9 +1271,9 @@ class Context:
         key = (id(owner), name, index)
         place = self._table_places.get(key)
         if place is None:
+            self._assume(key + ("table",), Guard(TableShape(owner, name, index), "shape", value.shape, None))
             place = self._table_places[key] = len(self.tables)
             self.tables.append((owner, name, index, value))
-            self.guards[key + ("table",)] = Guard(TableShape(owner, name, index), "shape", value.shape, None)
         pointer = self.constant_pointer(reader.code, place, "table")
         return Array("f", value.shape, pointer, None, readonly=True)
 
@@ -1217,7 +1285,7 @@ class Context:
         """
         key = (id(owner), name, "items")
         if key not in self.guards:
-            self.guards[key] = Guard(ItemKinds(owner, name), "kinds", kinds, None)
+            self._assume(key, Guard(ItemKinds(owner, name), "kinds", kinds, None))
         found = []
         views = self.layout.views
         for index, kind in enumerate(kinds):

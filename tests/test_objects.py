@@ -1,0 +1,378 @@
+"""Names, lists and other objects that are not numbers, in States and in plain attributes.
+
+Compiled code works with numbers. A name or an object it takes as fixed when the
+code is made, and looks again where each solve starts. That is right while nothing
+changes the name during a solve. A component that gives another one a name or an
+object at every evaluation is different: the two then run in Python together, and
+the rest of the model stays compiled. A study that gives such a value another one
+at solve after solve gets new code a few times, and then has the components that
+read it run in Python, in place of new code at every solve.
+"""
+
+import numpy as np
+import pytest
+
+from fullflow import Component, Network, State, SteadyState, Transient
+from fullflow.Engine import runtime, steady
+
+
+@pytest.fixture(params=["python", "compiled"])
+def route(request, monkeypatch):
+    if request.param == "compiled":
+        pytest.importorskip("llvmlite")
+    else:
+        monkeypatch.setattr(runtime, "COMPILED", False)
+    return request.param
+
+
+@pytest.fixture(autouse=True)
+def notes_of_its_own(tmp_path):
+    """Each test starts without what an earlier run kept."""
+    try:
+        from fullflow.Engine.compiler import cache
+    except ImportError:
+        yield
+        return
+    before = cache.FOLDER
+    cache.FOLDER = tmp_path
+    yield
+    cache.FOLDER = before
+
+
+@pytest.fixture
+def builds(monkeypatch):
+    """One entry for each time code is made for a model."""
+    pytest.importorskip("llvmlite")
+    from fullflow.Engine.compiler import program as compiler
+
+    made = []
+    original = compiler.CompiledTransient.__init__
+
+    def counting(self, *arguments, **named):
+        made.append(1)
+        original(self, *arguments, **named)
+
+    monkeypatch.setattr(compiler.CompiledTransient, "__init__", counting)
+    return made
+
+
+@pytest.fixture
+def code_at_once(monkeypatch):
+    """Make code at a network's second steady solve and its first transient one, and keep it."""
+    monkeypatch.setattr(steady, "_BUILD_SECONDS", 1e-9)
+    monkeypatch.setattr(steady, "_BUILD_SECONDS_AN_ITEM", 0.0)
+    monkeypatch.setattr(steady, "_FASTER", float("inf"))
+    monkeypatch.setattr(runtime, "EAGER", True)
+
+
+def code(solver):
+    entry = solver._cache().__dict__.get("_compiled_transient")
+    return entry[1] if entry is not None else None
+
+
+# ---- A component gives another one a name -----------------------------------------------
+
+class Regime(Component):
+    def __init__(self, name, network, flow, regime=None):
+        self.setup()
+        self.regime.value = "laminar"
+
+    def evaluate_states(self):
+        self.regime.value = "laminar" if abs(self.flow.value) < 1.0 else "turbulent"
+
+
+class Pipe(Component):
+    def __init__(self, name, network, upstream, downstream, regime, flow):
+        self.error = 0.0
+        self.setup()
+
+    def evaluate_states(self):
+        dp = self.upstream.value - self.downstream.value
+        if self.regime.value == "laminar":
+            needed = 1.0e5 * self.flow.value
+        else:
+            needed = 0.5e5 * self.flow.value * (1.0 + abs(self.flow.value))
+        self.error = dp - needed
+
+    @property
+    def balances(self):
+        return [(self.flow, self.error)]
+
+
+def pipe_flows():
+    network = Network("Pipe")
+    up, flow = State(1.5e5), State(0.5)
+    regime = Regime("Regime", network, flow=flow)
+    Pipe("Pipe", network, upstream=up, downstream=1.0e5, regime=regime.regime, flow=flow)
+    solver = SteadyState(network)
+    start = network.snapshot()
+    found = []
+    for k in range(8):
+        network.restore(start)
+        up.value = 1.5e5 + 2.5e4 * k        # the flow passes 1.0 at the third value
+        solver.solve()
+        found.append(float(flow.value))
+    return found, network
+
+
+def test_a_name_given_at_every_evaluation_is_followed_in_a_steady_solve(code_at_once):
+    pytest.importorskip("llvmlite")
+    compiled, network = pipe_flows()
+    rows = steady.rows_for(network)
+    assert rows.compiled is not None and len(rows.compiled.python_steps) == 2
+    runtime.COMPILED = False
+    try:
+        python, _ = pipe_flows()
+    finally:
+        runtime.COMPILED = True
+    assert compiled == pytest.approx(python, rel=1e-12)
+    assert compiled[-1] == pytest.approx(1.679449, rel=1e-6)
+
+
+class Properties(Component):
+    """Gives the fluid's properties as one dictionary."""
+
+    def __init__(self, name, network, temperature, fluid=None):
+        self.setup()
+        self.fluid.value = {"density": 1000.0, "viscosity": 1.0e-3}
+
+    def evaluate_states(self):
+        self.fluid.value = {"density": 1000.0 - 0.2 * (self.temperature.value - 293.0), "viscosity": 1.0e-3}
+
+
+class Heated(Component):
+    def __init__(self, name, network, temperature, fluid, temperature_dot=None, mass=None):
+        self.setup()
+
+    def evaluate_states(self):
+        self.mass.value = self.fluid.value["density"] * 0.5
+        self.temperature_dot.value = 2000.0 / (self.mass.value * 4180.0)
+
+    @property
+    def dynamics(self):
+        return [(self.temperature, self.temperature_dot)]
+
+
+class Bystander(Component):
+    """Has nothing to do with the dictionary: dy/dt = -y."""
+
+    def __init__(self, name, network, y, y_dot=None):
+        self.setup()
+
+    def evaluate_states(self):
+        self.y_dot.value = -self.y.value
+
+    @property
+    def dynamics(self):
+        return [(self.y, self.y_dot)]
+
+
+def heated():
+    network = Network("Heated Tank")
+    temperature = State(293.0)
+    properties = Properties("Properties", network, temperature=temperature)
+    Heated("Tank", network, temperature=temperature, fluid=properties.fluid)
+    Bystander("Bystander", network, y=State(1.0))
+    network.track("T", temperature)
+    return network
+
+
+def heat(network, solves=3):
+    solver = Transient(network)
+    start = network.snapshot()
+    found = []
+    for _ in range(solves):
+        network.restore(start)
+        found.append(float(solver.solve(dt=1.0, t_final=50.0, history="tracked")["tracked"]["T"]["values"][-1]))
+    return found, solver
+
+
+def test_an_object_given_at_every_evaluation_makes_code_once(code_at_once, builds):
+    compiled, solver = heat(heated())
+    # One program, and one more try with the inputs' numbers as part of the code.
+    assert len(builds) <= 2
+    found = code(solver)
+    reasons = list(found.python_steps.values())
+    assert len(reasons) == 2 and "set by a component that runs in Python" in reasons[1]
+    # The component that neither gives nor reads the dictionary stays compiled.
+    assert len(found.steps) == 3
+    runtime.COMPILED = False
+    try:
+        python, _ = heat(heated())
+    finally:
+        runtime.COMPILED = True
+    assert compiled == pytest.approx(python, rel=1e-9)
+
+
+def test_a_step_in_python_that_reads_another_ones_object_runs_at_every_evaluation(code_at_once):
+    """Its input changes with the unknowns although no number it reads does."""
+    pytest.importorskip("llvmlite")
+    _, solver = heat(heated(), solves=1)
+    found = code(solver)
+    assert found.python_steps and not found.load_steps
+    assert found.differences
+
+
+# ---- A study gives a name another value at every solve ------------------------------------
+
+class Law(Component):
+    """dy/dt = -k y or -k sqrt(y), by a name."""
+
+    def __init__(self, name, network, y, law="sqrt", y_dot=None):
+        self.k = 0.5
+        self.setup()
+
+    def evaluate_states(self):
+        if self.law.value == "sqrt":
+            self.y_dot.value = -self.k * max(self.y.value, 0.0) ** 0.5
+        else:
+            self.y_dot.value = -self.k * self.y.value
+
+    @property
+    def dynamics(self):
+        return [(self.y, self.y_dot)]
+
+
+def law_study(names, compiled=True):
+    before = runtime.COMPILED
+    runtime.COMPILED = compiled
+    try:
+        network = Network("Law")
+        part = Law("Law", network, y=State(1.0))
+        Bystander("Bystander", network, y=State(1.0))
+        network.track("y", part.y)
+        solver = Transient(network)
+        start = network.snapshot()
+        found = []
+        for name in names:
+            network.restore(start)
+            part.law.value = name
+            found.append(float(solver.solve(dt=0.01, t_final=1.0, history="tracked")["tracked"]["y"]["values"][-1]))
+        return found, solver
+    finally:
+        runtime.COMPILED = before
+
+
+def test_a_name_that_changes_at_every_solve_stops_making_code(code_at_once, builds):
+    names = [f"law {k}" if k % 3 else "sqrt" for k in range(12)]
+    compiled, solver = law_study(names)
+    made = len(builds)
+    more, _ = law_study(names[:1])
+    assert compiled == pytest.approx(law_study(names, compiled=False)[0], rel=1e-9)
+    # New code at the first solves in a row, then the component that reads the name runs in Python.
+    found = code(solver)
+    assert made <= 12
+    assert len(found.python_steps) == 1 and "one solve after another" in list(found.python_steps.values())[0]
+    del builds[:]
+    network = solver.network
+    start = network.snapshot()
+    for name in ("a", "b", "c", "sqrt"):
+        network.restore(start)
+        network.component_list[0].law.value = name
+        solver.solve(dt=0.01, t_final=1.0, history="tracked")
+    assert not builds
+
+
+def test_a_name_that_changes_now_and_then_keeps_its_code(code_at_once, builds):
+    """Many solves between two changes: each new name is worth new code."""
+    names = []
+    for name in ("sqrt", "linear", "sqrt", "linear", "sqrt", "linear"):
+        names += [name] * 4
+    compiled, solver = law_study(names)
+    assert compiled == pytest.approx(law_study(names, compiled=False)[0], rel=1e-9)
+    assert not code(solver).python_steps
+
+
+# ---- Whole numbers ----------------------------------------------------------------------
+
+class Gain(Component):
+    def __init__(self, name, network, y, y_dot=None):
+        self.gain = 0.5
+        self.setup()
+
+    def evaluate_states(self):
+        self.y_dot.value = -0.1 * self.gain * max(self.y.value, 0.0) ** 0.5
+
+    @property
+    def dynamics(self):
+        return [(self.y, self.y_dot)]
+
+
+def gains(values, compiled=True, kind=Gain):
+    before = runtime.COMPILED
+    runtime.COMPILED = compiled
+    try:
+        network = Network("Gain")
+        part = kind("Gain", network, y=State(1.0))
+        network.track("y", part.y)
+        solver = Transient(network)
+        start = network.snapshot()
+        found = []
+        for value in values:
+            network.restore(start)
+            part.gain = value
+            found.append(float(solver.solve(dt=0.01, t_final=1.0, history="tracked")["tracked"]["y"]["values"][-1]))
+        return found, solver
+    finally:
+        runtime.COMPILED = before
+
+
+def test_whole_numbers_and_floats_in_turn_make_code_once_more(code_at_once, builds):
+    values = (0.5, 1, 2, 5, 10, 20, 0.25, 0.75, 1.5, 2.5, 3, 4.5)
+    compiled, solver = gains(values)
+    assert len(builds) == 2
+    assert not code(solver).python_steps
+    assert compiled == pytest.approx(gains(values, compiled=False)[0], rel=1e-12)
+
+
+def test_whole_numbers_alone_are_read_as_the_code_runs(code_at_once, builds):
+    values = (1, 2, 3, 4, 5, 6, 7, 8)
+    compiled, solver = gains(values)
+    assert len(builds) == 2
+    assert compiled == pytest.approx(gains(values, compiled=False)[0], rel=1e-12)
+
+
+class Counted(Gain):
+    """The gain is used as a count, which code cannot read as it runs."""
+
+    def evaluate_states(self):
+        total = 0.0
+        for _ in range(self.gain):
+            total += 0.01
+        self.y_dot.value = -total * max(self.y.value, 0.0) ** 0.5
+
+
+def test_a_whole_number_used_as_a_count_is_still_right(code_at_once, builds):
+    values = (1, 2, 3, 4, 5, 6, 7, 8, 9)
+    compiled, solver = gains(values, kind=Counted)
+    assert compiled == pytest.approx(gains(values, compiled=False, kind=Counted)[0], rel=1e-12)
+    # New code for the first counts, then the component runs in Python.
+    assert len(builds) <= 12
+    assert code(solver).python_steps
+
+
+class Asks(Gain):
+    """Does something else with a whole number than with a float."""
+
+    def evaluate_states(self):
+        gain = self.gain * 2.0 if isinstance(self.gain, int) else self.gain
+        self.y_dot.value = -0.1 * gain * max(self.y.value, 0.0) ** 0.5
+
+
+def test_asking_whether_a_number_is_whole_is_answered_as_in_python(code_at_once):
+    pytest.importorskip("llvmlite")
+    values = (0.5, 1, 1.5, 2, 3, 2.5, 4, 5, 6.5, 7, 8)
+    compiled, _ = gains(values, kind=Asks)
+    assert compiled == pytest.approx(gains(values, compiled=False, kind=Asks)[0], rel=1e-12)
+
+
+def test_a_whole_number_too_large_for_a_float_is_not_read_as_one(code_at_once):
+    pytest.importorskip("llvmlite")
+    values = (1, 2 ** 60 + 1, 3, 2 ** 61 + 3, 5)
+
+    class Parity(Gain):
+        def evaluate_states(self):
+            self.y_dot.value = -0.1 * (self.gain % 2) * max(self.y.value, 0.0) ** 0.5
+
+    compiled, _ = gains(values, kind=Parity)
+    assert compiled == pytest.approx(gains(values, compiled=False, kind=Parity)[0], rel=1e-12)
