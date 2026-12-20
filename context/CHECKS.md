@@ -79,13 +79,18 @@ Compare every track with 5.0.1 for the plain run, a long run, and the variations
 - Quick code, the faster code of a study, and code replaced in the middle of a run give exactly the same result
 - A script that solves two or three times does not pay for the faster code, and a study gets it
 - Switches at a step boundary, several at once, and fast sampling
-- History modes `full`, `tracked` and `summary`
+- History modes `full`, `tracked` and `minimal`; every word of `store` against the full history of the same solve, in Python and on compiled steps; a failed solve; steady solves
+- A Map whose group changes between solves: same numbers as a map made for that group, and no code made again
 - No compiler, no writable cache, damaged cache, a cache folder deleted between runs
 - The oldest and the newest `llvmlite` that `pyproject.toml` allows
 - Every dependency line of `pyproject.toml` is one an installer can read (`tests/test_project_file.py`); the sandbox installs its packages by hand, so nothing else there reads these lines
-- Memory stays level over a million steps with summary history
+- Memory stays level over a million steps with a minimal history that keeps no trace
 
 **Speed**
+
+- Everything measured again on Python 3.14, 5.0.1 included
+- Tables above 16 MB: the check of a table at the start of a solve must not grow with its size
+- A Map with three or more inputs evaluated in Python
 
 - Each target in `GOALS.md`
 - The first solve of a model that was never run, of the same script run again, and of a script whose State values were edited; nothing may be compiled in the last two

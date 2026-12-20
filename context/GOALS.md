@@ -35,6 +35,11 @@
 | `llvmlite` | A normal dependency where it has a wheel. Elsewhere FullFlow runs in Python. **Approved.** |
 | Choosing, tuning or switching off compilation | No public setting. FullFlow decides. |
 | Version | 5.0.2 |
+| History that keeps a few named values | `history="minimal"` with a `store` argument, described below. It replaces `history="summary"`, which no longer exists. **Approved.** |
+| A Map whose group changes between solves | `map.group` is a State that holds the name of the group in use, described below. FullFlow keeps no list of groups and picks nothing itself. **Proposed, waiting for the owner.** |
+| Python | 3.14 is the version FullFlow is developed, checked and released on. Whether older versions stay allowed is the owner's to say. |
+| Workflows | `check.yml` and `release.yml` as simple as in 5.0.1, at the final cleanup. |
+| `tests/` | Not in the released product. Removed at the final cleanup, with `AGENTS.md`, `CLAUDE.md` and `context/`, when the owner says so. |
 
 ### The `accuracy` argument
 
@@ -45,6 +50,44 @@ Transient(network).solve(dt=0.1, t_final=35.0, accuracy=1e-6)
 Backward Euler needs very small steps to be accurate, because halving `dt` only halves the error. With `accuracy`, FullFlow takes its own steps with a higher-order method and keeps the estimated error of each step below that fraction of each value. `dt` then sets only how often results are saved and accepted-step `Sequence` functions are updated.
 
 Without it, nothing changes. `MEASUREMENTS.md` shows why it matters: in the predator-prey example the final answer is 68% off at the example's own `dt`.
+
+### `history="minimal"` and `store`
+
+```python
+solver.solve(
+    dt=0.01, t_final=35.0, filename="runs", group="run_000012",
+    history="minimal",
+    store={
+        "inputs": {"efficiency": EFFICIENCY},              # a State: its value when the solve ends
+        "outputs": {
+            "Altitude [km]": "max",                        # a word alone: the track of that name
+            "Peak time [s]": (PRESSURE, "time_max"),       # any State with a word
+        },
+    },
+)
+```
+
+- Words: `initial`, `final`, `min`, `max`, `time_min`, `time_max`, `trace`. One name keeps one value.
+- Any State can be named, tracked or not. Group names are free, groups may hold groups, and a `store` with no groups is allowed. `time`, `solver`, `events`, `history`, `metadata` and `diagnostics` are taken.
+- `store` with another history is an error, and so is `history="minimal"` without `store`.
+- The solve returns a dictionary with the groups, `solver`, `events`, `history`, and `time` when a trace is kept. It has no `tracked`, `components` or `balances`.
+- The file holds the groups, `time` when a trace is kept, and how the solve went as attributes of the run's group. Nothing else.
+- Extremes are taken over the points a full history saves, so they equal those of the full trace.
+- Steady solves take the same argument; each name keeps the solved value.
+- A solve that fails still keeps and writes what it reached, with the error as its stop reason, and then raises as before.
+- Open: whether FullFlow makes processes take turns when they save to one file.
+
+### A Map's group
+
+```python
+Atmosphere = Map.from_hdf5("Atmosphere", network, "maps.h5", group="nominal", inputs={...})   # as before
+Atmosphere.group.value = "storm_17"      # the next initialize() or solve() reads this group
+```
+
+- The file is read again only when the name has changed since the last solve.
+- The owner's study code holds the names and chooses among them. `restore()` puts the nominal name back, and `store` can keep the name with each run.
+- A name the file does not have, or a group with other inputs or outputs, stops the solve with an error.
+- Groups with the same grid sizes must not make code again.
 
 ## Minimum targets
 
