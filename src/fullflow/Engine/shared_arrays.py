@@ -220,7 +220,20 @@ def _unchanged(guard, value):
     if _frozen(value) is not None or (id(guard.owner) in _active["fixed"] and guard.name == "_value"):
         return True
     # While sharing, nothing changes in place what a component or another object holds either.
-    return _active["owner"] is not None and not hasattr(guard.owner, "_second_previous")
+    if _active["owner"] is None:
+        return False
+    try:
+        return not hasattr(guard.owner, "_second_previous")
+    except Exception:
+        # An object of the model's own that fails when it is asked for a name it has not got.
+        return True
+
+
+def forget_verified() -> None:
+    """Python ran the model's own code, which may change in place what a component holds:
+    what was found unchanged is compared again."""
+    if _verified:
+        _verified.clear()
 
 
 def verified(guard, value) -> bool:

@@ -344,6 +344,10 @@ class Reader:
             return self.library.construct(self, function, args, kwargs)
         call = getattr(type(function), "__call__", None)
         if isinstance(call, types.FunctionType):
+            found = getattr(self.context, "found", None)
+            if found is not None:
+                # The class can be given another way to be called.
+                found(type(function), "__call__", call)
             return self.inline(call, [function] + list(args), kwargs)
         if not any(contains_runtime(a) for a in args) and not any(contains_runtime(v) for v in kwargs.values()):
             return self.library.known_call(self, function, args, kwargs)

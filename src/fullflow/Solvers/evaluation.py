@@ -8,6 +8,7 @@ from contextlib import nullcontext
 
 from fullflow.Solvers.iteration_restore import IterationRestorer
 from fullflow.Engine.runtime import engine_enabled, run_evaluation
+from fullflow.Engine.shared_arrays import forget_verified
 
 from fullflow.Exceptions import FullFlowConfigurationError
 from .equations import _is_unassigned_state_error, _callable_name
@@ -35,6 +36,7 @@ class DerivedStateEvaluator:
         held = cache.__dict__
         held.pop("_checked_compiled", None)
         held.pop("_entries_checked", None)
+        forget_verified()
         if engine_enabled() and run_evaluation(cache, max_passes, tolerance):
             return
         # Components can write derived outputs, but the current nonlinear unknowns

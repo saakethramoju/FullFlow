@@ -7,6 +7,8 @@ was; those assumptions are recorded as guards and checked before the code runs.
 
 from __future__ import annotations
 
+import collections
+import functools
 import hashlib
 import math
 import types
@@ -323,20 +325,6 @@ class Own:
         return self.name in getattr(self.owner, "__dict__", ())
 
 
-class Raw:
-    """What a class holds itself under a name: the method or property as it was written."""
-
-    __slots__ = ("holder", "name")
-
-    def __init__(self, holder, name):
-        self.holder = holder
-        self.name = name
-
-    @property
-    def value(self):
-        return self.holder.__dict__.get(self.name)
-
-
 class ItemKinds:
     """What the items of the tuple ``owner.name`` are; see ``item_kinds``."""
 
@@ -481,8 +469,8 @@ def _matches(value, digest, depth=0):
         return type(digest) is str and value.hex() == digest
     if kind in (int, str, bool, bytes, type(None)):
         return type(digest) is tuple and digest == (kind, value)
-    if depth < 8:
-        if kind is list or kind is tuple:
+    if depth < _DEEP:
+        if isinstance(value, (list, tuple)):
             if type(digest) is not tuple or len(digest) != 2 or digest[0] is not kind:
                 return False
             items = digest[1]
@@ -492,7 +480,7 @@ def _matches(value, digest, depth=0):
                 if not _matches(item, held, depth + 1):
                     return False
             return True
-        if kind is dict:
+        if isinstance(value, dict):
             if type(digest) is not tuple or len(digest) != 2 or digest[0] is not kind:
                 return False
             items = digest[1]
@@ -503,7 +491,7 @@ def _matches(value, digest, depth=0):
                         or not _matches(item, held[1], depth + 1):
                     return False
             return True
-        if kind is set or kind is frozenset:
+        if isinstance(value, (set, frozenset)):
             return _shallow(value, depth) == digest
         if isinstance(value, np.ndarray):
             return _array_matches(value, digest)
@@ -512,7 +500,19 @@ def _matches(value, digest, depth=0):
     return type(digest) is int and digest == id(value)
 
 
+# How far down a list of lists, or an object of objects, is looked into.
+_DEEP = 24
+
+
 def _same(a, b, depth=0):
+    """Whether ``b`` can stand for ``a``, the value the code was read with.
+
+    The same object can, and so can an equal copy: a restore puts back copies of the
+    lists, the dictionaries and the objects that States hold, a script may make a
+    function again under its name, and a component may be given an equal tuple at
+    every solve. What the code read from the first one is still so of the second
+    while everything in the two is the same, in the same order.
+    """
     if a is b:
         return True
     if type(a) is not type(b):
@@ -524,49 +524,63 @@ def _same(a, b, depth=0):
         return (a.operation is b.operation and _same_source(a.left, b.left, depth)
                 and _same_source(a.right, b.right, depth))
     if isinstance(a, float):
-        return a == b or (a != a and b != b)
+        # By its bits: -0.0 is another number than 0.0, and one NaN is as good as another.
+        return a.hex() == b.hex()
     if isinstance(a, (int, str, bool, bytes, type(None))):
         return a == b
     if isinstance(a, np.ndarray):
-        # An array counts by its contents: the code holds its own reading of them.
+        # An array counts by its contents, bit for bit: the code holds its own reading of them.
         return (a.shape == b.shape and a.dtype == b.dtype and not a.dtype.hasobject
-                and bool(np.array_equal(a, b, equal_nan=a.dtype.kind in "fc")))
+                and np.ascontiguousarray(a).tobytes() == np.ascontiguousarray(b).tobytes())
     if isinstance(a, np.generic):
         return a.tobytes() == b.tobytes()
-    # What is left holds other values. A restore puts back equal copies of the lists, the
-    # dictionaries and the objects that States hold; what the code read from the first ones
-    # is still so of the copies while everything in them is the same. Two values that are
-    # met again on the way down are being compared already: they lead back to themselves.
-    if depth > 24:
+    if type(a) is object:
+        return True
+    # What is left holds other values. Two that are met again on the way down are being
+    # compared already: they lead back to themselves.
+    if depth > _DEEP:
         return False
     pair = (id(a), id(b))
     if pair in _comparing:
         return True
     _comparing.add(pair)
     try:
-        if isinstance(a, (tuple, list)):
+        if isinstance(a, types.FunctionType):
+            return _same_function(a, b, depth)
+        if isinstance(a, types.MethodType):
+            return a.__func__ is b.__func__ and _same(a.__self__, b.__self__, depth + 1)
+        if isinstance(a, (types.MethodWrapperType, types.BuiltinMethodType)):
+            # A method of a built-in kind, bound to its object.
+            return (a.__name__ == b.__name__ and getattr(a, "__self__", None) is not None
+                    and _same(a.__self__, getattr(b, "__self__", None), depth + 1))
+        if isinstance(a, functools.partial):
+            return (_same(a.func, b.func, depth + 1) and _same(a.args, b.args, depth + 1)
+                    and _same(a.keywords, b.keywords, depth + 1))
+        if isinstance(a, (tuple, list, collections.deque)):
             if len(a) != len(b) or not all(_same(x, y, depth + 1) for x, y in zip(a, b)):
                 return False
         elif isinstance(a, dict):
-            if len(a) != len(b) or not all(key in b and _same(value, b[key], depth + 1) for key, value in a.items()):
+            # In their order too: code that goes through the items depends on it.
+            if len(a) != len(b) or not all(_same(key, other, depth + 1) and _same(value, item, depth + 1)
+                                           for (key, value), (other, item) in zip(a.items(), b.items())):
                 return False
         elif isinstance(a, (set, frozenset)):
             if _shallow(a) != _shallow(b):
                 return False
-        elif isinstance(a, types.MethodType):
-            return a.__func__ is b.__func__ and _same(a.__self__, b.__self__, depth + 1)
-        elif isinstance(a, (types.MethodWrapperType, types.BuiltinMethodType)):
-            # A method of a built-in kind, bound to its object.
-            return (a.__name__ == b.__name__ and getattr(a, "__self__", None) is not None
-                    and _same(a.__self__, getattr(b, "__self__", None), depth + 1))
-        elif not _holds_fields(a):
-            return False
         if type(a) in (tuple, list, dict, set, frozenset):
             return True
-        # An object, or a list, tuple or dictionary of a class of the model's own: its fields too.
-        mine, other = getattr(a, "__dict__", None), getattr(b, "__dict__", None)
-        if type(mine) is not dict or type(other) is not dict:
-            return mine is None and other is None
+        # An object, or a list, a tuple or a dictionary of a class of the model's own: its attributes.
+        mine, other = _fields(a), _fields(b)
+        if mine is None or other is None:
+            if isinstance(a, (tuple, list, dict, set, frozenset, collections.deque)):
+                return mine is None and other is None
+            # A value of a kind that says itself when two of it are equal, such as a date or a fraction.
+            if type(a).__eq__ is object.__eq__:
+                return False
+            try:
+                return bool(a == b)
+            except Exception:
+                return False
         return mine.keys() == other.keys() and all(_same(mine[key], other[key], depth + 1) for key in mine)
     finally:
         _comparing.discard(pair)
@@ -576,15 +590,59 @@ def _same(a, b, depth=0):
 _comparing = set()
 
 
-def _holds_fields(value):
-    """Whether ``value`` is an object that is no more than its attributes, such as a namespace of settings."""
+def _same_function(a, b, depth):
+    """Whether two functions are the same text over the same values, as when a script defines one again."""
+    if a.__code__ != b.__code__ or a.__globals__ is not b.__globals__:
+        return False
+    if not _same(a.__defaults__, b.__defaults__, depth + 1) or not _same(a.__kwdefaults__, b.__kwdefaults__, depth + 1):
+        return False
+    mine, other = a.__closure__ or (), b.__closure__ or ()
+    if len(mine) != len(other):
+        return False
+    for first, second in zip(mine, other):
+        try:
+            if not _same(first.cell_contents, second.cell_contents, depth + 1):
+                return False
+        except ValueError:
+            return False
+    return True
+
+
+def _fields(value):
+    """The attributes an object holds itself, by name; None for what is not just its attributes."""
     from fullflow.System.Component import Component
 
+    kind = type(value)
     if isinstance(value, (State, Component, type, types.ModuleType, types.FunctionType, types.MethodType,
-                          BaseException)) or type(value).__module__ in ("builtins", "numpy"):
-        return False
-    fields = getattr(value, "__dict__", None)
-    return type(fields) is dict and 0 < len(fields) <= 256 and not hasattr(value, "evaluate_states")
+                          BaseException)) or kind.__module__ == "numpy":
+        return None
+    try:
+        held = getattr(value, "__dict__", None)
+        if hasattr(value, "evaluate_states"):
+            return None
+    except Exception:
+        return None
+    if held is not None and type(held) is not dict:
+        return None
+    found = dict(held) if held else {}
+    slots = False
+    for klass in kind.__mro__:
+        names = klass.__dict__.get("__slots__")
+        if names is None:
+            continue
+        slots = True
+        for name in (names,) if isinstance(names, str) else names:
+            if name in ("__dict__", "__weakref__"):
+                continue
+            if name.startswith("__") and not name.endswith("__"):
+                name = "_" + klass.__name__.lstrip("_") + name
+            try:
+                found[name] = getattr(value, name)
+            except Exception:
+                found[name] = _MISSING
+    if (held is None and not slots) or len(found) > 256:
+        return None
+    return found
 
 
 def _same_source(a, b, depth):
@@ -737,7 +795,7 @@ class Context:
             digest = _digest(value)
         elif isinstance(value, (list, dict, set, frozenset)) and not isinstance(value, (LocalList, LocalDict)):
             digest = _shallow(value)
-        elif type(value) is tuple and _holds_containers(value):
+        elif isinstance(value, tuple) and _holds_containers(value):
             # A restored network holds equal copies of the lists and dictionaries inside.
             digest = _shallow(value)
         self.guards[key] = Guard(owner, name, value, digest)
@@ -789,6 +847,12 @@ class Context:
                     if _plain_value(klass.__dict__[name]):
                         return self.held(reader, owner, name, value, source=True)
                     break
+            if isinstance(value, (types.FunctionType, types.MethodType, type, float, int, str, bytes, bool,
+                                  type(None), np.ndarray, np.generic, tuple)):
+                # A method asked of the class, or what the class of the class works out: the class
+                # can be given another. Other kinds of values cannot be compared and are taken as fixed.
+                self._guard(owner, name, value)
+                self.source_reads.add((id(owner), name))
             return value
         kind = type(owner)
         descriptor = None
@@ -796,8 +860,9 @@ class Context:
             if name in klass.__dict__:
                 descriptor = klass.__dict__[name]
                 if isinstance(descriptor, (property, types.FunctionType, staticmethod, classmethod)):
-                    # The class can be given another method under the name.
-                    self._raw(klass, name, descriptor)
+                    # The class can be given another method under the name, and so can a class
+                    # between it and the object's own.
+                    self.found(kind, name, descriptor)
                 break
         if isinstance(descriptor, property):
             if isinstance(descriptor.fget, types.FunctionType):
@@ -839,6 +904,10 @@ class Context:
                 self._no_own(owner, name, instance)
                 return reader.inline(python_method(descriptor, "__get__"), [descriptor, owner, kind], {})
             value = getattr(owner, name)
+            if name == "__dict__" and type(value) is dict:
+                # What the object holds, asked for as a whole: it counts by its contents.
+                self._guard(owner, name, value)
+                return value
             if _plain_value(descriptor):
                 # A value the class holds: the class can be given another, and so can the object.
                 return self.held(reader, owner, name, value, source=True)
@@ -848,11 +917,12 @@ class Context:
             return reader.inline(getattr_function, [owner, name], {})
         return getattr(owner, name)
 
-    def _raw(self, holder, name, value):
-        """Assume that the class ``holder`` still holds ``value`` itself under ``name``."""
-        key = (id(holder), name, "raw")
+    def found(self, kind, name, value):
+        """Assume that looking ``name`` up on the class ``kind`` still finds the method or property
+        it found: the class that holds it can be given another, and so can a class nearer ``kind``."""
+        key = (id(kind), name)
         if key not in self.guards:
-            self.guards[key] = Guard(Raw(holder, name), "value", value, None)
+            self.guards[key] = Guard(kind, name, getattr(kind, name, _MISSING), None)
             self.source_reads.add(key)
 
     def _no_own(self, owner, name, instance):
@@ -1213,35 +1283,58 @@ class Context:
 
 
 def split_guards(guards):
-    """Guards on float State values, checked together; attributes usually still the same object; the rest."""
-    owners, values, rest, objects = [], [], [], []
+    """Guards sorted by how they are checked.
+
+    Float values of States are compared together; attributes are usually still the object
+    that was read; names in a module's globals, and names an object must not hold itself,
+    are looked up in their dictionary; the rest are compared one by one.
+    """
+    owners, values, rest, objects, names, zeros = [], [], [], [], [], []
     for guard in guards:
         value = guard.value
-        if (type(guard.owner) is State and guard.name == "_value" and guard.digest is None
+        owner = guard.owner
+        if (type(owner) is State and guard.name == "_value" and guard.digest is None
                 and type(value) is float and value == value):
-            owners.append(guard.owner)
+            if value == 0.0:
+                # 0.0 and -0.0 are equal and are not the same number.
+                zeros.append((len(values), math.copysign(1.0, value)))
+            owners.append(owner)
             values.append(value)
-        elif guard.digest is None and not isinstance(guard.owner, _Namespace):
-            objects.append((guard.owner, guard.name, value, guard))
-        else:
+        elif guard.digest is not None:
             rest.append(guard)
-    return owners, values, rest, objects
+        elif type(owner) is _Namespace:
+            names.append((owner.namespace, guard.name, value, guard))
+        elif type(owner) is Own and type(getattr(owner.owner, "__dict__", None)) is dict:
+            names.append((owner.owner.__dict__, owner.name, _MISSING, guard))
+        else:
+            objects.append((owner, guard.name, value, guard))
+    return owners, values, rest, objects, names, zeros
 
 
 def guards_hold(split):
     """True while every guard of a ``split_guards`` result still holds."""
-    owners, values, rest, objects = split
+    owners, values, rest, objects, names, zeros = split
     # An array reached through several attributes is compared once.
     _unchanged.clear()
     if owners:
         current = [owner._value for owner in owners]
         if current != values or not set(map(type, current)) <= _FLOAT:
             return False
-    for owner, name, value, guard in objects:
-        # Most attributes are still the object that was read; the others are compared.
-        if getattr(owner, name, _MISSING) is not value and not check(guard):
-            return False
-    return all(check(guard) for guard in rest)
+        for index, sign in zeros:
+            if math.copysign(1.0, current[index]) != sign:
+                return False
+    try:
+        for owner, name, value, guard in objects:
+            # Most attributes are still the object that was read; the others are compared.
+            if getattr(owner, name, _MISSING) is not value and not check(guard):
+                return False
+        for held, name, value, guard in names:
+            if held.get(name, _MISSING) is not value and not check(guard):
+                return False
+        return all(check(guard) for guard in rest)
+    except Exception:
+        # An object of the model's own failed when it was asked for what it held: it no longer fits.
+        return False
 
 
 _FLOAT = {float}
@@ -1320,10 +1413,9 @@ def _plain_value(value):
 def _holds_containers(value, depth=0):
     """True for a tuple with a list, dictionary, set or array somewhere inside: it counts by its contents."""
     for item in value:
-        kind = type(item)
-        if kind in (list, dict, set, frozenset) or isinstance(item, np.ndarray):
+        if isinstance(item, (list, dict, set, frozenset, np.ndarray)):
             return True
-        if kind is tuple and depth < 8 and _holds_containers(item, depth + 1):
+        if isinstance(item, tuple) and depth < _DEEP and _holds_containers(item, depth + 1):
             return True
     return False
 
@@ -1332,19 +1424,20 @@ def _shallow(value, depth=0):
     """A key for a container's contents: numbers by value, other objects by identity.
 
     Checkpoint restores put back equal copies of lists and tuples, which must
-    still count as unchanged.
+    still count as unchanged. Kinds made from list, tuple, dictionary and set
+    count as these do.
     """
     kind = type(value)
     if kind is float:
         return value.hex()
     if kind in (int, str, bool, bytes, type(None)):
         return (kind, value)
-    if depth < 8:
-        if kind is list or kind is tuple:
+    if depth < _DEEP:
+        if isinstance(value, (list, tuple)):
             return (kind, tuple(_shallow(item, depth + 1) for item in value))
-        if kind is dict:
+        if isinstance(value, dict):
             return (kind, tuple((_shallow(k, depth + 1), _shallow(v, depth + 1)) for k, v in value.items()))
-        if kind is set or kind is frozenset:
+        if isinstance(value, (set, frozenset)):
             return (kind, frozenset(_shallow(item, depth + 1) for item in value))
         if isinstance(value, np.ndarray):
             return _digest(value)

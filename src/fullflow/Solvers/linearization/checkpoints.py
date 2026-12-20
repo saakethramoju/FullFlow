@@ -101,7 +101,11 @@ def _copy(value, array_cache=None):
     if isinstance(value, dict):
         return {_copy(k, array_cache): _copy(v, array_cache) for k, v in tuple(value.items())}
     if isinstance(value, (list, tuple, set, frozenset)):
-        return type(value)(_copy(v, array_cache) for v in tuple(value))
+        items = [_copy(v, array_cache) for v in tuple(value)]
+        if isinstance(value, tuple) and hasattr(value, "_fields"):
+            # A named tuple takes its items one by one.
+            return type(value)(*items)
+        return type(value)(items)
     return value
 
 

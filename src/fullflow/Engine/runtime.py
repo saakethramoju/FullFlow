@@ -386,6 +386,9 @@ def _compiled_program(cache, max_passes: int, tolerance: float, dt: float):
     if compiled is None:
         return None
     program = compiled.program
+    if cache.__dict__.get("_unfit_solve") is compiled:
+        # Found out of date in this solve, and not to be made again: Python goes on.
+        return None
     # Every assumption is checked once per solve; between steps, only those the solver can change.
     checked = checked_this_solve(cache, compiled)
     if compiled.load(dt, every=not checked):
@@ -396,6 +399,8 @@ def _compiled_program(cache, max_passes: int, tolerance: float, dt: float):
     if not read_what_changed(cache, compiled):
         rebuilds = cache.__dict__.get("_compiled_rebuilds", 0)
         if rebuilds >= 4:
+            # Not looked at again at every evaluation of this solve.
+            cache._unfit_solve = compiled
             return None
         cache._compiled_rebuilds = rebuilds + 1
     cache.__dict__.pop("_compiled_transient", None)
@@ -417,9 +422,7 @@ def read_what_changed(cache, compiled):
     values these take later. False when the change is of another kind, such as a list
     or a whole number, which new code would take as fixed again.
     """
-    # A State that was found before and still holds what the code takes as fixed, such as an
-    # object, cannot be read any other way: its change counts like any other.
-    states = compiled.changed_states() - cache.__dict__.get("_varying_states", set())
+    states = compiled.changed_states()
     if states:
         cache.__dict__.setdefault("_varying_states", set()).update(states)
     attributes = compiled.changed_attributes()
@@ -491,6 +494,7 @@ def check_compiled_again(cache):
     cache.__dict__.pop("_checked_compiled", None)
     cache.__dict__.pop("_entries_checked", None)
     cache.__dict__.pop("_unfit_entries", None)
+    cache.__dict__.pop("_unfit_solve", None)
     entry = cache.__dict__.get("_compiled_transient")
     if entry is not None and entry[1] is not None:
         entry[1].forget_outside()

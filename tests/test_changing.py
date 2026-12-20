@@ -1553,3 +1553,290 @@ def test_a_function_written_again_under_its_name_is_the_one_that_is_called():
         globals()["helper_gain"] = original
     assert expected == pytest.approx([2.0, 2.0, 5.0, 5.0])
     assert found == pytest.approx(expected, rel=1e-12)
+
+
+# ---- Equal copies that are not equal, and changes made where they are hard to see ---------------
+
+class TableLatch(Component):
+    """x' = 1.2 - scale x. A branch only Python can run changes the table in place, once."""
+
+    def __init__(self, name, network, x, y=None, x_dot=None):
+        self.done = False
+        self.table = np.array([2.0, 2.0])
+        self.setup()
+
+    def remake(self, x):
+        "%s" % x                             # only Python does it
+        self.table[:] = 3.0
+        self.done = True
+
+    def evaluate_states(self):
+        x = self.x.value
+        if x > 0.5 and not self.done:
+            self.remake(x)
+        self.y.value = self.table[1] * x
+        self.x_dot.value = 1.2 - self.y.value
+
+    @property
+    def dynamics(self):
+        return [(self.x, self.x_dot)]
+
+
+def test_a_table_a_python_branch_changes_in_place_is_seen_at_every_run_of_the_script():
+    """The first run notes that ``done`` changes. A later run reads it as its code runs, and has to
+    find the changed table by itself."""
+    def run():
+        answers = []
+        for _ in range(3):                  # three runs of the script: a new model each, the notes kept
+            network = Network("Latch")
+            part = TableLatch("Latch", network, x=State(0.3))
+            network.track("y", part.y)
+            result = Transient(network).solve(dt=0.05, t_final=2.0, history="tracked", rtol=1e-12)
+            answers.append(float(result["tracked"]["y"]["values"][-1]))
+        return answers
+
+    found, expected = compiled_and_python(run)
+    assert expected[0] == pytest.approx(1.204942, abs=1e-6)
+    assert found == pytest.approx(expected, rel=1e-9)
+
+
+class Hybrid:
+    """A value in a slot, and a dictionary for everything else."""
+
+    __slots__ = ("k", "__dict__")
+
+    def __init__(self, k, gain):
+        self.k, self.gain = k, gain
+
+
+def _by_order(settings):
+    total = 0.0
+    for name, gain in settings.gains.items():
+        total = 2.0 * total + gain
+    return total
+
+
+class ReadsHow(Component):
+    """Reads its settings object the way ``read`` says."""
+
+    def __init__(self, name, network, x, x_dot=None, y=None):
+        self.settings = None
+        self.read = None
+        self.setup()
+
+    def evaluate_states(self):
+        self.y.value = self.read(self.settings) * (1.0 + self.x.value)
+        self.x_dot.value = 1.0
+
+    @property
+    def dynamics(self):
+        return [(self.x, self.x_dot)]
+
+
+def _settings_cases():
+    import collections
+    import math
+    import types
+
+    Pair = collections.namedtuple("Pair", "a b")
+
+    class Gains(dict):
+        pass
+
+    class Row(list):
+        pass
+
+    space = types.SimpleNamespace
+    return {
+        "items of a dictionary in another order": (
+            _by_order, lambda: space(gains={"a": 1.0, "b": 2.0, "c": 3.0}), lambda: space(gains={"c": 3.0, "b": 2.0, "a": 1.0}), None),
+        "a value in a slot": (lambda s: s.k * s.gain, lambda: Hybrid(3.0, 2.0), lambda: Hybrid(5.0, 2.0), None),
+        "0.0 and -0.0": (lambda s: math.atan2(s.bias, -1.0), lambda: space(bias=0.0), lambda: space(bias=-0.0), None),
+        "0.0 and -0.0 in a list": (lambda s: math.atan2(s.row[0], -1.0), lambda: space(row=[0.0]), lambda: space(row=[-0.0]), None),
+        "an ordered dictionary changed in place": (
+            lambda s: s.gains["a"], lambda: space(gains=collections.OrderedDict(a=2.0)), None, lambda s: s.gains.update(a=3.0)),
+        "a dictionary with a default changed in place": (
+            lambda s: s.gains["a"], lambda: space(gains=collections.defaultdict(float, a=2.0)), None, lambda s: s.gains.update(a=3.0)),
+        "a class made from dict changed in place": (
+            lambda s: s.gains["a"], lambda: space(gains=Gains(a=2.0)), None, lambda s: s.gains.update(a=3.0)),
+        "a class made from list changed in place": (
+            lambda s: s.row[0], lambda: space(row=Row([2.0])), None, lambda s: s.row.__setitem__(0, 3.0)),
+        "a list in a named tuple changed in place": (
+            lambda s: s.pair.a[0], lambda: space(pair=Pair([2.0], 1.0)), None, lambda s: s.pair.a.__setitem__(0, 3.0)),
+        "a list nine lists deep changed in place": (
+            lambda s: s.deep[0][0][0][0][0][0][0][0][0], lambda: space(deep=[[[[[[[[[2.0]]]]]]]]]), None,
+            lambda s: s.deep[0][0][0][0][0][0][0][0].__setitem__(0, 3.0)),
+    }
+
+
+@pytest.mark.parametrize("case", sorted(_settings_cases()))
+def test_another_object_in_the_place_of_one_is_only_the_same_when_everything_in_it_is(case):
+    read, first, second, change = _settings_cases()[case]
+
+    def run():
+        network = Network("Reads")
+        part = ReadsHow("Reads", network, x=State(0.0))
+        part.read, part.settings = read, first()
+        network.track("y", part.y)
+        solver = Transient(network)
+        answers = []
+        for k in range(4):
+            part.x.value, network.time.value = 0.0, 0.0
+            if k == 2:
+                if second is not None:
+                    part.settings = second()
+                else:
+                    change(part.settings)
+            answers.append(last(solver))
+        return answers
+
+    found, expected = compiled_and_python(run)
+    assert expected[0] == expected[1] != expected[2] == expected[3]
+    assert found == pytest.approx(expected, rel=1e-12)
+
+
+@pytest.mark.parametrize("field", ["numbers", "a dataclass with slots", "a date", "a path", "a deque",
+                                   "an object without fields", "an ordered dictionary", "a fraction"])
+def test_an_equal_copy_of_an_object_with_fields_of_many_kinds_makes_no_code(field, builds):
+    import collections
+    import dataclasses
+    import datetime
+    import fractions
+    import pathlib
+    import types
+
+    @dataclasses.dataclass(slots=True)
+    class Slots:
+        a: float = 1.0
+
+    extra = {"numbers": 1.0, "a dataclass with slots": Slots(), "a date": datetime.date(2026, 1, 2),
+             "a path": pathlib.Path("tables/a.h5"), "a deque": collections.deque([1.0, 2.0]),
+             "an object without fields": object(), "an ordered dictionary": collections.OrderedDict(a=1.0),
+             "a fraction": fractions.Fraction(1, 3)}[field]
+    network = Network("Helper")
+    part = ReadsSettings("Reads", network, x=State(0.0), settings=types.SimpleNamespace(gain=2.0, extra=extra))
+    network.track("y", part.y)
+    solver = Transient(network)
+    start = network.snapshot()
+    network.restore(start)
+    first = last(solver)
+    made = len(builds)
+    for _ in range(6):
+        network.restore(start)
+        assert last(solver) == first
+    assert len(builds) == made
+
+
+def test_a_study_that_changes_an_object_a_state_holds_keeps_its_code():
+    """A restore puts a copy in the State and the study changes the copy: code is made for each
+    change, and the solves stay on compiled code."""
+    pytest.importorskip("llvmlite")
+    import types
+
+    network = Network("Helper")
+    part = ReadsSettings("Reads", network, x=State(0.0), settings=types.SimpleNamespace(gain=2.0))
+    network.track("y", part.y)
+    solver = Transient(network)
+    start = network.snapshot()
+    for k in range(10):
+        network.restore(start)
+        part.settings.value.gain = 2.0 + 0.5 * k
+        assert last(solver) == pytest.approx(2.0 + 0.5 * k, rel=1e-12)
+        assert code(solver) is not None
+        assert solver.step_solver.engine_statistics["compiled_jacobians"] >= 1
+
+
+class Shape:
+    """A helper with a method, a static method and a property."""
+
+    def curve(self, x):
+        return 2.0 * x
+
+    @staticmethod
+    def scale(x):
+        return 2.0 * x
+
+    @property
+    def gain(self):
+        return 2.0
+
+
+class Narrow(Shape):
+    pass
+
+
+class Meta(type):
+    @property
+    def gain(cls):
+        return cls._gain
+
+
+class Params(metaclass=Meta):
+    _gain = 2.0
+
+
+class Loose:
+    """Gives names it has not got from a dictionary it keeps."""
+
+    def __init__(self):
+        self.store = {"other": 2.0}
+
+    def __getattr__(self, name):
+        return self.__dict__["store"][name]
+
+
+class Curve:
+    def __call__(self, x):
+        return 2.0 * x
+
+
+def _method_cases():
+    def thrice(x):
+        return 3.0 * x
+
+    return {
+        "a static method asked of the class": (lambda part, x: Shape.scale(x), lambda part: setattr(Shape, "scale", staticmethod(thrice))),
+        "a method asked of the class": (lambda part, x: Shape.curve(part.helper, x), lambda part: setattr(Shape, "curve", lambda self, x: 3.0 * x)),
+        "a method given to the nearer class": (lambda part, x: part.helper.curve(x), lambda part: setattr(Narrow, "curve", lambda self, x: 3.0 * x)),
+        "a property given to the nearer class": (lambda part, x: part.helper.gain * x, lambda part: setattr(Narrow, "gain", property(lambda self: 3.0))),
+        "a property of the class of a class": (lambda part, x: Params.gain * x, lambda part: setattr(Params, "_gain", 3.0)),
+        "a name an object gives from its own dictionary": (lambda part, x: part.loose.other * x, lambda part: part.loose.store.update(other=3.0)),
+        "the way an object is called": (lambda part, x: part.call(x), lambda part: setattr(Curve, "__call__", lambda self, x: 3.0 * x)),
+    }
+
+
+@pytest.mark.parametrize("case", sorted(_method_cases()))
+def test_a_method_written_again_is_found_however_it_is_reached(case):
+    use, change = _method_cases()[case]
+    kept = {(kind, name): kind.__dict__[name] for kind, name in
+            ((Shape, "scale"), (Shape, "curve"), (Shape, "gain"), (Params, "_gain"), (Curve, "__call__"))}
+
+    def clean():
+        for (kind, name), value in kept.items():
+            setattr(kind, name, value)
+        for name in ("curve", "gain"):
+            if name in Narrow.__dict__:
+                delattr(Narrow, name)
+
+    def run():
+        clean()
+        network = Network("Reads")
+        part = ReadsHow("Reads", network, x=State(0.0))
+        part.helper, part.loose, part.call = Narrow(), Loose(), Curve()
+        part.settings, part.read = part, lambda settings: use(settings, 2.0)
+        network.track("y", part.y)
+        solver = Transient(network)
+        answers = []
+        for k in range(4):
+            part.x.value, network.time.value = 0.0, 0.0
+            if k == 2:
+                change(part)
+            answers.append(last(solver))
+        return answers
+
+    try:
+        found, expected = compiled_and_python(run)
+    finally:
+        clean()
+    assert expected == pytest.approx([8.0, 8.0, 12.0, 12.0])
+    assert found == pytest.approx(expected, rel=1e-12)
