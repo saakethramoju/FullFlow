@@ -189,12 +189,24 @@ def test_runs_of_a_script_add_up_to_a_build_and_keep_the_faster_way(monkeypatch)
 def test_runs_of_a_script_go_back_to_python_where_compiled_code_was_no_faster(monkeypatch):
     first, solve = runs_until_both_ways_are_timed(monkeypatch)
     monkeypatch.setattr(worth, "_FASTER", 0.0)
-    # Nor do the first steps of such a run make code, however long the rest of it looks.
-    monkeypatch.setattr(worth, "_TWICE", 0.0)
-    monkeypatch.setattr(worth, "_SURE", 0.0)
+    # Nor do the first steps of such a run make code, although a build is now taken to cost nothing:
+    # the solve looks no longer than the one that was timed.
+    monkeypatch.setattr(worth, "_BUILD_SECONDS", 1e-6)
     found, has_code, record = run_of_a_script(models.oscillator, **solve)
-    assert not has_code and record.started == "python" and record.declined
+    assert not has_code and record.started == "python" and record.declined > 0.0
     close(first, found)
+
+
+def test_a_solve_much_longer_than_the_one_that_was_timed_gets_code_again(monkeypatch):
+    first, solve = runs_until_both_ways_are_timed(monkeypatch)
+    monkeypatch.setattr(worth, "_FASTER", 0.0)
+    # The script is edited to run twenty times as far: what the short solve showed no longer holds.
+    longer = dict(dt=0.01, t_final=80.0)
+    found, has_code, record = run_of_a_script(models.oscillator, **longer)
+    assert has_code and record.started == "python" and "python" not in record.note
+    # The next run of the edited script starts on compiled code.
+    found, has_code, record = run_of_a_script(models.oscillator, **longer)
+    assert has_code and record.started == "compiled"
 
 
 def test_a_solve_too_short_to_matter_is_not_added_up_between_runs():
@@ -202,3 +214,19 @@ def test_a_solve_too_short_to_matter_is_not_added_up_between_runs():
         found, has_code, record = run_of_a_script(models.decay, dt=0.1, t_final=1.0)
         assert not has_code
         assert "spent" not in record.note and record.note["python"] < worth._KEEP * record.cost
+
+
+def test_a_solve_that_forecasts_said_was_short_gets_code_once_it_has_run_long(monkeypatch):
+    # The forecast is made to say that nothing is left; ten builds' time in Python is then the limit.
+    monkeypatch.setattr(worth.Worth, "forecast", lambda self: 0.0)
+    monkeypatch.setattr(worth, "_AHEAD", float("inf"))
+    monkeypatch.setattr(worth, "_BUILD_SECONDS", 2e-3)
+    monkeypatch.setattr(worth, "_BUILD_SECONDS_AN_ITEM", 0.0)
+    network = models.oscillator()[0]
+    solver = Transient(network)
+    found = tracks(solver.solve(dt=0.01, t_final=4.0, history="tracked", verbose=False))
+    record = worth.worth_of(network)
+    assert record.open and code(solver) is not None
+    # Python took steps for about ten builds' time, not for the whole solve.
+    assert 10 * record.cost <= record.python_seconds < 60 * record.cost
+    close(found, eager_answer(models.oscillator, dt=0.01, t_final=4.0))

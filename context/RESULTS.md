@@ -2,9 +2,10 @@
 
 Measured on one core of an Intel Xeon at 2.3 GHz with Python 3.13, llvmlite 0.50, NumPy 2.5 and SciPy 1.18. Printing is off. "5.0.1" is the released version, run on the same machine in the same hour.
 
-- **First run ever** is the first solve in a new process with nothing kept from earlier runs: everything is read and compiled. A model whose components or wiring changed is in this state again.
-- **Later runs** is the same solve when the folder of kept code, `fullflow_cache`, holds what an earlier run made.
-- **Repeat** is a later solve in the same process, after `Network.restore`. A model's first solves run on code that is made quickly. In a study FullFlow makes faster code once, when quick code has lost a fifth of the time that takes, and keeps it for later runs. Both kinds of code give the same numbers to the last bit. Where the two differ in speed, the tables give both: **early** is the fastest of the first three repeats, and **long study** is a repeat on the faster code.
+- **First solve** is the first solve of a network in a new process. It starts in Python, as it ran in 5.0.1, and compiled code is made for it when that pays: before its first step for a large model, after its first steps where their times show it, or not at all for a solve that is over sooner than its code could be made. See "First solve".
+- **First run ever** is that solve with nothing kept from earlier runs: whatever is compiled is read and compiled then. A model whose components or wiring changed is in this state again.
+- **Later runs** is the same solve at the fourth run of the script. The folder of kept code, `fullflow_cache`, then holds the code, and a note of what the earlier runs took, by which the solve starts the faster way.
+- **Repeat in a long study** is a later solve in the same process, after `Network.restore`, once the code is made and built thoroughly. A study's first repeats run on code that is made quickly; FullFlow makes faster code once, when quick code has lost a fifth of the time that takes. Both kinds of code give the same numbers to the last bit.
 - **Difference** is the worst saved value of a tracked quantity, measured against the largest value of its own track.
 
 Every number in the tables was measured. Where the text estimates something that was not built, it says so.
@@ -14,14 +15,14 @@ Every number in the tables was measured. Where the text estimates something that
 | Target from `GOALS.md` | Status | Measured |
 | --- | --- | --- |
 | Results within 1e-6 of each track's largest value | Met against 5.0.1 with one of its errors corrected, apart from two examples at the level 5.0.1 itself moves | See "Accuracy" |
-| Repeat solve, no outside code, 200 steps or more: 100x, aiming for 500x | Met for 8 of the 12 such models the compiled loop takes | In a long study: 101x to 348x for eight, 47x to 88x for four, limited by Python around a solve of one or two milliseconds. The first repeats of those eight, on quick code: 52x to 193x. Four more are not taken by the compiled loop (0.9x to 2.0x) |
-| Repeat solve of `vehicle.py`: 100x, aiming for 300x | Met in a long study | 148x. 52x in the first repeats, on quick code |
+| Repeat solve, no outside code, 200 steps or more: 100x, aiming for 500x | Met for 8 of the 12 such models the compiled loop takes | In a long study: 106x to 356x for eight, 47x to 90x for four, limited by Python around a solve of one or two milliseconds. Four more are not taken by the compiled loop (0.9x to 1.8x) |
+| Repeat solve of `vehicle.py`: 100x, aiming for 300x | Met in a long study | 147x |
 | Repeat solve with outside code: FullFlow's share 50x, fewer outside calls | Not met | FullFlow's share is 19x to 81x faster; outside calls are between 6% fewer and 7% more than 5.0.1's |
-| First solve never more than 10% or 0.2 s slower | Met on later runs for all but one example. Not met on the first run ever | Later runs: `13heat_exchanger` 0.33 s to 0.58 s, every other one within the allowance. First run ever: 15 of 40 transient solves are over it. A small model takes 0.37 to 0.57 s where 5.0.1 takes 0.02 to 0.27 s. See "First solve" |
-| First solve of `vehicle.py` 1 s or less | Met | 3.07 s in 5.0.1, 0.84 s on the first run ever, 0.43 s after |
-| Repeat with `event=True`: 100x, and at most twice the time with events off | First part met | 170x to 178x on a private vehicle model. It takes 5.4 times as long as the same flight with events off |
+| First solve never more than 10% or 0.2 s slower | Met, on the first run ever and on later runs | None of the 40 transient solves of the examples is over it, where 15 were when every model was compiled before its first step. A solve that is over sooner than its code could be made runs in Python, 3% to 9% slower than 5.0.1 timed in the same hour. See "First solve" |
+| First solve of `vehicle.py` 1 s or less | Met | `initialize()` and `solve()` together: 3.17 s in 5.0.1, 0.78 s on the first run ever, 0.40 s on later runs |
+| Repeat with `event=True`: 100x, and at most twice the time with events off | First part met | 166x to 172x on a private vehicle model. It takes 5.9 times as long as the same flight with events off |
 | `Transient.initialize()` 100x, and under a tenth of the solve | Not met | 4.2x to 4.4x faster. It is 20% to 30% of the solve that follows |
-| Monte Carlo sample: no compiling from the second sample on, within 10% of a plain repeat | First part met | Nothing is read or compiled again at any sample. The faster code of a study is made once, at the fifth flight of the private model. A sample takes 27% longer than a plain repeat |
+| Monte Carlo sample: no compiling from the second sample on, within 10% of a plain repeat | First part met | Nothing is read or compiled again at any sample. The faster code of a study is made once, at the fourth or fifth flight of the private model. A sample takes 27% longer than a plain repeat |
 | `verbose=True`, `statistics=True`: same solve time plus printing | Met | Compiled steps are used. 8% longer with a line for each step written to a file |
 | Linearization exact to rounding | Unchanged | Still done by the 5.0.1 code |
 | Steady solves: the same values, a first solve no slower | Met | 24 steady solves of the examples: every value the same to the last bit; first solves, timed once each, between 11% faster and 12% slower. In a long study 1.0x to 4.0x faster; see "Steady solves" |
@@ -33,17 +34,18 @@ Ratios only. Each flight was compared with 5.0.1 track by track.
 
 | Flight | Repeat speedup | First solve speedup, first run ever | First solve speedup, later runs | Worst track difference | Repeat equals first |
 | --- | --- | --- | --- | --- | --- |
-| a. As it is, a short flight | 101x to 104x | 3.1x | 4.6x | 1.6e-7 | exactly |
-| b. A long flight, 8.6 times the steps | 169x to 178x | 12x | 20x | 2.6e-7 | exactly |
-| c. The short flight with two of its surroundings changed | 103x to 112x | 3.5x | 5.4x | 2.3e-8 | exactly |
-| d. `event=True` on its two on-off controls | 169x to 178x | 21x | 37x | 1.2e-7 | exactly |
-| e. 10 Hz `sample_rate` on its two on-off controls | 115x to 119x | 8.3x | 12x | 2.1e-7 | exactly |
-| g. As it is, to where the flight ends by itself | 149x to 154x | 8.0x | 13x | 1.3e-7 | exactly |
+| a. As it is, a short flight | 103x to 105x | 3.3x to 3.5x | 4.7x | 1.6e-7 | exactly |
+| b. A long flight, 8.6 times the steps | 174x to 181x | 14x | 21x | 2.6e-7 | exactly |
+| c. The short flight with two of its surroundings changed | 104x to 112x | 3.9x | 5.4x | 2.3e-8 | exactly |
+| d. `event=True` on its two on-off controls | 166x to 172x | 22x | 37x | 1.2e-7 | exactly |
+| e. 10 Hz `sample_rate` on its two on-off controls | 114x to 118x | 9.1x to 9.3x | 13x | 2.1e-7 | exactly |
+| g. As it is, to where the flight ends by itself | 151x to 153x | 9.3x | 14x | 1.3e-7 | exactly |
 
 - Every component runs compiled. No step is handed back to Python in any of the six flights.
-- Repeat speedups are on the faster code of a study. A study's first three repeats run quick code, which takes about three times as long (about 35x for flight a); the next, the fifth flight, carries the build of the faster code, once, which takes as long as about forty repeats; every later one is as in the table. Without a study the faster code is not made, and the first solve is what the next two columns show.
-- Flight a sits at the 100x mark: 101x by the middle one of twelve repeats and 104x by the fastest, against 5.0.1 timed in the same hour. The machine's speed moves by a few percent between hours.
-- The first solve of a model nobody has run before went from 1.3x faster than 5.0.1 to 3.1x for the shortest flight, and it is 12x to 21x for the long flight and the one with events. What is left of it is under "First solve".
+- "First solve" is `initialize()` and the flight together, as the script runs them. On the first run ever `initialize()` runs in Python and takes 3 times as long as in 5.0.1, which is 2% of the old flight; the flight that follows is seen to be long before its first step, and its code is made there. Later runs know from the note the first one left that the code pays, and make it in `initialize()`.
+- Repeat speedups are on the faster code of a study. A study's first repeats run quick code, which takes about three times as long; the fourth or fifth flight carries the build of the faster code, once, which takes as long as about forty repeats; every later one is as in the table. Without a study the faster code is not made, and the first solve is what the two columns after it show.
+- Flight a sits at the 100x mark: 103x to 105x by the fastest of eight repeats, on three runs, against 5.0.1's repeat. The machine's speed moves by a few percent between hours.
+- The first solve of a model nobody has run before went from 1.3x faster than 5.0.1 to 3.3x for the shortest flight, and it is 14x to 22x for the long flight and the one with events. What is left of it is under "First solve".
 - The long flight has 8.6 times the steps of the short one and takes 2.6 times as long, so the time for a step does not grow.
 - Flight f, `accuracy` against a very small `dt`, is under "The `accuracy` argument" below.
 - A Monte Carlo sample (restore a snapshot, set inputs, `initialize()`, `solve()`) is 81 times faster than in 5.0.1, whether the snapshot was taken before or after the first `initialize()`. No sample reads or compiles anything again: the number an input State holds is read when the code runs.

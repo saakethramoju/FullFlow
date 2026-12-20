@@ -18,6 +18,8 @@ _SURE = 4.0
 # Before the first step the time in Python is only known from below; it has to be this many
 # builds' time for code to be made then.
 _AHEAD = 1.5
+# A solve that has run this many builds' time in Python gets its code whatever the forecast.
+_PATIENCE = 10.0
 # Later steps are often shorter than the first ones, and a build that does not pay makes a
 # first solve slower than it was: the rest of a solve has to promise this many builds' time.
 _TWICE = 2.0
@@ -70,6 +72,8 @@ class Worth:
       in Python as the build, by the time of the evaluations they need alone;
     - after its first steps, when their times show that the rest of the solve would take
       twice as long in Python as the build;
+    - in the middle of a solve that has run ten builds' time in Python whatever was forecast,
+      so that a wrong forecast costs a tenth at most;
     - at the start of a later solve, once the solves so far have taken as long in Python
       as a build: more of them are then likely to follow.
 
@@ -97,8 +101,9 @@ class Worth:
         self.started = None         # whether this run's first solve started on compiled code
         self.kept_before = 0        # programs kept on disk when it started
         self.before = 0.0           # time in Python before this solve
-        self.estimate = None        # what this solve was expected to take in Python, when code was made for it
-        self.declined = False       # earlier runs showed this solve to be no faster on compiled code
+        # Seconds in Python below which this solve stays there, because earlier runs showed a
+        # solve of the script to be no faster on compiled code; 0 when they showed no such thing.
+        self.declined = 0.0
 
     def __reduce__(self):
         # A copy of a network starts as a new one.
@@ -115,8 +120,7 @@ class Worth:
         self.recent = []
         self.cost = self.expected(cache)
         self.before = self.python_seconds
-        self.estimate = None
-        self.declined = False
+        self.declined = 0.0
         if self.open:
             return
         if self.python_seconds >= self.cost:
@@ -134,7 +138,7 @@ class Worth:
         Called when a solve starts and again when its start has been made consistent, which
         evaluates the network several times.
         """
-        if self.open or self.declined or left is None:
+        if self.open or left is None:
             return
         timed = cache.__dict__.get("_evaluation_seconds")
         # The first evaluations of a network also fill caches and read data: only the shortest
@@ -143,11 +147,10 @@ class Worth:
             return
         evaluations = _EVALUATIONS + _MATRIX_SHARE * (len(cache.iteration_variables) + 1)
         seconds = left * evaluations * timed[1]
-        if seconds >= _AHEAD * self.cost:
+        if seconds >= _AHEAD * self.cost and seconds >= self.declined:
             # The shortest evaluation, the fewest of them a step makes and nothing for the solver
             # around them: Python takes longer than this. Where it is closer, the first steps are timed.
             self.open = True
-            self.estimate = seconds
 
     def _earlier_runs(self, cache):
         """Start on compiled code where earlier runs of the script showed that it pays; True when so."""
@@ -161,9 +164,11 @@ class Worth:
             self.kept_before = kept.saved
         python, compiled = self.note.get("python"), self.note.get("compiled")
         if python and compiled:
-            # Both ways were timed: the faster one is taken, for the whole of this solve.
+            # A run in Python and a run on compiled code were both timed: the faster way is taken.
             self.open = compiled < _FASTER * python
-            self.declined = not self.open
+            if not self.open:
+                # Python it is, unless this solve turns out much longer than the one that was timed.
+                self.declined = _TWICE * python
         elif self.note.get("spent", 0.0) >= self.cost:
             # The runs so far took as long in Python as a build.
             self.open = True
@@ -173,7 +178,8 @@ class Worth:
     def ended(self, cache, seconds, compiled):
         """A solve ended after ``seconds``; ``compiled`` says whether it ended on compiled code.
 
-        The first solve of a run is what a later run of the script will make again.
+        The first solve of a run is what a later run of the script will make again. Only times
+        that were measured are kept: no solve is sent back to Python on a forecast.
         """
         if self.noted or self.mark is None:
             return
@@ -188,11 +194,10 @@ class Worth:
             if seconds >= _KEEP * self.cost:
                 note["spent"] = note.get("spent", 0.0) + seconds
         elif self.started == "python" and compiled:
-            # Code was made part of the way: a later run starts on it. What the solve was expected
-            # to take in Python stands for a run in Python until one is timed.
+            # Code was made part of the way: a later run starts on it. A time in Python that an
+            # earlier, shorter solve left no longer stands for this one.
             note["spent"] = max(note.get("spent", 0.0), self.cost)
-            if self.estimate is not None and "python" not in note:
-                note["python"] = self.estimate
+            note.pop("python", None)
         elif compiled:
             if kept.saved == self.kept_before or note.get("made"):
                 # The code was loaded from disk, as it will be at later runs; or it was made
@@ -211,11 +216,16 @@ class Worth:
         recent.append(seconds)
         if len(recent) > _RECENT:
             del recent[0]
-        if not self.open and not self.declined:
+        if not self.open:
+            here = self.python_seconds - self.before
             forecast = self.forecast()
-            if forecast >= _TWICE * self.cost:
+            if forecast >= _TWICE * self.cost and here + forecast >= self.declined:
                 self.open = True
-                self.estimate = self.python_seconds - self.before + forecast
+            elif here >= max(_PATIENCE * self.cost, self.declined):
+                # Whatever the forecasts said, this solve has taken many builds' time in Python.
+                # Code is made now: if little is left, that costs a tenth more at most, and if
+                # much is left, the forecasts were wrong and the rest is not spent in Python.
+                self.open = True
 
     def spent(self, seconds):
         """Python spent ``seconds`` on this network outside its steps, as at the start of a solve."""
