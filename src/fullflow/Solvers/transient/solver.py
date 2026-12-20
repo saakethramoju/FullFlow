@@ -864,6 +864,9 @@ class Transient:
         abort_record = None
         unfinished_endpoint = None
         events_in_interval = 0
+        found = cache.__dict__.get("_plain_steps")
+        if found is not None and found[1] is not None:
+            found[1].solved_again(self.history)
 
         while float(self.network.time.value) < t_final:
             if general_step:

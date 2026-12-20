@@ -193,15 +193,11 @@ class Lane:
             # Locating an event reads the guard inputs after each trial step.
             self.inputs = None
             self.instant = None
+            self.instant_tried = False
+            self.first_history = solver.history
             if self.events:
                 self.inputs = compiled.entry(drivers.event_inputs, [self.events, self.memory])
                 self.trial_contexts = self.probe_contexts + [compiled.entry_contexts[-1]]
-                try:
-                    # Where on the way between two points a Sequence asks for its switch.
-                    self.instant = compiled.entry(drivers.predict_instant, [self.events, self.memory])
-                    self.instant_context = compiled.entry_contexts[-1]
-                except CompileFailure:
-                    self.instant = None
         except CompileFailure as failure:
             raise _NoLane(str(failure)) from None
         finally:
@@ -1185,14 +1181,35 @@ class Lane:
         return True
 
     # ---- Locating an event ---------------------------------------------------------------
+    def solved_again(self, history):
+        """Called before the steps of a solve: make what only pays when a network is solved again.
+
+        The search for the instant of a switch runs on compiled code from the
+        second solve on. A script that solves once would spend more on making
+        that code than the search takes.
+        """
+        if not self.events or self.instant is not None or self.instant_tried or history is self.first_history:
+            return
+        self.instant_tried = True
+        from fullflow.Engine.compiler import drivers
+        from fullflow.Engine.compiler.program import CompileFailure
+        from fullflow.Engine.runtime import building
+
+        try:
+            with building():
+                self.instant = self.compiled.entry(drivers.predict_instant, [self.events, self.memory])
+            self.instant_context = self.compiled.entry_contexts[-1]
+        except CompileFailure:
+            self.instant = None
+
     def switch_fraction(self, left, right, t_left, t_right):
         """``SequenceSwitches._predict_time``'s search on compiled code: the fraction of the way from
         ``t_left`` to ``t_right`` at which the first Sequence asks for its switch, 0.5 when none
         does, or None when Python has to look."""
         compiled, cache = self.compiled, self.cache
-        if (not ENABLED or self.instant is None or self.solver._cache() is not cache
-                or cache.__dict__.get("_checked_compiled") is not compiled
-                or not self.instant_context.guards_hold(False)):
+        if not ENABLED or self.solver._cache() is not cache or cache.__dict__.get("_checked_compiled") is not compiled:
+            return None
+        if self.instant is None or not self.instant_context.guards_hold(False):
             return None
         slots = self.__dict__.get("_instant_slots")
         if slots is None:
