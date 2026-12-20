@@ -64,6 +64,19 @@ def solve(network, compiled=True):
                             component.head.value, component.area.value], component.flows.value])
 
 
+def same(found, expected):
+    """Compiled code and Python give the same solution, to rounding.
+
+    On some processors the two agree to the last bit. Where NumPy or the C
+    library round a product and a sum in one step, they differ in the last digits.
+    """
+    found, expected = np.asarray(found, dtype=float), np.asarray(expected, dtype=float)
+    scale = np.maximum(np.abs(expected), 1e-300)
+    worst = float(np.max(np.abs(found - expected) / scale))
+    assert worst <= 1e-12, f"compiled and Python solutions differ by {worst:.3e} of a value"
+    return True
+
+
 @pytest.fixture
 def early(monkeypatch):
     """Make compiled rows at a network's second solve, as a long study would somewhere on its way."""
@@ -89,7 +102,7 @@ def test_compiled_rows_give_the_numbers_python_gives(early):
     for _ in range(4):
         network.restore(start)
         found = solve(network)
-        assert np.array_equal(found, expected)
+        assert same(found, expected)
     rows = steady.rows_for(network)
     assert rows.compiled is not None and rows.choice is True
     # The formula bound again after each restore did not ask for new code.
@@ -114,7 +127,7 @@ def test_changed_inputs_are_solved_with_the_code_at_hand(early):
         parts["inlet"].value = inlet
         parts["bore"].value = bore
         expected = solve(network, compiled=False)
-        assert np.array_equal(found, expected)
+        assert same(found, expected)
     assert rows.compiled is code and rows.rebuilds == 0
 
 
@@ -132,7 +145,7 @@ def test_a_table_changed_in_place_is_the_table_that_is_solved_with(early):
     parts["loss"].value[1, 2] = 35.0
     parts["areas"].value[1] = 0.9
     expected = solve(network, compiled=False)
-    assert np.array_equal(found, expected)
+    assert same(found, expected)
     # And it is not the answer of the tables as they were.
     network.restore(start)
     parts["loss"].value[1, 2] = 20.0
@@ -154,7 +167,7 @@ def test_another_balance_is_another_model(early):
     found = solve(network)
     network.restore(start)
     expected = solve(network, compiled=False)
-    assert np.array_equal(found, expected)
+    assert same(found, expected)
     assert abs(parts["first"].value - 5.0e5) < 1e-3
 
 

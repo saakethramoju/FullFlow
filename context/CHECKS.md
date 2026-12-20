@@ -85,6 +85,7 @@ Compare every track with 5.0.1 for the plain run, a long run, and the variations
 - The oldest and the newest `llvmlite` that `pyproject.toml` allows
 - Every dependency line of `pyproject.toml` is one an installer can read (`tests/test_project_file.py`); the sandbox installs its packages by hand, so nothing else there reads these lines
 - Memory stays level over a million steps with a minimal history that keeps no trace
+- The quick tests with a clock that runs at a random rate, between a hundredth and a hundred times the real one: no test may pass or fail by how fast the machine is
 
 **Speed**
 

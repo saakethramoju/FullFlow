@@ -32,3 +32,30 @@ after compilation was declined. Timing variation is one possible explanation.
 The output did not record the starting choice, elapsed times, or forecast, so
 it cannot show which decision led to compiled code. This failure occurred
 before the test compared the numerical tracks.
+
+## What was changed
+
+Both were faults of the tests. No solver code was changed for them.
+
+**Steady solve.** The test asked for the same bits from a compiled solve and a
+Python solve. They agree to the last bit on Linux x86-64, where the tests had
+been run. They need not on another processor: `np.interp` and the C library may
+round a product and a sum in one step there, and compiled code rounds them one
+after the other. On Linux, making the interpolation of this test round in one
+step moved the solution by up to 8.2e-15 of a value, and changing its result in
+the last bit by up to 2.3e-14. That is the size the Mac output allows for, but
+it was not measured on the Mac. The four comparisons of a compiled with a
+Python solve in `tests/test_steady.py` now accept 1e-12 of a value and print
+the difference when it is larger.
+
+**Choice to compile.** The test let the real clock decide. With a build taken
+to cost a microsecond, one early step that took twice as long as the steps of
+the earlier run was enough to make code. The failure shows on Linux with a
+clock that runs at a random rate between a hundredth and a hundred times the
+real one: two to four of the eleven tests in `tests/test_worth.py` then failed
+in each of two runs. Every test of that file now gives the solver fixed times
+for a step, a start, an evaluation and a compiled solve. With them the eleven
+pass under the same clock in four runs of four, and so do the 287 quick tests.
+
+Neither change was run on a Mac or on Windows. `uv run pytest tests -m "not slow" -q`
+on both is still to do.

@@ -12,6 +12,38 @@ from fullflow.Engine import runtime, worth
 
 import models
 
+# FullFlow decides by the times it measures, and those differ from one machine to the next
+# and from one run to the next. The tests give it these times in their place, so that it
+# decides the same way wherever they run.
+STEP = 1e-3         # seconds one step takes in Python
+START = 2e-3        # seconds a solve takes before its first step, and an initialize() in all
+EVALUATION = 1e-5   # seconds one evaluation of the network takes in Python
+COMPILED = 5e-2     # seconds a whole solve takes on compiled code
+
+
+@pytest.fixture(autouse=True)
+def the_same_times_on_every_machine(monkeypatch):
+    """Whatever the clock said, a step, a start, an evaluation and a compiled solve took the times above."""
+    measured = {name: getattr(worth.Worth, name) for name in ("stepped", "spent", "ended", "ahead")}
+
+    def stepped(self, seconds, left):
+        measured["stepped"](self, STEP, left)
+
+    def spent(self, seconds):
+        measured["spent"](self, START)
+
+    def ended(self, cache, seconds, compiled):
+        measured["ended"](self, cache, COMPILED if compiled else self.python_seconds - self.before, compiled)
+
+    def ahead(self, cache, left):
+        timed = cache.__dict__.get("_evaluation_seconds")
+        if timed is not None:
+            cache._evaluation_seconds = (timed[0], EVALUATION)
+        measured["ahead"](self, cache, left)
+
+    for name, function in (("stepped", stepped), ("spent", spent), ("ended", ended), ("ahead", ahead)):
+        monkeypatch.setattr(worth.Worth, name, function)
+
 
 @pytest.fixture(autouse=True)
 def as_fullflow_runs_by_itself(tmp_path):
@@ -61,20 +93,24 @@ def test_a_short_first_solve_runs_in_python_and_makes_no_code():
     found = tracks(solver.solve(dt=0.1, t_final=2.0, history="tracked", verbose=False))
     record = worth.worth_of(network)
     assert code(solver) is None and not record.open
-    assert 0.0 < record.python_seconds < record.cost
+    # Python took all twenty steps, which is far less than a build takes.
+    assert record.python_seconds == pytest.approx(START + 20 * STEP)
+    assert record.python_seconds < record.cost
     close(found, eager_answer(models.coupled_tanks, dt=0.1, t_final=2.0))
 
 
 def test_a_solve_with_many_steps_to_come_makes_code_after_its_first_steps(monkeypatch):
-    # A build that is taken to cost very little pays after the first steps that are timed.
-    monkeypatch.setattr(worth, "_BUILD_SECONDS", 1e-4)
+    # Four hundred steps are to come. A build that is taken to cost as much as fifty of them
+    # pays, which shows once the first two are timed: the evaluations alone did not show it.
+    monkeypatch.setattr(worth, "_BUILD_SECONDS", 50 * STEP)
     monkeypatch.setattr(worth, "_BUILD_SECONDS_AN_ITEM", 0.0)
     network = models.oscillator()[0]
     solver = Transient(network)
     found = tracks(solver.solve(dt=0.01, t_final=4.0, history="tracked", verbose=False))
     record = worth.worth_of(network)
     assert record.open and code(solver) is not None
-    # Python took a few steps one at a time; the compiled loop took the rest.
+    # Python took two steps one at a time; the compiled loop took the rest.
+    assert record.python_seconds == pytest.approx(START + 2 * STEP)
     assert len(found["x"]) == 401
     close(found, eager_answer(models.oscillator, dt=0.01, t_final=4.0))
 
@@ -96,7 +132,8 @@ def test_short_solves_add_up_to_a_build(monkeypatch):
         answers.append(tracks(solver.solve(dt=0.01, t_final=1.0, history="tracked", verbose=False)))
         if made_at is None and code(solver) is not None:
             made_at = number
-    assert made_at in (3, 4)
+    # Two solves in Python are less than a build and three are more: the fourth starts on code.
+    assert made_at == 4
     for found in answers:
         close(first, found)
     # Once there is code, every solve runs on it from its start: the last two are the same to the last bit.
@@ -227,6 +264,6 @@ def test_a_solve_that_forecasts_said_was_short_gets_code_once_it_has_run_long(mo
     found = tracks(solver.solve(dt=0.01, t_final=4.0, history="tracked", verbose=False))
     record = worth.worth_of(network)
     assert record.open and code(solver) is not None
-    # Python took steps for about ten builds' time, not for the whole solve.
-    assert 10 * record.cost <= record.python_seconds < 60 * record.cost
+    # Python took steps for ten builds' time, not for the whole solve.
+    assert 10 * record.cost <= record.python_seconds <= 10 * record.cost + 2 * STEP
     close(found, eager_answer(models.oscillator, dt=0.01, t_final=4.0))
