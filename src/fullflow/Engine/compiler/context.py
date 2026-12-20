@@ -575,6 +575,7 @@ class Context:
         self._every = None              # (guard count, all guards split for checking)
         self.read_log = None            # keys the step being compiled reads before storing to them
         self.known_reads = set()        # attributes read as fixed values
+        self.source_reads = set()       # those of them that a module or a class holds
         # Float and bool attributes that ``runtime_numbers(owner, name)`` names are read when the code runs.
         self.runtime_numbers = None
         # Plain attributes that were seen to get other numbers between two solves, as
@@ -702,13 +703,13 @@ class Context:
                 return value
             # A number or a table a module holds can get another value. It is asked of the module,
             # which may work it out when asked.
-            return self.held(reader, owner, name, value)
+            return self.held(reader, owner, name, value, source=True)
         if isinstance(owner, type):
             value = getattr(owner, name)
             for klass in owner.__mro__:
                 if name in klass.__dict__:
                     if _plain_value(klass.__dict__[name]):
-                        return self.held(reader, owner, name, value)
+                        return self.held(reader, owner, name, value, source=True)
                     break
             return value
         kind = type(owner)
@@ -753,21 +754,24 @@ class Context:
             value = getattr(owner, name)
             if _plain_value(descriptor):
                 # A value the class holds: the class can be given another, and so can the object.
-                return self.held(reader, owner, name, value)
+                return self.held(reader, owner, name, value, source=True)
             return value
         getattr_function = python_method(owner, "__getattr__")
         if getattr_function is not None:
             return reader.inline(getattr_function, [owner, name], {})
         return getattr(owner, name)
 
-    def held(self, reader, owner, name, value):
+    def held(self, reader, owner, name, value, source=False):
         """The plain value ``owner.name``: taken as fixed and assumed, or read as the code runs.
 
         It is read as the code runs once it was seen to get another value between two
         solves, where it is a number, a table or a tuple of these. A table is read so
         from the start where a component has code of its own that runs between steps.
+        ``source`` says that a module or a class holds the value, as program text does.
         """
         key = (id(owner), name)
+        if source:
+            self.source_reads.add(key)
         marked = bool(self.varying) and key in self.varying
         if marked and number_kind(value) is not None and not isinstance(value, np.ndarray):
             self.varying_reads += 1

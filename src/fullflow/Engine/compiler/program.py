@@ -406,10 +406,13 @@ class CompiledTransient:
         code.release()
         library_code = jit.Library(text, quick=True)
         self._link(library_code, context.constants, context.links, python, context.tables)
+        # Code is kept under its name when it depends on nothing but what the name was made from
+        # and on what modules and classes hold, which is program text like the code that was read.
         if kept is not None and "python_step" not in module.globals and not context.tables \
+                and not context.varying_reads \
                 and all(name in kept[1] or name.startswith("lapack_") for name in context.links) \
                 and all(isinstance(guard.owner, _Namespace) or getattr(type(guard.owner), "_named_whole", False)
-                        for guard in context.guards.values()):
+                        or key in context.source_reads for key, guard in context.guards.items()):
             cache.save(kept[0], cache.pack(text, context.constants, context.links))
         # The text's objects are many and refer to each other: nothing may hold on to them.
         context.release()
