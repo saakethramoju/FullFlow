@@ -274,7 +274,9 @@ class SteadyState:
     ):
         """Run one static evaluation; ``kept`` is what a minimal history keeps of it."""
         from fullflow.Solvers import rates
+        from fullflow.System.Components.Maps import follow_groups
 
+        follow_groups(self.network)
         rates.steady(self.network)
         began = time.perf_counter()
         try:
@@ -343,7 +345,9 @@ class SteadyState:
     ):
         """Run one nonlinear solve; ``kept`` is what a minimal history keeps of it."""
         from fullflow.Solvers import rates
+        from fullflow.System.Components.Maps import follow_groups
 
+        follow_groups(self.network)
         rates.steady(self.network)
         self._active_state_settings = state_settings or StateEvaluationSettings(max_passes=5)
         self.statistics.enabled = statistics

@@ -274,6 +274,29 @@ class OptionalNumber:
         return float("nan") if value is None else float(value)
 
 
+class TableShape:
+    """The shape of a table that compiled code reads where it lies; None once it is no such table."""
+
+    __slots__ = ("owner", "name", "index")
+
+    def __init__(self, owner, name, index):
+        self.owner = owner
+        self.name = name
+        self.index = index
+
+    @property
+    def shape(self):
+        value = getattr(self.owner, self.name, None)
+        if self.index is not None:
+            try:
+                value = value[self.index]
+            except (TypeError, IndexError, KeyError):
+                return None
+        if isinstance(value, np.ndarray) and value.dtype == np.float64 and value.flags.c_contiguous:
+            return value.shape
+        return None
+
+
 class Guard:
     __slots__ = ("owner", "name", "value", "digest")
 
@@ -440,6 +463,8 @@ class Context:
         self.array_writes = 0
         self.branch_depth = 0
         self.constants = []             # arrays whose data the code reads
+        self.tables = []                # (owner, name, index, array) of arrays read where they lie
+        self._table_places = {}
         self.links = {}                 # routine name -> address, set when the code is loaded
         self.entry_names = {}           # address of a compiled function this code calls -> its name here
         self.tangent_slots = None       # slot keys that may carry a tangent; None means all
@@ -807,8 +832,28 @@ class Context:
         dtype = {"b": "b", "i": "i", "u": "i", "f": "f"}[kind]
         return Array(dtype, value.shape, pointer, None, readonly=True)
 
-    def constant_pointer(self, code, index):
-        name = f"constant_{index}"
+    def table(self, reader, owner, name, index=None):
+        """The array ``owner.name``, or its item ``index``, read where it lies.
+
+        The code keeps no copy and assumes only the array's shape, so another
+        array of that shape can take its place without new code.
+        """
+        value = getattr(owner, name)
+        if index is not None:
+            value = value[index]
+        if not (isinstance(value, np.ndarray) and value.dtype == np.float64 and value.flags.c_contiguous):
+            raise Unsupported("a table that is not a contiguous array of floats")
+        key = (id(owner), name, index)
+        place = self._table_places.get(key)
+        if place is None:
+            place = self._table_places[key] = len(self.tables)
+            self.tables.append((owner, name, index, value))
+            self.guards[key + ("table",)] = Guard(TableShape(owner, name, index), "shape", value.shape, None)
+        pointer = self.constant_pointer(reader.code, place, "table")
+        return Array("f", value.shape, pointer, None, readonly=True)
+
+    def constant_pointer(self, code, index, kind="constant"):
+        name = f"{kind}_{index}"
         module = code.module
         try:
             variable = module.get_global(name)

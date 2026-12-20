@@ -337,9 +337,11 @@ class Library:
         from fullflow.Solvers.rates import RateContext
         h[RateContext.rate] = self.state_rate
         from . import drivers
+        from fullflow.Engine import tables
         h[drivers.number] = lambda r, a, k: self.context.attribute_slot(r, a[0], a[1])
         h[drivers.numbers] = lambda r, a, k: self.context.attribute_slot(r, a[0], a[1], arrays=True)
         h[drivers.optional] = lambda r, a, k: self.context.optional_slot(r, a[0], a[1])
+        h[tables.table] = lambda r, a, k: self.context.table(r, *a)
         h[setattr] = lambda r, a, k: self.builtin_setattr(r, a)
         h[drivers.shift_history] = self.shift_history
         h[drivers.accept_rate] = self.accept_rate

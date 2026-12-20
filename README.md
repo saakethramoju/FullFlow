@@ -2783,7 +2783,17 @@ print(PumpMap.cd.value)
 ```
 
 HDF5 maps can be read with `Map.from_hdf5(...)` when they follow FullPlot or
-FullFlow map conventions.
+FullFlow map conventions. A file can hold several versions of one map, each in
+its own group; pass `group` a State that holds the name, and the Map reads the
+group it names when a solve starts:
+
+```python
+atmosphere_group = State("nominal")
+Atmosphere = Map.from_hdf5("Atmosphere", Net, filename="atmosphere_maps",
+                           group=atmosphere_group, inputs={"altitude": altitude})
+
+atmosphere_group.value = "storm_17"     # the next solve reads this group
+```
 
 ## Sensors, traces, and test-data anchoring
 

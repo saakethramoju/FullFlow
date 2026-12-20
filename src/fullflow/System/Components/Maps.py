@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from bisect import bisect_right
+import itertools
 import math
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -10,9 +11,11 @@ import json
 import h5py
 import numpy as np
 
+from fullflow.Engine import tables
 from fullflow.Exports.HDF5 import dataset_names, hdf5_filename, safe_group_name
 from fullflow.Exceptions import MapLoadError, MapRangeError
 from fullflow.System import Component, State
+from fullflow.System.State import is_state_like
 
 
 def _grid_interpolator():
@@ -93,12 +96,12 @@ class Map(Component):
     interpolated; outside the table the solve stops with an error unless
     ``extrapolate=True``."""
 
-    # Table configuration fixed at construction; operating-point checkpoints skip it.
+    # The tables, which change only when another group is read; operating-point checkpoints skip them.
     _checkpoint_static = frozenset({
-        "output_maps", "interpolators", "input_names", "axis_values", "axis_spacing",
+        "output_maps", "_interpolators", "input_names", "axis_values", "axis_spacing",
         "axis_sort_indices", "axis_interpolation_values", "_point_metadata",
-        "_fast_interpolation_values", "_fast_interpolation_axes",
-        "_combined_output_names", "_combined_interpolator",
+        "_table", "_axes", "_limits", "_logarithmic", "_corners",
+        "_combined_output_names", "_file", "_wanted_outputs", "_group_state", "_group",
     })
 
     _reserved_output_names = {
@@ -116,12 +119,19 @@ class Map(Component):
         "output_maps",
         "interpolators",
         "_combined_output_names",
-        "_combined_interpolator",
+        "_interpolators",
         "_last_interpolation_point",
         "_last_interpolation_values",
         "_point_metadata",
-        "_fast_interpolation_axes",
-        "_fast_interpolation_values",
+        "_table",
+        "_axes",
+        "_limits",
+        "_logarithmic",
+        "_corners",
+        "_file",
+        "_wanted_outputs",
+        "_group_state",
+        "_group",
     }
 
     def __init__(
@@ -157,31 +167,36 @@ class Map(Component):
             if not isinstance(input_name, str) or not input_name.strip():
                 raise ValueError(f"{self.name}: input names must be non-empty strings.")
 
-        missing_axes = [
-            input_name
-            for input_name in self.input_names
-            if input_name not in self.axes.value
-        ]
+        # Where the tables came from, when another group of the same file can take their place.
+        self._file = None
+        self._wanted_outputs = None
+        self._group_state = None
+        self._group = None
+        self._take(self.axes.value, self.outputs.value, first=True)
+
+    def _take(self, axes, outputs, first):
+        """Check the axes and output tables and make them the Map's own.
+
+        ``first`` is False for another group of the Map's file: it must have the
+        Map's inputs and outputs.
+        """
+        missing_axes = [input_name for input_name in self.input_names if input_name not in axes]
 
         if missing_axes:
             raise ValueError(f"{self.name}: missing axes for inputs: {missing_axes}")
 
-        extra_axes = [
-            axis_name
-            for axis_name in self.axes.value
-            if axis_name not in self.inputs.value
-        ]
+        extra_axes = [axis_name for axis_name in axes if axis_name not in self.inputs.value]
 
         if extra_axes:
             raise ValueError(f"{self.name}: axes were provided for unknown inputs: {extra_axes}")
 
-        self.axis_values = {}
-        self.axis_sort_indices = {}
-        self.axis_spacing = {}
-        self.axis_interpolation_values = {}
+        axis_values = {}
+        axis_sort_indices = {}
+        axis_spacing = {}
+        axis_interpolation_values = {}
 
         for input_name in self.input_names:
-            values, spacing = _axis_values_and_spacing(self.axes.value[input_name])
+            values, spacing = _axis_values_and_spacing(axes[input_name])
 
             if values.ndim != 1:
                 raise ValueError(f"{self.name}: axis '{input_name}' must be one-dimensional.")
@@ -198,10 +213,10 @@ class Map(Component):
             if np.any(np.diff(values) <= 0.0):
                 raise ValueError(f"{self.name}: axis '{input_name}' must be strictly increasing.")
 
-            self.axis_values[input_name] = values
-            self.axis_sort_indices[input_name] = sort_indices
-            self.axis_spacing[input_name] = spacing
-            self.axis_interpolation_values[input_name] = _interpolation_axis_values(
+            axis_values[input_name] = values
+            axis_sort_indices[input_name] = sort_indices
+            axis_spacing[input_name] = spacing
+            axis_interpolation_values[input_name] = _interpolation_axis_values(
                 self.name,
                 input_name,
                 values,
@@ -209,25 +224,34 @@ class Map(Component):
             )
 
         expected_shape = tuple(
-            len(self.axis_values[input_name])
+            len(axis_values[input_name])
             for input_name in self.input_names
         )
 
         sort_index_tuple = np.ix_(
             *[
-                self.axis_sort_indices[input_name]
+                axis_sort_indices[input_name]
                 for input_name in self.input_names
             ]
         )
+        # Axes that are already in order leave the tables as they are.
+        ordered = all(np.array_equal(axis_sort_indices[name], np.arange(len(axis_sort_indices[name])))
+                      for name in self.input_names)
 
-        self.output_maps = {}
-        self.interpolators = {}
-
-        if not self.outputs.value:
+        if not outputs:
             raise ValueError(f"{self.name}: at least one output map is required.")
 
-        for output_name, values in self.outputs.value.items():
-            self._validate_output_name(output_name)
+        if not first and tuple(outputs) != self._combined_output_names:
+            raise MapLoadError(
+                f"{self.name}: the group has the outputs {list(outputs)}, "
+                f"but the Map was made with {list(self._combined_output_names)}."
+            )
+
+        output_maps = {}
+
+        for output_name, values in outputs.items():
+            if first:
+                self._validate_output_name(output_name)
             values = np.asarray(values, dtype=float)
 
             if values.shape != expected_shape:
@@ -239,46 +263,53 @@ class Map(Component):
             if not np.all(np.isfinite(values)):
                 raise ValueError(f"{self.name}: output map '{output_name}' values must all be finite.")
 
-            values = values[sort_index_tuple]
-            self.output_maps[output_name] = values
-            self.interpolators[output_name] = _grid_interpolator()(
-                [
-                    self.axis_interpolation_values[input_name]
-                    for input_name in self.input_names
-                ],
-                values,
-                bounds_error=False,
-                fill_value=None,
-            )
-            setattr(self, output_name, State())
+            # The Map keeps tables of its own, in the order of its sorted axes.
+            output_maps[output_name] = values.copy() if ordered else values[sort_index_tuple]
 
-
-        self._combined_output_names = tuple(self.output_maps)
-        self._combined_interpolator = _grid_interpolator()(
-            [self.axis_interpolation_values[name] for name in self.input_names],
-            np.stack([self.output_maps[name] for name in self._combined_output_names], axis=-1),
-            bounds_error=False,
-            fill_value=None,
-        )
-        self._fast_interpolation_axes = (
-            tuple(self.axis_interpolation_values[name] for name in self.input_names)
-            if len(self.input_names) <= 2 else None
-        )
-        self._fast_interpolation_values = (
-            self._combined_interpolator.values
-            if self._fast_interpolation_axes is not None else None
-        )
+        # Everything was found fit: the Map takes it.
+        self.axis_values = axis_values
+        self.axis_sort_indices = axis_sort_indices
+        self.axis_spacing = axis_spacing
+        self.axis_interpolation_values = axis_interpolation_values
+        self.output_maps = output_maps
+        self._interpolators = None
+        if first:
+            for output_name in output_maps:
+                setattr(self, output_name, State())
+        self._combined_output_names = tuple(output_maps)
+        # What an evaluation reads: one table with the outputs side by side, the axes it is laid
+        # out on, and the limits of each input. Compiled code reads these where they lie.
+        self._table = np.ascontiguousarray(
+            np.stack([output_maps[name] for name in self._combined_output_names], axis=-1), dtype=float)
+        self._axes = tuple(np.ascontiguousarray(axis_interpolation_values[name], dtype=float)
+                           for name in self.input_names)
+        self._limits = np.array([[axis_values[name][0], axis_values[name][-1]] for name in self.input_names],
+                                dtype=float)
+        self._logarithmic = tuple(axis_spacing[name] == "log" for name in self.input_names)
+        self._corners = (tuple(itertools.product((0, 1), repeat=len(self.input_names)))
+                         if len(self.input_names) > 2 else None)
         self._last_interpolation_point = None
         self._last_interpolation_values = None
         self._point_metadata = tuple(
             (
                 input_name,
-                self.axis_values[input_name][0],
-                self.axis_values[input_name][-1],
-                self.axis_spacing[input_name] == "log",
+                axis_values[input_name][0],
+                axis_values[input_name][-1],
+                axis_spacing[input_name] == "log",
             )
             for input_name in self.input_names
         )
+
+    @property
+    def interpolators(self):
+        """A SciPy interpolator for each output, made when first asked for."""
+        if self._interpolators is None:
+            axes = [self.axis_interpolation_values[input_name] for input_name in self.input_names]
+            self._interpolators = {
+                output_name: _grid_interpolator()(axes, values, bounds_error=False, fill_value=None)
+                for output_name, values in self.output_maps.items()
+            }
+        return self._interpolators
 
     def _validate_output_name(self, output_name: str) -> None:
         if not isinstance(output_name, str) or not output_name.strip():
@@ -370,14 +401,53 @@ class Map(Component):
         name: str,
         network: Network,
         filename: str | Path,
-        group: str,
+        group: str | State,
         inputs: dict[str, State],
         outputs: list[str] | tuple[str, ...] | dict[str, str] | None = None,
         extrapolate: bool = False,
     ):
-        """Construct this object from a supported HDF5 file or group."""
-        filename = hdf5_filename(filename)
+        """Construct this object from a supported HDF5 file or group.
 
+        ``group`` is the name of the group to read, or a State that holds it.
+        With a State, the Map reads the group it names whenever a solve starts
+        and the name has changed, so that a study can go from one group of the
+        file to another. Every such group must have the Map's inputs and outputs.
+        """
+        filename = hdf5_filename(filename)
+        group_state = group if is_state_like(group) else None
+        group = cls._group_name(name, group_state.value) if group_state is not None else group
+        axes, output_maps, inputs = cls._read_group(name, filename, group, inputs, outputs)
+
+        made = cls(
+            name,
+            network,
+            inputs=inputs,
+            axes=axes,
+            outputs=output_maps,
+            extrapolate=extrapolate,
+        )
+        made._file = filename
+        made._wanted_outputs = outputs
+        made._group = group
+        if group_state is not None:
+            made._group_state = group_state
+            network.__dict__.setdefault("_group_maps", []).append(made)
+        return made
+
+    @staticmethod
+    def _group_name(name, value) -> str:
+        """The group a State's value names: text as it is, a whole number by its digits."""
+        if isinstance(value, str):
+            return value
+        if isinstance(value, (int, np.integer)) and not isinstance(value, (bool, np.bool_)):
+            return str(int(value))
+        if isinstance(value, (float, np.floating)) and math.isfinite(value) and float(value).is_integer():
+            return str(int(value))
+        raise MapLoadError(f"{name}: the group of a Map is given by its name; the State holds {value!r}.")
+
+    @classmethod
+    def _read_group(cls, name, filename, group, inputs, outputs):
+        """(axes, output tables, inputs in the order of the axes) of ``group`` in the file."""
         with h5py.File(filename, "r") as file:
             if group in file:
                 map_group = file[group]
@@ -391,28 +461,36 @@ class Map(Component):
                 )
 
             if "axes" in map_group and isinstance(map_group["axes"], h5py.Group):
-                axes, output_maps, inputs = cls._read_axes_group(
-                    name,
-                    map_group,
-                    inputs,
-                    outputs,
-                )
-            else:
-                axes, output_maps, inputs = cls._read_flat_group(
-                    name,
-                    map_group,
-                    inputs,
-                    outputs,
-                )
+                return cls._read_axes_group(name, map_group, inputs, outputs)
+            return cls._read_flat_group(name, map_group, inputs, outputs)
 
-        return cls(
-            name,
-            network,
-            inputs=inputs,
-            axes=axes,
-            outputs=output_maps,
-            extrapolate=extrapolate,
-        )
+    def _follow_group(self) -> None:
+        """Read the group the Map's group State names now, when it is not the one in use."""
+        group = self._group_name(self.name, self._group_state.value)
+        if group == self._group:
+            return
+        axes, output_maps, inputs = self._read_group(
+            self.name, self._file, group, self.inputs.value, self._wanted_outputs)
+        if list(inputs) != self.input_names:
+            raise MapLoadError(
+                f"{self.name}: the group {group!r} has the inputs {list(inputs)}, "
+                f"but the Map was made with {self.input_names}."
+            )
+        self._take(axes, output_maps, first=False)
+        self.axes.value = axes
+        self.outputs.value = output_maps
+        self._group = group
+
+    def _point_code(self) -> None:
+        """Have compiled code read the tables the Map holds now.
+
+        They are other arrays after another group was read, and after a restore
+        put back the tables of the point it returns to.
+        """
+        tables.moved(self, "_table")
+        tables.moved(self, "_limits")
+        for index in range(len(self._axes)):
+            tables.moved(self, "_axes", index)
 
     @classmethod
     def _read_axes_group(
@@ -588,19 +666,34 @@ class Map(Component):
         return index, fraction
 
     def _interpolate(self, point):
-        axes = self._fast_interpolation_axes
-        if axes is None:
-            return np.asarray(self._combined_interpolator(np.asarray(point, dtype=float)), dtype=float).reshape(-1)
-
-        values = self._fast_interpolation_values
+        table, axes = self._table, self._axes
         i, u = self._cell(axes[0], point[0])
         if len(axes) == 1:
-            return values[i] * (1.0 - u) + values[i + 1] * u
+            return table[i] * (1.0 - u) + table[i + 1] * u
 
         j, v = self._cell(axes[1], point[1])
-        low = values[i, j] * (1.0 - v) + values[i, j + 1] * v
-        high = values[i + 1, j] * (1.0 - v) + values[i + 1, j + 1] * v
-        return low * (1.0 - u) + high * u
+        if len(axes) == 2:
+            low = table[i, j] * (1.0 - v) + table[i, j + 1] * v
+            high = table[i + 1, j] * (1.0 - v) + table[i + 1, j + 1] * v
+            return low * (1.0 - u) + high * u
+
+        # Three inputs or more: the corners of the cell, added in the order SciPy adds them.
+        cells = [(i, u), (j, v)]
+        for axis, value in zip(axes[2:], point[2:]):
+            cells.append(self._cell(axis, value))
+        value = 0.0
+        for corner in self._corners:
+            weight = 1.0
+            index = ()
+            for (low, fraction), high in zip(cells, corner):
+                if high:
+                    index = index + (low + 1,)
+                    weight = weight * fraction
+                else:
+                    index = index + (low,)
+                    weight = weight * (1.0 - fraction)
+            value = value + table[index] * weight
+        return value
 
     def evaluate_states(self):
         point_key = point = self._point()
@@ -642,3 +735,13 @@ class Map(Component):
             "interpolators",
             "input_names",
         }
+
+
+def follow_groups(network) -> None:
+    """Give each Map whose group is a State the group that State names now.
+
+    Solvers call this when a solve starts, before anything is evaluated.
+    """
+    for found in network.__dict__.get("_group_maps", ()):
+        found._follow_group()
+        found._point_code()

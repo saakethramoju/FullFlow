@@ -280,7 +280,9 @@ class Transient:
         if statistics:
             self.console.print("Transient initialization started.")
         from fullflow.Solvers import rates
+        from fullflow.System.Components.Maps import follow_groups
 
+        follow_groups(self.network)
         if self._runtime_cache is not None:
             from fullflow.Engine.runtime import check_compiled_again
 
@@ -624,7 +626,10 @@ class Transient:
     def _solve_once(self, *args, **kwargs):
         from fullflow.Solvers import rates
         from fullflow.Engine.runtime import check_compiled_again, forget_sources, stop_sharing
+        from fullflow.System.Components.Maps import follow_groups
 
+        # A Map whose group is a State reads the group it names now, before anything is evaluated.
+        follow_groups(self.network)
         # Building the cache here would read rates before the run prepares them.
         if self._runtime_cache is not None:
             check_compiled_again(self._runtime_cache)

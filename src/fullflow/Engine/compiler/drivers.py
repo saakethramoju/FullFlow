@@ -10,7 +10,8 @@ import math
 
 import numpy as np
 
-from fullflow.Exceptions import FullFlowConfigurationError
+from fullflow.Engine.tables import table
+from fullflow.Exceptions import FullFlowConfigurationError, MapRangeError
 from fullflow.System.State import is_state_like
 
 
@@ -88,14 +89,68 @@ def lookup_value(component):
 
 
 def map_outputs(component, corners):
-    """A Map's outputs at its current inputs, without the cache of the last point."""
-    point = component._point()
-    if component._fast_interpolation_axes is None:
-        values = interpolate_grid(component, component._combined_interpolator, point, corners)
-    else:
-        values = component._interpolate(point)
+    """A Map's outputs at its current inputs, without the cache of the last point.
+
+    The tables are read where they lie, so another group of the Map's file,
+    with tables of the same shape, takes their place without new code.
+    """
+    point = map_point(component)
+    values = map_values(component, point, corners)
     for name, value in zip(component._combined_output_names, values):
         getattr(component, name).value = float(value)
+
+
+def map_point(component):
+    """``Map._point`` with each input's limits read from the Map's table of limits.
+
+    A point that is refused stops the code; Python evaluates it and says why.
+    """
+    limits = table(component, "_limits")
+    inputs = component.inputs.value
+    extrapolate = component.extrapolate.value
+    point = []
+    for index, input_name in enumerate(component.input_names):
+        value = float(inputs[input_name].value)
+        if not math.isfinite(value):
+            raise MapRangeError("a Map input is not finite")
+        if not extrapolate and (value < limits[index, 0] or value > limits[index, 1]):
+            raise MapRangeError("a Map input is outside the map range")
+        if component._logarithmic[index]:
+            if value <= 0.0:
+                raise MapRangeError("a log-spaced Map input must be positive")
+            value = np.log(value)
+        point.append(float(value))
+    return tuple(point)
+
+
+def map_values(component, point, corners):
+    """``Map._interpolate`` on the Map's tables as they are when the code runs."""
+    values = table(component, "_table")
+    count = len(point)
+    i, u = component._cell(table(component, "_axes", 0), point[0])
+    if count == 1:
+        return values[i] * (1.0 - u) + values[i + 1] * u
+    j, v = component._cell(table(component, "_axes", 1), point[1])
+    if count == 2:
+        low = values[i, j] * (1.0 - v) + values[i, j + 1] * v
+        high = values[i + 1, j] * (1.0 - v) + values[i + 1, j + 1] * v
+        return low * (1.0 - u) + high * u
+    cells = [(i, u), (j, v)]
+    for index in range(2, count):
+        cells.append(component._cell(table(component, "_axes", index), point[index]))
+    value = 0.0
+    for corner in corners:
+        weight = 1.0
+        index = ()
+        for (low, fraction), high in zip(cells, corner):
+            if high:
+                index = index + (low + 1,)
+                weight = weight * fraction
+            else:
+                index = index + (low,)
+                weight = weight * (1.0 - fraction)
+        value = value + values[index] * weight
+    return value
 
 
 def number(owner, name):
@@ -205,26 +260,6 @@ def missing_command(component, entry, time_value):
     if entry.missing == "skip":
         return
     component._handle_missing_command(entry, time_value)
-
-
-def interpolate_grid(component, interpolator, point, corners):
-    """Linear interpolation on a grid of any dimension, in the order SciPy adds the corners."""
-    grid = interpolator._grid
-    table = interpolator._values
-    cells = [component._cell(axis, value) for axis, value in zip(grid, point)]
-    value = 0.0
-    for corner in corners:
-        weight = 1.0
-        index = ()
-        for (low, fraction), high in zip(cells, corner):
-            if high:
-                index = index + (low + 1,)
-                weight = weight * fraction
-            else:
-                index = index + (low,)
-                weight = weight * (1.0 - fraction)
-        value = value + table[index] * weight
-    return value
 
 
 def passes(count):

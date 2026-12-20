@@ -65,10 +65,45 @@ The HDF5 map group contains `axes/<input_name>` datasets and
 one- and two-axis groups that store `x` and `y` axis datasets next to the outputs. Use `outputs=[...]` to select datasets, or
 `outputs={"local_name": "dataset_name"}` to rename outputs.
 
+## One file, many groups
+
+A file can hold several versions of the same map, for example atmospheres of
+different days, each in a group of its own. To go from one to another between
+solves, pass `group` a State that holds the name:
+
+```python
+atmosphere_group = State("nominal")
+
+atmosphere = Map.from_hdf5(
+    "Atmosphere", network,
+    filename="atmosphere_maps",
+    group=atmosphere_group,
+    inputs={"altitude": altitude},
+)
+
+atmosphere_group.value = "storm_17"     # the next solve reads this group
+```
+
+- With a plain name, the Map reads its group once, as before.
+- With a State, the Map looks at the name whenever `solve()` or `initialize()`
+  starts, and reads the file only when the name has changed since the last
+  solve. Only the group in use is held in memory.
+- Every group must have the Map's inputs and outputs. When the axes have the
+  same number of points, nothing is compiled again.
+- The State is like any other: `network.restore(...)` puts back the name it had
+  at the snapshot, a study can draw it, and `store` can keep it with each run.
+- A name the file does not have, or a group with other inputs or outputs, stops
+  the solve with a `MapLoadError`, and the Map keeps the tables it had.
+- A whole number names the group written with its digits, so `3` is the
+  group `3`.
+
+Reading a group takes about as long as making the Map did. A group written
+without compression is read several times faster than one written with `gzip`.
+
 ## Performance and accuracy
 
 `Map` evaluates all outputs together, caches the most recently interpolated
-point, and uses a direct interpolation path for one- and two-dimensional maps.
+point, and interpolates with its own code for any number of inputs.
 Map outputs have a `.derivative` like any State.
 This is useful inside repeated network evaluations, but it does not change the
 model's physical or numerical accuracy: the grid density and interpolation

@@ -36,7 +36,7 @@
 | Choosing, tuning or switching off compilation | No public setting. FullFlow decides. |
 | Version | 5.0.2 |
 | History that keeps a few named values | `history="minimal"` with a `store` argument, described below. It replaces `history="summary"`, which no longer exists. **Approved.** |
-| A Map whose group changes between solves | `map.group` is a State that holds the name of the group in use, described below. FullFlow keeps no list of groups and picks nothing itself. **Proposed, waiting for the owner.** |
+| A Map whose group changes between solves | `Map.from_hdf5(group=STATE)`: the State is the owner's own and holds the name of the group in use, described below. FullFlow keeps no list of groups and picks nothing itself. **Approved.** |
 | Python | 3.14 is the version FullFlow is developed, checked and released on. Whether older versions stay allowed is the owner's to say. |
 | Workflows | `check.yml` and `release.yml` as simple as in 5.0.1, at the final cleanup. |
 | `tests/` | Not in the released product. Removed at the final cleanup, with `AGENTS.md`, `CLAUDE.md` and `context/`, when the owner says so. |
@@ -81,8 +81,13 @@ solver.solve(
 
 ```python
 Atmosphere = Map.from_hdf5("Atmosphere", network, "maps.h5", group="nominal", inputs={...})   # as before
-Atmosphere.group.value = "storm_17"      # the next initialize() or solve() reads this group
+
+GROUP = State("nominal")
+Atmosphere = Map.from_hdf5("Atmosphere", network, "maps.h5", group=GROUP, inputs={...})
+GROUP.value = "storm_17"                 # the next initialize() or solve() reads this group
 ```
+
+The owner did not want to reach into the Map to change its group: the State is one of the model's own, set like any other input.
 
 - The file is read again only when the name has changed since the last solve.
 - The owner's study code holds the names and chooses among them. `restore()` puts the nominal name back, and `store` can keep the name with each run.

@@ -15,6 +15,7 @@ from .emit import DP, I32, I64, Array, Emitter, Scalar, Unsupported, scrap
 from .library import Library
 from .reader import Reader, describe
 from . import dependence, drivers, outside
+from fullflow.Engine import tables as _tables
 
 # Directions differentiated together in one call.
 LANES = 8
@@ -125,7 +126,7 @@ class Function:
 
     _holds_no_states = True
 
-    def __init__(self, library, name, keep, links=None, python=False):
+    def __init__(self, library, name, keep, links=None, python=False, tables=()):
         self.library = library
         self.name = name
         self.call = library.function(name, ctypes.c_int32, ctypes.c_void_p)
@@ -134,6 +135,15 @@ class Function:
         # what a thorough build of quick code is linked with.
         self.links = dict(links or {})
         self.python = python
+        # Arrays the code reads where they lie: [owner, name, index, the array it points at now].
+        self.tables = [list(found) for found in tables]
+        for place, (owner, attribute, index, array) in enumerate(self.tables):
+            _tables.reads(owner, attribute, index, self, place, array.shape)
+
+    def point(self, place, array):
+        """Read table ``place`` from ``array`` from now on."""
+        self.tables[place][3] = array
+        self.library.set_pointer(f"table_{place}", array.ctypes.data)
 
 
 class CompiledTransient:
@@ -387,8 +397,8 @@ class CompiledTransient:
         _scrap(module)
         code.release()
         library_code = jit.Library(text, quick=True)
-        self._link(library_code, context.constants, context.links, python)
-        if kept is not None and "python_step" not in module.globals \
+        self._link(library_code, context.constants, context.links, python, context.tables)
+        if kept is not None and "python_step" not in module.globals and not context.tables \
                 and all(name in kept[1] or name.startswith("lapack_") for name in context.links) \
                 and all(isinstance(guard.owner, _Namespace) or getattr(type(guard.owner), "_named_whole", False)
                         for guard in context.guards.values()):
@@ -396,7 +406,7 @@ class CompiledTransient:
         # The text's objects are many and refer to each other: nothing may hold on to them.
         context.release()
         self._pointers = None
-        return self._made(Function(library_code, "run", context.constants, context.links, python))
+        return self._made(Function(library_code, "run", context.constants, context.links, python, context.tables))
 
     @staticmethod
     def _discard(read):
@@ -455,7 +465,7 @@ class CompiledTransient:
                 continue
             before = ctypes.cast(function.call, ctypes.c_void_p).value
             library_code = jit.Library(function.library.text)
-            self._link(library_code, function.keep, function.links, function.python)
+            self._link(library_code, function.keep, function.links, function.python, function.tables)
             function.library = library_code
             function.call = library_code.function(function.name, ctypes.c_int32, ctypes.c_void_p)
             moved[before] = ctypes.cast(function.call, ctypes.c_void_p).value
@@ -467,10 +477,12 @@ class CompiledTransient:
                     function.library.set_pointer(name, moved[address])
         self.quick = False
 
-    def _link(self, library_code, constants, links, python):
+    def _link(self, library_code, constants, links, python, tables=()):
         """Point loaded code at the arrays it reads and the routines it calls."""
         for index, data in enumerate(constants):
             library_code.set_pointer(f"constant_{index}", data.ctypes.data)
+        for index, found in enumerate(tables):
+            library_code.set_pointer(f"table_{index}", found[3].ctypes.data)
         for name, address in links.items():
             library_code.set_pointer(name, address)
         if python:
