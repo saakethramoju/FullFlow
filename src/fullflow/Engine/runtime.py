@@ -112,18 +112,29 @@ def python_notes(cache) -> list:
     return notes
 
 
+_HOOKS = ("set_transient_context", "apply_commands", "commit_commands", "clear_command_pending")
+
+
 def solver_hooks(cache) -> bool:
-    """True when a component other than a Sequence has its own code for the solver to call between steps."""
+    """True when a component has code of its own for the solver to call between steps.
+
+    A Sequence's own code is the solver's. A class made from Sequence that replaces one of
+    these, or an object that was given one of its own, counts like any other component.
+    """
     from fullflow.System.Component import Component
     from fullflow.System.Components.Sequence import Sequence
 
     hooks = cache.__dict__.get("_solver_hooks")
     if hooks is None or hooks[0] != cache.version:
-        hooks = cache._solver_hooks = (cache.version, any(
-            not isinstance(component, Sequence) and any(
-                getattr(type(component), name, None) is not getattr(Component, name, None)
-                for name in ("set_transient_context", "apply_commands", "commit_commands", "clear_command_pending"))
-            for component in cache.component_list))
+        found = False
+        for component in cache.component_list:
+            kind = type(component)
+            base = Sequence if isinstance(component, Sequence) else Component
+            own = getattr(component, "__dict__", {})
+            if any(name in own or getattr(kind, name, None) is not getattr(base, name, None) for name in _HOOKS):
+                found = True
+                break
+        hooks = cache._solver_hooks = (cache.version, found)
     return hooks[1]
 
 
@@ -406,7 +417,9 @@ def read_what_changed(cache, compiled):
     values these take later. False when the change is of another kind, such as a list
     or a whole number, which new code would take as fixed again.
     """
-    states = compiled.changed_states()
+    # A State that was found before and still holds what the code takes as fixed, such as an
+    # object, cannot be read any other way: its change counts like any other.
+    states = compiled.changed_states() - cache.__dict__.get("_varying_states", set())
     if states:
         cache.__dict__.setdefault("_varying_states", set()).update(states)
     attributes = compiled.changed_attributes()

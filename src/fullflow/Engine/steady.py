@@ -171,8 +171,12 @@ class SteadyRows:
         self.loaded = False
 
     def touched(self):
-        """Python evaluated or changed the network: the buffers no longer hold its values."""
+        """Python evaluated or changed the network: the buffers no longer hold its values.
+
+        The model's own code may have run, so every assumption is checked at the next load.
+        """
         self.loaded = False
+        self.checked = False
 
     def to_python(self):
         """Give the network the values compiled code left, before Python reads or evaluates it."""

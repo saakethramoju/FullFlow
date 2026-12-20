@@ -181,7 +181,7 @@ class Layout:
                     target[slot.offset:slot.offset + slot.size] = value.ravel()
                     continue
             else:
-                found = value_kind(value)
+                found = number_kind(value)
                 if found is not None and found[0] == slot.kind and not found[1]:
                     target[slot.offset] = value
                     continue
@@ -276,6 +276,14 @@ class OptionalNumber:
         return float("nan") if value is None else float(value)
 
 
+def number_kind(value):
+    """``value_kind`` that also knows a NumPy truth value, which a comparison of NumPy numbers gives."""
+    found = value_kind(value)
+    if found is None and isinstance(value, np.bool_):
+        return "b", ()
+    return found
+
+
 def lies_ready(value):
     """Whether compiled code can read ``value`` where it lies: a contiguous array of floats."""
     return (type(value) is np.ndarray and value.dtype == np.float64 and value.flags.c_contiguous
@@ -294,8 +302,8 @@ def item_kinds(value):
     for item in value:
         if lies_ready(item):
             kinds.append("table")
-        elif type(item) in (bool, float, np.float64):
-            kinds.append(value_kind(item)[0])
+        elif type(item) in _READ_NUMBERS:
+            kinds.append(number_kind(item)[0])
         else:
             return None
     return tuple(kinds)
@@ -469,7 +477,7 @@ def _matches(value, digest, depth=0):
             return True
         if kind is set or kind is frozenset:
             return _shallow(value, depth) == digest
-        if kind is np.ndarray:
+        if isinstance(value, np.ndarray):
             return _array_matches(value, digest)
         if isinstance(value, np.generic):
             return type(digest) is tuple and digest == (kind, value.tobytes())
@@ -497,7 +505,23 @@ def _same(a, b, depth=0):
         # An array counts by its contents: the code holds its own reading of them.
         return (a.shape == b.shape and a.dtype == b.dtype and not a.dtype.hasobject
                 and bool(np.array_equal(a, b, equal_nan=a.dtype.kind in "fc")))
+    if depth < 4 and _holds_fields(a):
+        # A restore puts back an equal copy of an object a State holds. What the code read
+        # from the first one is still so of the copy while every field is the same.
+        mine, other = vars(a), vars(b)
+        return mine.keys() == other.keys() and all(_same(mine[key], other[key], depth + 1) for key in mine)
     return False
+
+
+def _holds_fields(value):
+    """Whether ``value`` is an object that is no more than its attributes, such as a namespace of settings."""
+    from fullflow.System.Component import Component
+
+    if isinstance(value, (State, Component, type, types.ModuleType, types.FunctionType, types.MethodType,
+                          BaseException)) or type(value).__module__ in ("builtins", "numpy"):
+        return False
+    fields = getattr(value, "__dict__", None)
+    return type(fields) is dict and 0 < len(fields) <= 64 and not hasattr(value, "evaluate_states")
 
 
 def _same_source(a, b, depth):
@@ -555,9 +579,11 @@ class Context:
         self.runtime_numbers = None
         # Plain attributes that were seen to get other numbers between two solves, as
         # (id(owner), name) -> owner: their numbers and tables are read when the code runs
-        # too. ``varying_reads`` counts the reads that were made so.
+        # too. ``varying_reads`` counts the reads that were made so. With ``in_place`` every
+        # table is read where it lies, seen to change or not.
         self.varying = None
         self.varying_reads = 0
+        self.in_place = False
         self.code = None
 
     def release(self):
@@ -621,7 +647,7 @@ class Context:
         holder = self.varying.get((id(namespace), name)) if self.varying else None
         if type(holder) is _Namespace:
             kinds = None
-            if type(value) in _READ_NUMBERS:
+            if number_kind(value) is not None and not isinstance(value, np.ndarray):
                 self.varying_reads += 1
                 return self.attribute_slot(reader, holder, name)
             if lies_ready(value):
@@ -670,14 +696,19 @@ class Context:
     def lookup(self, reader, owner, name):
         """Python's attribute lookup, running properties and ``__getattr__`` through the reader."""
         if isinstance(owner, (types.ModuleType,)):
-            # A number or a table a module holds can get another value, like a global.
-            return self.global_value(reader, owner.__dict__, name, getattr(owner, name))
+            value = getattr(owner, name)
+            if isinstance(value, (types.ModuleType, types.FunctionType, type, types.BuiltinFunctionType)):
+                # Modules, functions and classes are taken as fixed once imported.
+                return value
+            # A number or a table a module holds can get another value. It is asked of the module,
+            # which may work it out when asked.
+            return self.held(reader, owner, name, value)
         if isinstance(owner, type):
             value = getattr(owner, name)
             for klass in owner.__mro__:
                 if name in klass.__dict__:
                     if _plain_value(klass.__dict__[name]):
-                        self._guard(owner, name, value)
+                        return self.held(reader, owner, name, value)
                     break
             return value
         kind = type(owner)
@@ -710,37 +741,49 @@ class Context:
             except AttributeError:
                 value = _MISSING
             if value is not _MISSING:
-                if type(value) in _READ_NUMBERS:
-                    if self.runtime_numbers is not None and self.runtime_numbers(owner, name):
-                        return self.attribute_slot(reader, owner, name)
-                    if self.varying and (id(owner), name) in self.varying:
-                        self.varying_reads += 1
-                        return self.attribute_slot(reader, owner, name)
-                elif self.varying and (id(owner), name) in self.varying:
-                    kinds = None if lies_ready(value) else item_kinds(value)
-                    if kinds is not None or lies_ready(value):
-                        self.varying_reads += 1
-                        # Code that goes on to store the attribute is read again, from a slot.
-                        self.known_reads.add((id(owner), name))
-                        if kinds is None:
-                            return self.table(reader, owner, name)
-                        return self.items(reader, owner, name, kinds)
-                if not isinstance(owner, (LocalList, LocalDict)):
-                    self._guard(owner, name, value)
-                    self.known_reads.add((id(owner), name))
-                return value
+                if (self.runtime_numbers is not None and type(value) in _READ_NUMBERS
+                        and self.runtime_numbers(owner, name)):
+                    return self.attribute_slot(reader, owner, name)
+                if isinstance(owner, (LocalList, LocalDict)):
+                    return value
+                return self.held(reader, owner, name, value)
         if descriptor is not None:
             if python_method(descriptor, "__get__") is not None:
                 return reader.inline(python_method(descriptor, "__get__"), [descriptor, owner, kind], {})
             value = getattr(owner, name)
             if _plain_value(descriptor):
                 # A value the class holds: the class can be given another, and so can the object.
-                self._guard(owner, name, value)
+                return self.held(reader, owner, name, value)
             return value
         getattr_function = python_method(owner, "__getattr__")
         if getattr_function is not None:
             return reader.inline(getattr_function, [owner, name], {})
         return getattr(owner, name)
+
+    def held(self, reader, owner, name, value):
+        """The plain value ``owner.name``: taken as fixed and assumed, or read as the code runs.
+
+        It is read as the code runs once it was seen to get another value between two
+        solves, where it is a number, a table or a tuple of these. A table is read so
+        from the start where a component has code of its own that runs between steps.
+        """
+        key = (id(owner), name)
+        marked = bool(self.varying) and key in self.varying
+        if marked and number_kind(value) is not None and not isinstance(value, np.ndarray):
+            self.varying_reads += 1
+            return self.attribute_slot(reader, owner, name)
+        if marked or self.in_place:
+            kinds = None if lies_ready(value) else item_kinds(value)
+            if kinds is not None or lies_ready(value):
+                self.varying_reads += 1
+                # Code that goes on to store the attribute is read again, from a slot.
+                self.known_reads.add(key)
+                if kinds is None:
+                    return self.table(reader, owner, name)
+                return self.items(reader, owner, name, kinds)
+        self._guard(owner, name, value)
+        self.known_reads.add(key)
+        return value
 
     def set_attribute(self, reader, owner, name, value, direct=False):
         if isinstance(owner, State) and name in _SLOT_ATTRIBUTES:
@@ -879,7 +922,7 @@ class Context:
     def attribute_slot(self, reader, owner, name, arrays=False):
         slot = self.layout.find(owner, name)
         if slot is None:
-            found = value_kind(getattr(owner, name))
+            found = number_kind(getattr(owner, name))
             if found is None or (found[1] and not arrays):
                 raise Unsupported(f"attribute {name} is not a number")
             slot = self.layout.slot(owner, name, *found)
@@ -1165,7 +1208,7 @@ def _holds_containers(value, depth=0):
     """True for a tuple with a list, dictionary, set or array somewhere inside: it counts by its contents."""
     for item in value:
         kind = type(item)
-        if kind in (list, dict, set, frozenset, np.ndarray):
+        if kind in (list, dict, set, frozenset) or isinstance(item, np.ndarray):
             return True
         if kind is tuple and depth < 8 and _holds_containers(item, depth + 1):
             return True
@@ -1190,7 +1233,7 @@ def _shallow(value, depth=0):
             return (kind, tuple((_shallow(k, depth + 1), _shallow(v, depth + 1)) for k, v in value.items()))
         if kind is set or kind is frozenset:
             return (kind, frozenset(_shallow(item, depth + 1) for item in value))
-        if kind is np.ndarray:
+        if isinstance(value, np.ndarray):
             return _digest(value)
         if isinstance(value, np.generic):
             return (kind, value.tobytes())

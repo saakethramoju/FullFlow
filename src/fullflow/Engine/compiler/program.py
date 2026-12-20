@@ -383,6 +383,11 @@ class CompiledTransient:
         context.tangent_slots = tangent_slots
         context.fixed = self.fixed
         context.varying = self.cache.__dict__.get("_varying_attributes") or None
+        # Code of a component's own that runs between steps can give a table other numbers at any
+        # step: tables are then read where they lie, which costs nothing to check.
+        from fullflow.Engine.runtime import solver_hooks
+
+        context.in_place = solver_hooks(self.cache)
         library = Library(context)
         library.component_drivers = self.component_drivers
         library.pointers = pointers
@@ -551,7 +556,7 @@ class CompiledTransient:
             dt = code.load(Array("f", (1,), pointers["scalars"]), 0)
             dt.numpy = False
             if runtime_numbers is None:
-                context.varying = None
+                context.varying, context.in_place = None, False
             try:
                 reader.call(function, list(arguments))
                 # Code that made slots of its own depends on more than its name says.
@@ -629,9 +634,11 @@ class CompiledTransient:
                     self.step_io[index] = (context.read_log, self.layout.step_log)
                     self.layout.step_log, context.read_log = None, None
             if self.steady:
-                rows = library.operand(reader, reader.call(drivers.steady_rows, [self.cache]))
+                rows = self._read_fixed_if_needed(code, context, lambda: library.operand(
+                    reader, reader.call(drivers.steady_rows, [self.cache])))
             else:
-                rows = library.operand(reader, reader.call(drivers.rows, [self.cache, dt]))
+                rows = self._read_fixed_if_needed(code, context, lambda: library.operand(
+                    reader, reader.call(drivers.rows, [self.cache, dt])))
             if not isinstance(rows, Array) or len(rows.shape) != 1:
                 raise Unsupported("residual rows are not one array")
             if self.rows is None:
@@ -653,33 +660,48 @@ class CompiledTransient:
         read again with those numbers and tables as part of the code, as they were
         before they were seen to change.
         """
-        code = reader.code
-        mark, context_mark = code.mark(), context.mark()
-        varying, reads = context.varying, context.varying_reads
+        def read():
+            order = self._one_pass_order(reader, arguments[0]) if call is drivers.cyclic else None
+            if order is None:
+                reader.call(call, list(arguments))
+            else:
+                for member in order:
+                    reader.call(arguments[0].calls[member], [])
+
+        def again():
+            if not width:
+                # What the discarded reading read and stored is not what the step does.
+                self.layout.step_log.clear()
+                context.read_log.clear()
+
         try:
-            while True:
-                try:
-                    order = self._one_pass_order(reader, arguments[0]) if call is drivers.cyclic else None
-                    if order is None:
-                        reader.call(call, list(arguments))
-                    else:
-                        for member in order:
-                            reader.call(arguments[0].calls[member], [])
-                    return None
-                except Unsupported as error:
-                    if width and isinstance(error, outside.NoDerivatives):
-                        raise CompileFailure(str(error)) from None
-                    if context.varying is None or context.varying_reads == reads:
-                        return error
-                    code.reset(mark)
-                    context.reset(context_mark)
-                    if not width:
-                        # What the discarded reading read and stored is not what the step does.
-                        self.layout.step_log.clear()
-                        context.read_log.clear()
-                    context.varying = None
+            self._read_fixed_if_needed(reader.code, context, read, again)
+        except Unsupported as error:
+            if width and isinstance(error, outside.NoDerivatives):
+                raise CompileFailure(str(error)) from None
+            return error
+        return None
+
+    @staticmethod
+    def _read_fixed_if_needed(code, context, read, again=None):
+        """What ``read()`` gives. Where it cannot read as the code runs what was seen to change
+        between solves, it is run once more with those numbers and tables as part of the code."""
+        mark, context_mark = code.mark(), context.mark()
+        varying, in_place, reads = context.varying, context.in_place, context.varying_reads
+        try:
+            try:
+                return read()
+            except Unsupported as error:
+                if context.varying_reads == reads or isinstance(error, outside.NoDerivatives):
+                    raise
+                code.reset(mark)
+                context.reset(context_mark)
+                if again is not None:
+                    again()
+                context.varying, context.in_place = None, False
+                return read()
         finally:
-            context.varying = varying
+            context.varying, context.in_place = varying, in_place
 
     def _consistency(self, code, context, library, reader, pointers):
         """Also write the consistency rows; without them consistency solves evaluate in Python."""
@@ -687,8 +709,9 @@ class CompiledTransient:
         items = self.cache.transient_items
         references = any(not items[i].force_steady for i in self.consistency_indices)
         try:
-            rows = library.operand(reader, reader.call(drivers.consistency_rows, [
-                self.cache, self.consistency_inputs, self.consistency_indices, references]))
+            rows = self._read_fixed_if_needed(code, context, lambda: library.operand(
+                reader, reader.call(drivers.consistency_rows, [
+                    self.cache, self.consistency_inputs, self.consistency_indices, references])))
             if not isinstance(rows, Array) or len(rows.shape) != 1:
                 raise Unsupported("consistency rows are not one array")
             if self.consistency_rows not in (None, rows.shape[0]):

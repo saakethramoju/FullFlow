@@ -29,6 +29,12 @@ class DerivedStateEvaluator:
     ) -> None:
         """Evaluate components until non-unknown states settle."""
         cache = cache or self._cache_getter()
+        # The model's own code runs here, and a branch only Python takes may change what a component
+        # holds: compiled code looks at every assumption again before its next use. Running the
+        # schedule again at an accepted point is not such a place; compiled code was at that point.
+        held = cache.__dict__
+        held.pop("_checked_compiled", None)
+        held.pop("_entries_checked", None)
         if engine_enabled() and run_evaluation(cache, max_passes, tolerance):
             return
         # Components can write derived outputs, but the current nonlinear unknowns

@@ -1275,7 +1275,6 @@ class Lane:
         """
         compiled, cache, step, switches, context = self.compiled, self.cache, self.step, self.switches, self.rates
         if (not ENABLED or self.inputs is None or self.solver._cache() is not cache
-                or cache.__dict__.get("_checked_compiled") is not compiled
                 or getattr(step, "_active_compiled", None) is not None):
             return None
         if any(t0 + switches._time_resolution(start, t0) < start
@@ -1301,9 +1300,12 @@ class Lane:
                 context.trial, context.h = True, dt
             try:
                 if state["keep"] is None:
-                    if (not all(c.guards_hold(not self._entries_checked()) for c in self.trial_contexts)
-                            or not compiled.load(dt, every=False) or layout.soft_failed):
+                    # Where Python has run the model's code since the last look, everything is looked at.
+                    every = cache.__dict__.get("_checked_compiled") is not compiled
+                    if (not all(c.guards_hold(every or not self._entries_checked()) for c in self.trial_contexts)
+                            or not compiled.load(dt, every=every) or layout.soft_failed):
                         return None
+                    cache._checked_compiled = compiled
                     state["keep"] = (values.copy(), buffers["previous"].copy(), buffers["second"].copy())
                 else:
                     if context is not None and not all(c.guards_hold(False) for c in self.trial_contexts):

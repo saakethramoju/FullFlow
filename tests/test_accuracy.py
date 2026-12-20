@@ -342,3 +342,17 @@ def test_where_nothing_converges_the_stretch_is_given_up_as_it_was():
     assert route.y[0] == 1.0 and route.solves == 0 and route.singles == 0
     # Nothing was taken, so nothing is said about it.
     assert steps.peaks[0] == 3.0 and steps.report() == (0, None, None)
+
+
+@pytest.mark.parametrize("history", ["tracked", "full"])
+def test_after_a_located_switch_the_points_are_back_on_the_times_asked_for(route, history):
+    """A switch inside a step leaves the rest of that step to take, whatever is kept of the solve."""
+    result = Transient(thermostat(True)).solve(dt=0.25, t_final=3.0, history=history, accuracy=1e-6)
+    times = np.asarray(result["time"], dtype=float)
+    power = track(result, "power")
+    on_the_grid = np.isclose(times / 0.25, np.round(times / 0.25), atol=1e-9)
+    # Every time asked for is kept, and every other point is the instant of a switch.
+    assert np.all(np.isin(np.round(np.arange(0.0, 3.0 + 1e-9, 0.25), 9), np.round(times, 9)))
+    others = np.flatnonzero(~on_the_grid)
+    assert 4 <= len(others) <= 8
+    assert all(power[index] != power[index - 1] for index in others)
