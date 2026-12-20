@@ -15,6 +15,9 @@ _BUILD_SECONDS_AN_ITEM = 0.0006
 _PROBE = 2
 _SETTLED = 8
 _SURE = 4.0
+# Before the first step the time in Python is only known from below; it has to be this many
+# builds' time for code to be made then.
+_AHEAD = 1.5
 # Later steps are often shorter than the first ones, and a build that does not pay makes a
 # first solve slower than it was: the rest of a solve has to promise this many builds' time.
 _TWICE = 2.0
@@ -123,16 +126,28 @@ class Worth:
         if not self.noted and self._earlier_runs(cache):
             # Also for ``initialize()``, which a script calls before the solve those runs timed.
             return
+        self.ahead(cache, left)
+
+    def ahead(self, cache, left):
+        """Before a step is taken: make code when the evaluations of the steps to come already cost more.
+
+        Called when a solve starts and again when its start has been made consistent, which
+        evaluates the network several times.
+        """
+        if self.open or self.declined or left is None:
+            return
         timed = cache.__dict__.get("_evaluation_seconds")
         # The first evaluations of a network also fill caches and read data: only the shortest
         # of several says what one costs.
-        if left is not None and timed is not None and timed[0] >= _SETTLED:
-            evaluations = _EVALUATIONS + _MATRIX_SHARE * (len(cache.iteration_variables) + 1)
-            if left * evaluations * timed[1] >= _SURE * self.cost:
-                # The steps to come take several times as long in Python as a build, by their
-                # evaluations alone. Where it is closer than that, the first steps are timed.
-                self.open = True
-                self.estimate = left * evaluations * timed[1]
+        if timed is None or timed[0] < _SETTLED:
+            return
+        evaluations = _EVALUATIONS + _MATRIX_SHARE * (len(cache.iteration_variables) + 1)
+        seconds = left * evaluations * timed[1]
+        if seconds >= _AHEAD * self.cost:
+            # The shortest evaluation, the fewest of them a step makes and nothing for the solver
+            # around them: Python takes longer than this. Where it is closer, the first steps are timed.
+            self.open = True
+            self.estimate = seconds
 
     def _earlier_runs(self, cache):
         """Start on compiled code where earlier runs of the script showed that it pays; True when so."""

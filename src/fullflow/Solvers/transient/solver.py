@@ -769,6 +769,8 @@ class Transient:
         worth = worth_of(self.network)
         if self._compiled_code() is None:
             worth.spent(initialization_seconds)
+            # Making the start consistent evaluated the network: its steps can be judged now.
+            worth.ahead(cache, self._steps_left(t_final, dt))
         history_seconds = 0.0
         abort_record = None
         unfinished_endpoint = None
