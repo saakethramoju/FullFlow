@@ -309,6 +309,34 @@ def item_kinds(value):
     return tuple(kinds)
 
 
+class Own:
+    """Whether an object holds a value of its own under a name that its class gives."""
+
+    __slots__ = ("owner", "name")
+
+    def __init__(self, owner, name):
+        self.owner = owner
+        self.name = name
+
+    @property
+    def held(self):
+        return self.name in getattr(self.owner, "__dict__", ())
+
+
+class Raw:
+    """What a class holds itself under a name: the method or property as it was written."""
+
+    __slots__ = ("holder", "name")
+
+    def __init__(self, holder, name):
+        self.holder = holder
+        self.name = name
+
+    @property
+    def value(self):
+        return self.holder.__dict__.get(self.name)
+
+
 class ItemKinds:
     """What the items of the tuple ``owner.name`` are; see ``item_kinds``."""
 
@@ -499,18 +527,53 @@ def _same(a, b, depth=0):
         return a == b or (a != a and b != b)
     if isinstance(a, (int, str, bool, bytes, type(None))):
         return a == b
-    if isinstance(a, tuple):
-        return len(a) == len(b) and all(_same(x, y) for x, y in zip(a, b))
     if isinstance(a, np.ndarray):
         # An array counts by its contents: the code holds its own reading of them.
         return (a.shape == b.shape and a.dtype == b.dtype and not a.dtype.hasobject
                 and bool(np.array_equal(a, b, equal_nan=a.dtype.kind in "fc")))
-    if depth < 4 and _holds_fields(a):
-        # A restore puts back an equal copy of an object a State holds. What the code read
-        # from the first one is still so of the copy while every field is the same.
-        mine, other = vars(a), vars(b)
+    if isinstance(a, np.generic):
+        return a.tobytes() == b.tobytes()
+    # What is left holds other values. A restore puts back equal copies of the lists, the
+    # dictionaries and the objects that States hold; what the code read from the first ones
+    # is still so of the copies while everything in them is the same. Two values that are
+    # met again on the way down are being compared already: they lead back to themselves.
+    if depth > 24:
+        return False
+    pair = (id(a), id(b))
+    if pair in _comparing:
+        return True
+    _comparing.add(pair)
+    try:
+        if isinstance(a, (tuple, list)):
+            if len(a) != len(b) or not all(_same(x, y, depth + 1) for x, y in zip(a, b)):
+                return False
+        elif isinstance(a, dict):
+            if len(a) != len(b) or not all(key in b and _same(value, b[key], depth + 1) for key, value in a.items()):
+                return False
+        elif isinstance(a, (set, frozenset)):
+            if _shallow(a) != _shallow(b):
+                return False
+        elif isinstance(a, types.MethodType):
+            return a.__func__ is b.__func__ and _same(a.__self__, b.__self__, depth + 1)
+        elif isinstance(a, (types.MethodWrapperType, types.BuiltinMethodType)):
+            # A method of a built-in kind, bound to its object.
+            return (a.__name__ == b.__name__ and getattr(a, "__self__", None) is not None
+                    and _same(a.__self__, getattr(b, "__self__", None), depth + 1))
+        elif not _holds_fields(a):
+            return False
+        if type(a) in (tuple, list, dict, set, frozenset):
+            return True
+        # An object, or a list, tuple or dictionary of a class of the model's own: its fields too.
+        mine, other = getattr(a, "__dict__", None), getattr(b, "__dict__", None)
+        if type(mine) is not dict or type(other) is not dict:
+            return mine is None and other is None
         return mine.keys() == other.keys() and all(_same(mine[key], other[key], depth + 1) for key in mine)
-    return False
+    finally:
+        _comparing.discard(pair)
+
+
+# Pairs of values ``_same`` is comparing now, by their ids.
+_comparing = set()
 
 
 def _holds_fields(value):
@@ -521,7 +584,7 @@ def _holds_fields(value):
                           BaseException)) or type(value).__module__ in ("builtins", "numpy"):
         return False
     fields = getattr(value, "__dict__", None)
-    return type(fields) is dict and 0 < len(fields) <= 64 and not hasattr(value, "evaluate_states")
+    return type(fields) is dict and 0 < len(fields) <= 256 and not hasattr(value, "evaluate_states")
 
 
 def _same_source(a, b, depth):
@@ -581,8 +644,11 @@ class Context:
         # Plain attributes that were seen to get other numbers between two solves, as
         # (id(owner), name) -> owner: their numbers and tables are read when the code runs
         # too. ``varying_reads`` counts the reads that were made so. With ``in_place`` every
-        # table is read where it lies, seen to change or not.
+        # table is read where it lies, seen to change or not. ``marks`` are the same attributes
+        # whether or not they are read so at the moment: ``varying`` is None while code that
+        # needs them fixed is read.
         self.varying = None
+        self.marks = {}
         self.varying_reads = 0
         self.in_place = False
         self.code = None
@@ -637,8 +703,9 @@ class Context:
         self._guard(cell, "cell_contents", value)
 
     def guard_global(self, namespace, name, value):
-        if isinstance(value, (types.ModuleType, types.FunctionType, type, types.BuiltinFunctionType)):
-            # Modules, functions and classes are taken as fixed once imported.
+        if isinstance(value, (types.ModuleType, types.BuiltinFunctionType)):
+            # Modules and built-in routines are taken as fixed once imported. A function or a
+            # class of the model's own can be written again under its name, as in a notebook.
             return
         self._guard(_Namespace(namespace), name, value)
 
@@ -691,15 +758,26 @@ class Context:
             return self.attribute_slot(reader, owner, name)
         slot = self.layout.find(owner, name)
         if slot is not None and not isinstance(owner, State):
-            return self.load_slot(reader, slot)
+            if key not in self.marks or key in self.layout.written:
+                return self.load_slot(reader, slot)
+            # The slot was made to read, as the code runs, a value that was seen to change. Code
+            # that needs the value fixed is read again without it, and so has to know of this read.
+            if self.varying is not None:
+                self.varying_reads += 1
+                return self.load_slot(reader, slot)
         return self.lookup(reader, owner, name)
 
     def lookup(self, reader, owner, name):
         """Python's attribute lookup, running properties and ``__getattr__`` through the reader."""
         if isinstance(owner, (types.ModuleType,)):
             value = getattr(owner, name)
-            if isinstance(value, (types.ModuleType, types.FunctionType, type, types.BuiltinFunctionType)):
-                # Modules, functions and classes are taken as fixed once imported.
+            if isinstance(value, (types.ModuleType, types.BuiltinFunctionType)):
+                # Modules and built-in routines are taken as fixed once imported.
+                return value
+            if isinstance(value, (types.FunctionType, type)):
+                # The module can be given another function or class under the name.
+                self._guard(owner, name, value)
+                self.source_reads.add((id(owner), name))
                 return value
             # A number or a table a module holds can get another value. It is asked of the module,
             # which may work it out when asked.
@@ -717,6 +795,9 @@ class Context:
         for klass in kind.__mro__:
             if name in klass.__dict__:
                 descriptor = klass.__dict__[name]
+                if isinstance(descriptor, (property, types.FunctionType, staticmethod, classmethod)):
+                    # The class can be given another method under the name.
+                    self._raw(klass, name, descriptor)
                 break
         if isinstance(descriptor, property):
             if isinstance(descriptor.fget, types.FunctionType):
@@ -724,19 +805,24 @@ class Context:
             if descriptor.fget is None:
                 raise AttributeError(name)
             raise Unsupported(f"built-in property {name}")
-        if isinstance(descriptor, types.FunctionType):
-            return types.MethodType(descriptor, owner)
-        if isinstance(descriptor, staticmethod):
-            return descriptor.__func__
-        if isinstance(descriptor, classmethod):
-            return types.MethodType(descriptor.__func__, kind)
+        instance = getattr(owner, "__dict__", None)
+        # What the object holds itself comes before a method or a plain value of its class, as in
+        # Python. Only a class attribute that also takes assignments, like a property, comes first.
+        own = instance is not None and name in instance
+        if not own:
+            if isinstance(descriptor, (types.FunctionType, staticmethod, classmethod)):
+                self._no_own(owner, name, instance)
+                if isinstance(descriptor, types.FunctionType):
+                    return types.MethodType(descriptor, owner)
+                if isinstance(descriptor, staticmethod):
+                    return descriptor.__func__
+                return types.MethodType(descriptor.__func__, kind)
         if descriptor is not None and hasattr(type(descriptor), "__get__") and not isinstance(
                 descriptor, (types.MemberDescriptorType, types.GetSetDescriptorType)) and \
                 (hasattr(type(descriptor), "__set__") or hasattr(type(descriptor), "__delete__")):
             if python_method(descriptor, "__get__") is not None:
                 return reader.inline(python_method(descriptor, "__get__"), [descriptor, owner, kind], {})
-        instance = getattr(owner, "__dict__", None)
-        if isinstance(descriptor, types.MemberDescriptorType) or (instance is not None and name in instance):
+        if isinstance(descriptor, types.MemberDescriptorType) or own:
             try:
                 value = getattr(owner, name)
             except AttributeError:
@@ -750,6 +836,7 @@ class Context:
                 return self.held(reader, owner, name, value)
         if descriptor is not None:
             if python_method(descriptor, "__get__") is not None:
+                self._no_own(owner, name, instance)
                 return reader.inline(python_method(descriptor, "__get__"), [descriptor, owner, kind], {})
             value = getattr(owner, name)
             if _plain_value(descriptor):
@@ -760,6 +847,28 @@ class Context:
         if getattr_function is not None:
             return reader.inline(getattr_function, [owner, name], {})
         return getattr(owner, name)
+
+    def _raw(self, holder, name, value):
+        """Assume that the class ``holder`` still holds ``value`` itself under ``name``."""
+        key = (id(holder), name, "raw")
+        if key not in self.guards:
+            self.guards[key] = Guard(Raw(holder, name), "value", value, None)
+            self.source_reads.add(key)
+
+    def _no_own(self, owner, name, instance):
+        """Assume that ``owner`` holds nothing of its own under ``name``, which its class gives.
+
+        A model's object may be given a function or a value of its own under the name of a
+        method of its class. Objects of FullFlow that are not components are left out.
+        """
+        if instance is None:
+            return
+        kind = type(owner)
+        if kind.__module__.startswith("fullflow.") and not hasattr(kind, "evaluate_states"):
+            return
+        key = (id(owner), name, "own")
+        if key not in self.guards:
+            self.guards[key] = Guard(Own(owner, name), "held", False, None)
 
     def held(self, reader, owner, name, value, source=False):
         """The plain value ``owner.name``: taken as fixed and assumed, or read as the code runs.

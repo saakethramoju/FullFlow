@@ -133,3 +133,63 @@ def test_repeat_of_single_steps_is_exact(kind, monkeypatch):
     assert np.array_equal(first["time"], second["time"])
     for name, entry in first["tracked"].items():
         assert np.array_equal(np.asarray(entry["values"]), np.asarray(second["tracked"][name]["values"])), name
+
+
+class Tank(Component):
+    """A pressure and a level, with a valve, a drain and a booster that switch, and a leak a Sensor starts."""
+
+    def __init__(self, name, network, pressure, level, opening, drain, leak, boost, supply,
+                 pressure_dot=None, level_dot=None, flow=None):
+        self.setup()
+
+    def evaluate_states(self):
+        p, h = self.pressure.value, self.level.value
+        self.flow.value = (self.opening.value + 0.5 * self.boost.value) * (self.supply.value - p)
+        self.pressure_dot.value = self.flow.value - (0.3 + self.leak.value) * p - 0.5 * self.drain.value * p
+        self.level_dot.value = 0.8 * p - 1.5 * self.drain.value * h - 0.1 * h
+
+    @property
+    def dynamics(self):
+        return [(self.pressure, self.pressure_dot), (self.level, self.level_dot)]
+
+
+def tank():
+    network = Network("Tank")
+    pressure, level, opening, drain, leak, boost, supply = (
+        State(1.0), State(0.2), State(1.0), State(0.0), State(0.1), State(0.0), State(11.0))
+    Sequence("Valve", network, target=opening, inputs=[pressure, opening], event=True,
+             function=lambda t, p, o: 0.0 if p > 5.5 else 1.0 if p < 5.0 else o)
+    Sequence("Drain", network, target=drain, inputs=[level, drain], event=True,
+             function=lambda t, h, d: 1.0 if h > 1.6 else 0.0 if h < 1.5 else d)
+    Sequence("Boost", network, target=boost, inputs=[level, boost], event=True,
+             function=lambda t, h, b: 1.0 if h > 1.6 else 0.0 if h < 0.75 else b)
+    Tank("Tank", network, pressure=pressure, level=level, opening=opening, drain=drain, leak=leak,
+         boost=boost, supply=supply)
+    line = fplt.Trace(x=[0.0, 20.0], y=[5.1, 5.1], name="High", role="blueline")
+    gauge = Sensor("Gauge", network, reading=pressure, conditions=line)
+    program = Sequence("Program", network)
+    program.command(leak, fplt.Trace(x=[0.0, 20.0], y=[0.5, 0.5], name="More Leak", role="command"),
+                    condition=(gauge, "High"))
+    network.track("pressure", pressure)
+    return network, pressure, supply
+
+
+@pytest.mark.parametrize("history", ["full", "tracked"])
+def test_the_step_after_compiled_steps_that_changed_a_command_is_an_ordinary_step(history, monkeypatch):
+    """A command a Sensor started inside compiled steps is where the next step starts from, not a switch in it."""
+    from fullflow.Engine import runtime
+
+    found = {}
+    for compiled in (False, True):
+        monkeypatch.setattr(runtime, "COMPILED", compiled)
+        network, pressure, supply = tank()
+        solver = Transient(network)
+        result = solver.solve(dt=0.2, t_final=1.2, history=history, rtol=1e-12)
+        found[compiled] = (np.asarray(result["time"], dtype=float),
+                           np.asarray(result["tracked"]["pressure"]["values"], dtype=float))
+        if history == "full":
+            matrix = np.asarray(solver.linearize(inputs=[supply], outputs=[pressure], times=[0.8])[0.8].A)
+            found[compiled] += (matrix,)
+    assert len(found[True][0]) == len(found[False][0])
+    for mine, expected in zip(found[True], found[False]):
+        assert mine == pytest.approx(expected, rel=1e-8, abs=1e-10)

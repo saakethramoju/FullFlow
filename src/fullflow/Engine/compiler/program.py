@@ -382,7 +382,8 @@ class CompiledTransient:
         })
         context.tangent_slots = tangent_slots
         context.fixed = self.fixed
-        context.varying = self.cache.__dict__.get("_varying_attributes") or None
+        context.marks = self.cache.__dict__.get("_varying_attributes") or {}
+        context.varying = context.marks or None
         # Code of a component's own that runs between steps can give a table other numbers at any
         # step: tables are then read where they lie, which costs nothing to check.
         from fullflow.Engine.runtime import solver_hooks

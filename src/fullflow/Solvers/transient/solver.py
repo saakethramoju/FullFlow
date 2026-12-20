@@ -907,6 +907,8 @@ class Transient:
                         # A switch inside a step leaves the rest of that step to take.
                         unfinished_endpoint = lane.unfinished
                         events_in_interval = lane.events_in_interval
+                        # The commands these steps left are where the next step starts from.
+                        previous_mode = discrete_signature(self._cache())
                         if lane.sensor_events:
                             sequence_breakpoints = self._collect_sequence_breakpoints()
                             current = float(self.network.time.value)
@@ -934,6 +936,8 @@ class Transient:
                         # A switch inside a step leaves the rest of that step to take.
                         unfinished_endpoint = lane.unfinished
                         events_in_interval = lane.events_in_interval
+                        # The commands these steps left are where the next step starts from.
+                        previous_mode = discrete_signature(self._cache())
                         if lane.sensor_events:
                             sequence_breakpoints = self._collect_sequence_breakpoints()
                             current = float(self.network.time.value)

@@ -1320,3 +1320,236 @@ def test_where_a_component_has_code_of_its_own_tables_are_read_where_they_lie():
     network.time.value = 0.0
     reader.x.value = 0.0
     assert last(solver) == first
+
+
+# ---- Objects that States hold, and what Python would look up first -----------------------------
+
+def test_an_object_that_leads_back_to_itself_is_compared_without_end(builds):
+    import types
+
+    settings = types.SimpleNamespace(gain=2.0, names=["inlet", "outlet"], limits={"low": 0.0, "high": 1.0},
+                                     kinds={"a", "b"})
+    settings.children = (types.SimpleNamespace(scale=1.0, parent=settings),)
+    settings.report = settings.__repr__                    # a method of the object itself
+    network = Network("Helper")
+    part = ReadsSettings("Reads", network, x=State(0.0), settings=settings)
+    network.track("y", part.y)
+    solver = Transient(network)
+    start = network.snapshot()
+    network.restore(start)
+    first = last(solver)
+    made = len(builds)
+    for _ in range(8):
+        network.restore(start)          # equal copies of the list, the dictionary, the set and the objects
+        assert last(solver) == first
+    assert len(builds) == made
+    assert not solver._cache().__dict__.get("_compiled_rebuilds")
+    network.restore(start)
+    part.settings.value.children[0].parent.gain = 5.0       # the object itself, reached the long way round
+    assert last(solver) == pytest.approx(2.5 * first, rel=1e-12)
+
+
+def test_a_steady_solve_looks_again_after_a_point_python_evaluated(monkeypatch):
+    pytest.importorskip("llvmlite")
+    from fullflow.Engine import steady
+
+    monkeypatch.setattr(steady, "_BUILD_SECONDS", 1e-9)
+    monkeypatch.setattr(steady, "_BUILD_SECONDS_AN_ITEM", 0.0)
+    monkeypatch.setattr(steady, "_FASTER", float("inf"))
+
+    class Once(Component):
+        """The first iterate above 0.5 runs code only Python can run, which gives the table other numbers."""
+
+        def __init__(self, name, network, x, y=None):
+            self.done = False
+            self.table = np.array([2.0, 2.0])
+            self.setup()
+
+        def remake(self, x):
+            "%s" % x                                    # only Python does it
+            self.table = np.array([3.0, 3.0])
+            self.done = True
+
+        def evaluate_states(self):
+            x = self.x.value
+            if x > 0.5 and not self.done:
+                self.remake(x)
+            self.y.value = self.table[1] * x
+
+        @property
+        def balances(self):
+            return [(self.x, self.y.value - 1.2)]
+
+    def run():
+        network = Network("Latch")
+        part = Once("Latch", network, x=State(0.3))
+        start = network.snapshot()
+        answers = []
+        for _ in range(5):
+            network.restore(start)
+            part.done, part.table = False, np.array([2.0, 2.0])
+            SteadyState(network).solve(verbose=False)
+            answers.append(float(part.x.value))
+        return answers
+
+    found, expected = compiled_and_python(run)
+    assert expected == pytest.approx([0.4] * 5)
+    assert found == pytest.approx(expected, rel=1e-9)
+
+
+class ChoosesTwice(Component):
+    """A switch that one line reads as a number and the equations need fixed."""
+
+    def __init__(self, name, network, x, x_dot=None, slow_dot=None, gain=None):
+        self.fast = True
+        self.setup()
+
+    def evaluate_states(self):
+        self.gain.value = 2.0 if self.fast else 1.0
+        self.x_dot.value = 1.0 - 0.5 * self.x.value
+        self.slow_dot.value = 0.25 - 0.5 * self.x.value
+
+    @property
+    def dynamics(self):
+        if self.fast:
+            return [(self.x, self.x_dot)]
+        return [(self.x, self.slow_dot)]
+
+
+def test_a_value_read_as_the_code_runs_in_one_place_and_needed_fixed_in_another(builds):
+    def solves(count):
+        network = Network("Chooses")
+        part = ChoosesTwice("Chooses", network, x=State(0.2))
+        network.track("x", part.x)
+        solver = Transient(network)
+        start = network.snapshot()
+        answers = []
+        for k in range(count):
+            network.restore(start)
+            if k >= 3:
+                part.fast = False
+            answers.append(float(solver.solve(dt=0.01, t_final=2.0, history="tracked", rtol=1e-12)["tracked"]["x"]["values"][-1]))
+        return answers, solver
+
+    before = runtime.COMPILED
+    runtime.COMPILED = False
+    try:
+        expected, _ = solves(6)
+    finally:
+        runtime.COMPILED = before
+    found, solver = solves(6)
+    assert found == pytest.approx(expected, rel=1e-9)
+    assert code(solver) is not None and not code(solver).python_steps
+    # A later run of the script, with the note that the switch changes: it has code from its first solve.
+    del builds[:]
+    again, solver = solves(3)
+    assert again == pytest.approx(expected[:3], rel=1e-9)
+    assert code(solver) is not None and not code(solver).python_steps
+
+
+class Curved(Component):
+    """Calls a method of its class and reads a value its class gives through a descriptor."""
+
+    class Seven:
+        def __get__(self, obj, kind=None):
+            return 7.0
+
+    offset = Seven()
+
+    def __init__(self, name, network, x, x_dot=None, y=None):
+        self.setup()
+
+    def curve(self, x):
+        return 2.0 * x
+
+    def evaluate_states(self):
+        self.y.value = self.curve(1.0 + self.x.value) + self.offset
+        self.x_dot.value = 1.0
+
+    @property
+    def dynamics(self):
+        return [(self.x, self.x_dot)]
+
+
+def steeper(x):
+    return 3.0 * x
+
+
+def helper_gain():
+    return 2.0
+
+
+class CallsHelper(Component):
+    def __init__(self, name, network, x, x_dot=None, y=None):
+        self.setup()
+
+    def evaluate_states(self):
+        self.y.value = helper_gain() * self.x.value
+        self.x_dot.value = 1.0
+
+    @property
+    def dynamics(self):
+        return [(self.x, self.x_dot)]
+
+
+@pytest.mark.parametrize("case", ["a function of its own from the start", "a function of its own before the third solve",
+                                  "a value of its own from the start", "a value of its own before the third solve",
+                                  "the method of the class written again"])
+def test_what_an_object_holds_itself_comes_before_what_its_class_gives(case):
+    original = Curved.curve
+
+    def run():
+        Curved.curve = original
+        network = Network("Reads")
+        part = Curved("Reads", network, x=State(0.0))
+        network.track("y", part.y)
+        if case == "a function of its own from the start":
+            part.curve = steeper
+        if case == "a value of its own from the start":
+            part.offset = 1.0
+        solver = Transient(network)
+        start = network.snapshot()
+        answers = []
+        for k in range(4):
+            network.restore(start)
+            if k == 2 and case == "a function of its own before the third solve":
+                part.curve = steeper
+            if k == 2 and case == "a value of its own before the third solve":
+                part.offset = 1.0
+            if k == 2 and case == "the method of the class written again":
+                Curved.curve = lambda self, x: 3.0 * x
+            answers.append(float(solver.solve(dt=0.1, t_final=1.0, history="tracked")["tracked"]["y"]["values"][-1]))
+        return answers
+
+    try:
+        found, expected = compiled_and_python(run)
+    finally:
+        Curved.curve = original
+    assert len(set(expected)) >= 1 and found == pytest.approx(expected, rel=1e-12)
+    assert expected[0] == pytest.approx({"a function of its own from the start": 13.0, "a value of its own from the start": 5.0}.get(case, 11.0))
+
+
+def test_a_function_written_again_under_its_name_is_the_one_that_is_called():
+    """As in a notebook, where a cell that defines a helper is run again."""
+    def run():
+        globals()["helper_gain"] = lambda: 2.0
+        network = Network("Calls")
+        part = CallsHelper("Calls", network, x=State(0.0))
+        network.track("y", part.y)
+        solver = Transient(network)
+        answers = []
+        for k in range(4):
+            network.time.value = 0.0
+            part.x.value = 0.0
+            if k == 2:
+                globals()["helper_gain"] = lambda: 5.0
+            answers.append(last(solver))
+        return answers
+
+    original = globals()["helper_gain"]
+    try:
+        found, expected = compiled_and_python(run)
+    finally:
+        globals()["helper_gain"] = original
+    assert expected == pytest.approx([2.0, 2.0, 5.0, 5.0])
+    assert found == pytest.approx(expected, rel=1e-12)

@@ -167,8 +167,10 @@ class SteadyRows:
         self.calls += 1
         if self.compiled is None:
             self.python_seconds += seconds
-        # Python changed what the buffers were loaded from.
+        # Python changed what the buffers were loaded from, and ran the model's own code, which
+        # may have changed what a component holds: every assumption is checked at the next load.
         self.loaded = False
+        self.checked = False
 
     def touched(self):
         """Python evaluated or changed the network: the buffers no longer hold its values.
