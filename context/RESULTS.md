@@ -263,14 +263,14 @@ The number a State holds is read when the code runs, so a study that sets States
 
 Without this, each of the three made the code again at every change, 16 to 23 ms a solve, and from the fifth change the model was solved in Python, 16 to 19 ms a solve.
 
-**A private vehicle model** whose fluid components hold large tables as plain arrays, with totals and a tuple of tables they work out from them and keep. A study gave them another layout before every flight (Python 3.14, flights a third as long as the short flight of the table above):
+**A private vehicle model**, three of whose components hold large tables as plain arrays, with a few numbers and a tuple of tables they work out from them and keep. A study gave them other tables before every flight (Python 3.14, flights a third as long as the short flight of the table above):
 
 - A sample, which is a restore, the change, `initialize()` and the flight, is 62 times faster than in 5.0.1, and the flight alone 83 times. The fixed work of a sample weighs more on so short a flight.
-- The tracks of four layouts are within 3.1e-8 of 5.0.1's.
+- The tracks of four sets of tables are within 3.1e-8 of 5.0.1's.
 - At the first run of the script, the first changed sample makes the code once more, which takes as long as 18 later samples. No later sample compiles anything, and at later runs of the script no sample does.
-- Without this, every new layout made the code again, and from the fifth the flights ran in Python.
+- Without this, every new set of tables made the code again, and from the fifth the flights ran in Python.
 
-What is kept has to keep its shape. The tables this model works out have a length that its numbers decide. Layouts that give another length are compiled again, each time, and after four such changes the model is solved in Python.
+What is kept has to keep its shape. The tables this model works out have a length that its numbers decide. Tables that give another length are compiled again, each time, and after four such changes the model is solved in Python.
 
 A fault was found and removed on the way. Where the order of a model's components had been kept from an earlier run, the code was made again every time it was asked for outside the compiled step loop. Flights never ask, which is why no measurement showed it; a changed table did.
 
