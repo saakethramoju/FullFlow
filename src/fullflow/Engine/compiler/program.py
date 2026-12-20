@@ -1315,7 +1315,8 @@ class CompiledTransient:
                 before = guard.value
                 try:
                     now = getattr(guard.owner, guard.name)
-                except AttributeError:
+                except Exception:
+                    # Gone, or worked out by code of the model's own that failed.
                     continue
                 if type(before) in _READ_NUMBERS:
                     if not read_number(now):

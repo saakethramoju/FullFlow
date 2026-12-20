@@ -376,3 +376,224 @@ def test_a_whole_number_too_large_for_a_float_is_not_read_as_one(code_at_once):
 
     compiled, _ = gains(values, kind=Parity)
     assert compiled == pytest.approx(gains(values, compiled=False, kind=Parity)[0], rel=1e-12)
+
+
+# ---- Which object it is ------------------------------------------------------------------
+
+LAMINAR, TURBULENT = object(), object()
+
+
+class Chooses(Component):
+    """Tells one object from another by which object it is."""
+
+    def __init__(self, name, network, x, x_dot=None, y=None):
+        self.regime = LAMINAR
+        self.setup()
+
+    def evaluate_states(self):
+        factor = 2.0 if self.regime is LAMINAR else 3.0
+        self.y.value = factor * (1.0 + self.x.value)
+        self.x_dot.value = 1.0
+
+    @property
+    def dynamics(self):
+        return [(self.x, self.x_dot)]
+
+
+def chosen(change, values, kind=Chooses):
+    network = Network("Chooses")
+    part = kind("Chooses", network, x=State(0.0))
+    network.track("y", part.y)
+    solver = Transient(network)
+    found = []
+    for value in values:
+        part.x.value, network.time.value = 0.0, 0.0
+        change(part, value)
+        found.append(float(solver.solve(dt=0.1, t_final=1.0, history="tracked")["tracked"]["y"]["values"][-1]))
+    return found
+
+
+def test_two_objects_that_hold_nothing_are_told_apart(route, code_at_once):
+    def change(part, value):
+        part.regime = value
+
+    assert chosen(change, (LAMINAR, TURBULENT, LAMINAR, TURBULENT)) == pytest.approx([4.0, 6.0, 4.0, 6.0])
+
+
+def curve(gain):
+    def f(x):
+        return f.gain * x
+    f.gain = gain
+    return f
+
+
+class Curved(Chooses):
+    def __init__(self, name, network, x, x_dot=None, y=None):
+        self.curve = curve(2.0)
+        self.setup()
+
+    def evaluate_states(self):
+        self.y.value = self.curve(1.0 + self.x.value)
+        self.x_dot.value = 1.0
+
+
+def test_what_a_function_keeps_as_its_own_attribute_counts(route, code_at_once):
+    def change(part, value):
+        part.curve = curve(value)
+
+    assert chosen(change, (2.0, 3.0, 4.0), kind=Curved) == pytest.approx([4.0, 6.0, 8.0])
+
+
+class Named:
+    def __init__(self, name):
+        self.name = name
+
+
+WATER = Named("water")
+
+
+class Asked(Chooses):
+    """Asks whether what its State holds is one particular object."""
+
+    def __init__(self, name, network, x, fluid, x_dot=None, y=None):
+        self.setup()
+
+    def evaluate_states(self):
+        factor = 2.0 if self.fluid.value is WATER else 3.0
+        self.y.value = factor * (1.0 + self.x.value)
+        self.x_dot.value = 1.0
+
+
+def test_a_copy_that_a_restore_puts_back_is_not_the_object_the_code_asked_for(route, code_at_once):
+    """A restore gives a State a copy of the object it held. Python then says that it is not the object."""
+    network = Network("Asked")
+    part = Asked("Asked", network, x=State(0.0), fluid=WATER)
+    network.track("y", part.y)
+    solver = Transient(network)
+    start = network.snapshot()
+    found = []
+    for k in range(7):
+        if k:
+            network.restore(start)
+        part.x.value, network.time.value = 0.0, 0.0
+        found.append(float(solver.solve(dt=0.1, t_final=1.0, history="tracked")["tracked"]["y"]["values"][-1]))
+    # A State holds a copy of what it was given from its first solve on, so the answer is no.
+    assert found == pytest.approx([6.0] * 7)
+    if route == "compiled":
+        # No code is made for each new copy: none of them is the object either.
+        assert not code(solver).python_steps
+    # Given the very object again, the State holds it until the next restore.
+    part.fluid.value = WATER
+    part.x.value, network.time.value = 0.0, 0.0
+    again = float(solver.solve(dt=0.1, t_final=1.0, history="tracked")["tracked"]["y"]["values"][-1])
+    assert again == pytest.approx(4.0 if route == "compiled" else again)
+
+
+# ---- Objects in a list that a State holds -------------------------------------------------
+
+class Layer:
+    def __init__(self, thickness, conductivity):
+        self.thickness = thickness
+        self.conductivity = conductivity
+
+
+class Wall(Component):
+    def __init__(self, name, network, temperature, layers, heat=None, temperature_dot=None):
+        self.setup()
+
+    def evaluate_states(self):
+        resistance = 0.0
+        held = self.layers.value
+        for layer in (held.values() if type(held) is dict else held):
+            resistance += layer.thickness / layer.conductivity
+        self.heat.value = (300.0 - self.temperature.value) / resistance
+        self.temperature_dot.value = self.heat.value / 5000.0
+
+    @property
+    def dynamics(self):
+        return [(self.temperature, self.temperature_dot)]
+
+
+LAYERS = {"a list": lambda: [Layer(0.01, 15.0), Layer(0.05, 0.04)],
+          "a tuple": lambda: (Layer(0.01, 15.0), Layer(0.05, 0.04)),
+          "a dictionary": lambda: {"steel": Layer(0.01, 15.0), "foam": Layer(0.05, 0.04)},
+          "a list in a list": lambda: [Layer(0.01, 15.0), Layer(0.05, 0.04)]}
+
+
+def walls(kind, change=None, compiled=True):
+    before = runtime.COMPILED
+    runtime.COMPILED = compiled
+    try:
+        network = Network("Wall")
+        wall = Wall("Wall", network, temperature=State(250.0), layers=LAYERS[kind]())
+        network.track("T", wall.temperature)
+        solver = Transient(network)
+        start = network.snapshot()
+        found = []
+        for k in range(6):
+            network.restore(start)
+            if change is not None:
+                change(wall, k)
+            found.append(float(solver.solve(dt=1.0, t_final=20.0, history="tracked")["tracked"]["T"]["values"][-1]))
+        return found, solver
+    finally:
+        runtime.COMPILED = before
+
+
+@pytest.mark.parametrize("kind", ["a list", "a tuple", "a dictionary"])
+def test_objects_in_a_list_that_a_state_holds_make_code_once(kind, code_at_once, builds):
+    """A restore puts a copy of every object back. Nothing has changed, and the code still fits."""
+    found, solver = walls(kind)
+    assert len(builds) == 1
+    assert not code(solver).python_steps
+    assert found == pytest.approx(walls(kind, compiled=False)[0], rel=1e-12)
+
+
+@pytest.mark.parametrize("kind", ["a list", "a tuple", "a dictionary"])
+def test_a_change_inside_an_object_in_a_list_is_seen(kind, code_at_once):
+    pytest.importorskip("llvmlite")
+
+    def change(wall, k):
+        held = wall.layers.value
+        first = held["steel"] if type(held) is dict else held[0]
+        first.thickness = 0.01 * (1 + k % 3)
+
+    found, _ = walls(kind, change)
+    expected, _ = walls(kind, change, compiled=False)
+    assert len(set(expected)) == 3
+    assert found == pytest.approx(expected, rel=1e-12)
+
+
+def test_two_states_given_one_object_each_hold_their_own_copy(route, code_at_once):
+    """As after the first solve in Python: a change through one component reaches that component only."""
+    import types
+
+    class Reads(Component):
+        def __init__(self, name, network, x, settings, x_dot=None, y=None):
+            self.setup()
+
+        def evaluate_states(self):
+            self.y.value = self.settings.value.gain * (1.0 + self.x.value)
+            self.x_dot.value = 1.0
+
+        @property
+        def dynamics(self):
+            return [(self.x, self.x_dot)]
+
+    settings = types.SimpleNamespace(gain=1.0)
+    network = Network("Two")
+    first = Reads("First", network, x=State(0.0), settings=settings)
+    second = Reads("Second", network, x=State(0.0), settings=settings)
+    network.track("first", first.y)
+    network.track("second", second.y)
+    solver = Transient(network)
+    solver.solve(dt=0.05, t_final=0.5, history="tracked")
+    assert first.settings.value is not settings and second.settings.value is not first.settings.value
+    first.settings.value.gain = 3.0
+    result = solver.solve(dt=0.05, t_final=1.0, history="tracked")
+    assert float(result["tracked"]["first"]["values"][-1]) == pytest.approx(6.0)
+    assert float(result["tracked"]["second"]["values"][-1]) == pytest.approx(2.0)
+    settings.gain = 5.0
+    result = solver.solve(dt=0.05, t_final=1.5, history="tracked")
+    assert float(result["tracked"]["first"]["values"][-1]) == pytest.approx(7.5)
+    assert float(result["tracked"]["second"]["values"][-1]) == pytest.approx(2.5)

@@ -12,6 +12,7 @@ import functools
 import hashlib
 import math
 import types
+import weakref
 
 import numpy as np
 from llvmlite import ir
@@ -485,6 +486,56 @@ def _digest_now(array):
     return (array.shape, array.dtype.str, hashlib.blake2b(data.view(np.uint8), digest_size=16).digest())
 
 
+# Objects that the code told from others by which object they are: id -> the object, or a
+# weak reference to it where it can have one.
+_pinned = {}
+_VALUES = (float, int, str, bool, bytes, complex, type(None), type(Ellipsis), type(NotImplemented))
+
+
+def one_of_many(value):
+    """Whether there can be an equal copy of ``value`` that is another object: not so for None, a number or a class."""
+    return not (type(value) in _VALUES or isinstance(value, (np.generic, type, types.ModuleType,
+                                                             types.BuiltinFunctionType, State)))
+
+
+def pin(value):
+    """Remember that the code told ``value`` from other objects by which object it is.
+
+    An equal copy stands for the object the code was read with wherever only what the
+    object holds matters. Where the code asks whether it is one particular object, as
+    ``regime is LAMINAR`` does, a copy gives another answer than the object: from then
+    on only the object itself stands for it.
+    """
+    if not one_of_many(value):
+        return
+    key = id(value)
+    if key in _pinned:
+        return
+    try:
+        _pinned[key] = weakref.ref(value, lambda _, key=key: _pinned.pop(key, None))
+    except TypeError:
+        _pinned[key] = value
+
+
+class _Every:
+    """Stands for the ids of all objects."""
+
+    def __contains__(self, key):
+        return True
+
+    def __len__(self):
+        return 0
+
+    def add(self, key):
+        pass
+
+
+_EVERY = _Every()
+
+# Marks the key of an object that counts by its attributes; see ``_shallow``.
+_OBJECT = "attributes of"
+
+
 def _matches(value, digest, depth=0):
     """``_shallow(value, depth) == digest`` without building the key again."""
     kind = type(value)
@@ -515,11 +566,32 @@ def _matches(value, digest, depth=0):
                     return False
             return True
         if isinstance(value, (set, frozenset)):
-            return _shallow(value, depth) == digest
+            if type(digest) is not tuple or len(digest) != 2 or type(digest[1]) is not frozenset:
+                return False
+            by_attributes = any(type(item) is tuple and len(item) == 3 and item[0] is _OBJECT for item in digest[1])
+            return _shallow(value, depth, {} if by_attributes else None) == digest
         if isinstance(value, np.ndarray):
             return _array_matches(value, digest)
         if isinstance(value, np.generic):
             return type(digest) is tuple and digest == (kind, value.tobytes())
+        if type(digest) is tuple and len(digest) == 3 and digest[0] is _OBJECT:
+            # An object that a State holds counts by its attributes.
+            if digest[1] is not kind or (_pinned and id(value) in _pinned):
+                return False
+            pair = (id(value), id(digest))
+            if pair in _comparing:
+                return True
+            fields = _fields(value)
+            if fields is None or len(fields) != len(digest[2]):
+                return False
+            _comparing.add(pair)
+            try:
+                for (name, item), held in zip(fields.items(), digest[2]):
+                    if held[0] != name or not _matches(item, held[1], depth + 1):
+                        return False
+            finally:
+                _comparing.discard(pair)
+            return True
     return type(digest) is int and digest == id(value)
 
 
@@ -540,6 +612,9 @@ def _same(a, b, depth=0):
         return True
     if type(a) is not type(b):
         return False
+    if _pinned and (id(a) in _pinned or id(b) in _pinned):
+        # The code asked which object this is: no copy stands for it.
+        return False
     if type(a) is ValueReference:
         # ``state <<= formula`` makes the formula again each time a component runs in Python.
         return _same_source(a.source, b.source, depth)
@@ -558,6 +633,8 @@ def _same(a, b, depth=0):
     if isinstance(a, np.generic):
         return a.tobytes() == b.tobytes()
     if type(a) is object:
+        # Nothing but which object it is tells one of these from another, and the code
+        # did not ask which: it would have been kept as that very object above.
         return True
     # What is left holds other values. Two that are met again on the way down are being
     # compared already: they lead back to themselves.
@@ -615,9 +692,12 @@ _comparing = set()
 
 def _same_function(a, b, depth):
     """Whether two functions are the same text over the same values, as when a script defines one again."""
-    if a.__code__ != b.__code__ or a.__globals__ is not b.__globals__:
+    if a.__code__ != b.__code__ or a.__globals__ is not b.__globals__ or a.__name__ != b.__name__:
         return False
     if not _same(a.__defaults__, b.__defaults__, depth + 1) or not _same(a.__kwdefaults__, b.__kwdefaults__, depth + 1):
+        return False
+    # What a function keeps as attributes of itself, which its code can read.
+    if (a.__dict__ or b.__dict__) and not _same(a.__dict__, b.__dict__, depth + 1):
         return False
     mine, other = a.__closure__ or (), b.__closure__ or ()
     if len(mine) != len(other):
@@ -688,8 +768,13 @@ def _same_source(a, b, depth):
         return False
     if a._labels or b._labels or a._iteration_observer is not None or b._iteration_observer is not None:
         return False
-    return (type(a._value) in (float, int) and type(b._value) is type(a._value) and a._value == b._value
-            and a._lower_bound == b._lower_bound and a._upper_bound == b._upper_bound
+    if type(a._value) is float:
+        # By its bits, as ``_same`` compares floats.
+        if type(b._value) is not float or a._value.hex() != b._value.hex():
+            return False
+    elif type(a._value) is not int or type(b._value) is not int or a._value != b._value:
+        return False
+    return (a._lower_bound == b._lower_bound and a._upper_bound == b._upper_bound
             and a._keep_feasible == b._keep_feasible)
 
 
@@ -737,6 +822,8 @@ class Context:
         # start of one solve after another and cannot be read as the code runs. Code that needs
         # one of these is not compiled.
         self.unreadable = {}
+        # ids of the objects that States hold, and of what is inside them.
+        self.state_objects = set()
         self.code = None
 
     def release(self):
@@ -836,13 +923,15 @@ class Context:
         if key in self.guards:
             return
         digest = None
+        # A restore puts a copy of every object back into a State, and the same objects into a component's list.
+        objects = {} if isinstance(owner, State) else None
         if isinstance(value, np.ndarray):
             digest = _digest(value)
         elif isinstance(value, (list, dict, set, frozenset)) and not isinstance(value, (LocalList, LocalDict)):
-            digest = _shallow(value)
+            digest = _shallow(value, 0, objects)
         elif isinstance(value, tuple) and _holds_containers(value):
             # A restored network holds equal copies of the lists and dictionaries inside.
-            digest = _shallow(value)
+            digest = _shallow(value, 0, objects)
         self._assume(key, Guard(owner, name, value, digest))
 
     def _assume(self, key, guard):
@@ -1071,6 +1160,7 @@ class Context:
             # Nothing changes this State while solving: its value is part of the code.
             value = state._value
             self._guard(state, name, value)
+            self._held_by_state(value)
             return value
         if slot is None:
             value = getattr(state, name)
@@ -1078,9 +1168,36 @@ class Context:
             if found is None:
                 # None, strings and other objects are taken as fixed.
                 self._guard(state, name, value)
+                self._held_by_state(value)
                 return value
             slot = layout.slot(state, name, *found)
         return self.load_slot(reader, slot)
+
+    def _held_by_state(self, value, depth=0):
+        """Remember the objects that a State holds, and those inside them.
+
+        A State keeps a copy of what it is given: a restore puts back another copy.
+        Where the code asks whether such an object is one particular other object and
+        it is not, no later copy is either; see ``Library.told_apart``.
+        """
+        if not one_of_many(value) or isinstance(value, np.ndarray) or id(value) in self.state_objects:
+            return
+        if len(self.state_objects) > 4096:
+            # Too many to follow: the next question about any object is left to Python.
+            self.state_objects = _EVERY
+            return
+        self.state_objects.add(id(value))
+        if depth >= 4:
+            return
+        if isinstance(value, (list, tuple, set, frozenset)):
+            items = value
+        elif isinstance(value, dict):
+            items = list(value) + list(value.values())
+        else:
+            fields = _fields(value)
+            items = fields.values() if fields else ()
+        for item in items:
+            self._held_by_state(item, depth + 1)
 
     def load_slot(self, reader, slot, read=True):
         """The slot as a scalar or array; ``read`` False when only its place is wanted, for a store."""
@@ -1488,12 +1605,16 @@ def _holds_containers(value, depth=0):
     return False
 
 
-def _shallow(value, depth=0):
+def _shallow(value, depth=0, objects=None):
     """A key for a container's contents: numbers by value, other objects by identity.
 
     Checkpoint restores put back equal copies of lists and tuples, which must
     still count as unchanged. Kinds made from list, tuple, dictionary and set
     count as these do.
+
+    With ``objects``, a dictionary to work in, an object inside counts by its
+    attributes. That is for what a State holds: a restore puts back a copy of
+    every object in it, where a component's own list gets the same objects back.
     """
     kind = type(value)
     if kind is float:
@@ -1502,15 +1623,27 @@ def _shallow(value, depth=0):
         return (kind, value)
     if depth < _DEEP:
         if isinstance(value, (list, tuple)):
-            return (kind, tuple(_shallow(item, depth + 1) for item in value))
+            return (kind, tuple(_shallow(item, depth + 1, objects) for item in value))
         if isinstance(value, dict):
-            return (kind, tuple((_shallow(k, depth + 1), _shallow(v, depth + 1)) for k, v in value.items()))
+            return (kind, tuple((_shallow(k, depth + 1, objects), _shallow(v, depth + 1, objects))
+                                for k, v in value.items()))
         if isinstance(value, (set, frozenset)):
-            return (kind, frozenset(_shallow(item, depth + 1) for item in value))
+            return (kind, frozenset(_shallow(item, depth + 1, objects) for item in value))
         if isinstance(value, np.ndarray):
             return _digest(value)
         if isinstance(value, np.generic):
             return (kind, value.tobytes())
+        if objects is not None and not (_pinned and id(value) in _pinned):
+            found = objects.get(id(value))
+            if found is not None:
+                # Met before on the way down, also where it leads back to itself.
+                return found
+            fields = _fields(value)
+            if fields is not None:
+                objects[id(value)] = id(value)
+                found = objects[id(value)] = (_OBJECT, kind, tuple(
+                    (name, _shallow(item, depth + 1, objects)) for name, item in fields.items()))
+                return found
     return id(value)
 
 

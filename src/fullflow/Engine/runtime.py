@@ -204,6 +204,7 @@ def built_program(cache, max_passes: int, tolerance: float):
     if entry is not None and entry[0] is program:
         # Made before, or found before that it cannot be made.
         return entry[1]
+    _own_copies(cache)
     with building():
         # What an earlier run saw a study change is read as the code runs from the start.
         _kept_reads(cache)
@@ -228,6 +229,25 @@ def built_program(cache, max_passes: int, tolerance: float):
                 cache.__dict__.pop("_engine_structure", None)
                 cache.__dict__.pop("_compiled_transient", None)
     return None
+
+
+def _own_copies(cache) -> None:
+    """Give every State its own copy of the list, the dictionary or the object it was given.
+
+    The solver does so when it works in Python: it keeps what the States hold
+    before it looks for the shape of its Jacobian and puts copies back afterwards.
+    From then on a State no longer shares an object with the script that made it,
+    or with another State. A network whose first solve runs on compiled code gets
+    the same copies here, once, so that it behaves the same.
+    """
+    if cache.__dict__.get("_owns_copies") or not hasattr(cache, "snapshot_mutable_states"):
+        return
+    cache._owns_copies = True
+    try:
+        cache.restore_mutable_states(cache.snapshot_mutable_states())
+    except Exception:
+        # Left as it is: the solver finds out what cannot be copied when it needs to.
+        pass
 
 
 def _compiled_in_order(cache, program):

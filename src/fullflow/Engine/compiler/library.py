@@ -21,7 +21,7 @@ import numpy as np
 from llvmlite import ir
 
 from .emit import D, DP, I1, I32, I64, Array, Scalar, Unsupported
-from .context import _same, value_kind
+from .context import _same, one_of_many, pin, value_kind
 from .reader import OPAQUE, LocalDict, LocalList, Unbound, contains_runtime, runtime
 from . import outside
 
@@ -869,17 +869,46 @@ class Library:
             return Scalar("i", code.builder.not_(x.value), numpy=x.numpy)
         raise TypeError("bad operand type for unary ~: 'float'")
 
+    def told_apart(self, value, *others):
+        """The code asked whether ``value`` is one of ``others``: no equal copy stands for any of them from now on.
+
+        Nothing is kept where the others are None, numbers or classes: a copy of
+        ``value`` is as little one of those as ``value`` is.
+        """
+        if not one_of_many(value):
+            return
+        held = self.context.state_objects
+        mine = id(value) in held
+        for other in others:
+            if not one_of_many(other):
+                continue
+            theirs = id(other) in held
+            if value is other or mine == theirs:
+                pin(value)
+                pin(other)
+            else:
+                # One of the two is what a State holds, and it is not the other object. No copy
+                # that a restore puts into the State will be: only the other object itself would.
+                pin(value if theirs else other)
+
     def known_compare(self, reader, function, left, right):
         if function in (operator.is_, operator.is_not):
+            self.told_apart(left, right)
             return function(left, right)
         if function in (operator.contains, ) or function.__name__ == "<lambda>":
             return self.contains_known(reader, function, left, right)
         if plain(left) and plain(right):
+            if function in (operator.eq, operator.ne) and isinstance(left, types.FunctionType) \
+                    and isinstance(right, types.FunctionType):
+                # Two functions are equal when they are one function.
+                self.told_apart(left, right)
             return function(left, right)
         return self.compare_values(reader, function, left, right)
 
     def contains_known(self, reader, function, left, right):
         if plain(left) and plain(right):
+            if isinstance(left, types.FunctionType) and isinstance(right, (list, tuple, set, frozenset, dict)):
+                self.told_apart(left, *(item for item in right if isinstance(item, types.FunctionType)))
             return function(left, right)
         negate = function(0, (1,))
         return self.contains(reader, left, right, negate)
@@ -900,6 +929,12 @@ class Library:
             if plain(left) and plain(right):
                 return function(left, right)
             if function in (operator.eq, operator.ne):
+                if type(left) is type(right) and type(left) in (list, tuple) and len(left) == len(right):
+                    # Item by item, as Python compares two lists.
+                    equal = all(self.compare_values(reader, operator.eq, x, y) is True for x, y in zip(left, right))
+                    return function(equal, True)
+                # Objects without a comparison of their own are equal when they are one object.
+                self.told_apart(left, right)
                 return function(left is right, True)
             raise Unsupported(f"comparison of {type(left).__name__}")
         return self.compare(reader, _COMPARE_SYMBOL[function], left, right)
@@ -945,6 +980,10 @@ class Library:
         code = reader.code
         if isinstance(container, (list, tuple, set, frozenset)):
             result = False
+            if not runtime(item) and not plain(item):
+                # Found among the others by which object it is, or by a comparison of its own.
+                self.told_apart(item, *(candidate for candidate in container
+                                        if not runtime(candidate) and not plain(candidate)))
             for candidate in container:
                 equal = self.compare(reader, "==", item, candidate) if (runtime(item) or runtime(candidate)) \
                     else (item == candidate)
@@ -956,6 +995,8 @@ class Library:
                         "b", code.builder.or_(reader.truth(result), reader.truth(equal)))
             return reader.logical_not(result) if negate else result
         if isinstance(container, (dict, LocalDict)) and not runtime(item):
+            if not plain(item):
+                self.told_apart(item, *(key for key in container if not plain(key)))
             return (item not in container) if negate else (item in container)
         function = python_method(container, "__contains__")
         if function is not None:
@@ -1143,6 +1184,9 @@ class Library:
                     and plain(index):
                 if isinstance(owner, (list, LocalList)) and isinstance(index, slice):
                     return LocalList(owner[index])
+                if isinstance(index, types.FunctionType) and isinstance(owner, dict):
+                    # A function as a key is found by which function it is.
+                    self.told_apart(index, *(key for key in owner if isinstance(key, types.FunctionType)))
                 return owner[index]
             if isinstance(owner, np.ndarray) and owner.dtype.hasobject:
                 if not contains_runtime(index) and plain(index):

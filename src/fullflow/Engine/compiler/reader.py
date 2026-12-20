@@ -1328,6 +1328,7 @@ class Reader:
             return self.library.known_compare(self, _COMPARE[op], left, right)
         if op in (ast.Is, ast.IsNot):
             if not runtime(left) and not runtime(right):
+                self.library.told_apart(left, right)
                 return (left is right) == (op is ast.Is)
             if not runtime(left) or not runtime(right):
                 # A runtime number is never the same object as a known one.
