@@ -2,7 +2,7 @@
 
 Measured on one core of an Intel Xeon at 2.3 GHz with llvmlite 0.50, NumPy 2.5 and SciPy 1.18. Printing is off. "5.0.1" is the released version, run on the same machine in the same hour.
 
-The private model, the table of the examples, the Map and the minimal history were measured on Python 3.14, the version FullFlow is developed on, after the last change to the solvers. The other sections were measured on Python 3.13 before those changes and were not measured again; where one of their numbers is quoted next to a newer one, the text says which it is.
+The private model and the table of the examples were measured on Python 3.14, the version FullFlow is developed on, after the last change to the solvers. "Maps" and "A minimal history" were measured on Python 3.13 with the same code. The other sections were measured on Python 3.13 before those changes and were not measured again; where one of their numbers is quoted next to a newer one, the text says which it is.
 
 - **First solve** is the first solve of a network in a new process. It starts in Python, as it ran in 5.0.1, and compiled code is made for it when that pays: before its first step for a large model, after its first steps where their times show it, or not at all for a solve that is over sooner than its code could be made. See "First solve".
 - **First run ever** is that solve with nothing kept from earlier runs: whatever is compiled is read and compiled then. A model whose components or wiring changed is in this state again.
@@ -223,7 +223,7 @@ Of the 39 transient solves in the table, none is more than 10% or 0.2 s slower t
 
 ## Maps
 
-One evaluation of a Map with four outputs, on Python 3.14's sibling 3.13 for the Python column (the code is the same):
+One evaluation of a Map with four outputs:
 
 | Inputs | Python, 5.0.1 | Python, now | Compiled |
 | --- | --- | --- | --- |
