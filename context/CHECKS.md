@@ -82,6 +82,7 @@ Compare every track with 5.0.1 for the plain run, a long run, and the variations
 - History modes `full`, `tracked` and `summary`
 - No compiler, no writable cache, damaged cache, a cache folder deleted between runs
 - The oldest and the newest `llvmlite` that `pyproject.toml` allows
+- Every dependency line of `pyproject.toml` is one an installer can read (`tests/test_project_file.py`); the sandbox installs its packages by hand, so nothing else there reads these lines
 - Memory stays level over a million steps with summary history
 
 **Speed**
