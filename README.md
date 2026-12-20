@@ -19,41 +19,47 @@ pressurization systems, virtual test stands, and controller-driven startup seque
 
 ## Installation
 
-FullFlow supports Python 3.11 through 3.14.
+You need one Python version. If your project uses Python 3.11, 3.12, 3.13, or
+3.14, use that environment. For a new project, choose Python 3.14.
 
-```bash
+Run this command in your project's Python environment on Windows, Linux, or
+macOS (Apple silicon or Intel).
+
+```sh
 pip3 install fullflow
 ```
 
-For examples that use ThermoProp property objects directly:
-
-```bash
-pip3 install "fullflow[thermo]"
-```
-
-For the full example set:
-
-```bash
-pip3 install "fullflow[examples]"
-```
+Pip installs the dependencies, and FullFlow selects the solver automatically.
 
 ## Required and optional dependencies
 
-Core FullFlow depends on:
+Use Python 3.14 for new installations. FullFlow accepts Python 3.11 through 3.14.
+The upper limit is in place because h5py, used for HDF5 export, does not yet
+publish wheels for Python 3.15.
 
-- `numpy` for numerical arrays and math utilities.
-- `scipy` for steady-state nonlinear solving, bounded transient solves, numerical
-  differentiation, and interpolation.
-- `rich` for optional terminal diagnostics.
-- `h5py` for HDF5 result export.
-- `llvmlite` to compile a model's equations when that saves time. Where it is
-  not available, FullFlow runs the same model in Python.
-- `fullplot` for trace objects, command traces, sensor traces, and map-generation workflows.
+| Core dependency | Used for |
+| --- | --- |
+| `numpy>=1.26` | Numerical arrays and math |
+| `scipy>=1.11` | Solving equations, numerical differentiation, and interpolation |
+| `rich>=13.7` | Terminal diagnostics |
+| `h5py>=3.10` | HDF5 result export |
+| `fullplot>=2.0.0` | Traces and map generation |
 
-ThermoProp is optional.  FullFlow's core package does not require a specific
-fluid-property backend, because `Lookup` can wrap any callable or class.  Many
-examples use ThermoProp, so install `fullflow[thermo]` or `fullflow[examples]`
-when following those examples.
+On standard CPython, FullFlow installs `llvmlite` for faster solves on the
+platforms below. Its wheels include LLVM.
+
+| Platform | Python versions | Compiler dependency |
+| --- | --- | --- |
+| Windows x64, Linux x64 or ARM64, Apple silicon | 3.11–3.14 | `llvmlite>=0.46` |
+| Windows ARM64 | 3.12–3.14 | `llvmlite>=0.46` |
+| Intel Mac | 3.11–3.13 | `llvmlite>=0.44,<0.46` |
+
+For example, on an Intel Mac with Python 3.14, the standard install runs your
+model with the Python solver. Windows ARM64 also uses the Python solver on 3.11.
+
+For fluid properties, `fullflow[thermo]` adds `thermoprop>=2.0.0`. The
+`fullflow[examples]` extra includes ThermoProp and `matplotlib>=3.8`.
+You can also use your own property backend through `Lookup`.
 
 ## Design philosophy
 

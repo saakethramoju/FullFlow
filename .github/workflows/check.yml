@@ -32,7 +32,7 @@ jobs:
         run: uv run python -c "import fullflow; import fullflow.System; import fullflow.Solvers; print('FullFlow import ok')"
 
   test:
-    name: Tests on Python ${{ matrix.python-version }}
+    name: Tests on ${{ matrix.os }} with Python ${{ matrix.python-version }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -42,8 +42,16 @@ jobs:
         include:
           - os: windows-latest
             python-version: "3.13"
+          - os: windows-latest
+            python-version: "3.14"
+          - os: macos-15-intel
+            python-version: "3.13"
+          - os: macos-15-intel
+            python-version: "3.14"
           - os: macos-latest
             python-version: "3.13"
+          - os: macos-latest
+            python-version: "3.14"
 
     steps:
       - name: Check out repository
@@ -57,8 +65,16 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
+      - name: Check a wheel-only installation
+        if: matrix.python-version == '3.14'
+        shell: bash
+        run: |
+          uv build --wheel
+          python -m pip install --only-binary=:all: dist/*.whl
+          python -c "import fullflow; import fullflow.Solvers"
+
       - name: Sync environment
-        run: uv sync --python ${{ matrix.python-version }}
+        run: uv sync --locked --no-build-package llvmlite --python ${{ matrix.python-version }}
 
       - name: Run tests
         run: uv run pytest tests -m "not slow" -q

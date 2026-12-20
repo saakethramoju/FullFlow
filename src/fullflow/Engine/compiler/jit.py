@@ -9,7 +9,7 @@ import time
 try:
     import llvmlite.binding as llvm
     from llvmlite import ir
-except ImportError:  # pragma: no cover - platforms without llvmlite wheels
+except (ImportError, OSError):  # Missing wheel or native library.
     llvm = None
     ir = None
 
