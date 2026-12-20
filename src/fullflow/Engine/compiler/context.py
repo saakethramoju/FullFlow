@@ -307,8 +307,9 @@ class Guard:
         self.digest = digest
 
 
-# Arrays up to this many bytes are kept as a copy, which compares faster than a hash.
-_COPIED_BYTES = 1 << 24
+# Arrays up to this many bytes are kept as a copy, which compares several times faster than a
+# hash; the compiled code reads the same copy. Only beyond it is a hash kept in its place.
+_COPIED_BYTES = 1 << 30
 
 
 # id(array) -> (array, its digest): one array read through several attributes keeps one copy.
@@ -344,13 +345,15 @@ def _array_matches(array, digest):
     held = digest[2]
     size = array.nbytes
     memcmp = shared_arrays.memcmp
-    if memcmp is None or size > _COPIED_BYTES or len(held) != size or not array.flags.c_contiguous:
-        return _digest_now(array) == digest
-    if size < 256:
-        return array.tobytes() == held
     if _unchanged.get(id(array)) is held:
+        # Reached through another attribute and compared already during this check.
         return True
-    if memcmp(array.__array_interface__["data"][0], held, size) != 0:
+    if memcmp is None or size > _COPIED_BYTES or len(held) != size or not array.flags.c_contiguous:
+        if _digest_now(array) != digest:
+            return False
+    elif size < 256:
+        return array.tobytes() == held
+    elif memcmp(array.__array_interface__["data"][0], held, size) != 0:
         return False
     _unchanged[id(array)] = held
     return True
@@ -432,7 +435,10 @@ def _same_source(a, b, depth):
 
     They do when they are one State, when both are formulas of the same shape,
     or when both are a number written in the formula, which is a State of its
-    own that is made again with the formula.
+    own that is made again with the formula. Such a State belongs to nothing
+    but its formula. Two States that components, balances or tracks hold are
+    never taken for one, however equal their numbers are now: a solve can
+    change one and not the other.
     """
     if a is b:
         return True
@@ -441,6 +447,8 @@ def _same_source(a, b, depth):
     if a._expr is not None and b._expr is not None:
         return _same(a._expr, b._expr, depth + 1)
     if a._expr is not None or b._expr is not None:
+        return False
+    if a._labels or b._labels or a._iteration_observer is not None or b._iteration_observer is not None:
         return False
     return (type(a._value) in (float, int) and type(b._value) is type(a._value) and a._value == b._value
             and a._lower_bound == b._lower_bound and a._upper_bound == b._upper_bound
@@ -822,9 +830,16 @@ class Context:
         kind = value.dtype.kind
         if kind not in "biuf":
             raise Unsupported(f"array of {value.dtype}")
-        # The code keeps its own copy: the original may change while it runs.
-        data = np.array(value, dtype=float, order="C", copy=True)
-        data.setflags(write=False)
+        # The code keeps its own copy: the original may change while it runs. The copy the
+        # array is compared with at the start of a solve serves, when it is one of floats.
+        known = _digests.get(id(value))
+        if (known is not None and known[0] is value and value.dtype == np.float64
+                and type(known[1]) is tuple and len(known[1]) == 3 and type(known[1][2]) is bytes
+                and len(known[1][2]) == value.nbytes and known[1][0] == value.shape):
+            data = np.frombuffer(known[1][2], dtype=float).reshape(value.shape)
+        else:
+            data = np.array(value, dtype=float, order="C", copy=True)
+            data.setflags(write=False)
         code = reader.code
         index = len(self.constants)
         self.constants.append(data)

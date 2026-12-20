@@ -225,3 +225,49 @@ def test_a_group_that_does_not_fit_stops_the_solve(file, name, message):
         solver.solve(dt=0.01, t_final=0.2)
     # The Map still holds the tables of the last group that fitted.
     assert table._group == "nominal"
+
+
+# ---- Tables of a custom component ------------------------------------------------------
+
+class Reads(Component):
+    """dx/dt = 1, and y read from a table the component holds as a plain array."""
+
+    def __init__(self, name, network, x, points, x_dot=None, y=None):
+        self._grid = np.linspace(0.0, 1.0, int(points))
+        self._table = np.sin(np.linspace(0.0, 3.0, int(points)))
+        self.setup()
+
+    def evaluate_states(self):
+        self.y.value = float(np.interp(0.5 + 0.4 * np.sin(self.x.value), self._grid, self._table))
+        self.x_dot.value = 1.0
+
+    @property
+    def dynamics(self):
+        return [(self.x, self.x_dot)]
+
+
+@pytest.mark.parametrize("copied", [1 << 30, 1024])
+def test_a_table_a_component_holds_is_seen_when_it_is_changed_in_place(route, copied, monkeypatch):
+    """Whether the code compares the table with a copy, or, beyond a size, with a hash of it."""
+    if route == "compiled":
+        from fullflow.Engine.compiler import context
+
+        monkeypatch.setattr(context, "_COPIED_BYTES", copied)
+
+    def last(solver):
+        return float(solver.solve(dt=0.01, t_final=1.0, history="tracked")["tracked"]["y"]["values"][-1])
+
+    network = Network("Reads")
+    part = Reads("Reads", network, x=State(0.0), points=2000)
+    network.track("y", part.y)
+    solver = Transient(network)
+    start = network.snapshot()
+    first = last(solver)
+    network.restore(start)
+    assert last(solver) == first
+    network.restore(start)
+    part._table[:] *= 2.0
+    assert last(solver) == pytest.approx(2.0 * first, rel=1e-12)
+    # A restore puts the table back as it was at the snapshot.
+    network.restore(start)
+    assert last(solver) == first

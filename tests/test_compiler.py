@@ -852,3 +852,23 @@ def test_a_loop_carries_its_names_in_the_order_they_were_bound():
     # A name whose type a pass has to find leaves the guess to that pass.
     assert emit._guess(names, {"total", "other"}) is None
     assert emit._guess(names, None) is None
+
+
+def test_a_formula_rewritten_over_another_state_is_not_taken_for_the_old_one():
+    """Two unknowns that hold the same number when a solve starts need not stay equal."""
+    import models
+    from fullflow.Engine.compiler.context import _same_source
+
+    network, x, v = models.oscillator(frequency=2.0)
+    x.value = v.value = 0.5
+    # States the network holds are themselves, whatever they hold.
+    assert not _same_source(x, v, 0)
+    assert _same_source(x, x, 0)
+    # Numbers written in a formula belong to the formula alone: the same number is the same value.
+    first, second = x * 2.0, x * 2.0
+    assert first._expr is not second._expr
+    from fullflow.Engine.compiler.context import _same
+
+    assert _same(first._expr, second._expr)
+    assert not _same((x * 2.0)._expr, (v * 2.0)._expr)
+    assert not _same((x * 2.0)._expr, (x * 3.0)._expr)
