@@ -1703,10 +1703,17 @@ for table in tables:
 
 FullFlow notices the first change and compiles the model once more. From then
 on it reads these attributes where they are, so changing them costs nothing.
-This holds for a number, an array of floats, and a tuple of these. Keep the
-shape of each array the same from run to run. An array of another shape, a
-whole number that sets a size or a loop count, or a list is compiled again each
-time it changes, and after a few such changes the model is solved in Python.
+This holds for a number, an array of floats, and a tuple of these, whether the
+component holds them, a helper object of its own does, its class does, or a
+module does (`settings.GAIN`). Keep the shape of each array the same from run
+to run. An array of another shape, a whole number that sets a size or a loop
+count, or a list is compiled again each time it changes, and after a few such
+changes the model is solved in Python.
+
+Change such values between solves, or in a component's own
+`evaluate_states()`. A function given to a `Sequence` should return its command
+and leave the model alone: a plain attribute of a component that such a
+function changes on the side is not seen by compiled code.
 
 When the same `Transient` instance is reused, FullFlow verifies the current
 State graph and equation layout before retaining prepared solver metadata.

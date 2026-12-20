@@ -183,9 +183,14 @@ With `verbose=True` the summary ends with a table, "Evaluated in Python", that n
 
 The number a State holds is read when the code runs. Give a State another number, in a study or by editing the script, and the same compiled code is used again.
 
-FullFlow checks its compiled code rather than trusting it. Everything else the code was built around is compared with the network at the start of each solve: which objects are connected, options, tables, and plain numbers kept on a component instead of in a State. If one of those has changed, the model is compiled again.
+FullFlow checks its compiled code rather than trusting it. Everything else the code was built around is compared with the network at the start of each solve: which objects are connected, options, tables, and plain numbers kept on a component instead of in a State, on a helper object, on a class or in a module. If one of those has changed, the model is compiled again. The same check is made again in the middle of a solve after a point that only Python could evaluate, and at every step of a network in which a component has code of its own that the solver calls between steps.
 
-A study often changes such a plain attribute before every solve. The first time one changes, the new code reads it when it runs, as it reads a State, and no later change compiles anything. This works for a number, an array of floats, and a tuple of these, such as a table a component worked out once and kept. An array has to keep its shape. Anything else, such as a whole number that sets a loop count, a list, or an array of another shape, is compiled again each time it changes. After four such changes the model is solved in Python.
+A study often changes such a plain value before every solve. The first time one changes, the new code reads it when it runs, as it reads a State, and no later change compiles anything. This works for a number, an array of floats, and a tuple of these, such as a table a component worked out once and kept. An array has to keep its shape. Anything else, such as a whole number that sets a loop count, a list, or an array of another shape, is compiled again each time it changes. After four such changes the model is solved in Python.
+
+Two things compiled code does not do as Python does:
+
+- A function given to a `Sequence` is taken to return a command and nothing else. If it also changes a plain attribute of a component, compiled code does not see the change. The same holds for a function given to a `Lookup` and for a component that is run in Python.
+- Numbers and arrays kept as 32-bit floats are computed in double precision. The results differ from Python's by the precision of a 32-bit float, about 1e-7.
 
 Each timestep is solved by Newton's method with Broyden updates. The Jacobian is built by finite differences of the compiled equations. The matrix is reused across steps, adjusted when `dt` changes, and rebuilt when convergence slows. A step that this cannot close is handed to the general solver below, which uses the same acceptance test.
 
