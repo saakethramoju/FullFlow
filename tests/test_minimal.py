@@ -521,3 +521,29 @@ def test_a_steady_solve_that_fails_keeps_the_values_it_was_given(tmp_path):
         run = file["Stops/steady_state"]
         assert not run.attrs["success"] and "went past its limit" in run.attrs["message"]
         assert run["limit"][()] == 0.55
+
+
+def test_a_state_that_holds_a_formula_is_followed_through_the_solve(route):
+    """``State(a + b)`` holds its formula as its value: nothing writes the State, and it still changes."""
+    def solve(history):
+        network = Network("Bottle")
+        pressure, opening, leak = State(1.0), State(1.0), State(0.3)
+        Bottle("Bottle", network, pressure=pressure, opening=opening, leak=leak)
+        double = State(pressure + pressure)
+        alias = State(pressure)
+        network.track("pressure", pressure)
+        network.track("double", double)
+        solver = Transient(network)
+        if history == "minimal":
+            return solver.solve(dt=0.1, t_final=1.0, history="minimal", store={
+                "double": "trace", "largest": (double, "max"), "least": (double, "min"), "last": double,
+                "alias": (alias, "trace"), "first": (alias, "initial")})
+        return solver.solve(dt=0.1, t_final=1.0, history="tracked")["tracked"]
+
+    kept, tracked = solve("minimal"), solve("tracked")
+    expected = np.asarray(tracked["double"]["values"], dtype=float)
+    assert len(set(expected)) == len(expected)
+    assert np.array_equal(np.asarray(kept["double"], dtype=float), expected)
+    assert kept["largest"] == expected.max() and kept["least"] == expected.min() and kept["last"] == expected[-1]
+    assert np.array_equal(np.asarray(kept["alias"], dtype=float), np.asarray(tracked["pressure"]["values"], dtype=float))
+    assert kept["first"] == 1.0

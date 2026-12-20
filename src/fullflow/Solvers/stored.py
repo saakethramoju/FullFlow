@@ -394,7 +394,7 @@ class Stored:
         values = [source.entry["value"] for source in self.sources
                   if (source.extrema or source.trace) and not source.constant]
         if compiled is not None:
-            fixed = {id(state) for state in compiled.unchanging(values)}
+            fixed = {id(state) for state in _same_at_every_step(compiled, values)}
             values = [value for value in values if id(value) not in fixed]
         return tuple(values)
 
@@ -431,7 +431,7 @@ class Stored:
                     break
             else:
                 loose.append(source)
-        fixed = {id(state) for state in lane.compiled.unchanging([source.entry["value"] for source in loose])}
+        fixed = {id(state) for state in _same_at_every_step(lane.compiled, [source.entry["value"] for source in loose])}
         self._still = {id(source) for source in loose if id(source.entry["value"]) in fixed}
 
     # ---- What was kept --------------------------------------------------------------------
@@ -483,7 +483,16 @@ def _alike(a, b, compiled, depth=0):
             and a._lower_bound == b._lower_bound and a._upper_bound == b._upper_bound
             and a._keep_feasible == b._keep_feasible):
         return False
-    return len(compiled.unchanging([a, b])) == 2
+    return len(_same_at_every_step(compiled, [a, b])) == 2
+
+
+def _same_at_every_step(compiled, states):
+    """The States of ``states`` that read the same at every step of a solve on ``compiled``.
+
+    Nothing changes them, and what they hold is a value of their own. A State that
+    holds another State, as ``State(a + b)`` holds its formula, reads as that one does.
+    """
+    return [state for state in compiled.unchanging(states) if _plain(state._value)]
 
 
 def _alike_formula(a, b, compiled, depth):
