@@ -185,9 +185,17 @@ class Lane:
             self.commands = compiled.entry(_apply_commands, [self.sequences])
             # The assumptions of the entries a rate probe runs.
             self.probe_contexts = [compiled.entry_contexts[-1]]
-            self.accept = compiled.entry(drivers.accept_step, [
-                clock, self.events, shifted, context, self.nodes, self.sequences,
-                self.sensors, self.tracked, self.recorder])
+            # What accepting a step does, in three functions, so that a step Python directs can
+            # handle a Sensor event between them: histories and commands, Sensor conditions,
+            # then the tracked values. The compiled loop calls the three in a row.
+            self.part_contexts = []
+            self.commit = self._part(drivers.accept_step, [
+                clock, (), shifted, context, self.nodes, self.sequences, (), (), self.recorder])
+            self.sensing = self._part(drivers.accept_step, [
+                clock, (), (), context, (), (), self.sensors, (), self.recorder]) if self.sensors else None
+            self.record = self._part(drivers.record_all, [context, self.recorder, self.tracked])
+            self.accept = compiled.entry(drivers.accept_in_parts, [
+                clock, self.events, self.commit, self.sensing, self.record])
             self.predict = (compiled.entry(drivers.predict_events, [self.events, self.memory])
                             if self.events else None)
             # Locating an event reads the guard inputs after each trial step.
@@ -1504,6 +1512,12 @@ class Lane:
                        for column, kind in zip(tracked, types)]
             history.add_tracked(TrackedBlock(owner, names, columns, steps.times.copy()))
         return count
+
+    def _part(self, function, arguments):
+        """A compiled entry that is one part of accepting a step; its assumptions are kept apart."""
+        made = self.compiled.entry(function, arguments)
+        self.part_contexts.append(self.compiled.entry_contexts[-1])
+        return made
 
     def recorded_values(self, steps, index):
         """(recorded value ``index`` at each step as the steps hold it, the type Python holds it as)."""

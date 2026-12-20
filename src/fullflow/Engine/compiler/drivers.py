@@ -333,6 +333,29 @@ def accept_step(clock, events, states, rates, nodes, sequences, sensors, tracked
         record(recorder, index, source)
 
 
+class PartStopped(Exception):
+    """One of the functions that make up ``accept_in_parts`` stopped with a status."""
+
+
+def accept_in_parts(clock, events, commit, sensing, record):
+    """``accept_step`` by the compiled functions that do its parts.
+
+    The event checks are read here. Histories and commands, Sensor conditions and
+    tracked values are functions made before, which a step that Python directs
+    also calls one by one: the same work in the same order, read once.
+    """
+    time_value = clock.value
+    for sequence in events:
+        event_holds(sequence, time_value)
+    if call(commit) != 0:
+        raise PartStopped
+    if sensing is not None:
+        if call(sensing) != 0:
+            raise PartStopped
+    if call(record) != 0:
+        raise PartStopped
+
+
 def event_holds(sequence, time_value):
     """Stop when an event Sequence asks for a new command at this point."""
     requested = sequence._event_request_from_inputs(time_value, sequence._event_probe_inputs())

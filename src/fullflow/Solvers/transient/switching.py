@@ -54,12 +54,10 @@ class Switching:
             return made
 
         # ``accept_step`` in three calls, so a Sensor event can be handled between them:
-        # histories and commands, Sensor conditions, then the tracked values.
-        self.commit = entry(drivers.accept_step, [
-            clock, (), lane.shifted, context, lane.nodes, lane.sequences, (), (), lane.recorder])
-        self.sensing = entry(drivers.accept_step, [
-            clock, (), (), context, (), (), lane.sensors, (), lane.recorder]) if lane.sensors else None
-        self.record = entry(drivers.record_all, [context, lane.recorder, lane.tracked])
+        # histories and commands, Sensor conditions, then the tracked values. They are the
+        # functions the compiled loop calls in a row.
+        self.commit, self.sensing, self.record = lane.commit, lane.sensing, lane.record
+        self.contexts.extend(lane.part_contexts)
         self.restart = entry(drivers.restart_rates, [context, lane.nodes]) if lane.nodes else None
         self.sampling = entry(drivers.sample_inputs, [lane.sampled, lane.memory]) if lane.sampled else None
 
