@@ -22,7 +22,7 @@ from fullflow.Engine import shared_arrays
 from fullflow.Engine.expressions import BinaryExpression, ValueReference
 
 from .emit import D, DP, I64, Array, Scalar, Unsupported
-from .reader import LocalDict, LocalList, python_method, runtime
+from .reader import LocalDict, LocalList, Super, python_method, runtime
 from . import outside
 
 
@@ -532,6 +532,9 @@ class _Every:
 
 _EVERY = _Every()
 
+# Set for a class that a program made, whose objects can be given another class.
+_HEAP_TYPE = 1 << 9
+
 # Marks the key of an object that counts by its attributes; see ``_shallow``.
 _OBJECT = "attributes of"
 
@@ -568,15 +571,15 @@ def _matches(value, digest, depth=0):
         if isinstance(value, (set, frozenset)):
             if type(digest) is not tuple or len(digest) != 2 or type(digest[1]) is not frozenset:
                 return False
-            by_attributes = any(type(item) is tuple and len(item) == 3 and item[0] is _OBJECT for item in digest[1])
+            by_attributes = any(type(item) is tuple and len(item) == 4 and item[0] is _OBJECT for item in digest[1])
             return _shallow(value, depth, {} if by_attributes else None) == digest
         if isinstance(value, np.ndarray):
             return _array_matches(value, digest)
         if isinstance(value, np.generic):
             return type(digest) is tuple and digest == (kind, value.tobytes())
-        if type(digest) is tuple and len(digest) == 3 and digest[0] is _OBJECT:
+        if type(digest) is tuple and len(digest) == 4 and digest[0] is _OBJECT:
             # An object that a State holds counts by its attributes.
-            if digest[1] is not kind or (_pinned and id(value) in _pinned):
+            if digest[1] is not kind or (_pinned and id(value) in _pinned) or _plain_part(value) != digest[3]:
                 return False
             pair = (id(value), id(digest))
             if pair in _comparing:
@@ -623,9 +626,21 @@ def _same(a, b, depth=0):
                 and _same_source(a.right, b.right, depth))
     if isinstance(a, float):
         # By its bits: -0.0 is another number than 0.0, and one NaN is as good as another.
-        return a.hex() == b.hex()
-    if isinstance(a, (int, str, bool, bytes, type(None))):
-        return a == b
+        if a.hex() != b.hex():
+            return False
+        if type(a) is float:
+            return True
+    elif isinstance(a, (int, str, bool, bytes, type(None))):
+        if a != b:
+            return False
+        if type(a) in _VALUES:
+            return True
+    if isinstance(a, (float, int, str, bytes)):
+        # A number or a name of a class of the model's own, which can hold more, such as a unit.
+        mine, other = _fields(a), _fields(b)
+        if mine is None or other is None:
+            return mine is None and other is None
+        return mine.keys() == other.keys() and all(_same(mine[key], other[key], depth + 1) for key in mine)
     if isinstance(a, np.ndarray):
         # An array counts by its contents, bit for bit: the code holds its own reading of them.
         return (a.shape == b.shape and a.dtype == b.dtype and not a.dtype.hasobject
@@ -945,6 +960,8 @@ class Context:
     def get_attribute(self, reader, owner, name):
         if type(owner) is outside.Result:
             return outside.output(self, reader, owner, name)
+        if type(owner) is Super:
+            return self.super_attribute(reader, owner, name)
         key = (id(owner), name)
         if key in self.known_values:
             return self.known_values[key]
@@ -965,6 +982,35 @@ class Context:
                 self.varying_reads += 1
                 return self.load_slot(reader, slot)
         return self.lookup(reader, owner, name)
+
+    def super_attribute(self, reader, found, name):
+        """``super().name``: what the first class after the method's own gives the object under ``name``."""
+        instance = found.instance
+        kind = type(instance)
+        self._of_its_class(instance, kind)
+        order = kind.__mro__
+        after = order[order.index(found.start) + 1:]
+        for position, klass in enumerate(after):
+            if name not in klass.__dict__:
+                continue
+            descriptor = klass.__dict__[name]
+            # A class on the way can be given the name, and this one another value under it.
+            for passed in after[:position + 1]:
+                self.found(passed, name, None)
+            if isinstance(descriptor, types.FunctionType):
+                return types.MethodType(descriptor, instance)
+            if isinstance(descriptor, staticmethod):
+                return descriptor.__func__
+            if isinstance(descriptor, classmethod):
+                return types.MethodType(descriptor.__func__, kind)
+            if isinstance(descriptor, property):
+                if isinstance(descriptor.fget, types.FunctionType):
+                    return reader.inline(descriptor.fget, [instance], {})
+                raise Unsupported(f"built-in property {name}")
+            if _plain_value(descriptor):
+                return self.held(reader, klass, name, descriptor, source=True)
+            raise Unsupported(f"super().{name}")
+        raise Unsupported(f"super().{name}")
 
     def lookup(self, reader, owner, name):
         """Python's attribute lookup, running properties and ``__getattr__`` through the reader."""
@@ -996,6 +1042,7 @@ class Context:
                 self.source_reads.add((id(owner), name))
             return value
         kind = type(owner)
+        self._of_its_class(owner, kind)
         descriptor = None
         for klass in kind.__mro__:
             if name in klass.__dict__:
@@ -1055,6 +1102,9 @@ class Context:
             return value
         getattr_function = python_method(owner, "__getattr__")
         if getattr_function is not None:
+            # Asked only while neither the object nor its class holds the name.
+            self._no_own(owner, name, instance)
+            self.found(kind, name, None)
             return reader.inline(getattr_function, [owner, name], {})
         return getattr(owner, name)
 
@@ -1065,6 +1115,20 @@ class Context:
         if key not in self.guards:
             self._assume(key, Guard(kind, name, getattr(kind, name, _MISSING), None))
             self.source_reads.add(key)
+
+    def _of_its_class(self, owner, kind):
+        """Assume that ``owner`` is still of the class its attributes were looked up in.
+
+        An object of a class of the model's own can be given another class.
+        Objects of FullFlow that are not components are left out.
+        """
+        if not kind.__flags__ & _HEAP_TYPE:
+            return
+        if kind.__module__.startswith("fullflow.") and not hasattr(kind, "evaluate_states"):
+            return
+        key = (id(owner), "__class__")
+        if key not in self.guards:
+            self.guards[key] = Guard(owner, "__class__", kind, None)
 
     def _no_own(self, owner, name, instance):
         """Assume that ``owner`` holds nothing of its own under ``name``, which its class gives.
@@ -1642,9 +1706,22 @@ def _shallow(value, depth=0, objects=None):
             if fields is not None:
                 objects[id(value)] = id(value)
                 found = objects[id(value)] = (_OBJECT, kind, tuple(
-                    (name, _shallow(item, depth + 1, objects)) for name, item in fields.items()))
+                    (name, _shallow(item, depth + 1, objects)) for name, item in fields.items()), _plain_part(value))
                 return found
     return id(value)
+
+
+def _plain_part(value):
+    """The number or the name inside an object of a class made from float, int, str or bytes; None for others."""
+    if isinstance(value, float):
+        return float(value).hex()
+    if isinstance(value, int):
+        return int(value)
+    if isinstance(value, str):
+        return str.__getitem__(value, slice(None))
+    if isinstance(value, bytes):
+        return bytes(value)
+    return None
 
 
 class _Missing:

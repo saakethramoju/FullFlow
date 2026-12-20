@@ -1,7 +1,7 @@
 """Shared value-copy helpers for restorable solver state."""
 
 import weakref
-from copy import deepcopy
+from copy import copy, deepcopy
 from dataclasses import fields, is_dataclass
 from functools import lru_cache
 from types import ModuleType, FunctionType, MethodType
@@ -239,31 +239,68 @@ def copy_state_value(value: Any) -> Any:
     if isinstance(value, Component) or is_state_like(value):
         return value
 
-    if isinstance(value, dict):
+    kind = type(value)
+    if kind is dict:
         return {
             copy_state_value(key): copy_state_value(item)
             for key, item in tuple(value.items())
         }
 
-    if isinstance(value, list):
+    if kind is list:
         return [copy_state_value(item) for item in tuple(value)]
 
-    if isinstance(value, tuple):
+    if kind is tuple:
         return tuple(copy_state_value(item) for item in value)
 
-    if isinstance(value, set):
+    if kind is set:
         return {copy_state_value(item) for item in tuple(value)}
 
-    if isinstance(value, frozenset):
+    if kind is frozenset:
         return frozenset(
             copy_state_value(item)
             for item in tuple(value)
         )
 
+    if isinstance(value, (dict, list, tuple, set, frozenset)):
+        # A kind made from one of these, such as a named tuple: a copy of the same kind.
+        copied = _copy_of_its_kind(value)
+        if copied is not None:
+            return copied
+
     try:
         return deepcopy(value)
     except Exception:
         return value
+
+
+def _copy_of_its_kind(value):
+    """A copy of a container of a class made from dict, list, tuple or set, with its items copied; None if it cannot be made."""
+    kind = type(value)
+    try:
+        if isinstance(value, tuple):
+            items = [copy_state_value(item) for item in value]
+            # A named tuple takes its items one by one.
+            copied = kind(*items) if hasattr(kind, "_fields") else kind(items)
+        elif isinstance(value, frozenset):
+            copied = kind(copy_state_value(item) for item in tuple(value))
+        else:
+            # The same class with what else it holds, such as the default of a defaultdict.
+            copied = copy(value)
+            if isinstance(value, dict):
+                items = [(copy_state_value(key), copy_state_value(item)) for key, item in tuple(value.items())]
+                copied.clear()
+                copied.update(items)
+            elif isinstance(value, list):
+                copied[:] = [copy_state_value(item) for item in tuple(value)]
+            else:
+                items = [copy_state_value(item) for item in tuple(value)]
+                copied.clear()
+                copied.update(items)
+    except Exception:
+        return None
+    if type(copied) is not kind or len(copied) != len(value):
+        return None
+    return copied
 
 
 class NetworkStateSnapshot:

@@ -597,3 +597,145 @@ def test_two_states_given_one_object_each_hold_their_own_copy(route, code_at_onc
     result = solver.solve(dt=0.05, t_final=1.5, history="tracked")
     assert float(result["tracked"]["first"]["values"][-1]) == pytest.approx(7.5)
     assert float(result["tracked"]["second"]["values"][-1]) == pytest.approx(2.5)
+
+
+# ---- What an object is asked for in other ways ---------------------------------------------
+
+class Settings:
+    """Answers for names it holds in a dictionary."""
+
+    def __init__(self, **values):
+        self._values = dict(values)
+
+    def __getattr__(self, name):
+        try:
+            return self._values[name]
+        except KeyError:
+            raise AttributeError(name) from None
+
+
+class Low:
+    def factor(self):
+        return 2.0
+
+
+class High(Low):
+    def factor(self):
+        return 3.0
+
+
+class Quantity(float):
+    """A number with a unit."""
+
+    def __new__(cls, value, unit):
+        made = super().__new__(cls, value)
+        made.unit = unit
+        return made
+
+
+class Helped(Chooses):
+    def __init__(self, name, network, x, x_dot=None, y=None):
+        self.settings = Settings(gain=2.0)
+        self.helper = Low()
+        self.pressure = Quantity(2.0, "bar")
+        self.setup()
+
+    def evaluate_states(self):
+        scale = 1.0 if self.pressure.unit == "bar" else 1.5
+        self.y.value = self.settings.gain * self.helper.factor() / 2.0 * scale * (1.0 + self.x.value)
+        self.x_dot.value = 1.0
+
+
+def test_a_name_assigned_on_an_object_that_answered_it_another_way_comes_first(route, code_at_once):
+    def change(part, value):
+        if value is not None:
+            part.settings.gain = value
+
+    assert chosen(change, (None, 3.0, 4.0), kind=Helped) == pytest.approx([4.0, 6.0, 8.0])
+
+
+def test_an_object_given_another_class_is_read_again(route, code_at_once):
+    def change(part, value):
+        part.helper.__class__ = value
+
+    assert chosen(change, (Low, High, Low), kind=Helped) == pytest.approx([4.0, 6.0, 4.0])
+
+
+def test_what_a_number_of_a_class_of_its_own_holds_counts(route, code_at_once):
+    def change(part, value):
+        part.pressure = Quantity(2.0, value)
+
+    assert chosen(change, ("bar", "psi", "bar"), kind=Helped) == pytest.approx([4.0, 6.0, 4.0])
+
+
+# ---- Kinds of values that snapshots keep --------------------------------------------------
+
+def test_a_named_tuple_comes_back_from_a_restore_as_a_named_tuple(route, code_at_once):
+    import collections
+
+    Limits = collections.namedtuple("Limits", "low high")
+
+    class Clamp(Component):
+        def __init__(self, name, network, x, limits, x_dot=None, y=None):
+            self.setup()
+
+        def evaluate_states(self):
+            limits = self.limits.value
+            self.y.value = min(max(self.x.value, limits.low), limits.high)
+            self.x_dot.value = 1.0
+
+        @property
+        def dynamics(self):
+            return [(self.x, self.x_dot)]
+
+    network = Network("Clamp")
+    part = Clamp("Clamp", network, x=State(0.0), limits=Limits(0.2, 0.8))
+    network.track("y", part.y)
+    solver = Transient(network)
+    start = network.snapshot()
+    for _ in range(3):
+        network.restore(start)
+        assert type(part.limits.value) is Limits
+        result = solver.solve(dt=0.1, t_final=1.0, history="tracked")
+        assert float(result["tracked"]["y"]["values"][-1]) == pytest.approx(0.8)
+
+
+def test_containers_of_a_class_of_their_own_keep_their_class_in_a_snapshot():
+    import collections
+
+    from fullflow.Solvers.state_copy import copy_state_value
+
+    class Rows(list):
+        pass
+
+    rows = Rows([[1.0], [2.0]])
+    rows.unit = "m"
+    counts = collections.defaultdict(list, a=[1.0])
+    ordered = collections.OrderedDict(b=[2.0], a=[1.0])
+    for value in (rows, counts, ordered):
+        copied = copy_state_value(value)
+        assert type(copied) is type(value) and copied == value and copied is not value
+        assert all(a is not b for a, b in zip(copied.values() if isinstance(value, dict) else copied,
+                                              value.values() if isinstance(value, dict) else value))
+    assert copy_state_value(rows).unit == "m"
+    assert copy_state_value(counts).default_factory is list
+    assert list(copy_state_value(ordered)) == ["b", "a"]
+
+
+def test_a_path_that_a_component_holds_survives_a_restore(route):
+    import pathlib
+
+    class Reads(Chooses):
+        def __init__(self, name, network, x, x_dot=None, y=None):
+            self.source = pathlib.Path("tables/pump.csv")
+            self.regime = LAMINAR
+            self.setup()
+
+    network = Network("Reads")
+    part = Reads("Reads", network, x=State(0.0))
+    solver = Transient(network)
+    start = network.snapshot()
+    solver.solve(dt=0.1, t_final=0.5, history="tracked")
+    network.restore(start)
+    assert part.source == pathlib.Path("tables/pump.csv")
+    assert float(part.x.value) == 0.0

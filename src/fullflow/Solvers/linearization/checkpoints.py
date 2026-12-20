@@ -30,6 +30,8 @@ _DIAGNOSTIC_ATTRIBUTES = {
 
 _ATOMIC = frozenset((str, int, float, bool, type(None), bytes))
 _FOREIGN_MODULES = ('numpy', 'scipy', 'fullplot', 'builtins')
+# Values of the standard library that never change once made: kept as they are, like a number.
+_FIXED_MODULES = ('pathlib', 'datetime', 'decimal', 'fractions', 'uuid', 'ipaddress', 'zoneinfo', 're', 'enum')
 _MODE_NAMES: dict[str, bool] = {}
 _SIGNATURE_TYPES = (str, int, float, bool, type(None), bytes, complex, np.number,
                     np.ndarray, list, tuple, dict, set, frozenset)
@@ -244,6 +246,8 @@ class OperatingCheckpoint:
                 return
             if depth and getattr(kind, '__module__', '').startswith(_FOREIGN_MODULES):
                 return
+            if depth and any(getattr(base, '__module__', '').startswith(_FIXED_MODULES) for base in kind.__mro__[:-1]):
+                return
             names = _field_names(obj)
             if not names:
                 return
@@ -353,10 +357,15 @@ class OperatingCheckpoint:
         for obj, attrs in reversed(self.attributes):
             frozen = bool(getattr(getattr(type(obj), "__dataclass_params__", None), "frozen", False))
             for name, value in attrs.items():
-                if frozen:
-                    object.__setattr__(obj, name, _copy(value))
-                else:
-                    setattr(obj, name, _copy(value))
+                try:
+                    if frozen:
+                        object.__setattr__(obj, name, _copy(value))
+                    else:
+                        setattr(obj, name, _copy(value))
+                except (AttributeError, TypeError):
+                    # A name that takes no value, such as a property: fine while it still gives what was kept.
+                    if not _same(getattr(obj, name, None), value):
+                        raise
         # A result that could not be copied is still as its last update left it: the Lookup
         # brings it to the restored inputs at its next evaluation.
         for owner in stale_owners(self.states.values):

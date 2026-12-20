@@ -885,3 +885,84 @@ def test_a_formula_rewritten_over_another_state_is_not_taken_for_the_old_one():
     assert _same(first._expr, second._expr)
     assert not _same((x * 2.0)._expr, (v * 2.0)._expr)
     assert not _same((x * 2.0)._expr, (x * 3.0)._expr)
+
+
+from fullflow.Engine import runtime  # noqa: E402
+
+
+class _Base(Component):
+    def __init__(self, name, network, x, x_dot=None, y=None):
+        self.gain = 2.0
+        self.setup()
+
+    def evaluate_states(self):
+        self.y.value = self.gain * (1.0 + self.x.value)
+        self.x_dot.value = 1.0
+
+    def scale(self, value):
+        return 2.0 * value
+
+    @property
+    def offset(self):
+        return 0.25
+
+    @property
+    def dynamics(self):
+        return [(self.x, self.x_dot)]
+
+
+class _Child(_Base):
+    def evaluate_states(self):
+        super().evaluate_states()
+        self.y.value = super().scale(self.y.value) + super(_Child, self).offset
+
+    def scale(self, value):
+        return -value
+
+
+def _last_y(kind):
+    network = Network("N")
+    part = kind("P", network, x=State(0.0))
+    network.track("y", part.y)
+    solver = Transient(network)
+    y = float(solver.solve(dt=0.1, t_final=1.0, history="tracked")["tracked"]["y"]["values"][-1])
+    return y, solver
+
+
+def test_a_method_that_calls_the_one_of_its_base_class_is_compiled(monkeypatch):
+    found, solver = _last_y(_Child)
+    assert not runtime.python_notes(solver._cache())
+    monkeypatch.setattr(runtime, "COMPILED", False)
+    assert found == pytest.approx(_last_y(_Child)[0], rel=1e-12)
+    assert found == pytest.approx(8.25)
+
+
+def test_a_base_class_given_another_method_is_read_again():
+    found, solver = _last_y(_Child)
+    original = _Base.scale
+    try:
+        _Base.scale = lambda self, value: 3.0 * value
+        network = solver.network
+        network.component_list[0].x.value, network.time.value = 0.0, 0.0
+        again = float(solver.solve(dt=0.1, t_final=1.0, history="tracked")["tracked"]["y"]["values"][-1])
+    finally:
+        _Base.scale = original
+    assert again == pytest.approx(12.25)
+
+
+class _Polynomial(_Base):
+    def __init__(self, name, network, x, x_dot=None, y=None):
+        self.curve = np.poly1d([1.0, -2.0, 3.0])
+        self.row = np.array([0.5, 0.0, -1.0, 2.0])
+        self.setup()
+
+    def evaluate_states(self):
+        self.y.value = self.curve(self.x.value) + float(np.polyval(self.row, 1.0 + self.x.value))
+        self.x_dot.value = 1.0
+
+
+def test_a_polynomial_of_numpy_is_compiled(monkeypatch):
+    found, solver = _last_y(_Polynomial)
+    assert not runtime.python_notes(solver._cache())
+    monkeypatch.setattr(runtime, "COMPILED", False)
+    assert found == pytest.approx(_last_y(_Polynomial)[0], rel=1e-14)

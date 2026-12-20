@@ -72,6 +72,14 @@ class Unbound:
         self.reason = reason
 
 
+class Super:
+    """What ``super()`` gives inside a method: ``instance`` seen from the classes after ``start``."""
+
+    def __init__(self, start, instance):
+        self.start = start
+        self.instance = instance
+
+
 class Opaque:
     """A value only good for an error message."""
 
@@ -1371,6 +1379,12 @@ class Reader:
             owner = self.expression(function_node.value, frame)
             if runtime(owner):
                 return self.library.runtime_method(self, owner, function_node.attr, args, kwargs)
+            if type(owner) is Super:
+                found = self.attribute(owner, function_node.attr)
+                if isinstance(found, types.MethodType):
+                    # The method of the class further up, not the object's own way to be evaluated.
+                    return self.call(found.__func__, [found.__self__] + list(args), kwargs)
+                return self.call(found, args, kwargs)
             method = self.library.known_method(self, owner, function_node.attr, args, kwargs)
             if method is not NotImplemented:
                 return method
@@ -1380,8 +1394,26 @@ class Reader:
         if isinstance(function, Unbound):
             raise Unsupported(f"name {function.name} is {function.reason}")
         if function is super:
-            raise Unsupported("super()")
+            return self.super_of(frame, args, kwargs)
         return self.call(function, args, kwargs)
+
+    def super_of(self, frame, args, kwargs):
+        """``super()`` and ``super(kind, instance)`` as a ``Super`` for the reader to look attributes up on."""
+        if kwargs or len(args) not in (0, 2) or contains_runtime(args):
+            raise Unsupported("super() with other arguments")
+        if args:
+            start, instance = args
+        else:
+            # As Python finds them: the class the method was written in, and its first argument.
+            start = frame.closure.get("__class__", OPAQUE)
+            code = frame.function.__code__
+            if not code.co_argcount:
+                raise Unsupported("super() in a function without arguments")
+            instance = frame.names.get(code.co_varnames[0], OPAQUE)
+        if not isinstance(start, type) or isinstance(instance, (Unbound, Opaque)) or runtime(instance) \
+                or isinstance(instance, type) or not isinstance(instance, start):
+            raise Unsupported("super() of something other than an object of the class")
+        return Super(start, instance)
 
     def e_Lambda(self, node, frame):
         raise Unsupported("lambda inside compiled code")

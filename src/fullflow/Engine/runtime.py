@@ -630,6 +630,24 @@ def evaluation_program(cache, max_passes: int, tolerance: float):
     entry = cache.__dict__.get("_engine_evaluation")
     if entry is not None and entry[0] == key:
         return entry[1]
+    # A schedule asked for with other settings, as ``linearize`` asks, does not take the place of
+    # the one a solve uses: each is kept, with the code that was made from it.
+    others = cache.__dict__.setdefault("_engine_others", {})
+    if entry is not None and entry[0][0] == cache.version:
+        others[entry[0]] = (entry, cache.__dict__.get("_compiled_transient"))
+    found = others.pop(key, None)
+    for old in [other for other in others if other[0] != cache.version]:
+        del others[old]
+    while len(others) > 3:
+        del others[next(iter(others))]
+    if found is not None:
+        cache._engine_evaluation, compiled = found
+        if compiled is not None and compiled[0] is found[0][1]:
+            cache._compiled_transient = compiled
+        else:
+            cache.__dict__.pop("_compiled_transient", None)
+        cache.__dict__.pop("_engine_structure", None)
+        return found[0][1]
     components = tuple(call.__self__ for call in callables)
     snapshot = cache.snapshot_iteration_variables()
     program = EvaluationProgram(

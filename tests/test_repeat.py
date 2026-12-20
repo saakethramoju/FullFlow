@@ -227,3 +227,50 @@ def test_links_seen_before_and_after_a_solve_are_both_remembered():
             type(cache)._collect_all_state_refs = counted
     type(cache)._collect_all_state_refs = original
     assert not walks
+
+
+import pytest  # noqa: E402
+
+from fullflow import Component, Network, State  # noqa: E402
+
+
+def test_linearizing_between_two_solves_makes_no_code_again(monkeypatch):
+    """``linearize`` evaluates with settings of its own, which must not take the place of the solve's schedule."""
+    pytest.importorskip("llvmlite")
+    from fullflow.Engine.compiler import program as compiler
+
+    class Tank(Component):
+        def __init__(self, name, network, level, area, opening, flow=None, level_dot=None):
+            self.setup()
+
+        def evaluate_states(self):
+            self.flow.value = 0.1 * self.opening.value * max(self.level.value, 0.0) ** 0.5
+            self.level_dot.value = -self.flow.value / self.area.value
+
+        @property
+        def dynamics(self):
+            return [(self.level, self.level_dot)]
+
+    made = []
+    original = compiler.CompiledTransient.__init__
+
+    def counting(self, *arguments, **named):
+        made.append(1)
+        original(self, *arguments, **named)
+
+    monkeypatch.setattr(compiler.CompiledTransient, "__init__", counting)
+    network = Network("Tank")
+    tank = Tank("Tank", network, level=State(1.0), area=1.0, opening=1.0)
+    network.track("level", tank.level)
+    solver = Transient(network)
+    start = network.snapshot()
+    levels, matrices = [], []
+    for _ in range(4):
+        network.restore(start)
+        levels.append(float(solver.solve(dt=0.01, t_final=1.0, history="full")["tracked"]["level"]["values"][-1]))
+        matrices.append(solver.linearize(inputs=[tank.opening], outputs=[tank.flow]))
+    assert len(made) == 1
+    assert levels == [levels[0]] * 4
+    for other in matrices[1:]:
+        for name in ("A", "B", "C", "D"):
+            assert np.array_equal(getattr(matrices[0], name), getattr(other, name))

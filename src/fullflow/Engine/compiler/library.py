@@ -169,7 +169,12 @@ class Library:
         module = getattr(function, "__module__", None) or ""
         if not (module == "math" or module == "numpy" or module.startswith("numpy.")):
             return NotImplemented
-        if function in _CHANGES_ARGUMENTS or "out" in kwargs:
+        try:
+            changes = function in _CHANGES_ARGUMENTS
+        except TypeError:
+            # An object that is called and cannot be looked up, such as a polynomial of NumPy.
+            return NotImplemented
+        if changes or "out" in kwargs:
             return NotImplemented
         if not (plain(list(args)) and plain(kwargs)):
             return NotImplemented
@@ -276,6 +281,7 @@ class Library:
         h[np.column_stack] = self.np_column_stack
         h[np.block] = self.np_block
         h[np.interp] = self.np_interp
+        h[np.polyval] = self.np_polyval
         h[np.searchsorted] = self.np_searchsorted
         h[np.diag] = self.np_diag
         h[np.isclose] = self.np_isclose
@@ -1006,7 +1012,11 @@ class Library:
 
     # ---- Calls of known functions ------------------------------------------------
     def known_call(self, reader, function, args, kwargs):
-        if function in _IMPURE:
+        try:
+            impure = function in _IMPURE
+        except TypeError:
+            impure = False
+        if impure:
             raise Unsupported(f"call of {getattr(function, '__name__', function)}")
         module = getattr(function, "__module__", "") or ""
         if module.startswith(("random", "numpy.random", "time", "os", "sys", "io", "logging")):
@@ -3155,6 +3165,27 @@ class Library:
             raise Unsupported("rounding to decimals at runtime")
         return self.elementwise(reader, lambda c, x: c.unary("roundeven", x, numpy=True) if x.kind == "f" else x,
                                 [args[0]])
+
+    def np_polyval(self, reader, args, kwargs):
+        """A polynomial at a number or an array, coefficient by coefficient as NumPy works it out."""
+        names = dict(zip(("p", "x"), args))
+        names.update(kwargs)
+        if set(names) != {"p", "x"}:
+            raise Unsupported("polyval with other arguments")
+        coefficients = self.as_array(reader, names["p"])
+        if coefficients.ndim != 1 or coefficients.dtype != "f":
+            raise Unsupported("polynomial coefficients that are not one row of floats")
+        count = coefficients.size
+
+        def horner(code, value):
+            value = code.as_float(value)
+            total = code.constant(0.0, numpy=True)
+            for index in range(count):
+                total = code.add(code.mul(total, value), code.load(coefficients, index))
+            total.numpy = True
+            return total
+
+        return self.elementwise(reader, horner, [names["x"]], dtype="f")
 
     def np_interp(self, reader, args, kwargs):
         if kwargs.get("period") is not None:
