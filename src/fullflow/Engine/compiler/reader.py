@@ -10,6 +10,7 @@ stay branches and loops.
 
 from __future__ import annotations
 
+import __future__
 import ast
 import itertools
 import builtins
@@ -18,6 +19,8 @@ import linecache
 import math
 import ntpath
 import operator
+import os
+import sysconfig
 import textwrap
 import types
 
@@ -81,13 +84,31 @@ OPAQUE = Opaque()
 _trees = {}
 _modules = {}
 _indexes = {}
+# Files whose lines were asked for since the last solve ended, and the code each compiles to.
+_fresh = set()
+_codes = {}
+
+
+def _lines(filename):
+    """The lines of a source file as it is on disk now.
+
+    Python keeps the lines it has read. A file that was edited since, and loaded
+    again as a notebook or ``importlib.reload`` does, would be read as it was.
+    """
+    if filename not in _fresh:
+        _fresh.add(filename)
+        linecache.checkcache(filename)
+        _modules.pop(filename, None)
+        _indexes.pop(filename, None)
+        _codes.pop(filename, None)
+    return linecache.getlines(filename)
 
 
 def _module_tree(filename):
     """The parsed source file, cached; None if there is no source."""
     if filename in _modules:
         return _modules[filename]
-    lines = linecache.getlines(filename)
+    lines = _lines(filename)
     tree = None
     if lines:
         try:
@@ -159,6 +180,101 @@ def forget_sources():
     """
     _modules.clear()
     _indexes.clear()
+    _fresh.clear()
+    _codes.clear()
+
+
+# ---- The text that is read is the code that runs -------------------------------------------
+
+# What ``from __future__ import ...`` leaves in the flags of all code of a module.
+_FUTURE = 0
+for _name in __future__.all_feature_names:
+    _FUTURE |= getattr(__future__, _name).compiler_flag
+del _name
+
+# Where FullFlow and installed packages lie: their files do not change while a program runs.
+_INSTALLED = tuple(sorted({os.path.normcase(os.path.realpath(path)) + os.sep for path in (
+    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+    *(sysconfig.get_paths().get(name) for name in ("stdlib", "platstdlib", "purelib", "platlib")),
+) if path}))
+_installed = {}
+
+
+def _is_installed(filename):
+    found = _installed.get(filename)
+    if found is None:
+        try:
+            path = os.path.normcase(os.path.realpath(filename))
+        except (OSError, ValueError):
+            path = filename
+        found = _installed[filename] = path.startswith(_INSTALLED)
+    return found
+
+
+def _same_code(a, b):
+    """Whether two code objects are the same program, wherever in a file each was compiled."""
+    if (a.co_code != b.co_code or a.co_names != b.co_names or a.co_varnames != b.co_varnames
+            or a.co_freevars != b.co_freevars or a.co_cellvars != b.co_cellvars
+            or a.co_argcount != b.co_argcount or a.co_posonlyargcount != b.co_posonlyargcount
+            or a.co_kwonlyargcount != b.co_kwonlyargcount
+            or (a.co_flags | _FUTURE) != (b.co_flags | _FUTURE)
+            or a.co_exceptiontable != b.co_exceptiontable or len(a.co_consts) != len(b.co_consts)):
+        return False
+    for x, y in zip(a.co_consts, b.co_consts):
+        if isinstance(x, types.CodeType):
+            if not isinstance(y, types.CodeType) or not _same_code(x, y):
+                return False
+        elif type(x) is not type(y) or repr(x) != repr(y):
+            return False
+    return True
+
+
+def _inner_codes(code, found):
+    for item in code.co_consts:
+        if isinstance(item, types.CodeType):
+            found.setdefault((item.co_name, item.co_firstlineno), []).append(item)
+            _inner_codes(item, found)
+    return found
+
+
+def _file_codes(filename):
+    """The code of every function in a source file as it is now, by (name, first line); None if it does not compile."""
+    if filename not in _codes:
+        found = None
+        lines = _lines(filename)
+        if lines:
+            try:
+                found = _inner_codes(compile("".join(lines), filename, "exec", dont_inherit=True), {})
+            except (SyntaxError, ValueError):
+                found = None
+        _codes[filename] = found
+    return _codes[filename]
+
+
+def _is_what_runs(tree, code, alone):
+    """Whether the syntax tree found for a function is the text its code was made from.
+
+    A file can be edited after the program loaded it. The program still runs what
+    it loaded, and the text no longer says what that is. ``alone`` says that the
+    tree was parsed from the function's own lines: it is then compiled by itself,
+    which is quick, and the whole file only where that does not settle it, as
+    for a method that uses ``super()`` or a function inside another.
+    """
+    filename = code.co_filename
+    if _is_installed(filename):
+        return True
+    if alone:
+        try:
+            module = compile(ast.Module(body=[tree], type_ignores=[]), filename, "exec", dont_inherit=True)
+        except (SyntaxError, ValueError, TypeError):
+            module = None
+        if module is not None and any(isinstance(item, types.CodeType) and item.co_name == code.co_name
+                                      and _same_code(item, code) for item in module.co_consts):
+            return True
+    codes = _file_codes(filename)
+    if codes is None:
+        return False
+    return any(_same_code(item, code) for item in codes.get((code.co_name, code.co_firstlineno), ()))
 
 
 def _own_lines(code):
@@ -170,7 +286,7 @@ def _own_lines(code):
     """
     if code.co_name == "<lambda>":
         return None
-    lines = linecache.getlines(code.co_filename)
+    lines = _lines(code.co_filename)
     first = code.co_firstlineno
     if not 1 <= first <= len(lines):
         return None
@@ -212,6 +328,8 @@ def function_tree(function):
     if tree is not None:
         if isinstance(tree, ast.AsyncFunctionDef):
             raise Unsupported("async function")
+        if not _is_what_runs(tree, code, True):
+            raise Unsupported(f"the source file of {code.co_name} was changed after the program loaded it")
         _trees[code] = tree
         return tree
     index = _module_index(code.co_filename)
@@ -230,6 +348,8 @@ def function_tree(function):
     tree = found[0]
     if isinstance(tree, ast.AsyncFunctionDef):
         raise Unsupported("async function")
+    if not _is_what_runs(tree, code, False):
+        raise Unsupported(f"the source file of {code.co_name} was changed after the program loaded it")
     _trees[code] = tree
     return tree
 
@@ -357,6 +477,7 @@ class Reader:
         if self.depth > 400:
             raise Unsupported("recursion")
         tree = function_tree(function)
+        self.context.guard_code(function)
         names = self.bind(function, tree.args, list(args), dict(kwargs))
         closure = {}
         if function.__closure__:
