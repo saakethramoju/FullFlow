@@ -81,10 +81,13 @@ Compare every track with 5.0.1 for the plain run, a long run, and the variations
 - Switches at a step boundary, several at once, and fast sampling
 - History modes `full`, `tracked` and `minimal`; every word of `store` against the full history of the same solve, in Python and on compiled steps; a failed solve; steady solves
 - A Map whose group changes between solves: same numbers as a map made for that group, and no code made again
+- A plain number, a table and a kept tuple of tables of a component, changed before each solve: the numbers Python gives, code made once more at the first change and never again, and not at all at a later run of the script (`tests/test_changing.py`)
+- Code that exists for a model is given again when it is asked for, also where the order of its components was kept from an earlier run
 - No compiler, no writable cache, damaged cache, a cache folder deleted between runs
 - The oldest and the newest `llvmlite` that `pyproject.toml` allows
 - Every dependency line of `pyproject.toml` is one an installer can read (`tests/test_project_file.py`); the sandbox installs its packages by hand, so nothing else there reads these lines
 - Memory stays level over a million steps with a minimal history that keeps no trace
+- The quick tests on Windows and on an Apple silicon Mac as well as on Linux: paths, rounding in NumPy and file locks differ there
 - The quick tests with a clock that runs at a random rate, between a hundredth and a hundred times the real one: no test may pass or fail by how fast the machine is
 
 **Speed**
