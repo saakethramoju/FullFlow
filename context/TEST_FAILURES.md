@@ -55,7 +55,22 @@ clock that runs at a random rate between a hundredth and a hundred times the
 real one: two to four of the eleven tests in `tests/test_worth.py` then failed
 in each of two runs. Every test of that file now gives the solver fixed times
 for a step, a start, an evaluation and a compiled solve. With them the eleven
-pass under the same clock in four runs of four, and so do the 287 quick tests.
+pass under the same clock in each of four runs, and the 287 quick tests passed under it in one.
 
 Neither change was run on a Mac or on Windows. `uv run pytest tests -m "not slow" -q`
 on both is still to do.
+
+## After the changes
+
+On an M1 MacBook all 287 quick tests passed.
+
+On Windows 11, `uv run pytest tests -m "not slow" -q` reported
+**1 failed, 286 passed, 76 deselected in 78.87 seconds**. The failure was
+`tests/test_compiler.py::test_changing_a_held_array_stays_in_python`: the
+reason a component runs in Python named its file with every folder,
+`C:\Users\...\tests\test_compiler.py`, where the test expected `test_compiler.py`.
+
+This one was a fault of the library. The reason text cut the file name at the
+last `/`, and Windows separates folders with `\`. It now cuts at either, and
+`test_the_reason_names_the_file_without_its_folders` checks a Windows path and
+a Linux path on every system. The Windows run after this change is still to do.

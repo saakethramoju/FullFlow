@@ -16,6 +16,7 @@ import builtins
 import inspect
 import linecache
 import math
+import ntpath
 import operator
 import textwrap
 import types
@@ -295,7 +296,8 @@ def describe(error):
     function, line = where
     code = function.__code__
     owner = getattr(function, "__qualname__", code.co_name)
-    return f"{owner} ({code.co_filename.rsplit('/', 1)[-1]}, line {line}): {error}"
+    # The file without its folders, whichever way the system separates them.
+    return f"{owner} ({ntpath.basename(code.co_filename)}, line {line}): {error}"
 
 
 class Reader:

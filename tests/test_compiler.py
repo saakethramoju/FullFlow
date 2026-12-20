@@ -690,6 +690,19 @@ def test_changing_a_held_array_stays_in_python():
                                               % (Shared.evaluate_states.__code__.co_firstlineno + 2)]
 
 
+@pytest.mark.parametrize("filename", ["tank.py", "/home/me/models/tank.py", "C:\\Users\\me\\models\\tank.py"])
+def test_the_reason_names_the_file_without_its_folders(filename):
+    """On every system: Windows separates folders another way than Linux and macOS do."""
+    from fullflow.Engine.compiler.emit import Unsupported
+    from fullflow.Engine.compiler.reader import describe
+
+    namespace = {}
+    exec(compile("def evaluate():\n    pass\n", filename, "exec"), namespace)
+    error = Unsupported("no reason")
+    error.where = (namespace["evaluate"], 2)
+    assert describe(error) == "evaluate (tank.py, line 2): no reason"
+
+
 class TwoNames(Component):
     """Writes in a loop into an array known by two names."""
 
