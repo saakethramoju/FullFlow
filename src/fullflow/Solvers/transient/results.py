@@ -7,26 +7,28 @@ import operator
 
 import numpy as np
 
-from fullflow.Exports.HDF5 import write_summary_solution, write_transient_solution
-from fullflow.Solvers.results import SolutionRecords, SummaryAccumulator, organized_records
+from fullflow.Exports.HDF5 import write_minimal_solution, write_transient_solution
+from fullflow.Solvers.results import SolutionRecords, organized_records
+from fullflow.Solvers.stored import MODES
 
 
 class TransientHistory:
-    """Collect accepted operating points or streaming tracked summaries."""
+    """Collect accepted operating points, tracked histories, or only the values ``store`` names."""
 
-    def __init__(self, mode: str = "full") -> None:
-        if mode not in {"full", "tracked", "summary"}:
-            raise ValueError("history must be 'full', 'tracked', or 'summary'.")
+    def __init__(self, mode: str = "full", kept=None) -> None:
+        if mode not in MODES:
+            raise ValueError("history must be 'full', 'tracked', or 'minimal'.")
         self.mode = mode
         self.records = SolutionRecords()
-        self.summary = SummaryAccumulator()
+        # What a minimal history keeps; None for the others.
+        self.kept = kept
         self.track_records: list[dict[str, Any]] = []
         self.output_times: list[float] = []
 
     def append(self, network, time_value: float, cache, issue=None) -> None:
         time_value = float(time_value)
-        if self.mode == "summary":
-            self.summary.add(network.tracked_records(), time_value)
+        if self.mode == "minimal":
+            self.kept.add(time_value)
             return
         self.output_times.append(time_value)
         if self.mode == "tracked":
@@ -41,18 +43,9 @@ class TransientHistory:
         self.records.add_block(block)
 
     def add_tracked(self, block) -> None:
-        """Tracked values of compiled steps, made into rows when read; not for summaries."""
+        """Tracked values of compiled steps, made into rows when read."""
         self.output_times.extend(block.times.tolist())
         self.records.defer(block)
-
-    def append_records(self, records, time_value: float) -> None:
-        """Tracked records made elsewhere, for the modes that keep only tracked values."""
-        time_value = float(time_value)
-        if self.mode == "summary":
-            self.summary.add(records, time_value)
-            return
-        self.output_times.append(time_value)
-        self.records.add_records(records, time_value)
 
     def capture_final(self, network, cache, issue=None):
         """Retain one final checkpoint for lightweight history modes."""
@@ -69,15 +62,7 @@ class TransientHistory:
             data["tracked"] = organized_records(self.records, full=True)["tracked"]
             data["time"] = np.asarray(self.output_times, dtype=float)
         else:
-            final = organized_records(network._save_records())
-            data = {
-                "tracked": self.summary.tracked,
-                "components": final["components"],
-                "balances": final["balances"],
-            }
-            # Newly tracked values are also present if the last step added tracks.
-            for name, value in final["tracked"].items():
-                data["tracked"].setdefault(name, value)
+            data = self.kept.result()
 
         data.update(
             history=self.mode,
@@ -99,14 +84,15 @@ class TransientHistory:
         if filename is None:
             return
 
-        if self.mode == "summary":
+        if self.mode == "minimal":
             if result is None:
-                raise ValueError("Summary HDF5 export requires result data.")
-            write_summary_solution(
+                raise ValueError("A minimal history is saved from the result of its solve.")
+            write_minimal_solution(
                 filename,
                 network_name=network.name,
-                result=result,
-                final_records=network._save_records(),
+                entries=self.kept.entries(),
+                times=self.kept.times() if self.kept.traced else None,
+                solver=result.get("solver", {}),
                 group_path=group_path,
                 metadata=metadata,
             )

@@ -14,7 +14,8 @@ from .operations import NonlinearSolve, StaticDiagnostics, StaticEvaluation, Sol
 from .runtime import RuntimeCache
 from .settings import LeastSquaresSettings, StateEvaluationSettings
 from fullflow.Solvers.results import SolutionRecords, steady_result
-from fullflow.Exports.HDF5 import run_group_path
+from fullflow.Solvers.stored import stored_values
+from fullflow.Exports.HDF5 import run_group_path, write_minimal_solution
 from .statistics import SolverStatistics, statistics_path
 from fullflow.Exceptions import SensorDataStop, SolverSetupError
 from fullflow.Engine.steady import rows_for
@@ -269,24 +270,65 @@ class SteadyState:
         state_settings: StateEvaluationSettings | None = None,
         group_path: str = "steady_state",
         metadata: dict[str, Any] | None = None,
+        kept=None,
     ):
-        """Run one static evaluation."""
+        """Run one static evaluation; ``kept`` is what a minimal history keeps of it."""
         from fullflow.Solvers import rates
 
         rates.steady(self.network)
+        began = time.perf_counter()
         try:
             solution, diagnostics = self.static_runner.run_once(
-                filename=filename,
+                filename=filename if kept is None else None,
                 state_settings=state_settings,
                 group_path=group_path,
                 metadata=metadata,
+                keep_records=kept is None,
             )
+        except Exception as error:
+            self._keep_failed(kept, error, began, filename, group_path, metadata)
+            raise
         finally:
             rates.finish(self.network)
         self._last_success_kind = "static"
         self._last_static_elapsed_time = diagnostics.elapsed_time
         self._last_solve_diagnostics = None
-        return steady_result(solution, network=self.network, diagnostics=diagnostics, metadata=metadata)
+        result = steady_result(solution, network=self.network, diagnostics=diagnostics, metadata=metadata)
+        return result if kept is None else self._minimal(kept, result, filename, group_path, metadata)
+
+    def _minimal(self, kept, result, filename, group_path, metadata):
+        """``result`` with only the values ``kept`` names, saved when a file is given."""
+        for name in ("tracked", "components", "balances"):
+            result.pop(name, None)
+        kept.add(float(self.network.time.value))
+        result.update(kept.result())
+        result["history"] = "minimal"
+        if filename is not None:
+            write_minimal_solution(
+                filename, network_name=self.network.name, entries=kept.entries(),
+                solver=result["solver"], group_path=group_path, metadata=metadata,
+            )
+        return result
+
+    def _keep_failed(self, kept, error, began, filename, group_path, metadata):
+        """A minimal history keeps, and saves, the values the network holds after ``error``."""
+        if kept is None:
+            return
+        try:
+            result = {
+                "time": float(self.network.time.value),
+                "events": {"sensor": self.network.sensor_event_records(), "sequence": []},
+                "solver": {
+                    "success": False,
+                    "final_time": float(self.network.time.value),
+                    "elapsed_s": time.perf_counter() - began,
+                    "message": f"{type(error).__name__}: {error}",
+                },
+            }
+            self._minimal(kept, result, filename, group_path, metadata)
+        except Exception:
+            # The error of the solve is the one to raise.
+            pass
 
     def _solve_once(
         self,
@@ -297,23 +339,29 @@ class SteadyState:
         statistics_filename: str | None = None,
         group_path: str = "steady_state",
         metadata: dict[str, Any] | None = None,
+        kept=None,
     ):
-        """Run one nonlinear solve."""
+        """Run one nonlinear solve; ``kept`` is what a minimal history keeps of it."""
         from fullflow.Solvers import rates
 
         rates.steady(self.network)
         self._active_state_settings = state_settings or StateEvaluationSettings(max_passes=5)
         self.statistics.enabled = statistics
+        began = time.perf_counter()
         try:
             solution, diagnostics = self.nonlinear_runner.run_once(
-                filename=filename,
+                filename=filename if kept is None else None,
                 least_squares_settings=least_squares_settings,
                 state_settings=self._active_state_settings,
                 statistics=self.statistics,
                 statistics_filename=statistics_filename,
                 group_path=group_path,
                 metadata=metadata,
+                keep_records=kept is None,
             )
+        except Exception as error:
+            self._keep_failed(kept, error, began, filename, group_path, metadata)
+            raise
         finally:
             rates.finish(self.network)
 
@@ -328,7 +376,8 @@ class SteadyState:
 
         self._solution_records = SolutionRecords(solution)
         self._linearization_source = self._solution_records.capture(self.network, self._cache())
-        return steady_result(solution, network=self.network, diagnostics=diagnostics, metadata=metadata)
+        result = steady_result(solution, network=self.network, diagnostics=diagnostics, metadata=metadata)
+        return result if kept is None else self._minimal(kept, result, filename, group_path, metadata)
 
     def _solve_forced_steady_time_sweep_once(
         self,
@@ -353,6 +402,7 @@ class SteadyState:
         exceptions=None,
         group_path: str = "transient",
         metadata: dict[str, Any] | None = None,
+        store: dict | None = None,
     ):
         """Run a quasi-steady time sweep using the transient runtime machinery."""
         from fullflow.Solvers.transient.solver import Transient
@@ -384,6 +434,7 @@ class SteadyState:
             force_steady_exceptions=exceptions,
             group_path=group_path,
             metadata=metadata,
+            store=store,
         )
 
         self._last_success_kind = "forced_steady_time_sweep"
@@ -430,8 +481,13 @@ class SteadyState:
         rtol: float = 1e-2,
         ignore_balances=None,
         group: str | None = None,
+        store: dict | None = None,
     ):
-        """Solve the network steady state."""
+        """Solve the network steady state.
+
+        With ``history="minimal"``, only the values named in ``store`` are kept,
+        each in the group it is given there.
+        """
         solver = _SOLVER_SETTINGS
         self._linearization_source = None
         self._solution_records = SolutionRecords()
@@ -457,21 +513,37 @@ class SteadyState:
                 ignore_balances=ignore_balances,
                 exceptions=exceptions,
                 metadata={"solve_type": "transient", "run_mode": "forced_steady_time_sweep"},
+                store=store,
             )
             self._print_last_success(verbose)
             return result
 
-        if history != "full":
-            raise ValueError("history is only applicable to transient or time-sweep solves.")
+        # One solve has one value for each name: a minimal history keeps the named ones.
+        kept = stored_values(self.network, history, store, timed=False)
+        if history == "tracked":
+            raise ValueError('history="tracked" is only applicable to transient or time-sweep solves.')
         if exceptions is not None:
             raise ValueError("exceptions can only be used when dt and t_final are provided.")
         if static:
-            return self.static_evaluate(
+            if kept is None:
+                return self.static_evaluate(
+                    filename=filename,
+                    group=group,
+                    verbose=verbose,
+                    statistics=statistics,
+                )
+            self._linearization_source = None
+            self._ignore_balances = None
+            self._runtime_cache = None
+            result = self._static_evaluate_once(
                 filename=filename,
-                group=group,
-                verbose=verbose,
-                statistics=statistics,
+                group_path=run_group_path("steady_state", group=group),
+                state_settings=StateEvaluationSettings(max_passes=20, tolerance=1e-10),
+                metadata={"solve_type": "steady_state"},
+                kept=kept,
             )
+            self._print_last_success(verbose)
+            return result
 
         least_squares_settings = LeastSquaresSettings(
             solver_method=solver["solver_method"],
@@ -496,6 +568,7 @@ class SteadyState:
                 if statistics and filename is not None else None
             ),
             metadata={"solve_type": "steady_state"},
+            kept=kept,
         )
         self._print_last_success(verbose)
         return result

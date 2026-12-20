@@ -276,19 +276,21 @@ def test_a_lookup_keeps_its_compiled_steps_for_the_next_solve():
     assert np.array_equal(first["tracked"]["density"]["values"], second["tracked"]["density"]["values"])
 
 
-def test_summary_history_of_compiled_steps_matches_the_general_solver(monkeypatch):
+def test_minimal_history_of_compiled_steps_matches_the_general_solver(monkeypatch):
     """Extremes, their times, and first and last values, found for all steps at once."""
     import models
 
+    words = ("initial", "final", "min", "max", "time_min", "time_max")
     results = {}
     for enabled in (False, True):
         monkeypatch.setattr(lane, "ENABLED", enabled)
         network, x, v = models.oscillator(frequency=2.0)
-        results[enabled] = Transient(network).solve(dt=0.01, t_final=5.0, history="summary")["tracked"]
-    for name, entry in results[False].items():
-        assert set(entry) == set(results[True][name])
-        for key, value in entry.items():
-            assert results[True][name][key] == pytest.approx(value, rel=1e-9, abs=1e-12), (name, key)
+        results[enabled] = Transient(network).solve(
+            dt=0.01, t_final=5.0, history="minimal",
+            store={name: {word: (state, word) for word in words} for name, state in (("x", x), ("v", v))})
+    for name in ("x", "v"):
+        for word in words:
+            assert results[True][name][word] == pytest.approx(results[False][name][word], rel=1e-9, abs=1e-12), (name, word)
 
 
 def test_a_tracked_list_is_left_to_the_general_solver():

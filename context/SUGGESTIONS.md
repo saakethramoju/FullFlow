@@ -116,6 +116,18 @@ The large ones are near the critical point, where the backend starts its search 
 
 This matters more now than it did. `24closed_loop_control` takes 0.80 s from start to finish in 5.0.1, and 0.58 s of that is importing FullFlow and FullPlot. A repeat solve of that model now takes 1.5 ms.
 
-### 2. Nothing else stood out
+### 2. Reading the runs of a minimal history
+
+`history="minimal"` writes only the values a solve was asked to keep. A file of many such runs has this layout, which FullPlot does not know yet:
+
+```text
+/<network>/<group>/transient            attrs: history="minimal", success, stop_reason, final_time, accepted_steps, ...
+    /time                               only when a whole trace was kept
+    /<store group>/<name>               one dataset for each name; attrs: name, statistic
+```
+
+What a study wants from such a file is one value across all runs: a scatter of an output against an input, a histogram of an output, the traces of all runs on one plot, and the runs that failed. A reader that takes a file and a name and gives the values of every run would cover it, for example `fplt.open("campaign").runs("outputs/Altitude [m]")`. The run's `success` attribute tells which runs to leave out. Reading one value and `success` from 300 runs took 33 ms with `h5py`.
+
+### 3. Nothing else stood out
 
 In four example scripts, `fplt.open` and `.at` together took about 1 ms and each `.plot` 40 to 100 ms, with the `Agg` backend. `fplt.show` was not measured with a window open.

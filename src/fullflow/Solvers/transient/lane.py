@@ -85,7 +85,8 @@ class Lane:
     # Network snapshots need not look inside.
     _holds_no_states = True
 
-    def __init__(self, solver, cache, compiled, switches):
+    def __init__(self, solver, cache, compiled, switches, recorded=None):
+        """``recorded`` names the values to hold at every step: the network's tracked ones when None."""
         from fullflow.Engine.compiler import drivers
         from fullflow.Engine.compiler.program import CompileFailure
         from fullflow.Solvers import rates as rate_module
@@ -126,13 +127,19 @@ class Lane:
         self.nodes = tuple(context.nodes) if context is not None else ()
         if any(node.context is not context for node in self.nodes):
             raise _NoLane("a derivative of another network")
-        tracked = []
-        for entry in network.tracked_state_list:
-            if entry["attributes"] is not None or entry["items"] is not None:
-                raise _NoLane("tracked attributes or items")
-            tracked.append(entry["value"])
-        self.tracked = tuple(tracked)
-        self.tracked_names = tuple(entry["name"] for entry in network.tracked_state_list)
+        self.recorded = recorded
+        if recorded is None:
+            tracked = []
+            for entry in network.tracked_state_list:
+                if entry["attributes"] is not None or entry["items"] is not None:
+                    raise _NoLane("tracked attributes or items")
+                tracked.append(entry["value"])
+            self.tracked = tuple(tracked)
+            self.tracked_names = tuple(entry["name"] for entry in network.tracked_state_list)
+        else:
+            # A history that keeps a few named values: only they are held.
+            self.tracked = tuple(recorded)
+            self.tracked_names = tuple(f"stored {index}" for index in range(len(recorded)))
         self.recorder = _Holder()
         self.memory = _Holder()
         self.memory.time = 0.0
@@ -145,9 +152,10 @@ class Lane:
         for index, sequence in enumerate(self.sampled):
             setattr(self.memory, f"samples_{index}", np.zeros(len(sequence._input_list)))
         for index, source in enumerate(self.tracked):
-            value = network._safe_value(source)
+            value = network._safe_value(source) if recorded is None or is_state_like(source) else None
             if not isinstance(value, np.ndarray) and type(value) not in (float, int, bool, np.float64):
-                raise _NoLane("a tracked value that is not a number or an array")
+                raise _NoLane("a tracked value that is not a number or an array" if recorded is None
+                              else "a stored value that is not a number or an array")
             setattr(self.recorder, f"value_{index}",
                     np.array(value, dtype=float) if isinstance(value, np.ndarray) else float(value))
         clock = network.time
@@ -1405,16 +1413,31 @@ class Lane:
             solver.step_diagnostics.append(last_step)
         else:
             solver.step_diagnostics[:] = [last_step]
+        if history.mode == "minimal":
+            # Only the values the solve was asked to keep are read from the steps.
+            history.kept.add_steps(self, steps)
+            return count
         tracked = [self._tracked_column(steps, index, stacked=not full) for index in range(len(self.tracked))]
         if full:
             self._full_history(steps, history, loose, before, entries, tracked, self.last_issue, adjust)
-        elif history.mode == "tracked":
+        else:
             columns = [np.array(column, dtype=float) if kind is float else column
                        for column, kind in zip(tracked, types)]
             history.add_tracked(TrackedBlock(owner, names, columns, steps.times.copy()))
-        else:
-            history.summary.add_columns(names, tracked, steps.times)
         return count
+
+    def recorded_values(self, steps, index):
+        """(recorded value ``index`` at each step as the steps hold it, the type Python holds it as)."""
+        starts = self.__dict__.get("_record_starts")
+        if starts is None:
+            starts = self._record_starts = [0]
+            for slot in self.record_slots:
+                starts.append(starts[-1] + slot.size)
+        slot = self.record_slots[index]
+        start = starts[index]
+        if slot.size == 1 and self.types[index] is not np.ndarray:
+            return steps.tracked[:, start], self.types[index]
+        return steps.tracked[:, start:start + slot.size], self.types[index]
 
     def _tracked_column(self, steps, index, stacked=False):
         """Tracked value ``index`` at each step, as Python holds it.

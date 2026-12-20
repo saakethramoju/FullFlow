@@ -246,7 +246,7 @@ def forget_compiled(cache, compiled):
             return False
         cache._compiled_rebuilds = rebuilds + 1
     for name in ("_compiled_transient", "_compiled_reason", "_plain_steps", "_plain_steps_reason",
-                 "_checked_compiled", "_early_steps"):
+                 "_lanes", "_checked_compiled", "_early_steps"):
         cache.__dict__.pop(name, None)
     return True
 

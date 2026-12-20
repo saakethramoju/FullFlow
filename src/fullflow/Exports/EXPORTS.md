@@ -96,6 +96,21 @@ The standard transient layout is:
         /final/table/<column>
 ```
 
+A solve with `history="minimal"` stores only what its `store` argument names:
+
+```text
+/<network_name>
+    /<group>/transient                      or /<group>/steady_state
+        attrs: history="minimal", success, stop_reason, final_time, accepted_steps, ...
+        /time                               only when a whole trace is kept
+        /<store group>/<name>               one dataset for each name
+            attrs: name, statistic
+```
+
+A name keeps the form HDF5 allows (spaces and slashes become `_`); the dataset's
+`name` attribute holds it as it was written. A trace carries `time_axis=0` and
+the path of its `time` dataset.
+
 By default, FullFlow stores one result per Network and solver type. Use `group`
 to keep multiple simulations in the same file:
 
@@ -113,10 +128,10 @@ segment. Omitting `group` preserves the default layout above.
 Repeating a solve replaces only that group and solver type. Other groups,
 Networks, solver types, and maps in the file are preserved.
 
-For parallel simulations, each worker owns its Network and solver. Solve first,
-then use `transient.save(filename)` under a shared process lock to serialize only
-the file writes. The saved result retains the group passed to `solve()`; pass
-`group=...` to `save()` to select a different destination. See
+For parallel simulations, each worker owns its Network and solver, and all of
+them may save to one file: a write waits until no other process is writing that
+file. `transient.save(filename)` saves the latest solve again; it retains the
+group passed to `solve()`, and `group=...` selects a different destination. See
 [`30monte_carlo.py`](../../../examples/transient/30monte_carlo.py).
 
 Time derivatives are tracked and exported like any other State:
@@ -243,9 +258,8 @@ text/JSON with the `encoding=text_or_json` marker. The writer uses schema versio
 
 `history="full"` retains the accepted-step field histories. With
 `history="tracked"`, only registered track histories and final values are
-written. With `history="summary"`, only final values and available summary statistics are
-written, not a fabricated time series. Summary statistics for tracked array
-fields are stored as native datasets. Solution-table cells that correspond to
+written. With `history="minimal"`, only the values named in `store` are
+written, as native datasets in the groups `store` gives them. Solution-table cells that correspond to
 array results contain references to native datasets instead of duplicating
 large arrays as JSON in the table.
 

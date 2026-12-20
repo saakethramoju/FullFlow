@@ -127,6 +127,17 @@ are stored alongside the result. Time sweeps use the corresponding
 
 Returned dictionaries and HDF5 contain physical component values and **raw** residuals; summary diagnostics also distinguish raw from scaled residual magnitudes. `verbose=True` prints the solve summary, variables, residuals, and network solution. `statistics=True` enables additional iteration diagnostics.
 
+With `history="minimal"`, a steady solve keeps only the values named in `store`, as a transient solve does, each in its group of the result and of the file:
+
+```python
+result = steady.solve(
+    filename="cases", group="case_12", history="minimal",
+    store={"inputs": {"Inlet Pressure [Pa]": inlet.pressure}, "outputs": {"Flow [kg/s]": pipe.mass_flow}},
+)
+```
+
+One solve has one value for each name, so no word is given. A time sweep (`dt` and `t_final`) takes the words of a transient solve.
+
 A successfully solved operating point can be linearized with `steady.linearize(...)`. Linearization independently checks the operating point's equations using scaled consistency criteria; it does not change the nonlinear solver's accepted state. See [LINEARIZATION.md](LINEARIZATION.md).
 
 ## Repeated steady-state solves

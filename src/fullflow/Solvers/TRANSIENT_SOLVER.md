@@ -333,7 +333,31 @@ where `q_new` is the value the solver is working out for the end of the step and
 
 ## History, output, and linearization
 
-By default (`history="full"`), the solver retains the initial state and every accepted timestep. With `history="tracked"`, it retains only registered track time histories, final Component values, sparse events, aggregate diagnostics, and a final checkpoint. With `history="summary"`, it instead retains sampled extrema for registered tracks, final Component values, sparse events, aggregate diagnostics, and a final operating checkpoint without the trajectory history. Numerical retries and event rollback are the same in every mode. When `filename=...` is specified, HDF5 results are written under:
+By default (`history="full"`), the solver retains the initial state and every accepted timestep. With `history="tracked"`, it retains only registered track time histories, final Component values, sparse events, aggregate diagnostics, and a final checkpoint. With `history="minimal"`, it retains only the values named in the `store` argument, aggregate diagnostics, sparse events, and a final operating checkpoint. Numerical retries and event rollback are the same in every mode.
+
+### `history="minimal"` and `store`
+
+```python
+result = transient.solve(
+    dt=0.01, t_final=10.0, filename="runs", group="run_007",
+    history="minimal",
+    store={
+        "inputs": {"Tank Pressure [Pa]": (tank.pressure, "initial")},
+        "outputs": {"Thrust [N]": "max", "Burn Time [s]": (engine.thrust, "time_min")},
+    },
+)
+```
+
+- Each name keeps one value: a State alone keeps its value when the solve ends, `(State, word)` keeps what the word says, and a word alone keeps that of the track registered under the name.
+- The words are `initial`, `final`, `min`, `max`, `time_min`, `time_max` and `trace`. `time_min` and `time_max` are the times at which the value was smallest and largest; the first one is kept if it is reached more than once.
+- Groups have any names, may hold groups, and may be left out. `time`, `solver`, `events`, `history`, `metadata` and `diagnostics` are taken by the result itself.
+- The result is a dictionary with those groups, `solver`, `events` and `history`, and `time` when a trace is kept. It has no `tracked`, `components` or `balances`.
+- Extremes are taken over the points a full history saves. An array has them for each element.
+- A value that is not a number, such as text or a truth value, can be kept as `initial`, `final` or `trace`.
+- A solve that fails keeps what it reached, saves it when a filename was given, and raises its error as usual; `solver["success"]` is `False` and `solver["stop_reason"]` holds the error.
+- `store` with another history, and `history="minimal"` without `store`, are errors.
+
+When `filename=...` is specified, HDF5 results are written under:
 
 ```text
 /<network_name>/transient
@@ -348,9 +372,9 @@ To save after computation, omit `filename` from `solve()` and call
 `transient.save("results", group="flight_02")` selects another destination.
 Save before modifying or restoring the Network.
 
-Full-history export includes time, component histories, tracked states, sensors, diagnostics, final values, and metadata. FullPlot reads these physical values from the export. Summary-mode export instead stores compact summary tables and final values; it does not fabricate a time series. All modes return organized Python dictionaries with `tracked`, `components`, `balances`, `events`, and `solver`. Summary mode has no `time` or `values` arrays.
+Full-history export includes time, component histories, tracked states, sensors, diagnostics, final values, and metadata. FullPlot reads these physical values from the export. A minimal history writes only the groups of `store`, `time` when a trace is kept, and how the solve went as attributes of the run's group. The full and tracked modes return organized Python dictionaries with `tracked`, `components`, `balances`, `events`, and `solver`.
 
-In full mode, accepted operating-point checkpoints also preserve internal model state for `transient.linearize(...)`. In tracked and summary modes only the final accepted checkpoint is retained; `linearize(times=[...])` cannot retrieve earlier points. To limit memory growth, unchanged large NumPy arrays in these checkpoints can share stored snapshots; changed arrays are copied. Restoring a checkpoint still creates independent mutable values. An event or mode transition may prevent linearization at the affected point. See [LINEARIZATION.md](LINEARIZATION.md).
+In full mode, accepted operating-point checkpoints also preserve internal model state for `transient.linearize(...)`. In tracked and minimal modes only the final accepted checkpoint is retained; `linearize(times=[...])` cannot retrieve earlier points. To limit memory growth, unchanged large NumPy arrays in these checkpoints can share stored snapshots; changed arrays are copied. Restoring a checkpoint still creates independent mutable values. An event or mode transition may prevent linearization at the affected point. See [LINEARIZATION.md](LINEARIZATION.md).
 
 `verbose=True` prints the final summary and network state. `statistics=True` prints accepted-step progress and solver diagnostics.
 
@@ -369,7 +393,7 @@ for pressure in starting_pressures:
     tank.pressure.value = pressure
     result = transient.solve(
         dt=0.01, t_final=10.0,
-        history="summary", filename=None,
+        history="minimal", store={"Thrust [N]": "max"},
     )
 ```
 
@@ -383,12 +407,12 @@ Jacobians and nonlinear iteration/prediction history are not carried over to
 independent runs; valid learned Jacobian sparsity can be retained with its
 validation checks that also apply to fixed-time consistency equations.
 
-For campaigns, `history="summary"` returns final values and tracked extrema
-without full time series. Use `history="tracked"` for registered track histories
+For campaigns, `history="minimal"` keeps only the values each run is asked for.
+Use `history="tracked"` for registered track histories
 and `history="full"` for Component histories or multi-time linearization.
 Separate worker processes must each own
-their Network, solver, and snapshot. When sharing an HDF5 output file, serialize
-`transient.save(...)` calls with a shared process lock.
+their Network, solver, and snapshot. They may save to one HDF5 file: each
+write waits until no other process is writing that file.
 See
 [`examples/transient/30monte_carlo.py`](../../../examples/transient/30monte_carlo.py).
 

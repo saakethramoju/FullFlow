@@ -331,9 +331,9 @@ def study(samples=20):
         wind[0].value = 4.0 + draw
         solver.initialize()
         ready = time.perf_counter()
-        result = solver.solve(dt=dt, t_final=t_final, history="summary")
+        result = solver.solve(dt=dt, t_final=t_final, history="minimal", store={"Position [m]": "final"})
         done = time.perf_counter()
-        height = result["tracked"]["Position [m]"]["final"][2]
+        height = result["Position [m]"][2]
         print(f"sample {sample:2d}: initialize {ready - began:.4f} s, solve {done - ready:.4f} s, "
               f"final height {height:.6f} m")
 

@@ -2,15 +2,22 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 from numbers import Real
 from pathlib import Path
 from typing import Any
 from functools import lru_cache
 import datetime as _datetime
+import errno
+import hashlib
 import json
 import math
+import os
 import re
+import tempfile
+import threading
+import time
 
 import h5py
 from h5py import h5a, h5s, h5t
@@ -23,6 +30,8 @@ _TEXT_FILE_TYPE = h5t.py_create(_STRING_DTYPE, logical=True)
 _TEXT_MEMORY_TYPE = h5t.py_create(_STRING_DTYPE)
 _FORMAT = "fullflow-simple-hdf5"
 _SCHEMA_VERSION = 8
+# What a solver says in words about how a solve went; the rest are numbers.
+_SOLVER_TEXT = frozenset({"stop_reason", "message"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,6 +111,31 @@ def _set_text_attribute(obj: Any, key: str, text: str) -> None:
     attribute.close()
 
 
+_NUMBER_TYPES = {}
+
+
+def _set_new_attribute(obj: Any, key: str, value: Any) -> None:
+    """``obj.attrs[key] = value`` for an attribute ``obj`` does not have yet: text, a number or a truth value."""
+    kind = type(value)
+    if kind is str and key.isascii():
+        data = np.asarray(value, order="C", dtype=_STRING_DTYPE).view(dtype=_STRING_DTYPE)
+        attribute = h5a.create(obj.id, key.encode("ascii"), _TEXT_FILE_TYPE, h5s.create_simple(()))
+        attribute.write(data, mtype=_TEXT_MEMORY_TYPE)
+        attribute.close()
+        return
+    dtype = np.dtype(bool if kind in (bool, np.bool_) else np.int64 if kind in (int, np.int64) else float) \
+        if kind in (bool, np.bool_, int, np.int64, float, np.float64) and key.isascii() else None
+    if dtype is None:
+        obj.attrs[key] = value
+        return
+    found = _NUMBER_TYPES.get(dtype)
+    if found is None:
+        found = _NUMBER_TYPES[dtype] = h5t.py_create(dtype, logical=True)
+    attribute = h5a.create(obj.id, key.encode("ascii"), found, h5s.create(h5s.SCALAR))
+    attribute.write(np.asarray(value, dtype=dtype))
+    attribute.close()
+
+
 def object_path(name: Any) -> str:
     """Return the top-level group path for a named FullFlow object."""
     return "/" + safe_group_name(name)
@@ -109,6 +143,91 @@ def object_path(name: Any) -> str:
 
 def _now() -> str:
     return _datetime.datetime.now(_datetime.UTC).isoformat()
+
+
+# One writer at a time for each file: the threads of this process, and other processes.
+_turns: dict[str, list] = {}
+_turns_guard = threading.Lock()
+_BUSY = (errno.EACCES, errno.EAGAIN, getattr(errno, "EDEADLOCK", errno.EDEADLK), errno.EDEADLK)
+
+
+def _take_turn(key: str):
+    """Hold the lock that goes with the file ``key``; None where no lock can be had."""
+    folder = Path(tempfile.gettempdir()) / "fullflow_locks"
+    try:
+        folder.mkdir(exist_ok=True)
+        handle = os.open(folder / (hashlib.sha256(key.encode()).hexdigest()[:32] + ".lock"),
+                         os.O_RDWR | os.O_CREAT, 0o666)
+    except OSError:
+        return None
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            wait = 0.001
+            while True:
+                try:
+                    os.lseek(handle, 0, os.SEEK_SET)
+                    msvcrt.locking(handle, msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError as error:
+                    if error.errno not in _BUSY:
+                        raise
+                    time.sleep(wait)
+                    wait = min(2.0 * wait, 0.05)
+        else:
+            import fcntl
+
+            fcntl.flock(handle, fcntl.LOCK_EX)
+    except Exception:
+        # A file system without locks: the file is written as it always was.
+        os.close(handle)
+        return None
+    return handle
+
+
+def _give_turn(handle) -> None:
+    if handle is None:
+        return
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            os.lseek(handle, 0, os.SEEK_SET)
+            msvcrt.locking(handle, msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle, fcntl.LOCK_UN)
+    except Exception:
+        pass
+    finally:
+        os.close(handle)
+
+
+@contextmanager
+def writing(path: str | Path):
+    """The file at ``path`` open for adding to it, once nobody else is writing it.
+
+    Solves in several processes may save to one file: each waits here for its turn.
+    """
+    key = os.path.normcase(str(Path(path).resolve()))
+    with _turns_guard:
+        turn = _turns.get(key)
+        if turn is None:
+            turn = _turns[key] = [threading.RLock(), 0, None]
+    with turn[0]:
+        if turn[1] == 0:
+            turn[2] = _take_turn(key)
+        turn[1] += 1
+        try:
+            with h5py.File(path, "a") as h5:
+                yield h5
+        finally:
+            turn[1] -= 1
+            if turn[1] == 0:
+                handle, turn[2] = turn[2], None
+                _give_turn(handle)
 
 
 def _initialize_file(h5: h5py.File) -> None:
@@ -885,7 +1004,7 @@ def write_solution(
 
     rows = solution_records(records)
 
-    with h5py.File(path, "a") as h5:
+    with writing(path) as h5:
         _initialize_file(h5)
         network_group = _require_object_group(h5, network_name, "network")
 
@@ -942,7 +1061,7 @@ def write_transient_solution(
         group_path = f"transient/{group_path}"
     solve_section = sections[-1] if sections else "transient"
 
-    with h5py.File(path, "a") as h5:
+    with writing(path) as h5:
         _initialize_file(h5)
         network_group = _require_object_group(h5, network_name, "network")
         if group_path in network_group:
@@ -999,7 +1118,7 @@ def write_tables(
         path = hdf5_path(target)
         group_path = group_path.strip("/")
 
-    with h5py.File(path, "a") as h5:
+    with writing(path) as h5:
         _initialize_file(h5)
         parent = h5.require_group(group_path)
         parent.attrs["updated_utc"] = _now()
@@ -1010,47 +1129,58 @@ def write_tables(
     return path
 
 
-def write_summary_solution(
+def write_minimal_solution(
     filename: str | Path,
     *,
     network_name: str,
-    result: dict[str, Any],
-    final_records: list[dict[str, Any]],
+    entries: list[tuple[tuple[str, ...], str, str, Any]],
+    times: Any = None,
+    solver: dict[str, Any] | None = None,
     group_path: str = "transient",
     metadata: dict[str, Any] | None = None,
 ) -> Path:
-    """Store a compact result with no fabricated time-history datasets."""
+    """Store only the values a solve was asked to keep, each in the group it was given.
+
+    ``entries`` holds ``(group names, name, word, value)`` for each of them, and
+    ``times`` the solve's saved times when a whole trace is among them. How the
+    solve went is kept as attributes of the run's group: a file of many runs
+    stays small and is quick to look through.
+    """
     path = hdf5_path(filename)
-    group_path = _solution_group_path(group_path, "transient")
-    with h5py.File(path, "a") as h5:
+    section = "steady_state" if str(group_path).strip("/").rsplit("/", 1)[-1] == "steady_state" else "transient"
+    group_path = _solution_group_path(group_path, section)
+    with writing(path) as h5:
         _initialize_file(h5)
         network_group = _require_object_group(h5, network_name, "network")
         if group_path in network_group:
             del network_group[group_path]
         run = network_group.create_group(group_path)
-        run.attrs["kind"] = "summary"
-        run.attrs["history"] = "summary"
-        fields = dict(metadata or {})
-        fields.update(history="summary", solve_type="transient", run_path=group_path)
-        _write_metadata(run, fields)
-        summary_rows = [
-            {"name": name, **values}
-            for name, values in result.get("tracked", {}).items()
-        ]
-        for row in summary_rows:
-            for key, value in tuple(row.items()):
-                if isinstance(value, np.ndarray) and value.ndim and value.dtype.kind in "biufc":
-                    group = run.require_group("tracked_summary").require_group(safe_group_name(row["name"]))
-                    dataset = _write_dataset(group, key, value)
-                    row[key] = {"dataset": dataset.name}
-        _write_table(run, "summary", summary_rows)
-        _write_table(run, "diagnostics", [result.get("solver", {})])
-        _write_sensor_events(run, result.get("events", {}).get("sensor", []))
-        _write_table(run, "sequence_events", result.get("events", {}).get("sequence", []))
-        final = run.create_group("final")
-        final.attrs["kind"] = "final"
-        _write_component_values(final, final_records)
-        _write_static_tracks(final, final_records)
-        _write_static_sensors(final, final_records)
-        _write_solution_table(final, final_records)
+        _set_new_attribute(run, "kind", section)
+        _set_new_attribute(run, "history", "minimal")
+        _set_new_attribute(run, "solve_type", str((metadata or {}).get("solve_type", section)))
+        _set_new_attribute(run, "updated_utc", _now())
+        for key, value in (solver or {}).items():
+            if value is None:
+                value = "" if key in _SOLVER_TEXT else math.nan
+            if type(value) in (bool, int, float, str) or isinstance(value, (np.bool_, np.integer, np.floating)):
+                _set_new_attribute(run, str(key), value)
+        time_dataset = None
+        if times is not None:
+            time_dataset = _write_dataset(run, "time", np.asarray(times, dtype=float), attrs={"name": "time"})
+        for groups, name, word, value in entries:
+            parent = run
+            for part in groups:
+                safe = safe_group_name(part)
+                if safe in parent:
+                    parent = parent[safe]
+                else:
+                    parent = parent.create_group(safe)
+                    _set_new_attribute(parent, "kind", "stored")
+                    _set_new_attribute(parent, "name", str(part))
+            dataset = _write_dataset(parent, name, value, attrs={"name": name, "statistic": word})
+            if word == "trace" and time_dataset is not None:
+                dataset.attrs["time_axis"] = 0
+                dataset.attrs["time_dataset"] = time_dataset.name
+                if dataset.dtype.kind in "OSU":
+                    dataset.attrs["encoding"] = "text_or_json"
     return path

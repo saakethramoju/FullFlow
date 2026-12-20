@@ -356,8 +356,7 @@ aero_forces           (time, station, xyz)
 The field's coordinate array (such as `stations`) can be another Component
 State. FullFlow records time-axis metadata but does not guess spatial
 coordinates or units; supply those explicitly when plotting. With
-`history="summary"`, only final fields and available summaries are retained,
-not a full time history. In FullPlot:
+`history="minimal"`, only the values named in `store` are kept. In FullPlot:
 
 ```python
 import fullplot as fplt
@@ -1531,28 +1530,60 @@ time histories; Component and Balance values are retained at the final point.
 Steady-state solves return a final snapshot with the same
 `tracked` and `components` keys, without a time history.
 
-For repeated simulations, use streaming summary mode:
+### Keeping only a few values
+
+When a file holds many runs, most of what a solve can save is not needed. With
+`history="minimal"`, a solve keeps only the values you name in `store`, each in
+the group you give it:
 
 ```python
-rows = []
-for seed in range(1000):
-    Flight = build_flight(seed)  # user-defined network factory
-    results = Transient(Flight).solve(
-        dt=0.01, t_final=120.0,
-        history="summary", filename=None,
-    )
-    rows.append({
-        "run": seed,
-        "apogee": results["tracked"]["Altitude [m]"]["max"],
-        "final_mass": results["components"]["Fuel Tank"]["mass"]["final"],
-    })
+results = Transient(Flight).solve(
+    dt=0.01, t_final=120.0,
+    filename="campaign", group="run_0042",
+    history="minimal",
+    store={
+        "inputs": {
+            "Drag Coefficient": Rocket.drag_coefficient,       # a State: its value when the solve ends
+            "Launch Speed [m/s]": (Rocket.velocity, "initial"),
+        },
+        "outputs": {
+            "Altitude [m]": "max",                             # a word alone: the track of that name
+            "Apogee Time [s]": (Rocket.altitude, "time_max"),  # any State with a word
+            "Thrust [N]": "trace",                             # the whole history of one value
+        },
+    },
+)
+
+results["outputs"]["Altitude [m]"]      # the same values, in Python
 ```
 
-Summary mode does not create full per-timestep snapshots or result arrays. If a
-filename is provided, FullFlow writes a compact `.h5` summary (not a complete
-FullPlot time history). Solver-required rollback checkpoints still operate.
-Final-point transient linearization remains available; multi-time linearization
-requires `history="full"`.
+| Word | What is kept |
+| --- | --- |
+| `initial`, `final` | The value when the solve starts, and when it ends |
+| `min`, `max` | The smallest and the largest value |
+| `time_min`, `time_max` | The time at which the value was smallest, and largest |
+| `trace` | Every saved value, with `time` beside it |
+
+- Any State can be named, tracked or not. A State alone keeps `final`.
+- The names of the groups are yours. A group may hold groups, and `store` may
+  name values with no group at all.
+- One name keeps one value. To keep both the largest value and its time, name
+  them separately, as above.
+- The smallest and largest values are taken over the same points a full history
+  saves, so they are those of the full trace. For an array, each element has
+  its own.
+- A steady solve takes the same argument, without words: each name keeps the
+  solved value.
+- A solve that fails still keeps, and writes, what it reached. Its
+  `results["solver"]["stop_reason"]` holds the error, and the error is raised
+  as usual.
+- `store` belongs to `history="minimal"`; with another history it is an error.
+
+The file holds those groups and nothing else of the model, so thousands of runs
+fit in one file. How the solve went (`success`, `stop_reason`, `final_time` and
+the step counts) is kept as attributes of the run's group. No full per-timestep
+snapshots are made. Final-point transient linearization remains available;
+multi-time linearization requires `history="full"`.
 
 ## Consistent transient initialization
 
@@ -1624,9 +1655,9 @@ for speed, drag in cases:
 
     result = solver.solve(
         dt=0.02, t_final=4.0,
-        history="summary", filename=None,
+        history="minimal", store={"Altitude [m]": "max"},
     )
-    apogees.append(result["tracked"]["Altitude [m]"]["max"])
+    apogees.append(result["Altitude [m]"])
 ```
 
 `Flight`, `Rocket`, and the case inputs above are defined by the application.
@@ -1636,8 +1667,8 @@ For a standalone example, run
 Both solvers accept `group="flight_01"` with `filename="results"` to keep runs
 in one HDF5 file under `<Network>/flight_01/steady_state` or
 `<Network>/flight_01/transient`. Omitting `group` keeps the default layout.
-The Monte Carlo example solves flights in parallel and serializes only the
-HDF5 writes, saving each flight in its own group.
+The Monte Carlo example solves flights in parallel and saves each flight in its
+own group of one file.
 
 The same snapshot pattern works for repeated steady-state solves:
 
@@ -1666,9 +1697,9 @@ Newton history, and timestep prediction are reset for independent solves.
 Compatible learned Jacobian sparsity can be retained and is verified again
 when used, including in fixed-time consistency solves.
 
-For a large campaign, prefer `history="summary"` and `filename=None` unless
-time series are needed. Use `history="tracked"` for registered tracks or
-`history="full"` for complete Component histories and historical linearization.
+For a large campaign, prefer `history="minimal"` and name what each run should
+keep. Use `history="tracked"` for registered tracks or `history="full"` for
+complete Component histories and historical linearization.
 
 ### Running many simulations in parallel
 
@@ -1683,8 +1714,9 @@ CPU core. Python threads do not speed it up. The simplest pattern:
   `if __name__ == "__main__":`, so the results do not depend on which worker
   runs which case.
 - Hand the cases to `concurrent.futures.ProcessPoolExecutor`.
-- To keep every run in one HDF5 file, give each run its own `group` and let one
-  worker write at a time (a `multiprocessing.Lock`), or write one file per worker.
+- To keep every run in one HDF5 file, give each run its own `group` and pass
+  `filename` to `solve()`. Processes that save to the same file take turns by
+  themselves; no lock is needed.
 
 Never share one Network between processes or threads. A worker gives the same
 results as running the same cases one after another.
@@ -2039,10 +2071,9 @@ tracked quantity and Component, not raw export-record lists.
 
 With `history="tracked"`, FullFlow retains the registered track histories,
 final Component and Balance values, and a final operating checkpoint.
-With `history="summary"`, FullFlow retains only tracked initial/final values,
-accepted-step extrema and their sampled times, final Component values, solver
-statistics, events, and one final operating checkpoint. Earlier timesteps cannot
-be linearized in either lightweight mode. The numerical solver and event
+With `history="minimal"`, FullFlow retains only the values named in `store`,
+solver statistics, events, and one final operating checkpoint. Earlier timesteps
+cannot be linearized in either lightweight mode. The numerical solver and event
 handling are the same in every history mode.
 
 For example, `times=[0.1, 0.3]` can work after a `dt=0.1` solve, but

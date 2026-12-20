@@ -22,13 +22,14 @@ and restores its own Network between flights; restore() keeps the network
 structure, so the solver's evaluation order is reused by every later flight
 in that process. This is a lumped, vertical-flight model with ideal gases,
 a simplified injector/nozzle, and no ground-contact or attitude dynamics.
-Each flight is saved to its own group in one HDF5 file. Workers solve in parallel
-and share a lock only while writing results.
+Each flight is saved to its own group in one HDF5 file, and keeps only the
+inputs that were drawn and the few results the study looks at
+(history="minimal"). Workers solve in parallel; FullFlow lets one of them write
+to the file at a time.
 """
 
 import math
 from concurrent.futures import ProcessPoolExecutor
-from multiprocessing import Lock
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -301,12 +302,26 @@ Flight.track("Thrust [N]", Engine.thrust)
 
 initial = Flight.snapshot()
 solver = Transient(Flight)
-output_lock = None
 
-
-def initialize_worker(lock):
-    global output_lock
-    output_lock = lock
+# What each flight keeps, and the group of its results each value goes to.
+store = {
+    "inputs": {
+        "Propellant Mass [kg]": (Tank.propellant_mass, "initial"),
+        "Injector CdA [m2]": Engine.injector_cda,
+        "Throat Area [m2]": Engine.throat_area,
+        "Characteristic Velocity [m/s]": Engine.cstar,
+        "Dry Mass [kg]": Rocket.dry_mass,
+        "Drag CdA [m2]": Rocket.drag_cda,
+        "Wind [m/s]": Rocket.wind,
+    },
+    "outputs": {
+        "Apogee [m]": (Rocket.altitude, "max"),
+        "Time to Apogee [s]": (Rocket.altitude, "time_max"),
+        "Maximum Dynamic Pressure [Pa]": (Rocket.dynamic_pressure, "max"),
+        "Peak Chamber Pressure [Pa]": (Engine.chamber_pressure, "max"),
+        "Remaining Propellant [kg]": Tank.propellant_mass,
+    },
+}
 
 
 def run_case(case):
@@ -332,19 +347,19 @@ def run_case(case):
         result = solver.solve(
             dt=dt,
             t_final=t_final,
-            history="summary",
+            history="minimal",
+            store=store,
+            filename=filename,
             group=f"run_{case['case']:03d}",
         )
-        with output_lock:
-            solver.save(filename)
-        tracked = result["tracked"]
+        outputs = result["outputs"]
         return {
             "case": case["case"],
-            "apogee": tracked["Altitude [m]"]["max"],
-            "time_to_apogee": tracked["Altitude [m]"]["time_max"],
-            "max_q": tracked["Dynamic Pressure [Pa]"]["max"],
-            "max_pc": tracked["Chamber Pressure [Pa]"]["max"],
-            "remaining_propellant": tracked["Propellant Mass [kg]"]["final"],
+            "apogee": outputs["Apogee [m]"],
+            "time_to_apogee": outputs["Time to Apogee [s]"],
+            "max_q": outputs["Maximum Dynamic Pressure [Pa]"],
+            "max_pc": outputs["Peak Chamber Pressure [Pa]"],
+            "remaining_propellant": outputs["Remaining Propellant [kg]"],
             "success": result["solver"]["success"],
         }
     except Exception as exc:
@@ -375,8 +390,7 @@ if __name__ == "__main__":
             }
         )
 
-    lock = Lock()
-    with ProcessPoolExecutor(max_workers=workers, initializer=initialize_worker, initargs=(lock,)) as pool:
+    with ProcessPoolExecutor(max_workers=workers) as pool:
         results = list(pool.map(run_case, cases, chunksize=1))
 
     # -------------------------------------------------------------------------

@@ -5,7 +5,7 @@ from __future__ import annotations
 import h5py
 import numpy as np
 
-from fullflow.Exports.HDF5 import _initialize_file, hdf5_path, safe_group_name
+from fullflow.Exports.HDF5 import _initialize_file, hdf5_path, safe_group_name, writing
 
 
 def _path(network_name, solver_type):
@@ -35,7 +35,7 @@ def save_linearization(result, filename, network_name=None, solver_type=None):
     solver_type = solver_type or result.solver_type
     path = hdf5_path(filename)
     group_path = _path(network_name, solver_type)
-    with h5py.File(path, "a") as h5:
+    with writing(path) as h5:
         _initialize_file(h5)
         group = h5.require_group(group_path)
         for name in list(group):
@@ -53,7 +53,7 @@ def save_linearizations(results, filename, network_name, solver_type="transient"
         raise ValueError("filename must not be empty.")
     path = hdf5_path(filename)
     group_path = _path(network_name, solver_type)
-    with h5py.File(path, "a") as h5:
+    with writing(path) as h5:
         _initialize_file(h5)
         points_path = f"{group_path}/points"
         if results and points_path in h5:

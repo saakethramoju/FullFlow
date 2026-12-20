@@ -54,8 +54,13 @@ class StaticEvaluation:
         state_settings: StateEvaluationSettings | None = None,
         group_path: str = "steady_state",
         metadata: dict[str, Any] | None = None,
+        keep_records: bool = True,
     ):
-        """Run pre-evaluation, settle derived states, and export results."""
+        """Run pre-evaluation, settle derived states, and export results.
+
+        Without ``keep_records`` the network's values are neither listed nor
+        written: the caller keeps the few it was asked for.
+        """
         state_settings = state_settings or StateEvaluationSettings()
         state_settings.validate()
 
@@ -72,6 +77,8 @@ class StaticEvaluation:
         )
         elapsed_time = time.perf_counter() - start_time
 
+        if not keep_records:
+            return [], StaticDiagnostics(elapsed_time=elapsed_time)
         records = self.network._save_records(filename=filename, group_path=group_path, metadata=metadata)
 
         if filename is not None:
@@ -116,6 +123,7 @@ class NonlinearSolve:
         statistics_filename: str | None = None,
         group_path: str = "steady_state",
         metadata: dict[str, Any] | None = None,
+        keep_records: bool = True,
     ):
         """Run one steady-state solve on the current concrete network."""
         ls_settings = least_squares_settings or LeastSquaresSettings()
@@ -167,6 +175,7 @@ class NonlinearSolve:
                     state_settings=state_settings,
                     group_path=group_path,
                     metadata=metadata,
+                    keep_records=keep_records,
                 )
 
             if len(r0) < len(x0):
@@ -268,9 +277,10 @@ class NonlinearSolve:
                 max_passes=state_settings.max_passes,
                 tolerance=state_settings.tolerance,
             )
-            records = self.network._save_records(filename=filename, group_path=group_path, metadata=metadata)
+            records = (self.network._save_records(filename=filename, group_path=group_path, metadata=metadata)
+                       if keep_records else [])
 
-            if filename is not None:
+            if filename is not None and keep_records:
                 write_tables(
                     HDF5Target(filename, f"{safe_group_name(self.network.name)}/{group_path}"),
                     {

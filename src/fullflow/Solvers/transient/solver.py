@@ -17,6 +17,7 @@ from .diagnostics import TransientPrinter
 from .evaluation import TransientStateEvaluator
 from .operations import StepDiagnostics, TransientStepSolve
 from fullflow.Solvers.results import DeferredList
+from fullflow.Solvers.stored import stored_values
 from fullflow.Solvers.state_copy import copy_state_value
 from fullflow.Engine.worth import worth_of
 from .results import TransientHistory, DiagnosticSummary
@@ -237,6 +238,7 @@ class Transient:
         ignore_balances=None,
         group: str | None = None,
         accuracy: float | None = None,
+        store: dict | None = None,
     ):
         """Advance the network from its current time to ``t_final``.
 
@@ -244,6 +246,9 @@ class Transient:
         error of each one below that fraction of each value. ``dt`` then sets
         only how often results are kept and commands held through a step are
         updated.
+
+        With ``history="minimal"``, only the values named in ``store`` are kept,
+        each in the group it is given there.
         """
         return self._solve_once(
             dt=dt,
@@ -259,6 +264,7 @@ class Transient:
             force_steady_exceptions=None,
             metadata={"solve_type": "transient"},
             accuracy=accuracy,
+            store=store,
         )
 
     def initialize(
@@ -436,9 +442,12 @@ class Transient:
 
     def save(self, filename: str, group: str | None = None) -> None:
         """Save the latest completed solve without advancing the Network."""
-        if self._last_result is None or self._linearization_source is None:
+        minimal = self.history.mode == "minimal"
+        if self._last_result is None or (self._linearization_source is None and not minimal):
             raise RuntimeError("Complete a transient solve before saving results.")
-        self._linearization_source.validate()
+        if not minimal:
+            # The other histories write the network's values as they are now: they must be the solve's.
+            self._linearization_source.validate()
         path = self._output_path if group is None else run_group_path("transient", group=group)
         step_rows = self._diagnostic_rows(self.step_diagnostics) if self.history.mode == "full" else []
         self.history.save(
@@ -557,29 +566,60 @@ class Transient:
         compiled = entry[1] if entry is not None else None
         if compiled is None or compiled.python_steps or compiled.load_steps or not compiled.schedule_holds:
             return None
-        # Only a compiled program has a lane, so the compiler is installed here.
-        from fullflow.Solvers.transient.lane import Lane, _NoLane
-
+        kept = self.history.kept
         found = cache.__dict__.get("_plain_steps")
-        if found is not None and found[0] is compiled:
-            lane = found[1]
-        else:
-            from fullflow.Engine.runtime import building
-
-            try:
-                with building():
-                    lane = Lane(self, cache, compiled, switches)
-            except _NoLane as reason:
-                lane = None
-                cache._plain_steps_reason = str(reason)
-            except Exception as error:
-                # Making the step loop must never stop a solve: the general solver takes the steps.
-                lane = None
-                cache._plain_steps_reason = f"{type(error).__name__}: {error}"
-            cache._plain_steps = (compiled, lane)
+        if found is None or found[0] is not compiled or not self._lane_serves(found, kept):
+            found = self._another_lane(cache, compiled, switches, kept, found)
+            cache._plain_steps = found
+        lane = found[1]
         if lane is not None:
             lane.switches = switches
         return lane
+
+    @staticmethod
+    def _lane_serves(found, kept):
+        """Whether the step loop of ``found`` holds what this solve's history keeps.
+
+        ``found`` is (the code, its step loop or None, what the loop records): the
+        network's tracked values when the last is None. A minimal history is
+        served by any loop that holds each value it follows from step to step.
+        """
+        compiled, lane, recorded = found
+        if kept is None:
+            return recorded is None
+        if lane is None:
+            # No loop could be made for these very values.
+            return recorded is not None and kept.same_followed(recorded, compiled)
+        return kept.covered_by(lane)
+
+    def _another_lane(self, cache, compiled, switches, kept, current):
+        """A step loop made before that serves this history, or a new one."""
+        # Only a compiled program has a lane, so the compiler is installed here.
+        from fullflow.Solvers.transient.lane import Lane, _NoLane
+
+        others = [entry for entry in cache.__dict__.get("_lanes", ()) if entry[0] is compiled]
+        if current is not None and current[0] is compiled and current[1] is not None \
+                and all(entry[1] is not current[1] for entry in others):
+            others.append(current)
+        # A solver that goes back and forth between two histories keeps the loop of each.
+        cache._lanes = others[-3:]
+        for entry in others:
+            if entry[1] is not None and self._lane_serves(entry, kept):
+                return entry
+        recorded = None if kept is None else kept.followed(compiled)
+        from fullflow.Engine.runtime import building
+
+        try:
+            with building():
+                lane = Lane(self, cache, compiled, switches, recorded)
+        except _NoLane as reason:
+            lane = None
+            cache._plain_steps_reason = str(reason)
+        except Exception as error:
+            # Making the step loop must never stop a solve: the general solver takes the steps.
+            lane = None
+            cache._plain_steps_reason = f"{type(error).__name__}: {error}"
+        return (compiled, lane, recorded)
 
     def _solve_once(self, *args, **kwargs):
         from fullflow.Solvers import rates
@@ -593,10 +633,14 @@ class Transient:
                 compiled.begins(float(self.network.time.value))
         began = time.perf_counter()
         finished = False
+        self._run = None
         try:
             result = self._advance(*args, **kwargs)
             finished = True
             return result
+        except Exception as error:
+            self._keep_failed(error)
+            raise
         finally:
             if finished and self._runtime_cache is not None:
                 worth_of(self.network).ended(self._runtime_cache, time.perf_counter() - began,
@@ -610,6 +654,40 @@ class Transient:
             stop_sharing(self._runtime_cache)
             rates.finish(self.network)
             forget_sources()
+
+    def _keep_failed(self, error):
+        """A minimal history keeps, and saves, what its solve reached before ``error``."""
+        run, self._run = self._run, None
+        history = self.history
+        if run is None or history.mode != "minimal":
+            return
+        try:
+            kept = history.kept
+            if not kept.points:
+                # Before the first point: the values as the network holds them.
+                kept.add(run["start_time"])
+            reason = f"{type(error).__name__}: {error}"
+            stats = run["summary"].result(
+                final_time=float(kept.last_time), elapsed=time.perf_counter() - run["started"],
+                start_time=run["start_time"], work=dict(self.step_solver.work_statistics),
+                stop_reason=reason,
+            )
+            metadata = dict(run["metadata"])
+            metadata["stop_reason"] = reason
+            result = history.result(
+                self.network, metadata=metadata, solver=stats,
+                events={"sensor": self.network.sensor_event_records(),
+                        "sequence": list(getattr(self, "event_records", ())), "abort": None},
+            )
+            self._last_result = result
+            self._run_metadata = metadata
+            self._output_path = run["group_path"]
+            if run["filename"] is not None:
+                history.save(run["filename"], self.network, [], group_path=run["group_path"],
+                             metadata=metadata, result=result)
+        except Exception:
+            # The error of the solve is the one to raise.
+            pass
 
     def _compiled_code(self):
         """The compiled code this network's steps run on, or None."""
@@ -641,8 +719,10 @@ class Transient:
         group_path: str = "transient",
         metadata: dict[str, Any] | None = None,
         accuracy: float | None = None,
+        store: dict | None = None,
     ):
         """Advance the network from its current time to ``t_final``."""
+        kept = stored_values(self.network, history, store)
         if accuracy is not None:
             accuracy = float(accuracy)
             if not 0.0 < accuracy < 1.0:
@@ -704,10 +784,13 @@ class Transient:
         initialization_started = time.perf_counter()
         self._rate_dt = float(dt)
         rate_context = rates.prepare(self.network, prior_cache, dt)
-        self.history = TransientHistory(history)
+        self.history = TransientHistory(history, kept)
         self.step_diagnostics = DeferredList()
         summary_stats = DiagnosticSummary()
         solve_start_time = time.perf_counter()
+        # What a minimal history that fails on the way still has to give.
+        self._run = {"filename": filename, "group_path": group_path, "metadata": dict(metadata or {}),
+                     "summary": summary_stats, "start_time": start_time_value, "started": solve_start_time}
         initial_consistency_seconds = 0.0
         initial_consistency_calls = 0
         if self._consistent_initialization and force_steady is None:
@@ -735,6 +818,7 @@ class Transient:
         run_metadata = dict(metadata or {})
         run_metadata.update(cache.dynamic_mode_summary())
         run_metadata["history"] = history
+        self._run["metadata"] = run_metadata
         if accuracy is not None:
             run_metadata["accuracy"] = accuracy
         stop_reason = None
@@ -1075,6 +1159,7 @@ class Transient:
         self._last_result = result
         self._run_metadata = run_metadata
         self._output_path = group_path
+        self._run = None
         if filename is not None:
             self.save(filename)
 
