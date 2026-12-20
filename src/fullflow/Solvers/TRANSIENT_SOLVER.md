@@ -191,7 +191,7 @@ Each timestep is solved by Newton's method with Broyden updates. The Jacobian is
 
 Compiling takes from a fraction of a second to a few seconds. The result is kept so that the next run of the same model loads it instead. Everything is in one folder, `fullflow_cache`, in the directory Python was started from. A note inside says what it is, and the folder keeps itself out of Git.
 
-The folder also holds the notes about how long each script's solve took, in `notes`. They are a few numbers each.
+The folder also holds the notes about how long each script's solve took, and about the order its components were found to need, in `notes`. They are a few numbers each. A note that no longer fits its model costs a little time and changes no result.
 
 The folder holds at most 256 MB; the files used longest ago are removed first. It is safe to delete at any time. If it cannot be written, FullFlow compiles on every run that is long enough to need it. Changing the numbers of States in a script does not compile again. Adding, removing or rewiring components does.
 

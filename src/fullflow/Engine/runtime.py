@@ -187,17 +187,130 @@ def built_program(cache, max_passes: int, tolerance: float):
 
     if not jit.available():
         return None
-    from .compiler.program import ScheduleMissed, compiled_transient
-
     program = evaluation_program(cache, max_passes, tolerance)
     with building():
-        for attempt in range(4):
-            try:
-                return compiled_transient(cache, program, reorder=attempt < 3)
-            except ScheduleMissed as missed:
-                # The compiled code reads or writes what the trace missed: order the components again.
-                program = _reschedule(cache, program, missed.trace)
+        # What an earlier run of this model found its trace to miss puts the components
+        # in their order before the code is read, so that it is read once.
+        hint = _kept_order(cache, program)
+        for known in ((hint, None) if hint is not None else (None,)):
+            start = program if known is None else _reschedule(cache, program, known)
+            compiled, missed = _compiled_in_order(cache, start)
+            if compiled is not None and (known is None or compiled.schedule_holds):
+                if missed is not None:
+                    if known is not None:
+                        missed.merge(known)
+                    _keep_order(cache, program, missed)
+                return compiled
+            if known is not None:
+                # The note no longer fits the model: build as if there were none.
+                _keep_order(cache, program, None)
+                entry = cache.__dict__.get("_engine_evaluation")
+                if entry is not None:
+                    cache._engine_evaluation = (entry[0], program)
+                cache.__dict__.pop("_engine_structure", None)
+                cache.__dict__.pop("_compiled_transient", None)
     return None
+
+
+def _compiled_in_order(cache, program):
+    """(the compiled program or None, what its trace was found to miss on the way or None)."""
+    from .compiler.program import ScheduleMissed, compiled_transient
+    from .trace import Trace
+
+    found = None
+    for attempt in range(4):
+        try:
+            return compiled_transient(cache, program, reorder=attempt < 3), found
+        except ScheduleMissed as missed:
+            # The compiled code reads or writes what the trace missed: order the components again.
+            if found is None:
+                found = Trace()
+            found.merge(missed.trace)
+            program = _reschedule(cache, program, missed.trace)
+    return None, found
+
+
+def _order_key(cache):
+    """A name for the order of this model's components: the same at every run of its script.
+
+    A steady and a transient solve of one network order its components separately.
+    """
+    import hashlib
+    import os
+
+    main = getattr(sys.modules.get("__main__"), "__file__", None)
+    kinds = [(type(component).__module__ + "." + type(component).__qualname__, str(getattr(component, "name", "")))
+             for component in cache.component_list]
+    unknowns = [str(getattr(state, "label", "")) for state in cache.iteration_variables]
+    text = repr((os.path.abspath(main) if main else "", str(getattr(cache.network, "name", "")), kinds, unknowns,
+                 len(getattr(cache, "transient_items", ())), hasattr(cache, "transient_items")))
+    return hashlib.sha256(text.encode()).hexdigest() + "-order"
+
+
+def _keep_order(cache, program, missed) -> None:
+    """Keep, for the next run of this model, the reads and writes its trace missed; None forgets them.
+
+    Components are named by their place among the program's components, and a
+    State by its place among the network's States, so the note fits the same
+    model in another process.
+    """
+    from .compiler import cache as kept
+    from .trace import Attribute
+
+    if missed is None:
+        kept.keep_note(_order_key(cache), {})
+        return
+    places = {id(component): index for index, component in enumerate(program.components)}
+    states = {id(state): ["x", index] for index, state in enumerate(cache.iteration_variables)}
+    for index, state in enumerate(cache.all_state_refs):
+        states.setdefault(id(state), ["s", index])
+    record = {}
+    for name in ("reads", "writes"):
+        rows = {}
+        for owner, items in getattr(missed, name).items():
+            if owner not in places:
+                continue
+            row = []
+            for item in items:
+                if isinstance(item, Attribute):
+                    holder = item._owner()
+                    if id(holder) in places:
+                        row.append(["a", places[id(holder)], item.name])
+                elif id(item) in states:
+                    row.append(states[id(item)])
+            if row:
+                rows[str(places[owner])] = sorted(row, key=repr)
+        record[name] = rows
+    kept.keep_note(_order_key(cache), record)
+
+
+def _kept_order(cache, program):
+    """What ``_keep_order`` kept for this model in an earlier run, as a trace; None when there is nothing."""
+    from .compiler import cache as kept
+    from .trace import Trace, _attribute
+
+    record = kept.note(_order_key(cache))
+    if not record:
+        return None
+    components = program.components
+    unknowns, others = cache.iteration_variables, cache.all_state_refs
+    found = Trace()
+    try:
+        for name in ("reads", "writes"):
+            target = getattr(found, name)
+            for place, row in record.get(name, {}).items():
+                component = components[int(place)]
+                items = target.setdefault(id(component), set())
+                for item in row:
+                    if item[0] == "a":
+                        attribute = _attribute(components[item[1]], item[2])
+                        if attribute is not None:
+                            items.add(attribute)
+                    else:
+                        items.add((unknowns if item[0] == "x" else others)[item[1]])
+    except (IndexError, KeyError, TypeError, ValueError):
+        return None
+    return found if found.reads or found.writes else None
 
 
 def _compiled_program(cache, max_passes: int, tolerance: float, dt: float):
