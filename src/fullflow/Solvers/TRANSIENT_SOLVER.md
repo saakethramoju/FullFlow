@@ -156,12 +156,22 @@ FullFlow then reads the Python of each component and compiles the whole model, w
 ```python
 transient = Transient(network)
 start = network.snapshot()
-transient.solve(dt=0.01, t_final=10.0)      # reads and compiles, then solves
+transient.solve(dt=0.01, t_final=10.0)      # compiles if that pays, then solves
 network.restore(start)
 transient.solve(dt=0.01, t_final=10.0)      # only solves
 ```
 
-The code of a first solve is made quickly: next to no time goes into making it fast, so a script that runs once is not kept waiting for speed it will not use. FullFlow makes faster code from the same model when that will pay for itself: before the second solve of a study, which is a solve that starts again from an earlier time, or in the middle of one long solve. That takes from a fraction of a second to a few seconds, once, and the result is kept for later runs. Quick code and fast code give the same numbers to the last digit, so it does not matter to the results which one ran.
+Compiling a model takes a few tenths of a second for a small one and a second or two for a large one. Many solves are over sooner than that in Python. So a solve starts in Python, exactly as it ran before there was a compiler, and FullFlow compiles the model when that will save time:
+
+- before the first step, when the model is large enough that its steps would clearly take longer in Python than compiling does;
+- after the first few steps, when their times show that the rest of the solve would take at least twice as long as compiling;
+- at the start of a later solve, once the solves so far have added up to the time of compiling. A study gets its compiled code this way after a few samples.
+
+A script that is run again and again makes one solve each time. FullFlow keeps a small note with the compiled code of how long the script's solve took in Python and on compiled code, and how much time in Python its runs have added up to. The second or third run compiles, and later runs start on the saved code when that was the faster way. Editing numbers in the script does not start this over.
+
+You do not have to do anything for any of this, and there is no setting. A solve in Python and a solve on compiled code give the same answer to rounding, as two different computers would; two solves on the same code give exactly the same answer.
+
+The first compiled code of a model is made quickly: next to no time goes into making it fast, so a script that runs once is not kept waiting for speed it will not use. FullFlow makes faster code from the same model when that will pay for itself: before the second solve of a study, which is a solve that starts again from an earlier time, or in the middle of one long solve. That takes from a fraction of a second to a few seconds, once, and the result is kept for later runs. Quick code and fast code give the same numbers to the last digit, so it does not matter to the results which one ran.
 
 Nothing has to be switched on, and there is no setting. What the compiler cannot read runs in Python and gives the same answer:
 
@@ -181,7 +191,9 @@ Each timestep is solved by Newton's method with Broyden updates. The Jacobian is
 
 Compiling takes from a fraction of a second to a few seconds. The result is kept so that the next run of the same model loads it instead. Everything is in one folder, `fullflow_cache`, in the directory Python was started from. A note inside says what it is, and the folder keeps itself out of Git.
 
-The folder holds at most 256 MB; the files used longest ago are removed first. It is safe to delete at any time. If it cannot be written, FullFlow compiles on every run. Changing the numbers of States in a script does not compile again. Adding, removing or rewiring components does.
+The folder also holds the notes about how long each script's solve took, in `notes`. They are a few numbers each.
+
+The folder holds at most 256 MB; the files used longest ago are removed first. It is safe to delete at any time. If it cannot be written, FullFlow compiles on every run that is long enough to need it. Changing the numbers of States in a script does not compile again. Adding, removing or rewiring components does.
 
 #### Without a compiler
 

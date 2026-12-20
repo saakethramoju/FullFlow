@@ -25,16 +25,22 @@ Name scripts after the output file to run only those. The comparison prints the 
 
 `measure.py --scripts` times whole scripts from start to finish, including imports, saving and printing.
 
-A first solve depends on what is kept from earlier runs, so measure it three ways, each in a new process:
+A first solve depends on what is kept from earlier runs, and FullFlow decides by itself when code is made, so measure in new processes:
 
 ```bash
 find . -name fullflow_cache -type d -prune -exec rm -rf {} +                     # nothing kept: a first run ever
 ~/work/bin/python context/benchmarks/measure.py first.npz
-~/work/bin/python context/benchmarks/measure.py later.npz                        # later runs
+~/work/bin/python context/benchmarks/measure.py second.npz                       # the runs of a script add up
+~/work/bin/python context/benchmarks/measure.py third.npz
+~/work/bin/python context/benchmarks/measure.py later.npz                        # settled: the fourth run
 MEASURE_THOROUGH=1 ~/work/bin/python context/benchmarks/measure.py study.npz     # repeats on the faster code of a long study
 ```
 
-The three runs must save the same values to the last bit: the code of a first solve is made quickly, and the faster code that replaces it in a study has to give the same numbers. `repeat` is the fastest of three more solves; `second` is the first of them.
+`MEASURE_THOROUGH=1` makes the faster code before the first solve, which is what a long study ends up on. Left to itself a solve starts in Python and gets its code when that pays, so `first.npz` and `later.npz` hold what a user sees, and their solves may have run in Python, on compiled code, or first one and then the other. Solves on the same code must save the same values to the last bit; a solve in Python and one on compiled code must agree to rounding. `repeat` is the fastest of three more solves; `second` is the first of them. Each record also says whether its solve ended on compiled code.
+
+Do not remove ignored files from `examples/` between these runs with `git clean -X`: it also removes the folders of kept code.
+
+The tests make code at the first solve of every network (`runtime.EAGER`, set in `tests/conftest.py`), so that they test compiled code on models of a few steps. `tests/test_worth.py` and the "close" mode of `tests/repeat_check.py` run as FullFlow runs by itself.
 
 Three examples cannot repeat a solve in 5.0.1, and a fourth repeats it differently (see `RISKS.md`). They show `REPEAT FAILED` or no repeat ratio.
 
