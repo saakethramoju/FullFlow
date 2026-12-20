@@ -440,3 +440,472 @@ def test_steady_solves_read_what_changes_as_the_code_runs(monkeypatch):
     rows = steady.rows_for(network)
     assert rows.compiled is not None and rows.rebuilds == 0
     assert {name for _, name in rows.varying_attributes} == {"gain", "_table"}
+
+
+# ---- Where the same thing is reached another way --------------------------------------------
+
+def compiled_and_python(run):
+    """What ``run()`` gives on compiled code and in Python, each on a model of its own."""
+    pytest.importorskip("llvmlite")
+    before = runtime.COMPILED
+    try:
+        runtime.COMPILED = False
+        expected = run()
+        runtime.COMPILED = True
+        found = run()
+    finally:
+        runtime.COMPILED = before
+    return found, expected
+
+
+class Slotted:
+    """A helper that cannot be weakly referenced."""
+
+    __slots__ = ("table",)
+
+    def __init__(self, table):
+        self.table = table
+
+
+class ReadsHelper(Component):
+    """dx/dt = 1, and y read from a table that a helper object holds."""
+
+    def __init__(self, name, network, x, x_dot=None, y=None):
+        self._grid = np.linspace(0.0, 1.0, 400)
+        self.helper = None      # given after the component is made, so that it is the object the test changes
+        self.setup()
+
+    def evaluate_states(self):
+        self.y.value = float(np.interp(0.5 + 0.4 * np.sin(self.x.value), self._grid, self.helper.table))
+        self.x_dot.value = 1.0
+
+    @property
+    def dynamics(self):
+        return [(self.x, self.x_dot)]
+
+
+@pytest.mark.parametrize("kind", ["a namespace", "slots"])
+def test_a_table_on_a_helper_that_cannot_be_weakly_referenced_is_followed(kind):
+    import types
+
+    def run():
+        table = np.sin(np.linspace(0.0, 3.0, 400))
+        helper = types.SimpleNamespace(table=table) if kind == "a namespace" else Slotted(table)
+        network = Network("Reads")
+        part = ReadsHelper("Reads", network, x=State(0.0))
+        part.helper = helper
+        network.track("y", part.y)
+        solver = Transient(network)
+        answers = []
+        for k in range(5):
+            network.time.value = 0.0
+            part.x.value = 0.0
+            if k:
+                helper.table = (1.0 + 0.1 * k) * np.sin(np.linspace(0.0, 3.0, 400))
+            answers.append(last(solver))
+        return answers
+
+    found, expected = compiled_and_python(run)
+    assert len(set(expected)) == 5
+    assert found == pytest.approx(expected, rel=1e-12)
+
+
+class Remembered(Component):
+    """dx/dt = 1. y is the sum of what the last evaluation left in ``_memory``, plus x."""
+
+    def __init__(self, name, network, x, x_dot=None, y=None):
+        self._memory = np.ones(8)
+        self.remember = False
+        self.setup()
+
+    def evaluate_states(self):
+        self.y.value = float(np.sum(self._memory)) + self.x.value
+        if self.remember:
+            self._memory = np.ones(8) * self.x.value
+        self.x_dot.value = 1.0
+
+    @property
+    def dynamics(self):
+        return [(self.x, self.x_dot)]
+
+
+def test_a_table_the_code_goes_on_to_store_is_read_as_it_was_stored():
+    """First a study changes the table, so it is read where it lies. Then the code writes it too."""
+    def run():
+        network = Network("Net")
+        part = Remembered("Part", network, x=State(0.0))
+        network.track("y", part.y)
+        solver = Transient(network)
+        start = network.snapshot()
+        answers = []
+        for k in range(5):
+            network.restore(start)
+            if k in (1, 2):
+                part._memory = np.ones(8) * (1 + k)
+            if k >= 3:
+                part.remember = True
+            answers.append(float(solver.solve(dt=0.1, t_final=1.0, history="tracked")["tracked"]["y"]["values"][-1]))
+        return answers
+
+    found, expected = compiled_and_python(run)
+    assert expected == pytest.approx([9.0, 17.0, 25.0, 9.0, 9.0])
+    assert found == pytest.approx(expected, rel=1e-12)
+
+
+def test_a_note_about_a_table_does_no_harm_to_a_model_that_writes_it():
+    def run(remember):
+        network = Network("Net")
+        part = Remembered("Part", network, x=State(0.0))
+        part.remember = remember
+        network.track("y", part.y)
+        solver = Transient(network)
+        start = network.snapshot()
+        answers = []
+        for k in range(3):
+            network.restore(start)
+            if not remember and k:
+                part._memory = np.ones(8) * (1 + k)
+            answers.extend(solver.solve(dt=0.1, t_final=1.0, history="tracked")["tracked"]["y"]["values"])
+        return answers
+
+    pytest.importorskip("llvmlite")
+    run(False)                      # leaves the note: this model's table was seen to change
+    found, expected = compiled_and_python(lambda: run(True))
+    assert found == pytest.approx(expected, rel=1e-12)
+    assert expected[10] != expected[0]
+
+
+import types as _types
+
+settings = _types.ModuleType("settings")
+settings.GAIN = 2.0
+settings.TABLE = np.linspace(1.0, 2.0, 5)
+
+
+class Late(Component):
+    """Reads a value its class holds, values a module holds, and a tuple of arrays. Its order in the
+    network has to be found from its code, so that a later solve has code kept from an earlier one."""
+
+    SCALE = 2.0
+
+    def __init__(self, name, network, x, source, x_dot=None, y=None):
+        self._kept = (np.linspace(0.0, 4.0, 5), np.linspace(1.0, 2.0, 5))
+        self.setup()
+
+    def evaluate_states(self):
+        grid, values = self._kept
+        if self.x.value > 0.5:
+            self.y.value = (self.SCALE * self.source.value * float(np.interp(self.x.value, grid, values))
+                            + settings.GAIN * float(np.interp(self.x.value, grid, settings.TABLE)))
+        else:
+            self.y.value = 0.0
+        self.x_dot.value = 1.0
+
+    @property
+    def dynamics(self):
+        return [(self.x, self.x_dot)]
+
+
+class Source(Component):
+    """Gives what ``Late`` reads, and comes after it in the network."""
+
+    def __init__(self, name, network, x, value=None):
+        self.setup()
+
+    def evaluate_states(self):
+        self.value.value = 3.0 + self.x.value
+
+
+@pytest.mark.parametrize("what", ["a value of the class", "a number of a module", "a table of a module, in place",
+                                  "another table of a module", "an array inside a tuple, in place"])
+def test_values_held_outside_the_component_are_seen_to_change(what):
+    def run():
+        Late.SCALE, settings.GAIN, settings.TABLE = 2.0, 2.0, np.linspace(1.0, 2.0, 5)
+        network = Network("Late")
+        x, value = State(0.0), State(0.0)
+        late = Late("Late", network, x=x, source=value)
+        Source("Source", network, x=x, value=value)
+        network.track("y", late.y)
+        solver = Transient(network)
+        answers = []
+        for k in range(7):
+            network.time.value = 0.0
+            x.value = 0.0
+            if k and what == "a value of the class":
+                Late.SCALE = 2.0 + k
+            if k and what == "a number of a module":
+                settings.GAIN = 2.0 + k
+            if k and what == "a table of a module, in place":
+                settings.TABLE[:] = np.linspace(1.0, 2.0 + k, 5)
+            if k and what == "another table of a module":
+                settings.TABLE = np.linspace(1.0, 2.0 + k, 5)
+            if k and what == "an array inside a tuple, in place":
+                late._kept[1][:] = np.linspace(1.0, 2.0 + k, 5)
+            answers.append(last(solver))
+        return answers
+
+    try:
+        found, expected = compiled_and_python(run)
+    finally:
+        Late.SCALE, settings.GAIN, settings.TABLE = 2.0, 2.0, np.linspace(1.0, 2.0, 5)
+    assert len(set(expected)) == 7
+    assert found == pytest.approx(expected, rel=1e-12)
+
+
+class Shortens(Component):
+    """Has code of its own that the solver calls between steps: it makes the reader's tuple shorter."""
+
+    def __init__(self, name, network, x, out=None):
+        self.setup()
+
+    def evaluate_states(self):
+        self.out.value = 2.0 * self.x.value
+
+    def set_transient_context(self, *, dt):
+        super().set_transient_context(dt=dt)
+        if self.active and float(self.clock.value) > 0.5:
+            self.reader._kept = self.reader._kept[:2]
+
+
+class ReadsTuple(Component):
+    def __init__(self, name, network, x, x_dot=None, y=None):
+        self._kept = (np.linspace(0.0, 2.0, 5), np.linspace(1.0, 2.0, 5), 0.5)
+        self.setup()
+
+    def evaluate_states(self):
+        kept = self._kept
+        offset = kept[2] if len(kept) > 2 else -1.0
+        self.y.value = float(np.interp(self.x.value, kept[0], kept[1])) + offset
+        self.x_dot.value = 1.0
+
+    @property
+    def dynamics(self):
+        return [(self.x, self.x_dot)]
+
+
+def test_a_kept_tuple_made_shorter_during_a_solve_is_followed():
+    def run():
+        network = Network("Shorter")
+        x = State(0.0)
+        reader = ReadsTuple("Reader", network, x=x)
+        director = Shortens.__new__(Shortens)
+        director.clock, director.reader, director.active = network.time, reader, False
+        director.__init__("Director", network, x=x)
+        network.track("y", reader.y)
+        solver = Transient(network)
+        start = network.snapshot()
+        answers = []
+        for k in range(4):
+            network.restore(start)
+            director.active = k == 3
+            if k:
+                reader._kept = (np.linspace(0.0, 2.0, 5), np.linspace(1.0, 2.0 + k, 5), 0.5 * (k + 1))
+            answers.append(float(solver.solve(dt=0.05, t_final=1.0, history="tracked")["tracked"]["y"]["values"][-1]))
+        return answers
+
+    found, expected = compiled_and_python(run)
+    assert expected == pytest.approx([2.0, 3.0, 4.0, 2.0])
+    assert found == pytest.approx(expected, rel=1e-12)
+
+
+class Changes(Component):
+    """Has code of its own that the solver calls between steps: it changes what another component holds."""
+
+    def __init__(self, name, network, x, out=None):
+        self.setup()
+
+    def evaluate_states(self):
+        self.out.value = 2.0 * self.x.value
+
+    def set_transient_context(self, *, dt):
+        super().set_transient_context(dt=dt)
+        scale = 1.0 + float(self.clock.value) + self.study
+        if self.what == "a number":
+            self.reader.gain = scale
+        elif self.what == "a table in place":
+            self.reader._table[:] = scale * np.sin(np.linspace(0.0, 3.0, 400))
+        else:
+            self.reader._table = scale * np.sin(np.linspace(0.0, 3.0, 400))
+
+
+@pytest.mark.parametrize("what", ["a number", "a table in place", "another table"])
+def test_what_one_components_own_code_changes_in_another_is_followed(what):
+    def run():
+        network = Network("Foreign")
+        reader = Reads("Reads", network, x=State(0.2), points=400)
+        director = Changes.__new__(Changes)
+        director.clock, director.reader, director.study, director.what = network.time, reader, 0.0, what
+        director.__init__("Director", network, x=reader.x)
+        network.track("y", reader.y)
+        solver = Transient(network)
+        start = network.snapshot()
+        answers = []
+        for k in range(4):
+            network.restore(start)
+            director.study = 0.1 * k
+            answers.extend(solver.solve(dt=0.05, t_final=1.0, history="tracked")["tracked"]["y"]["values"])
+        return answers
+
+    found, expected = compiled_and_python(run)
+    assert found == pytest.approx(expected, rel=1e-12)
+
+
+class Settles(Component):
+    """In time: x' = table(x) - x. Steady: the x at which that is zero."""
+
+    def __init__(self, name, network, x, table, x_dot=None, y=None):
+        self._grid = np.linspace(0.0, 4.0, 50)
+        self._table = table
+        self.setup()
+
+    def evaluate_states(self):
+        self.y.value = float(np.interp(self.x.value, self._grid, self._table))
+        self.x_dot.value = self.y.value - self.x.value
+
+    @property
+    def dynamics(self):
+        return [(self.x, self.x_dot)]
+
+
+def test_two_programs_that_read_one_table_each_follow_it(monkeypatch):
+    """A network solved in time and steady has two compiled programs. A study goes back and forth
+    between two arrays; each program has to read the one that is there when it runs."""
+    pytest.importorskip("llvmlite")
+    from fullflow.Engine import steady
+
+    monkeypatch.setattr(steady, "_BUILD_SECONDS", 1e-9)
+    monkeypatch.setattr(steady, "_BUILD_SECONDS_AN_ITEM", 0.0)
+    monkeypatch.setattr(steady, "_FASTER", float("inf"))
+    first = 1.0 + np.cos(np.linspace(0.0, 1.0, 50))
+    second = 2.0 * first
+
+    def run():
+        network = Network("Level")
+        part = Settles("Level", network, x=State(1.0), table=first)
+        network.track("x", part.x)
+        transient = Transient(network)
+
+        def in_time():
+            network.time.value = 0.0
+            part.x.value = 1.0
+            return float(transient.solve(dt=0.05, t_final=0.5, history="tracked",
+                                         rtol=1e-12)["tracked"]["x"]["values"][-1])
+
+        def at_rest():
+            part.x.value = 1.0
+            SteadyState(network).solve(verbose=False)
+            return float(part.x.value)
+
+        answers = []
+        for table in (first, first, 0.5 * first, 3.0 * first, first):
+            part._table = table
+            answers += [in_time(), at_rest()]
+        part._table = second
+        answers.append(in_time())           # only the code for solves in time sees the second table
+        part._table = first
+        answers.append(at_rest())           # the steady code, with the first table again
+        return answers
+
+    found, expected = compiled_and_python(run)
+    assert found == pytest.approx(expected, rel=1e-10)
+
+
+def test_two_networks_that_share_one_helper_each_follow_its_table():
+    import types
+
+    first = np.sin(np.linspace(0.0, 3.0, 400))
+
+    def run():
+        helper = types.SimpleNamespace(table=first)
+        solvers = []
+        for name in ("One", "Two"):
+            network = Network(name)
+            part = ReadsHelper("Reads", network, x=State(0.0))
+            part.helper = helper
+            network.track("y", part.y)
+            solvers.append((network, part, Transient(network)))
+        answers = []
+
+        def solve(which):
+            network, part, solver = solvers[which]
+            network.time.value = 0.0
+            part.x.value = 0.0
+            answers.append(last(solver))
+
+        for table in (first, 0.5 * first, 3.0 * first, first):
+            helper.table = table
+            solve(0), solve(1)
+        helper.table = 2.0 * first
+        solve(0)                            # only the first network's code sees this table
+        helper.table = first
+        solve(1)
+        return answers
+
+    found, expected = compiled_and_python(run)
+    assert found == pytest.approx(expected, rel=1e-12)
+
+
+def test_a_table_whose_numbers_moved_in_memory_is_followed():
+    """An array made longer and shorter again in place is the same object with its numbers elsewhere."""
+    def run():
+        network, part = reads()
+        solver = Transient(network)
+        start = network.snapshot()
+        answers = [last(solver)]
+        for k in range(1, 5):
+            network.restore(start)
+            if k == 1:
+                part._table = 1.1 * np.sin(np.linspace(0.0, 3.0, 400))     # read where it lies from here on
+            else:
+                table = part._table
+                table.resize(400 * 4000, refcheck=False)
+                table.resize(400, refcheck=False)
+                table[:] = (1.0 + 0.1 * k) * np.sin(np.linspace(0.0, 3.0, 400))
+            answers.append(last(solver))
+        return answers
+
+    found, expected = compiled_and_python(run)
+    assert len(set(expected)) == 5
+    assert found == pytest.approx(expected, rel=1e-12)
+
+
+def test_a_sensor_line_moved_between_solves_is_followed():
+    """The line is read by the code that follows an accepted step, not by the equations."""
+    fplt = pytest.importorskip("fullplot")
+    from fullflow import Sensor, Sequence
+
+    class Bottle(Component):
+        """A pressure filled from a supply and drained by a leak."""
+
+        def __init__(self, name, network, pressure, leak, pressure_dot=None):
+            self.setup()
+
+        def evaluate_states(self):
+            self.pressure_dot.value = (10.0 - self.pressure.value) - self.leak.value * self.pressure.value
+
+        @property
+        def dynamics(self):
+            return [(self.pressure, self.pressure_dot)]
+
+    def run():
+        network = Network("Bottle")
+        pressure, leak = State(1.0), State(0.1)
+        Bottle("Bottle", network, pressure=pressure, leak=leak)
+        line = fplt.Trace(x=[0.0, 10.0], y=[6.0, 6.0], name="High", role="blueline")
+        gauge = Sensor("Gauge", network, reading=pressure, conditions=line)
+        program = Sequence("Program", network)
+        more = fplt.Trace(x=[0.0, 10.0], y=[0.5, 0.5], name="More Leak", role="command")
+        program.command(leak, more, condition=(gauge, "High"))
+        network.track("pressure", pressure)
+        solver = Transient(network)
+        start = network.snapshot()
+        answers = []
+        for level in (6.0, 5.0, 4.0, 3.0, 5.5, 4.5):
+            network.restore(start)
+            line.y[:] = level
+            answers.append(float(solver.solve(dt=0.05, t_final=2.0, history="tracked")["tracked"]["pressure"]["values"][-1]))
+        return answers
+
+    found, expected = compiled_and_python(run)
+    assert len(set(expected)) == 6
+    assert found == pytest.approx(expected, rel=1e-9)

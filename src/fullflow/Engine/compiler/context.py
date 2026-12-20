@@ -15,7 +15,7 @@ import numpy as np
 from llvmlite import ir
 
 from fullflow.System.State import State
-from fullflow.Engine import shared_arrays, tables
+from fullflow.Engine import shared_arrays
 from fullflow.Engine.expressions import BinaryExpression, ValueReference
 
 from .emit import D, DP, I64, Array, Scalar, Unsupported
@@ -158,7 +158,7 @@ class Layout:
         for buffer, offsets, pairs, items in groups:
             try:
                 found = [getattr(owner, name) for owner, name in pairs]
-            except (AttributeError, TypeError, ValueError):
+            except (AttributeError, TypeError, ValueError, LookupError):
                 found = None
             if found is not None and _FLOATS.issuperset(map(type, found)):
                 buffers[buffer][offsets] = found
@@ -173,7 +173,7 @@ class Layout:
                 continue
             try:
                 value = getattr(slot.owner, slot.name)
-            except (AttributeError, TypeError, ValueError):
+            except (AttributeError, TypeError, ValueError, LookupError):
                 value = None
             target = buffers[slot.buffer]
             if slot.shape:
@@ -333,18 +333,20 @@ class ItemNumber:
 class TableShape:
     """The shape of a table that compiled code reads where it lies; None once it is no such table.
 
-    Asking for the shape also points the code at the array that is there now, when it is
-    another one than was last seen. The shape is asked for whenever the code is checked
-    against the model, which is before the code runs.
+    Asking for the shape also points the code at the array that is there now. The shape
+    is asked for whenever the code is checked against the model, which is before the code
+    runs. ``readers`` are the compiled functions of one program that read the table, each
+    with its number for it: every one is compared with the array and with where its
+    numbers lie, so that neither another array nor the same array moved goes unseen.
     """
 
-    __slots__ = ("owner", "name", "index", "seen")
+    __slots__ = ("owner", "name", "index", "readers")
 
-    def __init__(self, owner, name, index, seen=None):
+    def __init__(self, owner, name, index):
         self.owner = owner
         self.name = name
         self.index = index
-        self.seen = seen
+        self.readers = ()
 
     @property
     def shape(self):
@@ -356,9 +358,12 @@ class TableShape:
                 return None
         if not lies_ready(value):
             return None
-        if value is not self.seen:
-            tables.moved(self.owner, self.name, self.index)
-            self.seen = value
+        if self.readers:
+            address = value.__array_interface__["data"][0]
+            for function, place in self.readers:
+                held = function.tables[place][3]
+                if (held is not value or function.addresses[place] != address) and held.shape == value.shape:
+                    function.point(place, value)
         return value.shape
 
 
@@ -610,6 +615,25 @@ class Context:
             return
         self._guard(_Namespace(namespace), name, value)
 
+    def global_value(self, reader, namespace, name, value):
+        """A global, or what a module holds under ``name``: taken as fixed, or read as the code
+        runs once it was seen to get another value between two solves."""
+        holder = self.varying.get((id(namespace), name)) if self.varying else None
+        if type(holder) is _Namespace:
+            kinds = None
+            if type(value) in _READ_NUMBERS:
+                self.varying_reads += 1
+                return self.attribute_slot(reader, holder, name)
+            if lies_ready(value):
+                self.varying_reads += 1
+                return self.table(reader, holder, name)
+            kinds = item_kinds(value)
+            if kinds is not None:
+                self.varying_reads += 1
+                return self.items(reader, holder, name, kinds)
+        self.guard_global(namespace, name, value)
+        return value
+
     def _guard(self, owner, name, value):
         key = (id(owner) if not isinstance(owner, _Namespace) else id(owner.namespace), name)
         if key in self.guards:
@@ -646,10 +670,16 @@ class Context:
     def lookup(self, reader, owner, name):
         """Python's attribute lookup, running properties and ``__getattr__`` through the reader."""
         if isinstance(owner, (types.ModuleType,)):
-            value = getattr(owner, name)
-            return value
+            # A number or a table a module holds can get another value, like a global.
+            return self.global_value(reader, owner.__dict__, name, getattr(owner, name))
         if isinstance(owner, type):
-            return getattr(owner, name)
+            value = getattr(owner, name)
+            for klass in owner.__mro__:
+                if name in klass.__dict__:
+                    if _plain_value(klass.__dict__[name]):
+                        self._guard(owner, name, value)
+                    break
+            return value
         kind = type(owner)
         descriptor = None
         for klass in kind.__mro__:
@@ -687,12 +717,13 @@ class Context:
                         self.varying_reads += 1
                         return self.attribute_slot(reader, owner, name)
                 elif self.varying and (id(owner), name) in self.varying:
-                    if lies_ready(value):
+                    kinds = None if lies_ready(value) else item_kinds(value)
+                    if kinds is not None or lies_ready(value):
                         self.varying_reads += 1
-                        return self.table(reader, owner, name)
-                    kinds = item_kinds(value)
-                    if kinds is not None:
-                        self.varying_reads += 1
+                        # Code that goes on to store the attribute is read again, from a slot.
+                        self.known_reads.add((id(owner), name))
+                        if kinds is None:
+                            return self.table(reader, owner, name)
                         return self.items(reader, owner, name, kinds)
                 if not isinstance(owner, (LocalList, LocalDict)):
                     self._guard(owner, name, value)
@@ -701,7 +732,11 @@ class Context:
         if descriptor is not None:
             if python_method(descriptor, "__get__") is not None:
                 return reader.inline(python_method(descriptor, "__get__"), [descriptor, owner, kind], {})
-            return getattr(owner, name)
+            value = getattr(owner, name)
+            if _plain_value(descriptor):
+                # A value the class holds: the class can be given another, and so can the object.
+                self._guard(owner, name, value)
+            return value
         getattr_function = python_method(owner, "__getattr__")
         if getattr_function is not None:
             return reader.inline(getattr_function, [owner, name], {})
@@ -944,7 +979,7 @@ class Context:
         if place is None:
             place = self._table_places[key] = len(self.tables)
             self.tables.append((owner, name, index, value))
-            self.guards[key + ("table",)] = Guard(TableShape(owner, name, index, value), "shape", value.shape, None)
+            self.guards[key + ("table",)] = Guard(TableShape(owner, name, index), "shape", value.shape, None)
         pointer = self.constant_pointer(reader.code, place, "table")
         return Array("f", value.shape, pointer, None, readonly=True)
 
@@ -1082,13 +1117,23 @@ def _changes_between_steps(guard):
 
 
 class _Namespace:
-    """A module's globals, so they can be guarded like attributes."""
+    """A module's globals, so they can be guarded, and read as the code runs, like attributes."""
 
     def __init__(self, namespace):
         self.namespace = namespace
 
     def get(self, name):
         return self.namespace.get(name, _MISSING)
+
+    def __getattr__(self, name):
+        try:
+            return self.__dict__["namespace"][name]
+        except KeyError:
+            raise AttributeError(name) from None
+
+
+# Globals with these names are not read through a ``_Namespace``: it has attributes of its own by them.
+_OWN_NAMES = frozenset(("namespace", "get"))
 
 
 def check(guard):
@@ -1110,11 +1155,17 @@ def check(guard):
     return _same(current, guard.value)
 
 
+def _plain_value(value):
+    """Whether a class holds ``value`` as a value: not a method, a property or another class."""
+    return not (hasattr(type(value), "__get__")
+                or isinstance(value, (type, types.ModuleType, types.BuiltinFunctionType)))
+
+
 def _holds_containers(value, depth=0):
-    """True for a tuple with a list, dictionary or set somewhere inside."""
+    """True for a tuple with a list, dictionary, set or array somewhere inside: it counts by its contents."""
     for item in value:
         kind = type(item)
-        if kind in (list, dict, set, frozenset):
+        if kind in (list, dict, set, frozenset, np.ndarray):
             return True
         if kind is tuple and depth < 8 and _holds_containers(item, depth + 1):
             return True

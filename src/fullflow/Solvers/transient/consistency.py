@@ -8,7 +8,7 @@ import time
 import numpy as np
 from scipy.optimize import least_squares
 
-from fullflow.Engine.runtime import engine_enabled, resume, suspend
+from fullflow.Engine.runtime import checked_this_solve, engine_enabled, resume, suspend
 from fullflow.Exceptions import FullFlowError, SensorDataStop, TransientStepError
 from fullflow.Solvers.equation_scaling import EquationScaling
 from fullflow.Solvers.jacobian import JacobianStructure
@@ -186,7 +186,7 @@ class ConsistencySolver:
             np.nan if value is None else value for value in references]
         formulas = self._formula_entry(cache, compiled)
         # Every assumption is checked once per solve, as for a step.
-        if not compiled.load(0.0, every=cache.__dict__.get("_checked_compiled") is not compiled):
+        if not compiled.load(0.0, every=not checked_this_solve(cache, compiled)):
             return None
         cache._checked_compiled = compiled
         base = np.asarray([float(state.value) for state in compiled.unknowns])
@@ -296,7 +296,8 @@ class ConsistencySolver:
         if found is None:
             return None
         entry, states, slots, kinds, context = found
-        if not context.guards_hold(False) or not compiled.call_entry(entry):
+        every = cache.__dict__.get("_entries_checked") is not compiled
+        if not context.guards_hold(every) or not compiled.call_entry(entry):
             return None
         values = compiled.buffers["values"]
         found = {}
@@ -332,7 +333,7 @@ class ConsistencySolver:
             return None
         compiled.consistency_inputs.references[:] = [
             np.nan if value is None else value for value in references]
-        checked = cache.__dict__.get("_checked_compiled") is compiled
+        checked = checked_this_solve(cache, compiled)
         if not compiled.load(0.0, every=not checked):
             return None
         place = {id(state): j for j, state in enumerate(compiled.unknowns)}

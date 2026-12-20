@@ -523,20 +523,29 @@ class Lane:
 
     def _ready_special(self, nominal_dt, state_settings):
         """Whether single steps can be taken on the buffers from here."""
-        from fullflow.Engine.runtime import compiled_program
+        from fullflow.Engine.runtime import compiled_program, entries_checked, forget_compiled
 
         cache, compiled, context = self.cache, self.compiled, self.rates
         if self.solver._cache() is not cache:
             return False
         if context is not None and (context.hold or context.linear is not None):
             return False
-        if cache.__dict__.get("_checked_compiled") is not compiled:
+        if cache.__dict__.get("_unfit_entries") is compiled:
+            # Found out of date earlier in this solve and kept all the same: Python takes the steps.
+            return False
+        if cache.__dict__.get("_checked_compiled") is not compiled or not entries_checked(cache, compiled):
             # Every assumption is checked once per solve, as the first general step does.
             if compiled_program(cache, state_settings.max_passes, state_settings.tolerance,
                                 nominal_dt) is not compiled:
                 return False
             if not compiled.assumptions_hold(True):
+                # The residual fits the model and an entry does not. The code is given up, to be
+                # made again with what changed read as it runs; where it is kept, its entries
+                # stay unused until the next solve looks again.
+                if not forget_compiled(cache, compiled):
+                    cache._unfit_entries = compiled
                 return False
+            cache._entries_checked = compiled
             self._checked_entries = shared_arrays.sharing(compiled)
             return True
         return compiled.assumptions_hold(False)
@@ -573,6 +582,8 @@ class Lane:
         if not all(c.guards_hold(every) for c in compiled.entry_contexts):
             return False
         self._checked_entries = sharing
+        if every:
+            cache._entries_checked = compiled
         return True
 
     def _steps(self, t_final, nominal_dt, rtol, breakpoints, summary, history):
@@ -1073,7 +1084,7 @@ class Lane:
         try:
             contexts = self.probe_contexts + ([self._probe_entries[tuple(map(id, bases))][2]]
                                               if entry is not None else [])
-            if not all(c.guards_hold(every) for c in contexts):
+            if not all(c.guards_hold(every or not self._entries_checked()) for c in contexts):
                 self.probe_reason = "guards"
                 return None
             if not compiled.load(h0, every=every) or layout.soft_failed:
@@ -1217,7 +1228,7 @@ class Lane:
         compiled, cache = self.compiled, self.cache
         if not ENABLED or self.solver._cache() is not cache or cache.__dict__.get("_checked_compiled") is not compiled:
             return None
-        if self.instant is None or not self.instant_context.guards_hold(False):
+        if self.instant is None or not self.instant_context.guards_hold(not self._entries_checked()):
             return None
         slots = self.__dict__.get("_instant_slots")
         if slots is None:
@@ -1290,7 +1301,7 @@ class Lane:
                 context.trial, context.h = True, dt
             try:
                 if state["keep"] is None:
-                    if (not all(c.guards_hold(False) for c in self.trial_contexts)
+                    if (not all(c.guards_hold(not self._entries_checked()) for c in self.trial_contexts)
                             or not compiled.load(dt, every=False) or layout.soft_failed):
                         return None
                     state["keep"] = (values.copy(), buffers["previous"].copy(), buffers["second"].copy())
@@ -1512,6 +1523,10 @@ class Lane:
                        for column, kind in zip(tracked, types)]
             history.add_tracked(TrackedBlock(owner, names, columns, steps.times.copy()))
         return count
+
+    def _entries_checked(self):
+        """Whether the entries' assumptions were all checked since this solve started."""
+        return self.cache.__dict__.get("_entries_checked") is self.compiled
 
     def _part(self, function, arguments):
         """A compiled entry that is one part of accepting a step; its assumptions are kept apart."""

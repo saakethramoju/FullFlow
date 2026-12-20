@@ -376,7 +376,7 @@ def _compiled_program(cache, max_passes: int, tolerance: float, dt: float):
         return None
     program = compiled.program
     # Every assumption is checked once per solve; between steps, only those the solver can change.
-    checked = cache.__dict__.get("_checked_compiled") is compiled
+    checked = checked_this_solve(cache, compiled)
     if compiled.load(dt, every=not checked):
         cache._checked_compiled = compiled
         return compiled
@@ -429,9 +429,27 @@ def forget_compiled(cache, compiled):
             return False
         cache._compiled_rebuilds = rebuilds + 1
     for name in ("_compiled_transient", "_compiled_reason", "_plain_steps", "_plain_steps_reason",
-                 "_lanes", "_checked_compiled", "_early_steps"):
+                 "_lanes", "_checked_compiled", "_entries_checked", "_early_steps"):
         cache.__dict__.pop(name, None)
     return True
+
+
+def checked_this_solve(cache, compiled) -> bool:
+    """Whether the residual's assumptions were all checked since this solve started.
+
+    Never so where a component has code of its own that the solver calls between steps:
+    that code can change anything the model holds, so every step looks again.
+    """
+    return cache.__dict__.get("_checked_compiled") is compiled and not solver_hooks(cache)
+
+
+def entries_checked(cache, compiled) -> bool:
+    """Whether every assumption of ``compiled``'s step entries was checked since this solve started.
+
+    ``_checked_compiled`` says so of the residual alone. An entry that is used before
+    the entries were checked together checks its own assumptions in full.
+    """
+    return cache.__dict__.get("_entries_checked") is compiled
 
 
 def _reschedule(cache, program, missed):
@@ -458,6 +476,8 @@ def _reschedule(cache, program, missed):
 def check_compiled_again(cache):
     """Check every assumption of the compiled code at its next use, as model code may have run."""
     cache.__dict__.pop("_checked_compiled", None)
+    cache.__dict__.pop("_entries_checked", None)
+    cache.__dict__.pop("_unfit_entries", None)
     entry = cache.__dict__.get("_compiled_transient")
     if entry is not None and entry[1] is not None:
         entry[1].forget_outside()

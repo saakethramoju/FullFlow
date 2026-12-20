@@ -11,7 +11,6 @@ import json
 import h5py
 import numpy as np
 
-from fullflow.Engine import tables
 from fullflow.Exports.HDF5 import dataset_names, hdf5_filename, safe_group_name
 from fullflow.Exceptions import MapLoadError, MapRangeError
 from fullflow.System import Component, State
@@ -481,17 +480,6 @@ class Map(Component):
         self.outputs.value = output_maps
         self._group = group
 
-    def _point_code(self) -> None:
-        """Have compiled code read the tables the Map holds now.
-
-        They are other arrays after another group was read, and after a restore
-        put back the tables of the point it returns to.
-        """
-        tables.moved(self, "_table")
-        tables.moved(self, "_limits")
-        for index in range(len(self._axes)):
-            tables.moved(self, "_axes", index)
-
     @classmethod
     def _read_axes_group(
         cls,
@@ -744,4 +732,3 @@ def follow_groups(network) -> None:
     """
     for found in network.__dict__.get("_group_maps", ()):
         found._follow_group()
-        found._point_code()

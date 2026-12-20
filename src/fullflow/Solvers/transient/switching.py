@@ -594,7 +594,8 @@ class Switching:
                     context.known[key] = _zero_like(_current(self.bases[base]))
         try:
             # Every assumption is checked once per solve; later only what the solver can change.
-            first = cache.__dict__.get("_checked_compiled") is not compiled
+            first = (cache.__dict__.get("_checked_compiled") is not compiled
+                     or cache.__dict__.get("_entries_checked") is not compiled)
             # Nothing but the solver has run since ``initialize`` checked them.
             fresh, self.fresh = self.fresh and not every and not first, False
             if first:
@@ -611,7 +612,7 @@ class Switching:
         finally:
             if unknown is not None:
                 context.known = unknown
-        cache._checked_compiled = compiled
+        cache._checked_compiled = cache._entries_checked = compiled
         self.lower, self.upper = cache.lower_bound_array(), cache.upper_bound_array()
         lane.put("lower", self.lower)
         lane.put("upper", self.upper)

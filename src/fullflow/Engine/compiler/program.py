@@ -15,7 +15,6 @@ from .emit import DP, I32, I64, Array, Emitter, Scalar, Unsupported, scrap
 from .library import Library
 from .reader import Reader, describe
 from . import dependence, drivers, outside
-from fullflow.Engine import tables as _tables
 
 # Directions differentiated together in one call.
 LANES = 8
@@ -135,15 +134,17 @@ class Function:
         # what a thorough build of quick code is linked with.
         self.links = dict(links or {})
         self.python = python
-        # Arrays the code reads where they lie: [owner, name, index, the array it points at now].
+        # Arrays the code reads where they lie: [owner, name, index, the array it points at now],
+        # and where the numbers of each lay when the code was pointed at it.
         self.tables = [list(found) for found in tables]
-        for place, (owner, attribute, index, array) in enumerate(self.tables):
-            _tables.reads(owner, attribute, index, self, place, array.shape)
+        self.addresses = [found[3].ctypes.data for found in self.tables]
 
     def point(self, place, array):
         """Read table ``place`` from ``array`` from now on."""
+        address = array.ctypes.data
         self.tables[place][3] = array
-        self.library.set_pointer(f"table_{place}", array.ctypes.data)
+        self.addresses[place] = address
+        self.library.set_pointer(f"table_{place}", address)
 
 
 class CompiledTransient:
@@ -172,6 +173,7 @@ class CompiledTransient:
                     self.component_drivers[id(component)] = driver
         self.layout = Layout()
         self.layout.live_buffers = lambda: self.__dict__.get("buffers")
+        self.table_readers = {}     # (id(owner), name, index) of a table read in place -> [(function, its number for it)]
         self.python_steps = {}      # step index -> reason it runs in Python
         self.python_branches = []   # why branches that return to Python when taken could not compile
         self.entry_contexts = []    # assumptions of extra entries, checked by their users
@@ -407,7 +409,14 @@ class CompiledTransient:
         # The text's objects are many and refer to each other: nothing may hold on to them.
         context.release()
         self._pointers = None
-        return self._made(Function(library_code, "run", context.constants, context.links, python, context.tables))
+        function = self._made(Function(library_code, "run", context.constants, context.links, python, context.tables))
+        # Whatever checks the shape of a table points every function of this program that reads it.
+        for place, (owner, name, index, _) in enumerate(context.tables):
+            key = (id(owner), name, index)
+            readers = self.table_readers.setdefault(key, [])
+            readers.append((function, place))
+            context.guards[key + ("table",)].owner.readers = readers
+        return function
 
     @staticmethod
     def _discard(read):
@@ -1196,21 +1205,26 @@ class CompiledTransient:
         return {id(guard.owner) for guard in saved[1] if not check(guard)}
 
     def changed_attributes(self):
-        """Plain attributes read as fixed that have other numbers now, as {(id(owner), name): owner}.
+        """Plain attributes and globals read as fixed that have other numbers now, as {(id(owner), name): owner}.
+
+        A global is named by its module's dictionary and held by the ``_Namespace`` that reads it.
 
         Only what code can read as it runs counts: a float, a bool, a contiguous
         array of floats, or a tuple of these. Attributes that were found before are
         left out: where the code still reads one of those as fixed, it cannot read
         it any other way.
         """
-        from .context import _READ_NUMBERS, check, item_kinds, lies_ready
+        from .context import _OWN_NAMES, _READ_NUMBERS, _Namespace, check, item_kinds, lies_ready
 
         known = self.cache.__dict__.get("_varying_attributes") or ()
         found = {}
         for context in self.contexts + tuple(self.entry_contexts):
             reads = context.known_reads
             for key, guard in context.guards.items():
-                if key not in reads or key in known or key in found:
+                if key in known or key in found:
+                    continue
+                if key not in reads and not (type(guard.owner) is _Namespace and guard.name not in _OWN_NAMES):
+                    # Neither a plain attribute of an object nor a global.
                     continue
                 before = guard.value
                 try:

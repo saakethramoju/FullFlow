@@ -997,9 +997,7 @@ class Reader:
         if name in frame.closure:
             return frame.closure[name]
         if name in frame.globals:
-            value = frame.globals[name]
-            self.context.guard_global(frame.globals, name, value)
-            return value
+            return self.context.global_value(self, frame.globals, name, frame.globals[name])
         if hasattr(builtins, name):
             return getattr(builtins, name)
         raise Unsupported(f"unknown name {name}")

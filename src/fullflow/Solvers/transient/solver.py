@@ -468,9 +468,10 @@ class Transient:
         if state_settings is not None:
             entry = cache.__dict__.get("_compiled_transient")
             compiled = entry[1] if entry is not None else None
-            if changed and compiled is not None and compiled.changed_states():
-                # A State the code was made around has a new value since the last solve: the code
-                # is made again here, with that State read when it runs, as the first code was.
+            if changed and compiled is not None:
+                # Something the code was made around has changed since the last solve: the code
+                # is made again here, with what changed read when it runs where that can be, as
+                # the first code was. Where it is kept instead, Python starts this solve.
                 from fullflow.Engine.runtime import forget_compiled
 
                 if forget_compiled(cache, compiled):
