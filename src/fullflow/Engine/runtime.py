@@ -193,6 +193,8 @@ def built_program(cache, max_passes: int, tolerance: float):
         # Made before, or found before that it cannot be made.
         return entry[1]
     with building():
+        # What an earlier run saw a study change is read as the code runs from the start.
+        _kept_reads(cache)
         # What an earlier run of this model found its trace to miss puts the components
         # in their order before the code is read, so that it is read once.
         hint = _kept_order(cache, program)
@@ -317,6 +319,57 @@ def _kept_order(cache, program):
     return found if found.reads or found.writes else None
 
 
+def _reads_key(cache):
+    """A name for what a study changes in this model: the same at every run of its script."""
+    return _order_key(cache)[:-len("-order")] + "-reads"
+
+
+def _keep_reads(cache) -> None:
+    """Keep, for the next run of this model, which plain attributes of its components were seen to change.
+
+    A component is named by its place in the network. What other objects hold is
+    left out, and found again by the run that changes it.
+    """
+    from .compiler import cache as kept
+
+    places = {id(component): index for index, component in enumerate(cache.component_list)}
+    rows = {(places[key[0]], key[1]) for key in cache.__dict__.get("_varying_attributes", ()) if key[0] in places}
+    if not rows:
+        return
+    known = kept.note(_reads_key(cache)) or {}
+    try:
+        rows.update((int(place), str(name)) for place, name in known.get("reads", ()))
+    except (TypeError, ValueError):
+        pass
+    kept.keep_note(_reads_key(cache), {"reads": [list(row) for row in sorted(rows)]})
+
+
+def _kept_reads(cache) -> None:
+    """Mark what ``_keep_reads`` kept in an earlier run, where this model still has it.
+
+    A mark only says how an attribute is read. Reading as the code runs what never
+    changes gives the same numbers, so a note that is out of date does no harm.
+    """
+    from .compiler import cache as kept
+    from .compiler.context import _READ_NUMBERS, item_kinds, lies_ready
+
+    record = kept.note(_reads_key(cache))
+    if not record:
+        return
+    components = cache.component_list
+    marks = {}
+    try:
+        for place, name in record.get("reads", ()):
+            component = components[int(place)]
+            value = getattr(component, "__dict__", {}).get(str(name))
+            if type(value) in _READ_NUMBERS or lies_ready(value) or item_kinds(value) is not None:
+                marks[(id(component), str(name))] = component
+    except (IndexError, TypeError, ValueError):
+        return
+    if marks:
+        cache.__dict__.setdefault("_varying_attributes", {}).update(marks)
+
+
 def _compiled_program(cache, max_passes: int, tolerance: float, dt: float):
     compiled = built_program(cache, max_passes, tolerance)
     if compiled is None:
@@ -359,6 +412,8 @@ def read_what_changed(cache, compiled):
     attributes = compiled.changed_attributes()
     if attributes:
         cache.__dict__.setdefault("_varying_attributes", {}).update(attributes)
+        # A later run of the script starts with these read as its code runs.
+        _keep_reads(cache)
     return bool(states or attributes)
 
 

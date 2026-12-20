@@ -23,6 +23,20 @@ def route(request, monkeypatch):
     return request.param
 
 
+@pytest.fixture(autouse=True)
+def notes_of_its_own(tmp_path):
+    """What a study was seen to change is kept for the next run of its script. Each test starts without."""
+    try:
+        from fullflow.Engine.compiler import cache
+    except ImportError:
+        yield
+        return
+    before = cache.FOLDER
+    cache.FOLDER = tmp_path
+    yield
+    cache.FOLDER = before
+
+
 @pytest.fixture
 def builds(monkeypatch):
     """One entry for each time code is made for a model."""
@@ -167,6 +181,57 @@ def test_a_model_that_never_changes_reads_nothing_as_it_runs(builds):
         assert last(solver) == first
     assert len(builds) == made
     assert not solver._cache().__dict__.get("_varying_attributes")
+
+
+def test_a_later_run_of_the_script_reads_what_changed_from_its_first_solve(builds):
+    changes = [nothing] + [lambda part, k=k: (gain(1.0 + 0.1 * k)(part), another_table(2.0 - 0.1 * k)(part))
+                           for k in range(1, 5)]
+    expected = in_python(reads, changes)
+    found, solver, made = study(reads, changes, builds)
+    assert found == pytest.approx(expected, rel=1e-12)
+    # Another run of the same script: a new model and a new solver, with the notes the first run left.
+    del builds[:]
+    network, part = reads()
+    solver = Transient(network)
+    start = network.snapshot()
+    answers = []
+    for number, change in enumerate(changes):
+        if number == 1:
+            del builds[:]
+        network.restore(start)
+        change(part)
+        answers.append(last(solver))
+    assert answers == pytest.approx(expected, rel=1e-12)
+    # The first solve made code that reads the number and the table as it runs: the first change made none.
+    assert not builds
+    assert {name for _, name in solver._cache().__dict__["_varying_attributes"]} == {"gain", "_table"}
+
+
+def test_a_note_that_no_longer_fits_the_model_does_no_harm(monkeypatch):
+    pytest.importorskip("llvmlite")
+    from fullflow.Engine.compiler import cache as kept
+
+    original = kept.note
+
+    def spoiled(key):
+        if key.endswith("-reads"):
+            # A name the component does not have, a component that is not there, nonsense, and a real one.
+            return {"reads": [[0, "missing"], [99, "gain"], [0, "points"], [0, "gain"]]}
+        return original(key)
+
+    monkeypatch.setattr(kept, "note", spoiled)
+    changes = [nothing] + [gain(1.0 + 0.1 * k) for k in range(1, 4)]
+    expected = in_python(reads, changes)
+    network, part = reads()
+    solver = Transient(network)
+    start = network.snapshot()
+    for change, answer in zip(changes, expected):
+        network.restore(start)
+        change(part)
+        assert last(solver) == pytest.approx(answer, rel=1e-12)
+    monkeypatch.setattr(kept, "note", lambda key: {"reads": "nonsense"} if key.endswith("-reads") else original(key))
+    network, part = reads()
+    assert last(Transient(network)) == pytest.approx(expected[0], rel=1e-12)
 
 
 def test_a_restore_brings_back_the_table_of_the_snapshot(route):

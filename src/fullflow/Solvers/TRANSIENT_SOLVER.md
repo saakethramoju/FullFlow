@@ -185,13 +185,15 @@ The number a State holds is read when the code runs. Give a State another number
 
 FullFlow checks its compiled code rather than trusting it. Everything else the code was built around is compared with the network at the start of each solve: which objects are connected, options, tables, and plain numbers kept on a component instead of in a State. If one of those has changed, the model is compiled again.
 
+A study often changes such a plain attribute before every solve. The first time one changes, the new code reads it when it runs, as it reads a State, and no later change compiles anything. This works for a number, an array of floats, and a tuple of these, such as a table a component worked out once and kept. An array has to keep its shape. Anything else, such as a whole number that sets a loop count, a list, or an array of another shape, is compiled again each time it changes. After four such changes the model is solved in Python.
+
 Each timestep is solved by Newton's method with Broyden updates. The Jacobian is built by finite differences of the compiled equations. The matrix is reused across steps, adjusted when `dt` changes, and rebuilt when convergence slows. A step that this cannot close is handed to the general solver below, which uses the same acceptance test.
 
 #### The cache folder
 
 Compiling takes from a fraction of a second to a few seconds. The result is kept so that the next run of the same model loads it instead. Everything is in one folder, `fullflow_cache`, in the directory Python was started from. A note inside says what it is, and the folder keeps itself out of Git.
 
-The folder also holds the notes about how long each script's solve took, and about the order its components were found to need, in `notes`. They are a few numbers each. A note that no longer fits its model costs a little time and changes no result.
+The folder also holds the notes about how long each script's solve took, about the order its components were found to need, and about which plain attributes a study was seen to change, in `notes`. They are a few numbers each. A note that no longer fits its model costs a little time and changes no result.
 
 The folder holds at most 256 MB; the files used longest ago are removed first. It is safe to delete at any time. If it cannot be written, FullFlow compiles on every run that is long enough to need it. Changing the numbers of States in a script does not compile again. Adding, removing or rewiring components does.
 
