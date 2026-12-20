@@ -188,6 +188,10 @@ def built_program(cache, max_passes: int, tolerance: float):
     if not jit.available():
         return None
     program = evaluation_program(cache, max_passes, tolerance)
+    entry = cache.__dict__.get("_compiled_transient")
+    if entry is not None and entry[0] is program:
+        # Made before, or found before that it cannot be made.
+        return entry[1]
     with building():
         # What an earlier run of this model found its trace to miss puts the components
         # in their order before the code is read, so that it is read once.
@@ -323,12 +327,9 @@ def _compiled_program(cache, max_passes: int, tolerance: float, dt: float):
     if compiled.load(dt, every=not checked):
         cache._checked_compiled = compiled
         return compiled
-    # A value the code was compiled for has changed. States that change are read
-    # as values from now on; other changes compile again a few times at most.
-    changed = compiled.changed_states()
-    if changed:
-        cache.__dict__.setdefault("_varying_states", set()).update(changed)
-    else:
+    # A value the code was compiled for has changed. What changes is read as the code
+    # runs from now on; changes of another kind compile again a few times at most.
+    if not read_what_changed(cache, compiled):
         rebuilds = cache.__dict__.get("_compiled_rebuilds", 0)
         if rebuilds >= 4:
             return None
@@ -344,16 +345,30 @@ def _compiled_program(cache, max_passes: int, tolerance: float, dt: float):
     return compiled
 
 
+def read_what_changed(cache, compiled):
+    """Have the next code read as it runs what ``compiled`` took as fixed and found changed.
+
+    That is States, and numbers and tables of floats that components hold as plain
+    attributes. True when there is something of the kind: code made now also fits the
+    values these take later. False when the change is of another kind, such as a list
+    or a whole number, which new code would take as fixed again.
+    """
+    states = compiled.changed_states()
+    if states:
+        cache.__dict__.setdefault("_varying_states", set()).update(states)
+    attributes = compiled.changed_attributes()
+    if attributes:
+        cache.__dict__.setdefault("_varying_attributes", {}).update(attributes)
+    return bool(states or attributes)
+
+
 def forget_compiled(cache, compiled):
     """Drop compiled code whose assumptions no longer hold; False when it is kept instead.
 
-    States that changed are read as values by the next code. Other changes
-    make new code a few times at most, after which Python evaluates.
+    What changed is read by the next code as it runs, where code can read it so.
+    Other changes make new code a few times at most, after which Python evaluates.
     """
-    changed = compiled.changed_states()
-    if changed:
-        cache.__dict__.setdefault("_varying_states", set()).update(changed)
-    else:
+    if not read_what_changed(cache, compiled):
         rebuilds = cache.__dict__.get("_compiled_rebuilds", 0)
         if rebuilds >= 4:
             return False

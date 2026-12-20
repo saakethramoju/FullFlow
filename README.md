@@ -1690,6 +1690,24 @@ can be changed freely between runs. Arbitrary external state, including module
 globals, external random generators, or open resource handles, is not
 necessarily rewound and must be managed by the application.
 
+A State is the best place for an input that changes from run to run. A custom
+Component may also hold numbers and tables as plain attributes, such as
+`self.table = np.array(...)`, and a study may change them after `restore()`:
+
+```python
+for table in tables:
+    network.restore(initial)
+    tank.table = table          # or tank.table[:] = table
+    result = solver.solve(dt=0.02, t_final=4.0, history="minimal", store={"Level [m]": "final"})
+```
+
+FullFlow notices the first change and compiles the model once more. From then
+on it reads these attributes where they are, so changing them costs nothing.
+This holds for a number, an array of floats, and a tuple of these. Keep the
+shape of each array the same from run to run. An array of another shape, a
+whole number that sets a size or a loop count, or a list is compiled again each
+time it changes, and after a few such changes the model is solved in Python.
+
 When the same `Transient` instance is reused, FullFlow verifies the current
 State graph and equation layout before retaining prepared solver metadata.
 Changes that invalidate the layout trigger reconstruction; numerical Jacobians,

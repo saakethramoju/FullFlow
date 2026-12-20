@@ -85,6 +85,7 @@ class SteadyRows:
         self.build_seconds = 0.0
         self.rebuilds = 0
         self.varying = set()        # ids of States whose values changed after code was made for them
+        self.varying_attributes = {}    # the same for plain attributes: (id(owner), name) -> owner
         self.loaded = False         # the buffers hold the network's values
         self.checked = False        # every assumption was checked in this solve
         self.ahead = False          # the buffers hold values the network does not
@@ -119,8 +120,7 @@ class SteadyRows:
                tuple(map(id, cache.iteration_variables)), max_passes, tolerance)
         cache._engine_evaluation = (key, program)
         if self.compiled is not None:
-            if self.varying:
-                cache.__dict__.setdefault("_varying_states", set()).update(self.varying)
+            self._read_as_it_runs(cache)
         elif self.choice is None and self.python_seconds >= self.expected(program):
             self.due = True
 
@@ -135,6 +135,7 @@ class SteadyRows:
         self.due = False
         self.loaded = self.checked = self.ahead = False
         self.varying = set()
+        self.varying_attributes = {}
 
     def finished(self, cache):
         """A solve ended: keep its schedule and its time, and choose once both ways were timed."""
@@ -228,6 +229,13 @@ class SteadyRows:
         self.used = True
         return rows
 
+    def _read_as_it_runs(self, cache):
+        """Tell a cache what earlier solves saw change; a steady solve may start with a new cache."""
+        if self.varying:
+            cache.__dict__.setdefault("_varying_states", set()).update(self.varying)
+        if self.varying_attributes:
+            cache.__dict__.setdefault("_varying_attributes", {}).update(self.varying_attributes)
+
     def _build(self, cache, max_passes, tolerance):
         from . import runtime
         from .compiler import jit
@@ -237,8 +245,7 @@ class SteadyRows:
             self.reason = "llvmlite is not installed, so nothing is compiled"
             return None
         began = time.perf_counter()
-        if self.varying:
-            cache.__dict__.setdefault("_varying_states", set()).update(self.varying)
+        self._read_as_it_runs(cache)
         compiled = runtime.built_program(cache, max_passes, tolerance)
         self.build_seconds += time.perf_counter() - began
         if compiled is None:
@@ -262,12 +269,11 @@ class SteadyRows:
         if compiled.load(0.0, every=not self.checked):
             self.loaded = self.checked = True
             return True
-        # A value the code was made for has changed. States that change are read as
-        # values by the next code; other changes make new code a few times at most.
-        changed = compiled.changed_states()
-        if changed:
-            self.varying |= changed
-            cache.__dict__.setdefault("_varying_states", set()).update(changed)
+        # A value the code was made for has changed. What changes is read by the next code
+        # as it runs; changes of another kind make new code a few times at most.
+        if runtime.read_what_changed(cache, compiled):
+            self.varying.update(cache.__dict__.get("_varying_states", ()))
+            self.varying_attributes.update(cache.__dict__.get("_varying_attributes", ()))
         else:
             self.rebuilds += 1
             if self.rebuilds > _REBUILDS:

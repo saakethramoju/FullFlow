@@ -380,6 +380,7 @@ class CompiledTransient:
         })
         context.tangent_slots = tangent_slots
         context.fixed = self.fixed
+        context.varying = self.cache.__dict__.get("_varying_attributes") or None
         library = Library(context)
         library.component_drivers = self.component_drivers
         library.pointers = pointers
@@ -527,7 +528,8 @@ class CompiledTransient:
             if compiled is not None:
                 return compiled
         # What events change is read when the code runs, so the code still fits after
-        # an event; code that needs it fixed reads it fixed.
+        # an event, and so is what was seen to change between solves; code that needs
+        # them fixed reads them fixed.
         runtime_numbers = _changed_by_events
         attempt = 0
         while attempt < 2:
@@ -539,6 +541,8 @@ class CompiledTransient:
             before = set(self.layout.slots)
             dt = code.load(Array("f", (1,), pointers["scalars"]), 0)
             dt.numpy = False
+            if runtime_numbers is None:
+                context.varying = None
             try:
                 reader.call(function, list(arguments))
                 # Code that made slots of its own depends on more than its name says.
@@ -600,16 +604,8 @@ class CompiledTransient:
                 else:
                     mark = code.mark()
                     context_mark = context.mark()
-                    try:
-                        order = self._one_pass_order(reader, arguments[0]) if call is drivers.cyclic else None
-                        if order is None:
-                            reader.call(call, list(arguments))
-                        else:
-                            for member in order:
-                                reader.call(arguments[0].calls[member], [])
-                    except Unsupported as error:
-                        if width and isinstance(error, outside.NoDerivatives):
-                            raise CompileFailure(str(error)) from None
+                    error = self._read_step(reader, context, call, arguments, width)
+                    if error is not None:
                         code.reset(mark)
                         context.reset(context_mark)
                         self.python_steps[index] = describe(error)
@@ -640,6 +636,41 @@ class CompiledTransient:
         except Unsupported as error:
             raise CompileFailure(describe(error)) from None
         return module, code, context
+
+    def _read_step(self, reader, context, call, arguments, width):
+        """Read one step into the code; the ``Unsupported`` that stopped it, or None.
+
+        A step that cannot read as it runs what was seen to change between solves is
+        read again with those numbers and tables as part of the code, as they were
+        before they were seen to change.
+        """
+        code = reader.code
+        mark, context_mark = code.mark(), context.mark()
+        varying, reads = context.varying, context.varying_reads
+        try:
+            while True:
+                try:
+                    order = self._one_pass_order(reader, arguments[0]) if call is drivers.cyclic else None
+                    if order is None:
+                        reader.call(call, list(arguments))
+                    else:
+                        for member in order:
+                            reader.call(arguments[0].calls[member], [])
+                    return None
+                except Unsupported as error:
+                    if width and isinstance(error, outside.NoDerivatives):
+                        raise CompileFailure(str(error)) from None
+                    if context.varying is None or context.varying_reads == reads:
+                        return error
+                    code.reset(mark)
+                    context.reset(context_mark)
+                    if not width:
+                        # What the discarded reading read and stored is not what the step does.
+                        self.layout.step_log.clear()
+                        context.read_log.clear()
+                    context.varying = None
+        finally:
+            context.varying = varying
 
     def _consistency(self, code, context, library, reader, pointers):
         """Also write the consistency rows; without them consistency solves evaluate in Python."""
@@ -1163,6 +1194,40 @@ class CompiledTransient:
         if guards_hold(saved[2]):
             return set()
         return {id(guard.owner) for guard in saved[1] if not check(guard)}
+
+    def changed_attributes(self):
+        """Plain attributes read as fixed that have other numbers now, as {(id(owner), name): owner}.
+
+        Only what code can read as it runs counts: a float, a bool, a contiguous
+        array of floats, or a tuple of these. Attributes that were found before are
+        left out: where the code still reads one of those as fixed, it cannot read
+        it any other way.
+        """
+        from .context import _READ_NUMBERS, check, item_kinds, lies_ready
+
+        known = self.cache.__dict__.get("_varying_attributes") or ()
+        found = {}
+        for context in self.contexts + tuple(self.entry_contexts):
+            reads = context.known_reads
+            for key, guard in context.guards.items():
+                if key not in reads or key in known or key in found:
+                    continue
+                before = guard.value
+                try:
+                    now = getattr(guard.owner, guard.name)
+                except AttributeError:
+                    continue
+                if type(before) in _READ_NUMBERS:
+                    if type(now) not in _READ_NUMBERS:
+                        continue
+                elif type(before) is np.ndarray:
+                    if not lies_ready(now):
+                        continue
+                elif type(before) is not tuple or item_kinds(now) is None:
+                    continue
+                if not check(guard):
+                    found[key] = guard.owner
+        return found
 
     def store(self):
         """Write the values of the last evaluation back into the States.

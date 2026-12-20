@@ -15,7 +15,7 @@ import numpy as np
 from llvmlite import ir
 
 from fullflow.System.State import State
-from fullflow.Engine import shared_arrays
+from fullflow.Engine import shared_arrays, tables
 from fullflow.Engine.expressions import BinaryExpression, ValueReference
 
 from .emit import D, DP, I64, Array, Scalar, Unsupported
@@ -25,6 +25,8 @@ from . import outside
 
 _KIND = {float: "f", bool: "b", int: "i"}
 _FLOATS = frozenset((float,))
+# Numbers held as plain attributes that code can read as it runs, in place of taking them as fixed.
+_READ_NUMBERS = (bool, float, np.float64, np.bool_)
 # Attributes the solver changes between steps; they are read from slots.
 RUNTIME_ATTRIBUTES = frozenset({"_transient_dt"})
 _SLOT_ATTRIBUTES = {"_value": "values", "_previous": "previous", "_second_previous": "second"}
@@ -274,8 +276,47 @@ class OptionalNumber:
         return float("nan") if value is None else float(value)
 
 
-class TableShape:
-    """The shape of a table that compiled code reads where it lies; None once it is no such table."""
+def lies_ready(value):
+    """Whether compiled code can read ``value`` where it lies: a contiguous array of floats."""
+    return (type(value) is np.ndarray and value.dtype == np.float64 and value.flags.c_contiguous
+            and value.ndim > 0 and value.size > 0)
+
+
+def item_kinds(value):
+    """What each item of a tuple of tables and numbers is, or None for anything else.
+
+    Such a tuple is what a component keeps when it works something out once and uses
+    it until its inputs change. Code can read each item as it runs.
+    """
+    if type(value) is not tuple or not value:
+        return None
+    kinds = []
+    for item in value:
+        if lies_ready(item):
+            kinds.append("table")
+        elif type(item) in (bool, float, np.float64):
+            kinds.append(value_kind(item)[0])
+        else:
+            return None
+    return tuple(kinds)
+
+
+class ItemKinds:
+    """What the items of the tuple ``owner.name`` are; see ``item_kinds``."""
+
+    __slots__ = ("owner", "name")
+
+    def __init__(self, owner, name):
+        self.owner = owner
+        self.name = name
+
+    @property
+    def kinds(self):
+        return item_kinds(getattr(self.owner, self.name, None))
+
+
+class ItemNumber:
+    """The number at ``index`` of the tuple ``owner.name``."""
 
     __slots__ = ("owner", "name", "index")
 
@@ -285,6 +326,27 @@ class TableShape:
         self.index = index
 
     @property
+    def value(self):
+        return getattr(self.owner, self.name)[self.index]
+
+
+class TableShape:
+    """The shape of a table that compiled code reads where it lies; None once it is no such table.
+
+    Asking for the shape also points the code at the array that is there now, when it is
+    another one than was last seen. The shape is asked for whenever the code is checked
+    against the model, which is before the code runs.
+    """
+
+    __slots__ = ("owner", "name", "index", "seen")
+
+    def __init__(self, owner, name, index, seen=None):
+        self.owner = owner
+        self.name = name
+        self.index = index
+        self.seen = seen
+
+    @property
     def shape(self):
         value = getattr(self.owner, self.name, None)
         if self.index is not None:
@@ -292,9 +354,12 @@ class TableShape:
                 value = value[self.index]
             except (TypeError, IndexError, KeyError):
                 return None
-        if isinstance(value, np.ndarray) and value.dtype == np.float64 and value.flags.c_contiguous:
-            return value.shape
-        return None
+        if not lies_ready(value):
+            return None
+        if value is not self.seen:
+            tables.moved(self.owner, self.name, self.index)
+            self.seen = value
+        return value.shape
 
 
 class Guard:
@@ -483,6 +548,11 @@ class Context:
         self.known_reads = set()        # attributes read as fixed values
         # Float and bool attributes that ``runtime_numbers(owner, name)`` names are read when the code runs.
         self.runtime_numbers = None
+        # Plain attributes that were seen to get other numbers between two solves, as
+        # (id(owner), name) -> owner: their numbers and tables are read when the code runs
+        # too. ``varying_reads`` counts the reads that were made so.
+        self.varying = None
+        self.varying_reads = 0
         self.code = None
 
     def release(self):
@@ -610,9 +680,20 @@ class Context:
             except AttributeError:
                 value = _MISSING
             if value is not _MISSING:
-                if (self.runtime_numbers is not None and type(value) in (bool, float, np.float64, np.bool_)
-                        and self.runtime_numbers(owner, name)):
-                    return self.attribute_slot(reader, owner, name)
+                if type(value) in _READ_NUMBERS:
+                    if self.runtime_numbers is not None and self.runtime_numbers(owner, name):
+                        return self.attribute_slot(reader, owner, name)
+                    if self.varying and (id(owner), name) in self.varying:
+                        self.varying_reads += 1
+                        return self.attribute_slot(reader, owner, name)
+                elif self.varying and (id(owner), name) in self.varying:
+                    if lies_ready(value):
+                        self.varying_reads += 1
+                        return self.table(reader, owner, name)
+                    kinds = item_kinds(value)
+                    if kinds is not None:
+                        self.varying_reads += 1
+                        return self.items(reader, owner, name, kinds)
                 if not isinstance(owner, (LocalList, LocalDict)):
                     self._guard(owner, name, value)
                     self.known_reads.add((id(owner), name))
@@ -856,16 +937,38 @@ class Context:
         value = getattr(owner, name)
         if index is not None:
             value = value[index]
-        if not (isinstance(value, np.ndarray) and value.dtype == np.float64 and value.flags.c_contiguous):
+        if not lies_ready(value):
             raise Unsupported("a table that is not a contiguous array of floats")
         key = (id(owner), name, index)
         place = self._table_places.get(key)
         if place is None:
             place = self._table_places[key] = len(self.tables)
             self.tables.append((owner, name, index, value))
-            self.guards[key + ("table",)] = Guard(TableShape(owner, name, index), "shape", value.shape, None)
+            self.guards[key + ("table",)] = Guard(TableShape(owner, name, index, value), "shape", value.shape, None)
         pointer = self.constant_pointer(reader.code, place, "table")
         return Array("f", value.shape, pointer, None, readonly=True)
+
+    def items(self, reader, owner, name, kinds):
+        """The tuple ``owner.name`` of tables and numbers, each read as the code runs.
+
+        The code assumes how many items there are, what each is and the shape of
+        each table: another tuple of that make can take its place without new code.
+        """
+        key = (id(owner), name, "items")
+        if key not in self.guards:
+            self.guards[key] = Guard(ItemKinds(owner, name), "kinds", kinds, None)
+        found = []
+        views = self.layout.views
+        for index, kind in enumerate(kinds):
+            if kind == "table":
+                found.append(self.table(reader, owner, name, index))
+                continue
+            view = views.get((id(owner), name, index))
+            if view is None:
+                view = views[(id(owner), name, index)] = ItemNumber(owner, name, index)
+            slot = self.layout.find(view, "value") or self.layout.slot(view, "value", kind, ())
+            found.append(self.load_slot(reader, slot))
+        return tuple(found)
 
     def constant_pointer(self, code, index, kind="constant"):
         name = f"{kind}_{index}"
@@ -968,6 +1071,9 @@ def _changes_between_steps(guard):
         return guard.name == "_value"
     if isinstance(owner, RateView):
         return True
+    if isinstance(owner, (TableShape, ItemKinds)):
+        # A table changes when the object that holds it does.
+        owner = owner.owner
     if isinstance(owner, Component):
         kind = type(owner)
         return (kind.set_transient_context is not Component.set_transient_context

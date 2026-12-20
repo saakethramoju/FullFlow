@@ -102,3 +102,25 @@ def test_a_note_that_no_longer_fits_costs_time_and_nothing_else(reads, monkeypat
     monkeypatch.setattr(kept, "note", spoiled)
     assert np.array_equal(solve(network), first)
     assert cache_key is not None
+
+
+def test_code_of_a_model_with_a_note_is_made_once_and_not_again_when_asked_for(monkeypatch):
+    solve(model())
+    made = []
+    original = compiler.CompiledTransient.__init__
+
+    def counting(self, *arguments, **named):
+        made.append(1)
+        original(self, *arguments, **named)
+
+    monkeypatch.setattr(compiler.CompiledTransient, "__init__", counting)
+    network = model()
+    solver = Transient(network)
+    solver.solve(dt=0.01, t_final=1.0, history="tracked")
+    assert len(made) == 1
+    cache = solver._cache()
+    code = cache._compiled_transient[1]
+    key = cache._engine_evaluation[0]
+    # Asked for again, as every step asks that Python directs: the code at hand is given.
+    assert runtime.built_program(cache, key[3], key[4]) is code
+    assert len(made) == 1
