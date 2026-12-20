@@ -11,6 +11,9 @@ from fullflow.Solvers.linearization.checkpoints import OperatingCheckpoint
 from .consistency import ConsistencySolver
 
 
+# Times closer than this many times their size are one time.
+_RESOLUTION = 64.0 * float(np.finfo(float).eps)
+
 class SequenceSwitches:
     """Probe discontinuous controllers outside the implicit residual evaluation."""
 
@@ -43,8 +46,12 @@ class SequenceSwitches:
     @staticmethod
     def _time_resolution(*values):
         """Tolerance for representing one physical time with floating-point values."""
-        scale = max(1.0, *(abs(float(value)) for value in values))
-        return 64.0 * np.finfo(float).eps * scale
+        scale = 1.0
+        for value in values:
+            size = abs(float(value))
+            if size > scale:
+                scale = size
+        return _RESOLUTION * scale
 
     def _requests(self, time_value):
         requests = []
@@ -88,6 +95,13 @@ class SequenceSwitches:
 
     def _predict_time(self, left, right, t_left, t_right):
         """Estimate a switching instant using cheap pure-function evaluations."""
+        entry = self.solver._cache().__dict__.get("_plain_steps")
+        lane = entry[1] if entry is not None else None
+        if lane is not None and getattr(lane, "switches", None) is self:
+            # The same search, run by the compiled functions of the Sequences.
+            fraction = lane.switch_fraction(left, right, t_left, t_right)
+            if fraction is not None:
+                return t_left + min(0.99, max(0.01, fraction)) * (t_right-t_left)
         fractions = []
         for sequence, a in left.items():
             b = right.get(sequence)

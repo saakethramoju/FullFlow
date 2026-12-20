@@ -14,6 +14,7 @@
 - Solves in several processes can save to one HDF5 file with `filename=...`. Each write waits until the file is free, so a lock of your own is no longer needed.
 - `Map.from_hdf5` takes a State as `group`. The Map then reads the group the State names whenever a solve starts and the name has changed, so a study can go through the groups of one file, such as atmospheres of different days. With tables of the same size nothing is compiled again. A plain group name works as before.
 - A `Map` with three or more inputs is 3 to 4.5 times faster where it is evaluated in Python, with the same numbers to the last digit. `Map.interpolators` is made when it is first asked for.
+- Sequences with `event=True` are located faster: the search for the instant of a switch between two points now runs on the compiled functions of the Sequences. The instants found are the same.
 - A model's large tables no longer slow every solve. A `Map` table of 67 MB made each solve take 105 ms where the solve itself needs 10 ms, and tables above 16 MB that a custom component holds are checked five times faster.
 - Fixed: a formula written again over a different State that held the same number at that moment could be taken for the old formula, so that compiled code kept reading the old State.
 - `llvmlite` is a new dependency and is installed automatically. Where it is not available, such as Intel Macs on Python 3.14, FullFlow runs as before.

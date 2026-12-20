@@ -145,10 +145,17 @@ class Lane:
         self.memory.time = 0.0
         self.memory.now = 0.0
         self.memory.dt = 0.0
+        self.memory.low_time = 0.0
+        self.memory.high_time = 0.0
+        self.memory.fraction = 0.0
         for index, sequence in enumerate(self.events):
             size = len(tuple(sequence._event_probe_inputs()))
             setattr(self.memory, f"guards_{index}", np.zeros(size))
             setattr(self.memory, f"inputs_{index}", np.zeros(size))
+            # The guard inputs at the two ends of a stretch in which a switch is looked for.
+            setattr(self.memory, f"low_{index}", np.zeros(size))
+            setattr(self.memory, f"high_{index}", np.zeros(size))
+            setattr(self.memory, f"use_{index}", 0.0)
         for index, sequence in enumerate(self.sampled):
             setattr(self.memory, f"samples_{index}", np.zeros(len(sequence._input_list)))
         for index, source in enumerate(self.tracked):
@@ -185,9 +192,16 @@ class Lane:
                             if self.events else None)
             # Locating an event reads the guard inputs after each trial step.
             self.inputs = None
+            self.instant = None
             if self.events:
                 self.inputs = compiled.entry(drivers.event_inputs, [self.events, self.memory])
                 self.trial_contexts = self.probe_contexts + [compiled.entry_contexts[-1]]
+                try:
+                    # Where on the way between two points a Sequence asks for its switch.
+                    self.instant = compiled.entry(drivers.predict_instant, [self.events, self.memory])
+                    self.instant_context = compiled.entry_contexts[-1]
+                except CompileFailure:
+                    self.instant = None
         except CompileFailure as failure:
             raise _NoLane(str(failure)) from None
         finally:
@@ -268,7 +282,10 @@ class Lane:
 
     def put(self, name, value):
         slot = self.work_slots[name]
-        self.compiled.buffers["work"][slot.offset:slot.offset + slot.size] = np.ravel(np.asarray(value, dtype=float))
+        if type(value) is np.ndarray and value.ndim == 1:
+            self.compiled.buffers["work"][slot.offset:slot.offset + slot.size] = value
+        else:
+            self.compiled.buffers["work"][slot.offset:slot.offset + slot.size] = np.ravel(np.asarray(value, dtype=float))
 
     def _build_stepper(self):
         """The whole step loop as compiled code, for square systems with dense matrices."""
@@ -1168,6 +1185,51 @@ class Lane:
         return True
 
     # ---- Locating an event ---------------------------------------------------------------
+    def switch_fraction(self, left, right, t_left, t_right):
+        """``SequenceSwitches._predict_time``'s search on compiled code: the fraction of the way from
+        ``t_left`` to ``t_right`` at which the first Sequence asks for its switch, 0.5 when none
+        does, or None when Python has to look."""
+        compiled, cache = self.compiled, self.cache
+        if (not ENABLED or self.instant is None or self.solver._cache() is not cache
+                or cache.__dict__.get("_checked_compiled") is not compiled
+                or not self.instant_context.guards_hold(False)):
+            return None
+        slots = self.__dict__.get("_instant_slots")
+        if slots is None:
+            find = compiled.layout.find
+            slots = self._instant_slots = (
+                find(self.memory, "low_time").offset, find(self.memory, "high_time").offset,
+                find(self.memory, "fraction").offset,
+                [(find(self.memory, f"low_{index}"), find(self.memory, f"high_{index}"),
+                  find(self.memory, f"use_{index}").offset) for index in range(len(self.events))])
+        values = compiled.buffers["values"]
+        low_time, high_time, fraction, places = slots
+        any_used = False
+        for sequence, (low, high, use) in zip(self.events, places):
+            a, b = left.get(sequence), right.get(sequence)
+            used = a is not None and b is not None and len(a) == len(b) == low.size
+            if used:
+                for value in (*a, *b):
+                    if type(value) is not float or not math.isfinite(value):
+                        # Python takes inputs that are not plain numbers as they are.
+                        if type(value) is not float:
+                            return None
+                        used = False
+                        break
+            if used:
+                values[low.offset:low.offset + low.size] = a
+                values[high.offset:high.offset + high.size] = b
+                any_used = True
+            values[use] = 1.0 if used else 0.0
+        if not any_used:
+            return 0.5
+        values[low_time] = t_left
+        values[high_time] = t_right
+        if not compiled.call_entry(self.instant):
+            return None
+        found = float(values[fraction])
+        return found if found <= 1.0 else 0.5
+
     def event_trials(self, t0, end, rtol):
         """A function that solves a step from ``t0`` in the buffers, or None.
 

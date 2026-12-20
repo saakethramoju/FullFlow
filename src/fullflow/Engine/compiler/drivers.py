@@ -446,6 +446,42 @@ def predict_events(sequences, memory):
     memory.time = time_value
 
 
+def predict_instant(sequences, memory):
+    """``SequenceSwitches._predict_time``: where between two points an event Sequence first asks
+    for another command.
+
+    ``memory`` holds, for each Sequence that takes part, its guard inputs at
+    both points, and the two times. The earliest place found, as a fraction of
+    the way, is left in ``memory.fraction``; 2.0 when no Sequence changes its
+    request on the way.
+    """
+    t_left = number(memory, "low_time")
+    t_right = number(memory, "high_time")
+    least = 2.0
+    for index, sequence in enumerate(sequences):
+        if number(memory, f"use_{index}") != 0.0:
+            x0 = numbers(memory, f"low_{index}")
+            x1 = numbers(memory, f"high_{index}")
+            command = optional(sequence, "_event_command")
+            first = sequence._event_request_from_inputs(t_left, [float(x) for x in x0])
+            last = sequence._event_request_from_inputs(t_right, [float(x) for x in x1])
+            if (math.isclose(float(first), command, rel_tol=1e-12, abs_tol=1e-12)
+                    and not math.isclose(float(last), command, rel_tol=1e-12, abs_tol=1e-12)):
+                low = 0.0
+                high = 1.0
+                for _ in passes(24):
+                    fraction = (low + high) * 0.5
+                    values = [x + fraction * (y - x) for x, y in zip(x0, x1)]
+                    requested = sequence._event_request_from_inputs(t_left + fraction * (t_right - t_left), values)
+                    if math.isclose(float(requested), command, rel_tol=1e-12, abs_tol=1e-12):
+                        low = fraction
+                    else:
+                        high = fraction
+                if high < least:
+                    least = high
+    memory.fraction = least
+
+
 # ---- Compiled step loops ------------------------------------------------------------
 # The reader compiles these; Python never calls them.
 
