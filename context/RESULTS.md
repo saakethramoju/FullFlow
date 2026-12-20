@@ -36,12 +36,12 @@ Ratios only. Each flight was compared with 5.0.1 track by track.
 
 | Flight | Repeat speedup | First solve speedup, first run ever | First solve speedup, later runs | Worst track difference | Repeat equals first |
 | --- | --- | --- | --- | --- | --- |
-| a. As it is, a short flight | 106x to 109x | 3.4x | 5.4x to 5.7x | 1.7e-7 | exactly |
-| b. A long flight, 8.6 times the steps | 182x to 189x | 13x | 18x | 2.6e-7 | exactly |
-| c. The short flight with two of its surroundings changed | 104x to 110x | not timed again | 5.9x | 2.2e-8 | exactly |
-| d. `event=True` on its two on-off controls | 178x to 201x | 22x | 29x to 31x | 1.3e-7 | exactly |
-| e. 10 Hz `sample_rate` on its two on-off controls | 111x to 116x | 8.9x | 14x | 2.0e-7 | exactly |
-| g. As it is, to where the flight ends by itself | 165x to 166x | 9.1x | 14x | 1.3e-7 | exactly |
+| a. As it is, a short flight | 106x to 109x | 3.9x | 6.2x to 6.3x | 1.7e-7 | exactly |
+| b. A long flight, 8.6 times the steps | 182x to 189x | 15x | 21x | 2.6e-7 | exactly |
+| c. The short flight with two of its surroundings changed | 104x to 110x | not timed | 5.9x, before the last change | 2.2e-8 | exactly |
+| d. `event=True` on its two on-off controls | 178x to 201x | 24x | 33x | 1.3e-7 | exactly |
+| e. 10 Hz `sample_rate` on its two on-off controls | 111x to 116x | 9.9x | 14x | 2.0e-7 | exactly |
+| g. As it is, to where the flight ends by itself | 165x to 166x | 11x | 16x | 1.3e-7 | exactly |
 
 - Every component runs compiled. No step is handed back to Python in any of the six flights.
 - "First solve" is `initialize()` and the flight together, as the script runs them. On the first run ever `initialize()` runs in Python and takes 3 times as long as in 5.0.1, which is 2% of the old flight; the flight that follows is seen to be long before its first step, and its code is made there. Later runs know from the note the first one left that the code pays, and make it in `initialize()`.
@@ -49,8 +49,8 @@ Ratios only. Each flight was compared with 5.0.1 track by track.
 - Each repeat speedup is the fastest of eight repeats against 5.0.1's repeat in the same hour. The flights were timed in two sessions, the second after the last change to the solvers, and the table gives both. The repeat times of the new code were the same in both to 2%; 5.0.1's own times moved by 3% to 6%, and by 12% for the flight with events, which is where the ranges come from.
 - A flight with a minimal history that keeps two inputs, two largest values and one whole trace gives exactly the numbers of a tracked one and takes 7% less time. Writing the run to the file adds 6%.
 - The model's `Map` tables are no longer compared with kept copies when a solve starts. That took flight a from 103x–105x to 109x–113x and flight d from 166x–172x to 184x; the search for a switch on compiled code took flight d on to 196x–201x. Flight d's tracks were the same to the last bit before and after that search was compiled.
-- The model is read once at later runs, not twice: FullFlow keeps the order it found for the components. Later runs of the short flight's first solve went from 4.7x to 5.6x–5.7x.
-- The first solve of a model nobody has run before went from 1.3x faster than 5.0.1 to 3.4x for the shortest flight, and it is 13x to 22x for the long flight and the one with events. What is left of it is under "First solve".
+- The model is read once at later runs, not twice: FullFlow keeps the order it found for the components. Later runs of the short flight's first solve went from 4.7x to 5.6x–5.7x. What accepting a step does, which is histories, commands, Sensor conditions and every tracked value, was read twice, once for the compiled loop and once for the steps Python directs. It is read once now, and the loop calls the same three functions: 6.2x–6.3x on later runs, 3.9x on the first run ever, with every saved number of three flights the same to the last bit before and after.
+- The first solve of a model nobody has run before went from 1.3x faster than 5.0.1 to 3.9x for the shortest flight, and it is 15x to 24x for the long flight and the one with events. What is left of it is under "First solve".
 - The long flight has 8.6 times the steps of the short one and takes 2.6 times as long, so the time for a step does not grow.
 - Flight f, `accuracy` against a very small `dt`, is under "The `accuracy` argument" below.
 - A Monte Carlo sample (restore a snapshot, set inputs, `initialize()`, `solve()`) is about 100 times faster than in 5.0.1, whether the snapshot was taken before or after the first `initialize()`. No sample reads or compiles anything again: the number an input State holds is read when the code runs.
@@ -334,7 +334,7 @@ A first solve and a later solve of the same network agree to rounding when one r
 | `21gas_turbine` | 1.17 s | 0.96 s | 0.49 s | 0.27 s |
 | `18relief_valve` | 0.97 s | - | 0.50 s | 0.29 s |
 | `32stock_market` | 2.08 s | - | 0.46 s | 0.26 s |
-| A private vehicle model, against 5.0.1 | 1.0x | 1.3x | 3.1x | 3.3x to 3.5x |
+| A private vehicle model, against 5.0.1 | 1.0x | 1.3x | 3.1x | 3.9x |
 
 What was done, in order:
 
@@ -345,6 +345,7 @@ What was done, in order:
 5. **A loop read once.** The names a loop changes, and their types, decide its code. They were found by a pass through the loop whose code was thrown away. Now the names the loop's statements assign are taken, each with the type it comes in with, and the pass made for them is kept when it shows that they were the right ones: 179 of the step loop's 187 loops. Reading the step loop went from 0.15 s to 0.09 s.
 6. **A function parsed from its own lines.** A function was looked up in the parsed file it lives in, and the step loop's files are thousands of lines. Its own lines are parsed now; only a lambda still needs the whole file. 0.03 s for a small model.
 7. **The same code at every run.** Two places took names or States in the order of a set, which is another order in every process, so the same model became other code at each run and its kept code was never found again: the slots of steps that run in Python, and, after change 5, the names a loop carries. Both follow the order of the network or of the function now, and a test compiles one model under three hash seeds.
+8. **Accepting a step read once.** The compiled loop and the steps Python directs each had their own code for what follows an accepted step, read from the model twice. The loop now calls the three functions the directed steps call. First solves of the examples that are compiled on a first run ever became 2% to 12% shorter, with the same numbers.
 
 Where a small model's first build goes now, 0.20 s for `33predator_prey`:
 
