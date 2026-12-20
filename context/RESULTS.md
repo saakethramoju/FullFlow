@@ -2,7 +2,7 @@
 
 Measured on one core of an Intel Xeon at 2.3 GHz with llvmlite 0.50, NumPy 2.5 and SciPy 1.18. Printing is off. "5.0.1" is the released version, run on the same machine in the same hour.
 
-The private model and the table of the examples were measured on Python 3.14, the version FullFlow is developed on, after the last change to the solvers. "Maps" and "A minimal history" were measured on Python 3.13 with the same code. The other sections were measured on Python 3.13 before those changes and were not measured again; where one of their numbers is quoted next to a newer one, the text says which it is.
+The private model was measured on Python 3.14, the version FullFlow is developed on, in two sessions; the second was after the last change to the solvers. The table of the examples was measured on Python 3.14 before the change described in "What a study changes between solves". After that change every example was run again, on a first run ever and through four later runs: every saved value was the same to the last bit, and the times were within the spread between runs, with the one exception named under "When code is made". "Maps", "A minimal history" and the small model of "What a study changes between solves" were measured on Python 3.13. The other sections were measured on Python 3.13 before those changes and were not measured again; where one of their numbers is quoted next to a newer one, the text says which it is.
 
 - **First solve** is the first solve of a network in a new process. It starts in Python, as it ran in 5.0.1, and compiled code is made for it when that pays: before its first step for a large model, after its first steps where their times show it, or not at all for a solve that is over sooner than its code could be made. See "First solve".
 - **First run ever** is that solve with nothing kept from earlier runs: whatever is compiled is read and compiled then. A model whose components or wiring changed is in this state again.
@@ -22,7 +22,7 @@ Every number in the tables was measured. Where the text estimates something that
 | Repeat solve with outside code: FullFlow's share 50x, fewer outside calls | Not met | FullFlow's share is 19x to 81x faster; outside calls are between 6% fewer and 7% more than 5.0.1's |
 | First solve never more than 10% or 0.2 s slower | Met, on the first run ever and on later runs | None of the 39 transient solves of the examples that 5.0.1 can run is over it, where 15 were when every model was compiled before its first step. A solve that is over sooner than its code could be made runs in Python, 3% to 9% slower than 5.0.1 timed in the same hour. See "First solve" |
 | First solve of `vehicle.py` 1 s or less | Met | `initialize()` and `solve()` together: 3.17 s in 5.0.1, 0.78 s on the first run ever, 0.40 s on later runs |
-| Repeat with `event=True`: 100x, and at most twice the time with events off | First part met | 201x on a private vehicle model. It takes 5.4 times as long as the same flight with events off |
+| Repeat with `event=True`: 100x, and at most twice the time with events off | First part met | 178x to 201x on a private vehicle model, in two sessions. It takes 5.4 to 5.6 times as long as the same flight with events off |
 | `Transient.initialize()` 100x, and under a tenth of the solve | Not met | 4.2x faster. It is a sixth of the solve that follows |
 | Monte Carlo sample: no compiling from the second sample on, within 10% of a plain repeat | First part met | Nothing is read or compiled again at any sample. The faster code of a study is made once, at the fourth or fifth flight of the private model. A sample that calls `initialize()` takes 22% longer than a plain repeat; one that restores, sets its inputs and solves takes 5% longer |
 | `verbose=True`, `statistics=True`: same solve time plus printing | Met | Compiled steps are used. 8% longer with a line for each step written to a file |
@@ -36,17 +36,17 @@ Ratios only. Each flight was compared with 5.0.1 track by track.
 
 | Flight | Repeat speedup | First solve speedup, first run ever | First solve speedup, later runs | Worst track difference | Repeat equals first |
 | --- | --- | --- | --- | --- | --- |
-| a. As it is, a short flight | 109x | 3.4x | 5.6x to 5.7x | 1.7e-7 | exactly |
-| b. A long flight, 8.6 times the steps | 189x | 13x | 18x | 2.6e-7 | exactly |
-| c. The short flight with two of its surroundings changed | 110x | not timed again | 5.9x | 2.2e-8 | exactly |
-| d. `event=True` on its two on-off controls | 201x | 22x | 30x to 31x | 1.3e-7 | exactly |
-| e. 10 Hz `sample_rate` on its two on-off controls | 116x | 8.9x | 14x | 2.0e-7 | exactly |
-| g. As it is, to where the flight ends by itself | 165x | 9.1x | 14x | 1.3e-7 | exactly |
+| a. As it is, a short flight | 106x to 109x | 3.4x | 5.4x to 5.7x | 1.7e-7 | exactly |
+| b. A long flight, 8.6 times the steps | 182x to 189x | 13x | 18x | 2.6e-7 | exactly |
+| c. The short flight with two of its surroundings changed | 104x to 110x | not timed again | 5.9x | 2.2e-8 | exactly |
+| d. `event=True` on its two on-off controls | 178x to 201x | 22x | 29x to 31x | 1.3e-7 | exactly |
+| e. 10 Hz `sample_rate` on its two on-off controls | 111x to 116x | 8.9x | 14x | 2.0e-7 | exactly |
+| g. As it is, to where the flight ends by itself | 165x to 166x | 9.1x | 14x | 1.3e-7 | exactly |
 
 - Every component runs compiled. No step is handed back to Python in any of the six flights.
 - "First solve" is `initialize()` and the flight together, as the script runs them. On the first run ever `initialize()` runs in Python and takes 3 times as long as in 5.0.1, which is 2% of the old flight; the flight that follows is seen to be long before its first step, and its code is made there. Later runs know from the note the first one left that the code pays, and make it in `initialize()`.
 - Repeat speedups are on the faster code of a study. A study's first repeats run quick code, which takes about three times as long; the fourth or fifth flight carries the build of the faster code, once, which takes as long as about forty repeats; every later one is as in the table. Without a study the faster code is not made, and the first solve is what the two columns after it show.
-- Flight a is 109x by the fastest of eight repeats, against 5.0.1's repeat in the same hour. The machine's speed moves by a few percent between hours.
+- Each repeat speedup is the fastest of eight repeats against 5.0.1's repeat in the same hour. The flights were timed in two sessions, the second after the last change to the solvers, and the table gives both. The repeat times of the new code were the same in both to 2%; 5.0.1's own times moved by 3% to 6%, and by 12% for the flight with events, which is where the ranges come from.
 - A flight with a minimal history that keeps two inputs, two largest values and one whole trace gives exactly the numbers of a tracked one and takes 7% less time. Writing the run to the file adds 6%.
 - The model's `Map` tables are no longer compared with kept copies when a solve starts. That took flight a from 103x–105x to 109x–113x and flight d from 166x–172x to 184x; the search for a switch on compiled code took flight d on to 196x–201x. Flight d's tracks were the same to the last bit before and after that search was compiled.
 - The model is read once at later runs, not twice: FullFlow keeps the order it found for the components. Later runs of the short flight's first solve went from 4.7x to 5.6x–5.7x.
@@ -247,6 +247,33 @@ One evaluation of a Map with four outputs:
 - Above 16 MB a table used to be hashed, twice, at every solve. A table that a custom component holds as a plain array is still compared with the copy the code reads, now at any size: two 24 MB tables 68.9 ms to 9.3 ms a solve, two 64 MB tables 188 ms to 34 ms. A table held in a State costs more than either, about 2.7 ms for each MB at every solve; that was not changed.
 - A Map whose group is a State: going from one group to another and back gives exactly the numbers of a Map made for that group, with the same code when the tables have the same shape. Reading a group the size of 2001 by 7 by 9 with four outputs takes 2.5 ms when the file is not compressed and 13 ms with `gzip`. A restore puts the tables of its snapshot back without reading the file.
 
+## What a study changes between solves
+
+The number a State holds is read when the code runs, so a study that sets States compiles nothing. A component can also hold numbers and tables as plain attributes, and a study can change those. Code takes them as fixed when it is first made and checks them when a solve starts. A plain attribute that is found changed is read when the code runs from then on: a number from a slot, an array of floats where it lies, and a tuple of these item by item. The first change makes the code once more. Which attributes these are is kept with the compiled code, so a later run of the script makes its first code that way.
+
+**A small model** (one component, a table of 2,000 points read with `np.interp`, 100 steps; Python 3.13). Time of a solve after a restore:
+
+| Before each solve | The solve with the first change | Every later solve |
+| --- | --- | --- |
+| Nothing changes | | 0.52 to 0.59 ms |
+| A plain number gets another value | 18 ms with the code in the folder, 112 to 138 ms without | 0.53 to 0.74 ms |
+| The table is changed in place | 18 to 20 ms | 0.53 to 0.71 ms |
+| Another table takes its place | 19 ms | 0.55 to 0.64 ms |
+| Any of the three, at a later run of the script | 0.65 to 0.68 ms | 0.49 to 0.52 ms |
+
+Without this, each of the three made the code again at every change, 16 to 23 ms a solve, and from the fifth change the model was solved in Python, 16 to 19 ms a solve.
+
+**A private vehicle model** whose fluid components hold large tables as plain arrays, with totals and a tuple of tables they work out from them and keep. A study gave them another layout before every flight (Python 3.14, flights a third as long as the short flight of the table above):
+
+- A sample, which is a restore, the change, `initialize()` and the flight, is 62 times faster than in 5.0.1, and the flight alone 83 times. The fixed work of a sample weighs more on so short a flight.
+- The tracks of four layouts are within 3.1e-8 of 5.0.1's.
+- At the first run of the script, the first changed sample makes the code once more, which takes as long as 18 later samples. No later sample compiles anything, and at later runs of the script no sample does.
+- Without this, every new layout made the code again, and from the fifth the flights ran in Python.
+
+What is kept has to keep its shape. The tables this model works out have a length that its numbers decide. Layouts that give another length are compiled again, each time, and after four such changes the model is solved in Python.
+
+A fault was found and removed on the way. Where the order of a model's components had been kept from an earlier run, the code was made again every time it was asked for outside the compiled step loop. Flights never ask, which is why no measurement showed it; a changed table did.
+
 ## Accuracy
 
 Six examples differ from the released 5.0.1 by more than 1e-6 in a tracked value. In four of them the cause is an error in 5.0.1: after a failed step it restores its checkpoint but keeps what its Lookups had cached for the failed step's inputs. With that corrected in 5.0.1 (caches cleared after each restore), the differences are:
@@ -294,6 +321,8 @@ First solve of a script, run after run (ms):
 | `2node_inertia` | 741 | 827 | 814 | 819 | 815 | 822 |
 
 `10custom_component` is over in less time than its code could be loaded, so it stays in Python. `2node_inertia` is the case the rules cannot see coming: its first steps promise a long solve, code is made, and the compiled loop then does not take this network (its Lookups choose their inputs while they run), so the build is lost at every run: a tenth of the solve, 0.08 s.
+
+A solve whose forecast sits at the edge of rule 2 goes either way from run to run. `16piston_cylinder` is the one example there: on a first run ever its first solve took 0.37 s when the code was made after the first steps and 0.79 to 0.81 s when it was not, which is 5.0.1's time. Five of nine such runs took the slower way. Its later runs start on compiled code, 0.15 s.
 
 A first solve and a later solve of the same network agree to rounding when one ran in Python and the other on compiled code: identical for most examples, 4e-9 for `6bang_bang_control`, 1.8e-6 for `25sudden_valve_opening`. Two solves on the same code are identical, as before.
 
@@ -456,6 +485,7 @@ Imports are now most of a short script: FullFlow 0.20 s, FullPlot 0.35 s, Thermo
 - Objects built inside compiled code, for functions that return one.
 - The old solver paths are still there, and are now also what a short first solve runs on. Networks the compiled loop cannot take use them too.
 - A network with a Sensor that anchors a balance makes its code again at every solve, a fifth of its repeat (`testing/1test_data_anchoring`).
+- A plain attribute that code cannot read as it runs, such as a whole number that sets a loop count, a list, or a table whose shape changes, still makes the code again at each change, and after four changes the whole model is solved in Python. Evaluating only the component that holds it in Python, with the rest compiled, was not built.
 
 ## For the owner to decide
 
