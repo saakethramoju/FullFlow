@@ -270,7 +270,22 @@ Without this, each of the three made the code again at every change, 16 to 23 ms
 - At the first run of the script, the first changed sample makes the code once more, which takes as long as 18 later samples. No later sample compiles anything, and at later runs of the script no sample does.
 - Without this, every new set of tables made the code again, and from the fifth the flights ran in Python.
 
-What is kept has to keep its shape. The tables this model works out have a length that its numbers decide. Tables that give another length are compiled again, each time, and after four such changes the model is solved in Python.
+What is kept has to keep its shape. The tables this model works out have a length that its numbers decide. Tables that give another length are compiled for again; see the kinds of values below.
+
+**Other kinds of values** (small models of one or two components, Python 3.13, each study against the same study in Python). What the code can read as it runs was widened, and what it cannot read no longer sends a model back to Python as a whole:
+
+| A study changes, before each solve | Before | Now | In Python |
+| --- | --- | --- | --- |
+| A plain number that is sometimes whole (`0.5, 1, 2, 5, ...`) | code made at each of the first five values, then 47 to 48 ms a solve in Python | code made once more, then 0.5 to 0.6 ms a solve | 45 to 57 ms |
+| One entry of a dictionary of coefficients that a component was given, 300 solves | 4.2 s, code made 210 times | 0.53 to 0.54 s, code made twice | 0.86 to 1.3 s |
+| A name that switches between two choices, 300 solves | 4.4 s, code made 218 times | 0.48 to 0.51 s, code made twice | 0.90 to 0.92 s |
+| Nothing, with a list or a dictionary of settings objects that a component was given, after each restore | code made at every solve, 18 ms a solve | code made once, 0.5 ms a solve | |
+| Nothing, with `linearize()` after each solve | code made at every solve, 18 to 28 ms a solve | code made once, 0.7 ms a solve | |
+
+- A whole number, a list or a dictionary of numbers and tables, and the numbers of a settings object are read as the code runs once they are seen to change, like a plain float. That holds for what a component holds as a plain attribute and for what it was given as a constructor argument.
+- A name, a whole number used as a count, or a table of another shape decides what the code is. Code is made once for each value and the code of the last four is kept aside, so a value that comes back finds its code.
+- A value of that kind that is new at four solves in a row is no longer compiled for. The components that read it run in Python from then on and the rest of the model stays compiled. Before, the whole model went back to Python after four such changes, for good.
+- A component that gives another one a name or a dictionary through a State at every evaluation used to make a steady solve fail or end up to 7e-5 off, and a transient solve make code at every step (400 programs and 1.2 s a solve, against 19 ms in Python). The two components now run in Python together: the same numbers as Python, and no code is kept where that leaves nothing to compile.
 
 A fault was found and removed on the way. Where the order of a model's components had been kept from an earlier run, the code was made again every time it was asked for outside the compiled step loop. Flights never ask, which is why no measurement showed it; a changed table did.
 
@@ -486,7 +501,9 @@ Imports are now most of a short script: FullFlow 0.20 s, FullPlot 0.35 s, Thermo
 - Objects built inside compiled code, for functions that return one.
 - The old solver paths are still there, and are now also what a short first solve runs on. Networks the compiled loop cannot take use them too.
 - A network with a Sensor that anchors a balance makes its code again at every solve, a fifth of its repeat (`testing/1test_data_anchoring`).
-- A plain attribute that code cannot read as it runs, such as a whole number that sets a loop count, a list, or a table whose shape changes, still makes the code again at each change, and after four changes the whole model is solved in Python. Evaluating only the component that holds it in Python, with the rest compiled, was not built.
+- A value that code cannot read as it runs and that is new at every solve, such as a name made up for each run or a table whose shape changes each time, has the components that read it run in Python after four solves in a row. Reading such a value as the code runs would mean compiling every branch it could select, which was not built.
+- A number inside an object that is inside another object or list, where a State holds the outer one, is taken as fixed: a study that changes it at every solve ends as in the line above. One level is read as the code runs: a list, a dictionary or a settings object of numbers and tables.
+- Derivatives through an object that one component running in Python hands to another are not worked out exactly; the Jacobian of such a model comes from differences of the rows.
 
 ## For the owner to decide
 
@@ -500,4 +517,6 @@ What follows from that decision, for the owner to know:
 
 Decided since, and built: `history="minimal"` with `store` in place of `history="summary"`; a State as the `group` of `Map.from_hdf5`; processes that save to one file take turns; Python 3.14 as the version FullFlow is developed, checked and released on; the workflows as simple as they were in 5.0.1.
 
-Still open: whether a function is offered by which a custom component reads its own tables where they lie, as a `Map` now does, so that they are not compared when a solve starts.
+Decided since: no function is offered for a custom component's own tables. They are read where they lie once a study is seen to change them, without anything written in the model for it.
+
+Settled without a decision: after a compiled solve a State held the very object it was given, where a solve in Python leaves it a copy. Compiled code now gives every State its own copy when code is first made, as Python does, so two components given one object behave the same either way.

@@ -177,7 +177,9 @@ Nothing has to be switched on, and there is no setting. What the compiler cannot
 
 - A `Lookup` whose function builds an object or comes from another package is called in Python, once for each new set of inputs. Everything that uses its outputs stays compiled.
 - A component that prints, draws random numbers, or changes a list or another object is run in Python at every evaluation.
+- A component that gives another one a name, a dictionary or another object through a State at every evaluation is run in Python, and so is the component that reads it. A number, an array of numbers or a truth value passed the same way keeps both compiled.
 - A network whose components cannot be put in one fixed order, or that has a `Lookup` with input priorities, is solved by the general solver below.
+- A model in which every component has to run in Python gets no compiled code at all: Python solves it as before.
 
 With `verbose=True` the summary ends with a table, "Evaluated in Python", that names each of these and gives the reason.
 
@@ -185,7 +187,13 @@ The number a State holds is read when the code runs. Give a State another number
 
 FullFlow checks its compiled code rather than trusting it. Everything else the code was built around is compared with the network at the start of each solve: which objects are connected, options, tables, and plain numbers kept on a component instead of in a State, on a helper object, on a class or in a module. If one of those has changed, the model is compiled again. The same check is made again in the middle of a solve after a point that only Python could evaluate, and at every step of a network in which a component has code of its own that the solver calls between steps.
 
-A study often changes such a plain value before every solve. The first time one changes, the new code reads it when it runs, as it reads a State, and no later change compiles anything. This works for a number, an array of floats, and a tuple of these, such as a table a component worked out once and kept. An array has to keep its shape. Anything else, such as a whole number that sets a loop count, a list, or an array of another shape, is compiled again each time it changes. After four such changes the model is solved in Python.
+A study often changes such a plain value before every solve. The first time one changes, the new code reads it when it runs, as it reads a State, and no later change compiles anything. This works for a number, whole or not; an array of floats; a tuple, a list or a dictionary of these; and the numbers of a settings object. It also works for a list, a dictionary or an object that a component was given as a constructor argument. An array has to keep its shape. A whole number is read as a float: where the code needs it as a count or a position, or asks whether it is whole, it is taken as fixed like the values below.
+
+A name, a whole number that sets a loop count, or an array of another shape cannot be read while the code runs. The model is compiled once for each such value, and the code of the last four is kept, so that a value that comes back finds its code again. A value of this kind that is new at four solves in a row is no longer compiled for: the components that read it run in Python from then on, and the rest of the model stays compiled.
+
+An equal copy stands for the object the code was made with, since a restore puts copies of lists and objects back. That is only so while the code does not ask which object it is. Where it does, as in `regime is LAMINAR`, the objects are kept as themselves. A State holds its own copy of a list, a dictionary or an object it was given, from the first solve on, whether Python or compiled code runs it.
+
+The text of a component is read from its source file. A file that was edited and loaded again is read as it is now. A file that was edited and not loaded again no longer says what the program runs: its functions are then evaluated in Python. A function that a tool gives new code in place, as a notebook's autoreload does, is compiled again.
 
 Two things compiled code does not do as Python does:
 
