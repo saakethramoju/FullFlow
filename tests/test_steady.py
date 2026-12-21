@@ -252,3 +252,26 @@ def test_the_summary_names_what_python_evaluates(early, capsys):
     network.restore(start)
     solve(network)
     assert rows.compiled is not None and rows.notes() == []
+
+
+def test_rows_that_python_does_not_accept_are_not_trusted(early, monkeypatch):
+    """A solve never ends at a point that only the compiled rows call a solution."""
+    from fullflow.Engine.compiler.program import CompiledTransient
+
+    network, parts, _ = orifices()
+    start = network.snapshot()
+    expected = solve(network, compiled=False)
+    residual = CompiledTransient.residual
+
+    def other_rows(self, x):
+        rows = residual(self, x)
+        # Rows of another model: their solution is not this one's.
+        return None if rows is None else rows + 0.25
+
+    monkeypatch.setattr(CompiledTransient, "residual", other_rows)
+    for _ in range(4):
+        network.restore(start)
+        assert same(solve(network), expected)
+    rows = steady.rows_for(network)
+    assert rows.choice is False and rows.compiled is None
+    assert "not the rows Python gives" in rows.reason

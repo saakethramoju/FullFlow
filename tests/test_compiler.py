@@ -996,3 +996,30 @@ def test_a_model_whose_components_all_run_in_python_gets_no_code():
     assert len(notes) == 1 and notes[0][0] == "The whole model"
     assert notes[0][1].startswith("every component runs in Python: Shared.evaluate_states (test_compiler.py, line ")
     assert notes[0][1].endswith("changing an array the model holds")
+
+
+class Hashed(Component):
+    """Reads a State and then calls what code cannot take, in one statement."""
+
+    def __init__(self, name, network, x, x_dot=None, y=None):
+        self.setup()
+
+    def evaluate_states(self):
+        self.x_dot.value = 1.0
+        self.y.value = self.x.value + hash(self.x.value)
+
+    @property
+    def dynamics(self):
+        return [(self.x, self.x_dot)]
+
+
+def test_the_reason_names_the_line_of_the_models_own_statement():
+    """Not a line of what the statement read on its way, such as the value of a State."""
+    network = Network("Hashed")
+    Hashed("Hashed", network, x=State(0.0))
+    solver = Transient(network)
+    solver.solve(dt=0.1, t_final=0.3)
+    line = Hashed.evaluate_states.__code__.co_firstlineno + 2
+    notes = runtime.python_notes(solver._cache())
+    assert notes[0][1] == ("every component runs in Python: "
+                           f"Hashed.evaluate_states (test_compiler.py, line {line}): call of 'hash'")

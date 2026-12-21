@@ -1721,7 +1721,7 @@ a name such as `law="sqrt"`, a whole number that sets a size or a loop count,
 an array of another shape. FullFlow compiles once for each such value and keeps
 the code of the last few, so a study that switches between a handful of choices
 compiles each choice once. A value of this kind that is new at every solve is
-compiled for at first. After four solves in a row, the components that read it
+compiled for at first. After seven solves in a row, the components that read it
 are evaluated in Python, and the rest of the model stays compiled.
 
 Change such values between solves, or in a component's own

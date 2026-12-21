@@ -568,6 +568,8 @@ class Reader:
         frame = Frame(function, names, function.__globals__, closure)
         self.depth += 1
         self.frames.append(frame)
+        # The statement that makes this call: what follows the call in it is read at its line again.
+        calling = self.context.node
         try:
             if isinstance(tree, ast.Lambda):
                 return self.expression(tree.body, frame)
@@ -591,6 +593,7 @@ class Reader:
         finally:
             self.frames.pop()
             self.depth -= 1
+            self.context.node = calling
 
     def bind(self, function, arguments, args, kwargs):
         names = {}

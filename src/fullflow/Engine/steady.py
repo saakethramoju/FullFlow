@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import time
 
+import numpy as np
+
 # A build is expected to take this long, and this much longer for each State and
 # attribute a component reads or writes; measured over the steady examples.
 _BUILD_SECONDS = 0.03
@@ -14,6 +16,9 @@ _TRIAL = 2
 _FASTER = 0.97
 # Compiled code made for values that keep changing between solves is made again this often.
 _REBUILDS = 4
+# Rows from compiled code and from Python at the point a solve ended, each against its scale,
+# may differ by this much. Rounding is many times less; rows of another model are more.
+_AGREE = 1e-6
 
 
 def _structure(cache, max_passes, tolerance):
@@ -380,6 +385,22 @@ class SteadyRows:
         self.mixed = True
         self.choice = False
         self.reason = reason
+
+    @staticmethod
+    def agree(compiled, python) -> bool:
+        """Whether scaled rows from compiled code are the rows Python gives at the same point.
+
+        They differ where numbers are rounded another way, by far less than ``_AGREE``.
+        """
+        compiled, python = np.asarray(compiled, dtype=float), np.asarray(python, dtype=float)
+        if compiled.shape != python.shape:
+            return False
+        return bool(np.max(np.abs(compiled - python), initial=0.0) <= _AGREE)
+
+    def refused(self):
+        """The rows a solve with compiled code ended on are not the rows Python gives there."""
+        self._stay("a solve ended on compiled rows that were not the rows Python gives at that point")
+        self.used = False
 
     def _choose(self):
         """Keep the compiled rows when solves with them take less time than solves in Python."""

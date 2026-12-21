@@ -16,6 +16,10 @@ Since `NEXT_STEPS.md`:
 - **Newton starts again with a new matrix** where the matrix it kept led it away, in the compiled attempt (`stepping.attempt`) and in the general step (`_engine_run_once`). No step of the study goes to the slower method any more, and a solve repeated in one process repeats to the last digit.
 - **The same numbers in every process.** The rates were worked through in the order of their place in memory. They are worked through in the order they were made (`RateContext.ordered`). Runs in worker processes equal the same runs in one process to the last digit.
 - Tests: `tests/test_short_steps.py` (16).
+- **The sixth review round has its tests:** `tests/test_strict.py` (65 cases for the twenty-four scripts; 56 of them fail on the code before the fixes, the other 9 are the scripts' own controls).
+- **A steady solve checks its compiled rows against Python** at the point it ended at (`SteadyRows.agree`, `refused`), after Newton and after the solver that takes over from it. Rows that differ by more than 1e-6 of their scale send the solve, and the network, to Python.
+- **The reason for a component that runs in Python names the right line.** A statement that read a State and then met something code cannot take was reported at a line of `State.py`.
+- The guides, the changelog and the records give the limits as they are now: the code of the last seven values of a kind that cannot be read as the code runs, Python from the eighth new one in a row, whole numbers read as whole numbers.
 
 ## Being done
 
@@ -24,9 +28,7 @@ Since `NEXT_STEPS.md`:
 ## Open
 
 - **For the owner:** whether a step of only a few feedback times takes its rates over a probe step from the start (`FEEDBACK_TIMES = 4.0`). Without it, a step that Newton does solve with backward differences can still be far off at one point; see "For the owner to decide" in `RESULTS.md`.
-- Tests for the twenty-four cases of the sixth review round.
-- The steady solver does not yet compare its compiled rows with Python at the converged point.
-- The documents still give the limits of the fifth round in three places (how many kinds of code are kept, after how many solves a value is left to Python).
+- A transient solve has no such check of its step rows against Python (the consistency rows are compared once, the step rows never). One comparison at the first step of each newly made program would catch code that is wrong from the start.
 - A step of a chosen accuracy (`accuracy=...`) takes no rates over a probe step. Not yet tried on a model whose rates feed back.
 - No test makes the compiled attempt start again with a new matrix; the general step has one, and the private model's study exercises both.
 - Sections 2 to 9 of `NEXT_STEPS.md`.
@@ -41,7 +43,7 @@ Since `NEXT_STEPS.md`:
 
 ## Next
 
-1. Tests for the sixth review round, the steady check against Python, and the limits in the documents.
+1. Four passes over the examples on this code, each against the same pass before the sixth round, and the slow tests.
 2. A seventh independent review, repeated until a round finds nothing.
 3. The rest of section 1: the test failures on record, every example with and without compilation, the cache under faults, networks of 100, 1,000 and 5,000 unknowns.
 4. Sections 2 to 4: the second solve, the private vehicle model at its newest revision with fresh 5.0.1 baselines, and the steady Newton loop and linearization in compiled code.

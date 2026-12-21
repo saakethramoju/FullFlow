@@ -269,6 +269,7 @@ class NonlinearSolve:
                 raise
 
             # Apply the accepted vector and refresh derived outputs.
+            on_code = compiled_rows.used and engine_sol is None
             compiled_rows.to_python()
             compiled_rows.touched()
             compiled_rows.finished(cache)
@@ -277,6 +278,19 @@ class NonlinearSolve:
                 max_passes=state_settings.max_passes,
                 tolerance=state_settings.tolerance,
             )
+            if on_code:
+                # The solver that took over from Newton ended on compiled rows. Where the rows in
+                # Python are other rows at that point, the compiled ones are not the model's:
+                # the solve is taken again in Python, which evaluates this network from here on.
+                if not compiled_rows.agree(sol.scaled_fun, scaling.residual(cache.collect_residuals())):
+                    compiled_rows.refused()
+                    cache.restore_mutable_states(accepted_snapshot)
+                    return self.run_once(
+                        filename=filename, least_squares_settings=least_squares_settings,
+                        state_settings=state_settings, statistics=statistics,
+                        statistics_filename=statistics_filename, group_path=group_path,
+                        metadata=metadata, keep_records=keep_records,
+                    )
             records = (self.network._save_records(filename=filename, group_path=group_path, metadata=metadata)
                        if keep_records else [])
 
@@ -384,7 +398,14 @@ class NonlinearSolve:
                 )
                 x, r, _ = polish(counted, x, r, model_getter=model_getter, lower=lower, upper=upper)
                 calls[0] += 1
+                found = r
                 r = in_python(x)
+                if compiled_rows.used and not compiled_rows.agree(found / scales[0], r / scales[0]):
+                    # The compiled rows are not the rows Python gives at the point they ended at:
+                    # they are not the model's. The solve is taken again in Python, which
+                    # evaluates this network from here on.
+                    compiled_rows.refused()
+                    continue
                 if compiled_rows.proven():
                     cache._schedule_proven = True
                 verify_evaluation(cache)
