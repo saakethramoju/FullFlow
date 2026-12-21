@@ -109,6 +109,7 @@ def _lines(filename):
         _modules.pop(filename, None)
         _indexes.pop(filename, None)
         _codes.pop(filename, None)
+        _imports.pop(filename, None)
     return linecache.getlines(filename)
 
 
@@ -190,14 +191,17 @@ def forget_sources():
     _indexes.clear()
     _fresh.clear()
     _codes.clear()
+    _imports.clear()
 
 
 # ---- The text that is read is the code that runs -------------------------------------------
 
-# What ``from __future__ import ...`` leaves in the flags of all code of a module.
-_FUTURE = 0
+# Flags of a code object that say where it was compiled, not what it does: what
+# ``from __future__ import ...`` leaves in all code of a module, and the mark of a function
+# written inside a class.
+_PLACE = 0x8000000
 for _name in __future__.all_feature_names:
-    _FUTURE |= getattr(__future__, _name).compiler_flag
+    _PLACE |= getattr(__future__, _name).compiler_flag
 del _name
 
 # Where FullFlow and installed packages lie: their files do not change while a program runs.
@@ -225,7 +229,7 @@ def _same_code(a, b):
             or a.co_freevars != b.co_freevars or a.co_cellvars != b.co_cellvars
             or a.co_argcount != b.co_argcount or a.co_posonlyargcount != b.co_posonlyargcount
             or a.co_kwonlyargcount != b.co_kwonlyargcount
-            or (a.co_flags | _FUTURE) != (b.co_flags | _FUTURE)
+            or (a.co_flags | _PLACE) != (b.co_flags | _PLACE)
             or a.co_exceptiontable != b.co_exceptiontable or len(a.co_consts) != len(b.co_consts)):
         return False
     for x, y in zip(a.co_consts, b.co_consts):
@@ -259,6 +263,40 @@ def _file_codes(filename):
     return _codes[filename]
 
 
+_imports = {}
+
+
+def _file_imports(filename):
+    """The import statements of a source file, parsed; None where they cannot be told from its lines.
+
+    Python compiles a call such as ``np.sqrt(x)`` in another way where ``np`` is a
+    name the file imports. A function compiled by itself gives the code it has in
+    its file only next to the file's imports.
+    """
+    if filename in _imports:
+        return _imports[filename]
+    found, pending, depth = [], None, 0
+    for line in _lines(filename):
+        text = line.strip()
+        if pending is None:
+            if not (text.startswith("import ") or (text.startswith("from ") and " import " in text)):
+                continue
+            pending = []
+        pending.append(text)
+        depth += text.count("(") - text.count(")")
+        if depth <= 0 and not text.endswith("\\"):
+            found.append(" ".join(part.rstrip("\\") for part in pending))
+            pending, depth = None, 0
+    try:
+        nodes = ast.parse("\n".join(found)).body if pending is None else None
+    except (SyntaxError, ValueError):
+        nodes = None
+    if nodes is not None and not all(isinstance(node, (ast.Import, ast.ImportFrom)) for node in nodes):
+        nodes = None
+    _imports[filename] = nodes
+    return nodes
+
+
 def _is_what_runs(tree, code, alone):
     """Whether the syntax tree found for a function is the text its code was made from.
 
@@ -271,9 +309,10 @@ def _is_what_runs(tree, code, alone):
     filename = code.co_filename
     if _is_installed(filename):
         return True
-    if alone:
+    imports = _file_imports(filename) if alone else None
+    if imports is not None:
         try:
-            module = compile(ast.Module(body=[tree], type_ignores=[]), filename, "exec", dont_inherit=True)
+            module = compile(ast.Module(body=imports + [tree], type_ignores=[]), filename, "exec", dont_inherit=True)
         except (SyntaxError, ValueError, TypeError):
             module = None
         if module is not None and any(isinstance(item, types.CodeType) and item.co_name == code.co_name
@@ -1336,7 +1375,8 @@ class Reader:
             return self.library.known_compare(self, _COMPARE[op], left, right)
         if op in (ast.Is, ast.IsNot):
             if not runtime(left) and not runtime(right):
-                self.library.told_apart(left, right)
+                if left is not None and right is not None:
+                    self.library.told_apart(left, right)
                 return (left is right) == (op is ast.Is)
             if not runtime(left) or not runtime(right):
                 # A runtime number is never the same object as a known one.

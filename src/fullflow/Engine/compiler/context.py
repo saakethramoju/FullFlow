@@ -603,6 +603,8 @@ _EVERY = _Every()
 
 # Set for a class that a program made, whose objects can be given another class.
 _HEAP_TYPE = 1 << 9
+# Class -> whether the code assumes that an object of it stays of it; see ``Context._of_its_class``.
+_CLASS_ASSUMED = {}
 
 # Marks the key of an object that counts by its attributes; see ``_shallow``.
 _OBJECT = "attributes of"
@@ -1193,9 +1195,11 @@ class Context:
         An object of a class of the model's own can be given another class.
         Objects of FullFlow that are not components are left out.
         """
-        if not kind.__flags__ & _HEAP_TYPE:
-            return
-        if kind.__module__.startswith("fullflow.") and not hasattr(kind, "evaluate_states"):
+        needed = _CLASS_ASSUMED.get(kind)
+        if needed is None:
+            needed = _CLASS_ASSUMED[kind] = bool(kind.__flags__ & _HEAP_TYPE) and not (
+                kind.__module__.startswith("fullflow.") and not hasattr(kind, "evaluate_states"))
+        if not needed:
             return
         key = (id(owner), "__class__")
         if key not in self.guards:

@@ -899,7 +899,8 @@ class Library:
 
     def known_compare(self, reader, function, left, right):
         if function in (operator.is_, operator.is_not):
-            self.told_apart(left, right)
+            if left is not None and right is not None:
+                self.told_apart(left, right)
             return function(left, right)
         if function in (operator.contains, ) or function.__name__ == "<lambda>":
             return self.contains_known(reader, function, left, right)
