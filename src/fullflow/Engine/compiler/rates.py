@@ -94,7 +94,14 @@ class RateView:
         kind, _, key = name.partition("_")
         if context is None or kind not in ("history", "known"):
             raise AttributeError(name)
-        getattr(context, kind)[int(key)] = value
+        key = int(key)
+        if kind == "history" and context.over is not None and key in context.known and key in context.history:
+            # Code read the start of a longer difference in this place (``__getattr__``). Given
+            # back unchanged, it is not a history: the history stays what it is.
+            start = context._start(key, context.history[key])
+            if np.array_equal(np.asarray(value), np.asarray(start)):
+                return
+        getattr(context, kind)[key] = value
 
     def __getattr__(self, name):
         context = self._context()

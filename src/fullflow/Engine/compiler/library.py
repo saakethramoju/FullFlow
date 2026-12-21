@@ -364,7 +364,8 @@ class Library:
         h[tables.table] = lambda r, a, k: self.context.table(r, *a)
         h[setattr] = lambda r, a, k: self.builtin_setattr(r, a)
         h[drivers.shift_history] = self.shift_history
-        h[drivers.accept_rate] = self.accept_rate
+        h[drivers.measure_rate] = self.measure_rate
+        h[drivers.keep_rate] = self.keep_rate
         h[drivers.restart_rate] = self.restart_rate
         h[drivers.end_trial] = self.end_trial
         from fullflow.System.Components.Lookup import Lookup
@@ -1909,19 +1910,32 @@ class Library:
         self.accepted_rates = True
         return None
 
-    def accept_rate(self, reader, args, kwargs):
-        """``RateContext.accept`` for one node: its rate here, then its history."""
-        from .rates import rate_view
+    def measure_rate(self, reader, args, kwargs):
+        """``RateContext.accept`` for one node, before anything is stored: its rate here and its quantity."""
         from fullflow.Solvers import rates as module
 
         context, node = args
         rate = self.state_rate(reader, [context, node], {})
+        value = reader.call(module._current, [node.source])
+        # Numbers of their own: what the next node stores must not reach them.
+        return self._kept(reader, rate), self._kept(reader, value)
+
+    def _kept(self, reader, value):
+        if isinstance(value, Array):
+            return self.copy(reader, value)
+        return value
+
+    def keep_rate(self, reader, args, kwargs):
+        """``RateContext.accept`` for one node: its rate, and its quantity as the new history."""
+        from .rates import rate_view
+
+        context, node, found = args
+        rate, value = found
         view = rate_view(context)
         key = id(node)
         # Slots of the view; its __setattr__ writes them back into the context.
         self.context.set_attribute(reader, view, f"known_{key}", rate, direct=True)
-        self.context.set_attribute(reader, view, f"history_{key}",
-                                   reader.call(module._current, [node.source]), direct=True)
+        self.context.set_attribute(reader, view, f"history_{key}", value, direct=True)
         return None
 
     def restart_rate(self, reader, args, kwargs):

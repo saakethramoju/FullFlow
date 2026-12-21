@@ -146,6 +146,8 @@ class TransientStepSolve:
         self._active_compiled = None
         self._compiled_stale = False
         self._compiled_last = False
+        # True while a step is solved in the compiled buffers alone; see ``Lane._newton``.
+        self._on_buffers = False
 
     def _count_newton_jacobian(self):
         self.work_statistics["newton_jacobian_builds"] += 1
@@ -1158,6 +1160,11 @@ class TransientStepSolve:
             if rescaled is not None:
                 return rescaled, False
         jacobian = self._compiled_jacobian(x, r, cache)
+        if jacobian is None and self._on_buffers:
+            # A solve that must leave the network alone does not evaluate it in Python.
+            from fullflow.Engine.newton import NewtonFailure
+
+            raise NewtonFailure("a matrix needs Python")
         if jacobian is None:
             program = evaluation_program(cache, self._active_state_settings.max_passes,
                                          self._active_state_settings.tolerance)

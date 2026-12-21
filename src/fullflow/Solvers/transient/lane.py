@@ -1187,12 +1187,15 @@ class Lane:
 
         step._active_compiled, step._compiled_stale = compiled, False
         step._active_time, step._active_dt = t_new, dt
+        # The network keeps its values: nothing here may evaluate it in Python.
+        step._on_buffers = True
         try:
             newton_solve(fun, start, rtol=rtol, lower=lower, upper=upper,
                          model_getter=model_getter, rebuild_cost=compiled.jacobian_cost)
         except NewtonFailure:
             return False
         finally:
+            step._on_buffers = False
             step._active_compiled = None
             step._compiled_stale = False
         work["implicit_step_calls"] += 1

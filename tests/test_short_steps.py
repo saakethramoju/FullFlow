@@ -70,10 +70,10 @@ def sled(left):
     return network
 
 
-def solve(left):
+def solve(left, history="tracked"):
     network = sled(left)
     solver = Transient(network)
-    result = solver.solve(dt=DT, t_final=0.5, history="tracked")
+    result = solver.solve(dt=DT, t_final=0.5, history=history)
     return network, solver, result
 
 
@@ -99,6 +99,16 @@ def test_a_step_of_about_the_feedback_takes_its_rates_over_a_probe_step(route, s
     acceleration, force = at_kept_time(result)
     assert abs(acceleration - force) < 5e-3 * force
     assert solver.step_solver.engine_statistics["long_rates"] >= 1
+
+
+@pytest.mark.parametrize("share", [0.5, 1.0])
+def test_the_history_a_solve_keeps_does_not_change_its_rates(route, share):
+    tracked = solve(share * FEEDBACK)[2]
+    full = solve(share * FEEDBACK, history="full")[2]
+    assert np.array_equal(np.asarray(full["time"]), np.asarray(tracked["time"]))
+    for name in ("acceleration", "force"):
+        assert np.asarray(full["tracked"][name]["values"], dtype=float) == pytest.approx(
+            np.asarray(tracked["tracked"][name]["values"], dtype=float), rel=1e-9), name
 
 
 def test_a_step_of_many_times_the_feedback_keeps_its_backward_differences(route, monkeypatch):

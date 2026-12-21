@@ -320,8 +320,12 @@ def accept_step(clock, events, states, rates, nodes, sequences, sensors, tracked
         event_holds(sequence, time_value)
     for state in states:
         shift_history(state)
+    # Every rate is read before any is stored: the rate of a rate reads the one below it.
+    found = []
     for node in nodes:
-        accept_rate(rates, node)
+        found.append(measure_rate(rates, node))
+    for index, node in enumerate(nodes):
+        keep_rate(rates, node, found[index])
     end_trial(rates)
     for sequence in sequences:
         commit_held(sequence, time_value)
@@ -368,12 +372,16 @@ def shift_history(state):
     state.store_previous()
 
 
-def accept_rate(context, node):
-    """``RateContext.accept`` for one derivative: its rate at this point, then its new history."""
+def measure_rate(context, node):
+    """What ``RateContext.accept`` reads for one derivative: its rate at this point, and its quantity."""
     from fullflow.Solvers.rates import _current
 
-    context.known[id(node)] = node()
-    context.history[id(node)] = _current(node.source)
+    return node(), _current(node.source)
+
+
+def keep_rate(context, node, found):
+    """What ``RateContext.accept`` stores for one derivative: its rate, and its quantity as the new history."""
+    context.known[id(node)], context.history[id(node)] = found
 
 
 def restart_rates(context, nodes):
