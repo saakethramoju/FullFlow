@@ -31,7 +31,8 @@ _DIAGNOSTIC_ATTRIBUTES = {
 _ATOMIC = frozenset((str, int, float, bool, type(None), bytes))
 _FOREIGN_MODULES = ('numpy', 'scipy', 'fullplot', 'builtins')
 # Values of the standard library that never change once made: kept as they are, like a number.
-_FIXED_MODULES = ('pathlib', 'datetime', 'decimal', 'fractions', 'uuid', 'ipaddress', 'zoneinfo', 're', 'enum')
+_FIXED_MODULES = frozenset(('pathlib', 'pathlib_abc', 'datetime', 'decimal', '_decimal', '_pydecimal', 'fractions',
+                            'uuid', 'ipaddress', 'zoneinfo', 're', 'enum'))
 _MODE_NAMES: dict[str, bool] = {}
 _SIGNATURE_TYPES = (str, int, float, bool, type(None), bytes, complex, np.number,
                     np.ndarray, list, tuple, dict, set, frozenset)
@@ -246,7 +247,8 @@ class OperatingCheckpoint:
                 return
             if depth and getattr(kind, '__module__', '').startswith(_FOREIGN_MODULES):
                 return
-            if depth and any(getattr(base, '__module__', '').startswith(_FIXED_MODULES) for base in kind.__mro__[:-1]):
+            if depth and any(getattr(base, '__module__', '').split('.')[0] in _FIXED_MODULES
+                             for base in kind.__mro__[:-1]):
                 return
             names = _field_names(obj)
             if not names:

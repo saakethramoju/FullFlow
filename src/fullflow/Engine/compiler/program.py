@@ -704,6 +704,16 @@ class CompiledTransient:
             if width and isinstance(error, outside.NoDerivatives):
                 raise CompileFailure(str(error)) from None
             return error
+        except (CompileFailure, ScheduleMissed):
+            raise
+        except Exception as error:
+            # Whatever else went wrong while this component was read: it runs in Python, which
+            # stops with the same error if the fault is the model's. The others stay compiled.
+            failed = Unsupported(f"{type(error).__name__}: {error}")
+            where = getattr(error, "where", None)
+            if where is not None:
+                failed.where = where
+            return failed
         return None
 
     @staticmethod
@@ -712,20 +722,36 @@ class CompiledTransient:
         between solves, it is run once more with those numbers and tables as part of the code."""
         mark, context_mark = code.mark(), context.mark()
         varying, in_place, reads = context.varying, context.in_place, context.varying_reads
+        before = len(context.varying_keys)
+
+        def once_more(fixed):
+            code.reset(mark)
+            context.reset(context_mark)
+            if again is not None:
+                again()
+            context.fixed_marks = fixed
+            return read()
+
         try:
             try:
                 return read()
             except Unsupported as error:
                 if context.varying_reads == reads or isinstance(error, outside.NoDerivatives):
                     raise
-                code.reset(mark)
-                context.reset(context_mark)
-                if again is not None:
-                    again()
-                context.varying, context.in_place = None, False
-                return read()
+            # One of the values read as the code runs may be all that stood in the way: with
+            # that one fixed, the others are still read as the code runs.
+            keys = list(dict.fromkeys(context.varying_keys[before:]))
+            if 1 < len(keys) <= 8:
+                for key in keys:
+                    try:
+                        return once_more(frozenset((key,)))
+                    except Unsupported:
+                        continue
+            context.varying, context.in_place = None, False
+            return once_more(())
         finally:
             context.varying, context.in_place = varying, in_place
+            context.fixed_marks = ()
 
     def _consistency(self, code, context, library, reader, pointers):
         """Also write the consistency rows; without them consistency solves evaluate in Python."""
@@ -1321,6 +1347,9 @@ class CompiledTransient:
                 before = guard.value
                 try:
                     now = getattr(guard.owner, guard.name)
+                    if now is before or check(guard):
+                        # Still as it was: nothing to look into.
+                        continue
                 except Exception:
                     # Gone, or worked out by code of the model's own that failed.
                     continue
@@ -1337,8 +1366,7 @@ class CompiledTransient:
                         or item_kinds(now, lists=fixed_items(guard.owner)) is None:
                     # Not a list, a dictionary or an object with numbers that code can read as it runs.
                     continue
-                if not check(guard):
-                    found[key] = guard.owner
+                found[key] = guard.owner
         return found
 
     def changed_otherwise(self, attributes=()):

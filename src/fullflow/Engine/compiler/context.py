@@ -8,7 +8,7 @@ was; those assumptions are recorded as guards and checked before the code runs.
 from __future__ import annotations
 
 import collections
-import copy
+import enum
 import functools
 import hashlib
 import math
@@ -30,10 +30,11 @@ from . import outside
 _KIND = {float: "f", bool: "b", int: "i"}
 _FLOATS = frozenset((float,))
 # Numbers held as plain attributes that code can read as it runs, in place of taking them as fixed.
-# A whole number is read as a float, as a State holds it: a study can then give floats and
-# whole numbers in turn. One too large for a float to hold exactly is left out.
+# Each is read as what it is: a whole number as a whole number, a float as a float. The code
+# assumes which of them it has; see ``NumberKind``.
 _READ_NUMBERS = (bool, float, int, np.float64, np.bool_)
-_EXACT = 2 ** 53
+# Whole numbers the code can hold: the buffers keep every number as a float.
+_WHOLE = 2 ** 53
 # Those of them that the solver changes at events.
 _EVENT_NUMBERS = (bool, float, np.float64, np.bool_)
 # Attributes the solver changes between steps; they are read from slots.
@@ -191,12 +192,8 @@ class Layout:
                     continue
             else:
                 found = number_kind(value)
-                if found is not None and found[0] == slot.kind and not found[1]:
-                    target[slot.offset] = value
-                    continue
-                if (found == ("i", ()) and slot.kind == "f" and not isinstance(slot.owner, State)
-                        and -_EXACT <= value <= _EXACT):
-                    # A whole number where the code reads a float: the same number.
+                if found is not None and found[0] == slot.kind and not found[1] \
+                        and (slot.kind != "i" or -_WHOLE <= value <= _WHOLE):
                     target[slot.offset] = value
                     continue
             if value is None and slot.name == "_second_previous":
@@ -308,7 +305,7 @@ def read_number(value, whole=True):
     """Whether code can read the plain number ``value`` as it runs; a whole number only with ``whole``."""
     kind = type(value)
     if kind is int:
-        return whole and -_EXACT <= value <= _EXACT
+        return whole and -_WHOLE <= value <= _WHOLE
     return kind in _READ_NUMBERS
 
 
@@ -317,7 +314,7 @@ def item_kinds(value, whole=True, lists=None):
 
     Such a tuple is what a component keeps when it works something out once and uses
     it until its inputs change. Code can read each item as it runs. A whole number
-    counts as a float, and only with ``whole``.
+    counts only with ``whole``.
 
     With ``lists``, a list and a dictionary with names for keys count too, as a study
     gives a component its coefficients in one: ("list", kinds) and ("dict", names,
@@ -332,11 +329,7 @@ def item_kinds(value, whole=True, lists=None):
         for item in value:
             if lies_ready(item):
                 kinds.append("table")
-            elif type(item) is int:
-                if not (whole and -_EXACT <= item <= _EXACT):
-                    return None
-                kinds.append("f")
-            elif type(item) in _READ_NUMBERS:
+            elif read_number(item, whole):
                 kinds.append(number_kind(item)[0])
             else:
                 return None
@@ -352,8 +345,7 @@ def item_kinds(value, whole=True, lists=None):
         items = value.values()
     else:
         # An object that holds numbers under names of its own, as a settings object does.
-        mine = kind.__flags__ & _HEAP_TYPE or kind is types.SimpleNamespace
-        fields = _fields(value) if mine and not isinstance(value, _CONTAINERS) else None
+        fields = _fields(value) if plain_record(kind) else None
         if not fields:
             return None
         names, items = tuple(fields), fields.values()
@@ -364,7 +356,7 @@ def item_kinds(value, whole=True, lists=None):
         if lies_ready(item):
             kinds.append("table")
         elif read_number(item, whole):
-            kinds.append("f" if type(item) is int else number_kind(item)[0])
+            kinds.append(number_kind(item)[0])
         else:
             kinds.append(("=", lists(item)))
             continue
@@ -390,7 +382,31 @@ def item_of(value, index):
     return value[index]
 
 
-_CONTAINERS = (list, tuple, dict, set, frozenset, str, bytes, float, int, complex, BaseException)
+_RECORDS = {}
+
+
+def plain_record(kind):
+    """Whether objects of the class ``kind`` are nothing but the attributes they hold.
+
+    That is so for a class written in Python on top of ``object`` alone, and for
+    ``types.SimpleNamespace``. It is not so for a class made from a list, a number or
+    an array, which holds more than its attributes; for a member of an ``Enum``,
+    which is one of a kind; or for a class that says itself how its objects are
+    made or copied.
+    """
+    found = _RECORDS.get(kind)
+    if found is None:
+        if kind is types.SimpleNamespace:
+            found = True
+        else:
+            found = all(base.__flags__ & _HEAP_TYPE for base in kind.__mro__[:-1]) \
+                and not issubclass(kind, (enum.Enum, BaseException)) \
+                and type(kind) is type \
+                and all(name not in base.__dict__ for base in kind.__mro__[:-1]
+                        for name in ("__new__", "__copy__", "__deepcopy__", "__reduce__", "__reduce_ex__",
+                                     "__getstate__", "__setstate__", "__getattribute__"))
+        _RECORDS[kind] = found
+    return found
 
 
 class Own:
@@ -405,6 +421,46 @@ class Own:
     @property
     def held(self):
         return self.name in getattr(self.owner, "__dict__", ())
+
+
+class NumberKind:
+    """Whether the plain number ``owner.name`` is a whole number ('i'), a float ('f') or a truth value ('b')."""
+
+    __slots__ = ("owner", "name")
+
+    def __init__(self, owner, name):
+        self.owner = owner
+        self.name = name
+
+    @property
+    def kind(self):
+        value = getattr(self.owner, self.name, None)
+        found = number_kind(value)
+        if found is None or found[1] or (found[0] == "i" and not -_WHOLE <= value <= _WHOLE):
+            # Not a number, or a whole number too large for the buffers to hold exactly.
+            return None
+        # A truth value of NumPy is not the object True, which code may ask for.
+        return "numpy b" if type(value) is np.bool_ else found[0]
+
+
+class Absent:
+    """Whether an object, a class or a module has nothing under a name."""
+
+    __slots__ = ("owner", "name")
+
+    def __init__(self, owner, name):
+        self.owner = owner
+        self.name = name
+
+    @property
+    def absent(self):
+        try:
+            getattr(self.owner, self.name)
+        except AttributeError:
+            return True
+        except Exception:
+            return False
+        return False
 
 
 class ItemKinds:
@@ -902,6 +958,10 @@ class Context:
         self.varying = None
         self.marks = {}
         self.varying_reads = 0
+        # The keys of those reads in their order, and the marked values that the code being
+        # read takes as fixed all the same because it cannot read them as it runs.
+        self.varying_keys = []
+        self.fixed_marks = ()
         self.in_place = False
         # What must not be taken as fixed, as (id(owner), name) -> why: a value that a component
         # running in Python changes while the model is solved, or that got another value at the
@@ -990,21 +1050,27 @@ class Context:
     def global_value(self, reader, namespace, name, value):
         """A global, or what a module holds under ``name``: taken as fixed, or read as the code
         runs once it was seen to get another value between two solves."""
-        holder = self.varying.get((id(namespace), name)) if self.varying else None
-        if type(holder) is _Namespace:
+        key = (id(namespace), name)
+        holder = self.varying.get(key) if self.varying else None
+        if type(holder) is _Namespace and key not in self.fixed_marks:
             kinds = None
-            if number_kind(value) is not None and not isinstance(value, np.ndarray):
-                self.varying_reads += 1
-                return self.attribute_slot(reader, holder, name)
+            if read_number(value):
+                self._read_as_it_runs(key)
+                return self.number_slot(reader, holder, name, value)
             if lies_ready(value):
-                self.varying_reads += 1
+                self._read_as_it_runs(key)
                 return self.table(reader, holder, name)
             kinds = item_kinds(value)
             if kinds is not None:
-                self.varying_reads += 1
+                self._read_as_it_runs(key)
                 return self.items(reader, holder, name, kinds)
         self.guard_global(namespace, name, value)
         return value
+
+    def _read_as_it_runs(self, key):
+        """Note that the value under ``key``, which was seen to change, is read as the code runs."""
+        self.varying_reads += 1
+        self.varying_keys.append(key)
 
     def _guard(self, owner, name, value):
         key = (id(owner) if not isinstance(owner, _Namespace) else id(owner.namespace), name)
@@ -1051,9 +1117,11 @@ class Context:
                 return self.load_slot(reader, slot)
             # The slot was made to read, as the code runs, a value that was seen to change. Code
             # that needs the value fixed is read again without it, and so has to know of this read.
-            if self.varying is not None:
-                self.varying_reads += 1
-                return self.load_slot(reader, slot)
+            if self.varying is not None and key not in self.fixed_marks:
+                self._read_as_it_runs(key)
+                if slot.shape:
+                    return self.load_slot(reader, slot)
+                return self.number_slot(reader, owner, name, None)
         return self.lookup(reader, owner, name)
 
     def super_attribute(self, reader, found, name):
@@ -1062,6 +1130,9 @@ class Context:
         kind = type(instance)
         self._of_its_class(instance, kind)
         order = kind.__mro__
+        # The class can be given other base classes, which changes whose turn it is.
+        self._guard(kind, "__mro__", order)
+        self.source_reads.add((id(kind), "__mro__"))
         after = order[order.index(found.start) + 1:]
         for position, klass in enumerate(after):
             if name not in klass.__dict__:
@@ -1088,7 +1159,11 @@ class Context:
     def lookup(self, reader, owner, name):
         """Python's attribute lookup, running properties and ``__getattr__`` through the reader."""
         if isinstance(owner, (types.ModuleType,)):
-            value = getattr(owner, name)
+            try:
+                value = getattr(owner, name)
+            except AttributeError:
+                self._absent(owner, name)
+                raise
             if isinstance(value, (types.ModuleType, types.BuiltinFunctionType)):
                 # Modules and built-in routines are taken as fixed once imported.
                 return value
@@ -1101,7 +1176,11 @@ class Context:
             # which may work it out when asked.
             return self.held(reader, owner, name, value, source=True)
         if isinstance(owner, type):
-            value = getattr(owner, name)
+            try:
+                value = getattr(owner, name)
+            except AttributeError:
+                self._absent(owner, name)
+                raise
             for klass in owner.__mro__:
                 if name in klass.__dict__:
                     if _plain_value(klass.__dict__[name]):
@@ -1116,7 +1195,7 @@ class Context:
             return value
         kind = type(owner)
         self._of_its_class(owner, kind)
-        descriptor = None
+        descriptor = _MISSING
         for klass in kind.__mro__:
             if name in klass.__dict__:
                 descriptor = klass.__dict__[name]
@@ -1143,7 +1222,7 @@ class Context:
                 if isinstance(descriptor, staticmethod):
                     return descriptor.__func__
                 return types.MethodType(descriptor.__func__, kind)
-        if descriptor is not None and hasattr(type(descriptor), "__get__") and not isinstance(
+        if descriptor is not _MISSING and hasattr(type(descriptor), "__get__") and not isinstance(
                 descriptor, (types.MemberDescriptorType, types.GetSetDescriptorType)) and \
                 (hasattr(type(descriptor), "__set__") or hasattr(type(descriptor), "__delete__")):
             if python_method(descriptor, "__get__") is not None:
@@ -1160,11 +1239,16 @@ class Context:
                 if isinstance(owner, (LocalList, LocalDict)):
                     return value
                 return self.held(reader, owner, name, value)
-        if descriptor is not None:
+        if descriptor is not _MISSING:
             if python_method(descriptor, "__get__") is not None:
                 self._no_own(owner, name, instance)
                 return reader.inline(python_method(descriptor, "__get__"), [descriptor, owner, kind], {})
-            value = getattr(owner, name)
+            try:
+                value = getattr(owner, name)
+            except AttributeError:
+                # A name the class knows and the object has nothing under yet.
+                self._absent(owner, name)
+                raise
             if name == "__dict__" and type(value) is dict:
                 # What the object holds, asked for as a whole: it counts by its contents.
                 self._guard(owner, name, value)
@@ -1179,7 +1263,18 @@ class Context:
             self._no_own(owner, name, instance)
             self.found(kind, name, None)
             return reader.inline(getattr_function, [owner, name], {})
-        return getattr(owner, name)
+        try:
+            return getattr(owner, name)
+        except AttributeError:
+            # The model may give the object this name later: ``getattr(self, "limit", None)``.
+            self._absent(owner, name)
+            raise
+
+    def _absent(self, owner, name):
+        """Assume that ``owner`` still has nothing under ``name``."""
+        key = (id(owner), name, "absent")
+        if key not in self.guards:
+            self._assume(key, Guard(Absent(owner, name), "absent", True, None))
 
     def found(self, kind, name, value):
         """Assume that looking ``name`` up on the class ``kind`` still finds the method or property
@@ -1234,15 +1329,15 @@ class Context:
         key = (id(owner), name)
         if source:
             self.source_reads.add(key)
-        marked = bool(self.varying) and key in self.varying
+        marked = bool(self.varying) and key in self.varying and key not in self.fixed_marks
         if marked and read_number(value):
-            self.varying_reads += 1
+            self._read_as_it_runs(key)
             return self.number_slot(reader, owner, name, value)
         if marked or self.in_place:
             kinds = None if lies_ready(value) else item_kinds(value, whole=marked,
                                                               lists=fixed_items(owner) if marked else None)
             if kinds is not None or lies_ready(value):
-                self.varying_reads += 1
+                self._read_as_it_runs(key)
                 # Code that goes on to store the attribute is read again, from a slot.
                 self.known_reads.add(key)
                 if kinds is None:
@@ -1311,11 +1406,12 @@ class Context:
             value = getattr(state, name)
             found = value_kind(value)
             if found is None:
-                if name == "_value" and self.varying and (id(state), name) in self.varying:
+                key = (id(state), name)
+                if name == "_value" and self.varying and key in self.varying and key not in self.fixed_marks:
                     # A list or a dictionary of numbers that a study changes: each number is read as the code runs.
                     kinds = item_kinds(value, lists=fixed_items(state))
                     if kinds is not None:
-                        self.varying_reads += 1
+                        self._read_as_it_runs(key)
                         return self.items(reader, state, name, kinds)
                 # None, strings and other objects are taken as fixed.
                 self._guard(state, name, value)
@@ -1425,17 +1521,23 @@ class Context:
     def number_slot(self, reader, owner, name, value):
         """The plain number ``owner.name``, read as the code runs.
 
-        A whole number is read as a float. What the code does with it is then what
-        Python does with the float, which differs only where the code asks which of
-        the two it has: that question is not compiled.
+        It is read as what it is now: a whole number, a float or a truth value. Python
+        does other things with each of them, so the code assumes which one it has, and
+        a study that gives a float where a whole number was gets code for the float.
         """
         slot = self.layout.find(owner, name)
         if slot is None:
-            kind = number_kind(value)[0]
-            slot = self.layout.slot(owner, name, "f" if kind == "i" else kind, ())
+            slot = self.layout.slot(owner, name, number_kind(value)[0], ())
+        key = (id(owner), name, "kind")
+        view = NumberKind(owner, name)
+        if key not in self.guards:
+            kind = view.kind
+            if kind is None or kind.split()[-1] != slot.kind:
+                raise Unsupported(f"{name} is another kind of number than the code reads")
+            self._assume(key, Guard(view, "kind", kind, None))
         scalar = self.load_slot(reader, slot)
-        if slot.kind == "f":
-            scalar.whole = True
+        if self.guards[key].value == "numpy b":
+            scalar.numpy = True
         return scalar
 
     def attribute_slot(self, reader, owner, name, arrays=False):
@@ -1580,26 +1682,25 @@ class Context:
             if view is None:
                 view = views[(id(owner), name, index)] = ItemNumber(owner, name, index)
             slot = self.layout.find(view, "value") or self.layout.slot(view, "value", kind, ())
-            scalar = self.load_slot(reader, slot)
-            if slot.kind == "f":
-                scalar.whole = True
-            found.append(scalar)
+            found.append(self.load_slot(reader, slot))
         return make(found)
 
     def _stand_in(self, value, names, items):
         """An object like ``value`` that holds ``items`` under ``names``: what the reader reads in its place.
 
-        Its numbers are the ones the code reads as it runs. It is nothing the model
-        holds, so code that would change it is not compiled.
+        Its numbers are the ones the code reads as it runs. It is a new object of the
+        same class, made without running any code of the class, and nothing the model
+        holds: code that would change it, or that asks which object it is, is not compiled.
         """
+        kind = type(value)
+        if not plain_record(kind):
+            raise Unsupported(f"reading a {kind.__name__} whose numbers change between solves")
         try:
-            made = copy.copy(value)
+            made = types.SimpleNamespace() if kind is types.SimpleNamespace else object.__new__(kind)
             for name, item in zip(names, items):
                 object.__setattr__(made, str(name), item)
         except Exception:
-            raise Unsupported(f"reading a {type(value).__name__} whose numbers change between solves") from None
-        if type(made) is not type(value) or made is value:
-            raise Unsupported(f"reading a {type(value).__name__} whose numbers change between solves")
+            raise Unsupported(f"reading a {kind.__name__} whose numbers change between solves") from None
         self.stand_ins[id(made)] = made
         return made
 
@@ -1727,7 +1828,7 @@ def _changes_between_steps(guard):
         return guard.name == "_value"
     if isinstance(owner, RateView):
         return True
-    if isinstance(owner, (TableShape, ItemKinds)):
+    if isinstance(owner, (TableShape, ItemKinds, NumberKind)):
         # A table changes when the object that holds it does.
         owner = owner.owner
     if isinstance(owner, Component):

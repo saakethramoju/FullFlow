@@ -456,7 +456,7 @@ def _compiled_program(cache, max_passes: int, tolerance: float, dt: float):
 
 # A value that code cannot read as it runs gets new code at this many solves in a row; from the
 # next on, what reads it runs in Python.
-_IN_A_ROW = 3
+_IN_A_ROW = 7
 # Two solves count as following each other when at most this many full checks lie between
 # them: ``initialize`` and ``solve`` each make one.
 _APART = 2
@@ -490,9 +490,10 @@ class Changes:
         if _program_text(guard):
             # A function or a class written again, as in a notebook: new code each time.
             return
-        row, last = self.seen.get(key, (0, None))
+        row, last = self.seen.get(key, (0, None, None))[:2]
         row = row + 1 if last is not None and self.checks - last <= _APART else 1
-        self.seen[key] = (row, self.checks)
+        # The object is kept with the count, so that no other object can come to stand under its key.
+        self.seen[key] = (row, self.checks, guard.owner)
         if row > _IN_A_ROW:
             self.unreadable.setdefault(key, (_why(guard), guard.owner))
 
@@ -566,7 +567,7 @@ def read_what_changed(cache, compiled):
 # What a cache holds for one compiled program: the code, and the step loops made on it.
 _KIT = ("_compiled_transient", "_compiled_reason", "_plain_steps", "_plain_steps_reason", "_lanes", "_early_steps")
 # Programs kept aside for a network, beside the one in use.
-_ASIDE = 4
+_ASIDE = 6
 
 
 def _kit(cache):

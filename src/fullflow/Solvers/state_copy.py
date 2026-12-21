@@ -262,10 +262,20 @@ def copy_state_value(value: Any) -> Any:
         )
 
     if isinstance(value, (dict, list, tuple, set, frozenset)):
-        # A kind made from one of these, such as a named tuple: a copy of the same kind.
+        # A kind made from one of these, such as a named tuple: a copy of the same kind, or
+        # where that cannot be made, the plain dictionary, list or tuple of its items.
         copied = _copy_of_its_kind(value)
         if copied is not None:
             return copied
+        if isinstance(value, dict):
+            return {copy_state_value(key): copy_state_value(item) for key, item in dict.items(value)}
+        if isinstance(value, list):
+            return [copy_state_value(item) for item in list.__iter__(value)]
+        if isinstance(value, tuple):
+            return tuple(copy_state_value(item) for item in tuple.__iter__(value))
+        if isinstance(value, frozenset):
+            return frozenset(copy_state_value(item) for item in frozenset.__iter__(value))
+        return {copy_state_value(item) for item in set.__iter__(value)}
 
     try:
         return deepcopy(value)
@@ -278,27 +288,39 @@ def _copy_of_its_kind(value):
     kind = type(value)
     try:
         if isinstance(value, tuple):
-            items = [copy_state_value(item) for item in value]
-            # A named tuple takes its items one by one.
-            copied = kind(*items) if hasattr(kind, "_fields") else kind(items)
+            items = [copy_state_value(item) for item in tuple.__iter__(value)]
+            # The items go in as the tuple holds them, whatever the class asks for when one is made.
+            copied = tuple.__new__(kind, items)
+            if getattr(value, "__dict__", None):
+                copied.__dict__.update(value.__dict__)
+            same = tuple.__len__(copied) == tuple.__len__(value)
         elif isinstance(value, frozenset):
-            copied = kind(copy_state_value(item) for item in tuple(value))
+            copied = frozenset.__new__(kind, [copy_state_value(item) for item in frozenset.__iter__(value)])
+            if getattr(value, "__dict__", None):
+                copied.__dict__.update(value.__dict__)
+            same = frozenset.__len__(copied) == frozenset.__len__(value)
         else:
-            # The same class with what else it holds, such as the default of a defaultdict.
+            # The same class with what else it holds, such as the default of a defaultdict. Its
+            # items are put in the way a plain dictionary, list or set takes them: a class may
+            # do something else with what it is given, as a Counter counts it.
             copied = copy(value)
             if isinstance(value, dict):
-                items = [(copy_state_value(key), copy_state_value(item)) for key, item in tuple(value.items())]
-                copied.clear()
-                copied.update(items)
+                items = [(copy_state_value(key), copy_state_value(item)) for key, item in dict.items(value)]
+                dict.clear(copied)
+                for key, item in items:
+                    dict.__setitem__(copied, key, item)
+                same = dict.__len__(copied) == dict.__len__(value)
             elif isinstance(value, list):
-                copied[:] = [copy_state_value(item) for item in tuple(value)]
+                list.__setitem__(copied, slice(None), [copy_state_value(item) for item in list.__iter__(value)])
+                same = list.__len__(copied) == list.__len__(value)
             else:
-                items = [copy_state_value(item) for item in tuple(value)]
-                copied.clear()
-                copied.update(items)
+                items = [copy_state_value(item) for item in set.__iter__(value)]
+                set.clear(copied)
+                set.update(copied, items)
+                same = set.__len__(copied) == set.__len__(value)
     except Exception:
         return None
-    if type(copied) is not kind or len(copied) != len(value):
+    if type(copied) is not kind or copied is value or not same:
         return None
     return copied
 

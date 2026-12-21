@@ -100,6 +100,15 @@ _UNARY_NAMES = {ast.USub: "__neg__", ast.UAdd: "__pos__", ast.Invert: "__invert_
 # Functions that must not run while compiling.
 _IMPURE = {print, input, open, exec, eval, compile, breakpoint, globals, locals, vars, setattr, delattr}
 
+# Methods that only lay out what a list or a dictionary holds, whatever that is.
+_LAYS_OUT = frozenset(("keys", "values", "items", "copy", "__len__", "__iter__", "__reversed__"))
+# Methods of lists, tuples, dictionaries and sets that find a value by comparing it with others,
+_COMPARES_ITEMS = frozenset(("count", "index", "remove", "sort", "__contains__"))
+# and those that look a value up or take one as a key.
+_LOOKS_AT_VALUES = _COMPARES_ITEMS | frozenset((
+    "get", "setdefault", "pop", "add", "discard", "issubset", "issuperset", "union", "intersection",
+    "difference", "symmetric_difference", "isdisjoint", "__getitem__", "fromkeys"))
+
 # Element-wise NumPy functions of one argument and the emitter operation for each.
 _UFUNC1 = {
     np.sqrt: "sqrt", np.exp: "exp", np.expm1: "expm1", np.log: "log", np.log10: "log10",
@@ -168,6 +177,11 @@ class Library:
         """
         module = getattr(function, "__module__", None) or ""
         if not (module == "math" or module == "numpy" or module.startswith("numpy.")):
+            return NotImplemented
+        bound = getattr(function, "__self__", None)
+        if bound is not None and not isinstance(bound, (types.ModuleType, np.ndarray, np.generic, type)):
+            # A method of an object, such as a polynomial: what it gives depends on what the object
+            # holds, which is read through the method's own code or not at all.
             return NotImplemented
         try:
             changes = function in _CHANGES_ARGUMENTS
@@ -316,8 +330,8 @@ class Library:
         h[reversed] = lambda r, a, k: LocalList(reversed(r.iterate(a[0])))
         h[sorted] = self.builtin_sorted
         h[divmod] = lambda r, a, k: (r.binary(ast.FloorDiv, a[0], a[1]), r.binary(ast.Mod, a[0], a[1]))
-        h[pow] = lambda r, a, k: r.binary(ast.Pow, a[0], a[1])
-        h[id] = lambda r, a, k: self._known_only("id", id, a)
+        h[pow] = self.builtin_pow
+        h[id] = self.builtin_id
         h[callable] = lambda r, a, k: callable(a[0]) if not runtime(a[0]) else False
         h[repr] = lambda r, a, k: OPAQUE if contains_runtime(a[0]) else repr(a[0])
         h[str] = lambda r, a, k: OPAQUE if a and contains_runtime(a[0]) else str(*a)
@@ -402,6 +416,23 @@ class Library:
             stored = reader.compare(ast.NotEq, mode, 0.0)
             return self.np_where(reader, [stored, known, difference], {})
         raise Unsupported(f"a derivative read in {case[0]}")
+
+    def builtin_pow(self, reader, args, kwargs):
+        if kwargs or len(args) not in (2, 3):
+            raise Unsupported("pow with other arguments")
+        if len(args) == 3 and args[2] is not None:
+            # With a modulus: whole numbers only.
+            return self._known_only("pow with a modulus", pow, args)
+        return reader.binary(ast.Pow, args[0], args[1])
+
+    def builtin_id(self, reader, args, kwargs):
+        if contains_runtime(args):
+            raise Unsupported("id of a runtime value")
+        if id(args[0]) in self.context.stand_ins:
+            raise Unsupported("asking which object a settings object is whose numbers change between solves")
+        # No equal copy has this number.
+        pin(args[0])
+        return id(args[0])
 
     def _known_only(self, name, function, args):
         if contains_runtime(args):
@@ -800,6 +831,11 @@ class Library:
         code = reader.code
         if op is ast.MatMult:
             return self.matmul(reader, left, right)
+        for sequence, other in ((left, right), (right, left)):
+            if isinstance(sequence, (list, tuple)) and isinstance(other, Scalar) and not other.numpy:
+                # Python repeats a list by a whole number and refuses a float; only NumPy's numbers
+                # take a list item by item.
+                raise Unsupported("a list in one operation with a number that is known when the code runs")
         if isinstance(left, Array) or isinstance(right, Array) or \
                 isinstance(left, (np.ndarray, list, tuple)) or isinstance(right, (np.ndarray, list, tuple)):
             return self.elementwise(reader, lambda c, x, y: self.scalar_binary(c, op, self._np(x), self._np(y)),
@@ -883,11 +919,16 @@ class Library:
         """
         if not one_of_many(value):
             return
+        others = [other for other in others if one_of_many(other)]
+        if not others:
+            return
+        stand_ins = self.context.stand_ins
+        if stand_ins and any(id(item) in stand_ins for item in (value, *others)):
+            # What the reader holds is a stand-in for an object whose numbers change, not the object.
+            raise Unsupported("asking which object a settings object is whose numbers change between solves")
         held = self.context.state_objects
         mine = id(value) in held
         for other in others:
-            if not one_of_many(other):
-                continue
             theirs = id(other) in held
             if value is other or mine == theirs:
                 pin(value)
@@ -938,7 +979,14 @@ class Library:
             if function in (operator.eq, operator.ne):
                 if type(left) is type(right) and type(left) in (list, tuple) and len(left) == len(right):
                     # Item by item, as Python compares two lists.
-                    equal = all(self.compare_values(reader, operator.eq, x, y) is True for x, y in zip(left, right))
+                    equal = True
+                    for x, y in zip(left, right):
+                        same = x is y or self.compare_values(reader, operator.eq, x, y)
+                        if runtime(same) or type(same) is not bool:
+                            raise Unsupported("comparing lists that hold values of the solve")
+                        if not same:
+                            equal = False
+                            break
                     return function(equal, True)
                 # Objects without a comparison of their own are equal when they are one object.
                 self.told_apart(left, right)
@@ -988,9 +1036,16 @@ class Library:
         if isinstance(container, (list, tuple, set, frozenset)):
             result = False
             if not runtime(item) and not plain(item):
+                if contains_runtime(item) or item is OPAQUE:
+                    raise Unsupported("looking for something that holds values of the solve")
                 # Found among the others by which object it is, or by a comparison of its own.
                 self.told_apart(item, *(candidate for candidate in container
                                         if not runtime(candidate) and not plain(candidate)))
+            if isinstance(container, (set, frozenset)) and (runtime(item) or contains_runtime(list(container))):
+                raise Unsupported("looking in a set for a value of the solve")
+            for candidate in container:
+                if not runtime(candidate) and not plain(candidate) and contains_runtime(candidate):
+                    raise Unsupported("looking among things that hold values of the solve")
             for candidate in container:
                 equal = self.compare(reader, "==", item, candidate) if (runtime(item) or runtime(candidate)) \
                     else (item == candidate)
@@ -1001,7 +1056,9 @@ class Library:
                     result = equal if result is False else Scalar(
                         "b", code.builder.or_(reader.truth(result), reader.truth(equal)))
             return reader.logical_not(result) if negate else result
-        if isinstance(container, (dict, LocalDict)) and not runtime(item):
+        if isinstance(container, (dict, LocalDict)):
+            if contains_runtime(item) or item is OPAQUE or contains_runtime(list(container)):
+                raise Unsupported("looking in a dictionary for a value of the solve")
             if not plain(item):
                 self.told_apart(item, *(key for key in container if not plain(key)))
             return (item not in container) if negate else (item in container)
@@ -1024,6 +1081,19 @@ class Library:
             raise Unsupported(f"call of {module}.{getattr(function, '__name__', '')}")
         if not plain(list(args)) or not plain(dict(kwargs)):
             raise Unsupported(f"call of {getattr(function, '__name__', function)!r} with objects")
+        bound = getattr(function, "__self__", None)
+        if isinstance(bound, (list, tuple, dict, set, frozenset)):
+            # A method of a list or a dictionary that holds values of the solve may only lay them
+            # out or take one by its place: Python would compare the values themselves.
+            name = getattr(function, "__name__", "")
+            if isinstance(bound, dict):
+                unknown = contains_runtime(list(bound)) or (name in _COMPARES_ITEMS and contains_runtime(list(bound.values())))
+                allowed = _LAYS_OUT if contains_runtime(list(bound)) else _LAYS_OUT | {"get", "__getitem__"}
+            else:
+                unknown = contains_runtime(list(bound))
+                allowed = _LAYS_OUT | {"__getitem__"}
+            if unknown and name not in allowed:
+                raise Unsupported(f"{name or 'a method'} of a {type(bound).__name__} that holds values of the solve")
         result = function(*args, **kwargs)
         owner = getattr(function, "__self__", None)
         if isinstance(owner, np.ndarray):
@@ -1057,6 +1127,12 @@ class Library:
                 return LocalList(owner)
             if name == "index" and not contains_runtime(args):
                 return owner.index(*args)
+        if isinstance(owner, (dict, list, tuple, set, frozenset)) and name in _LOOKS_AT_VALUES \
+                and (contains_runtime(args) or any(a is OPAQUE for a in args)
+                     or (name in _COMPARES_ITEMS and contains_runtime(list(owner) + list(owner.values())
+                                                                      if isinstance(owner, dict) else list(owner)))):
+            # Python would look for the value itself, which is known only when the code runs.
+            raise Unsupported(f"{name} of a {type(owner).__name__} with a value of the solve")
         if isinstance(owner, LocalDict):
             if name in ("get", "keys", "values", "items", "setdefault", "pop", "update", "copy"):
                 if name == "update":
@@ -1232,7 +1308,7 @@ class Library:
     def select_item(self, reader, items, index):
         """``items[index]`` for a known sequence and a runtime index, by branches."""
         code = reader.code
-        index = self.whole_number(code, index)
+        index = code.as_int(index)
         n = len(items)
         b = code.builder
         position = b.select(b.icmp_signed("<", index.value, I64(0)), b.add(index.value, I64(n)), index.value)
@@ -1334,7 +1410,7 @@ class Library:
         total = I64(0)
         for axis, scalar in offsets:
             n = array.shape[axis]
-            value = self.whole_number(code, scalar).value if scalar.kind != "b" else None
+            value = code.as_int(scalar).value if scalar.kind != "b" else None
             if value is None:
                 raise Unsupported("boolean index")
             within = scalar.within if scalar.kind == "i" else None
@@ -1671,7 +1747,7 @@ class Library:
     def builtin_range(self, reader, args, kwargs):
         if not contains_runtime(args):
             return range(*[self._known_int(reader, a) for a in args])
-        values = [self.whole_number(reader.code, self.number(reader, a)) for a in args]
+        values = [reader.code.as_int(self.number(reader, a)) for a in args]
         if len(values) == 1:
             return _RuntimeRange(0, values[0], 1)
         if len(values) == 2:
@@ -1685,18 +1761,7 @@ class Library:
         value = self.value_of(reader, value)
         if not runtime(value):
             value = self.scalar_constant(reader, operator.index(value))
-        return self.whole_number(reader.code, value)
-
-    def whole_number(self, code, value):
-        """A runtime number as an integer, where Python takes whole numbers only: a count or a position.
-
-        A number that is read as a float although Python may hold it as a whole
-        number is not taken: Python stops with an error when it is a float, which
-        the code could not tell from the whole number.
-        """
-        if getattr(value, "whole", False):
-            raise Unsupported("a number that changes between solves is used as a count or a position")
-        return code.as_int(value)
+        return reader.code.as_int(value)
 
     def _known_int(self, reader, value):
         value = self.value_of(reader, value)
@@ -1755,18 +1820,13 @@ class Library:
     def builtin_isinstance(self, reader, args, kwargs):
         value, kind = args
         if runtime(value):
-            found = isinstance(representative(value), kind)
-            if getattr(value, "whole", False) and found != isinstance(0, kind):
-                raise Unsupported("asking whether a number that changes between solves is a whole number")
-            return found
+            return isinstance(representative(value), kind)
         return isinstance(value, kind)
 
     def builtin_type(self, reader, args, kwargs):
         if len(args) != 1:
             raise Unsupported("type() with three arguments")
         if runtime(args[0]):
-            if getattr(args[0], "whole", False):
-                raise Unsupported("asking for the type of a number that changes between solves")
             return type(representative(args[0]))
         return type(args[0])
 

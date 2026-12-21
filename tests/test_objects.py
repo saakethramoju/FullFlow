@@ -318,10 +318,12 @@ def gains(values, compiled=True, kind=Gain):
         runtime.COMPILED = before
 
 
-def test_whole_numbers_and_floats_in_turn_make_code_once_more(code_at_once, builds):
-    values = (0.5, 1, 2, 5, 10, 20, 0.25, 0.75, 1.5, 2.5, 3, 4.5)
+def test_whole_numbers_and_floats_in_turn_make_code_for_each_once(code_at_once, builds):
+    """A whole number is read as a whole number and a float as a float: Python treats them differently."""
+    values = (0.5, 1, 2, 5, 10, 20, 0.25, 0.75, 1.5, 2.5, 3, 4.5, 7, 0.1, 8, 0.2)
     compiled, solver = gains(values)
-    assert len(builds) == 2
+    # The first code, code that reads a whole number, and code that reads a float.
+    assert len(builds) == 3
     assert not code(solver).python_steps
     assert compiled == pytest.approx(gains(values, compiled=False)[0], rel=1e-12)
 
@@ -334,7 +336,7 @@ def test_whole_numbers_alone_are_read_as_the_code_runs(code_at_once, builds):
 
 
 class Counted(Gain):
-    """The gain is used as a count, which code cannot read as it runs."""
+    """The gain is used as a count."""
 
     def evaluate_states(self):
         total = 0.0
@@ -347,10 +349,9 @@ def test_a_whole_number_used_as_a_count_is_still_right(code_at_once, builds):
     values = (1, 2, 3, 4, 5, 6, 7, 8, 9)
     compiled, solver = gains(values, kind=Counted)
     assert compiled == pytest.approx(gains(values, compiled=False, kind=Counted)[0], rel=1e-12)
-    # New code for the first counts, then the component runs in Python: the only one, so Python solves.
-    assert len(builds) <= 12
-    assert code(solver) is None
-    assert "one solve after another" in solver._cache()._compiled_reason
+    # The count is read as the code runs, like any whole number.
+    assert len(builds) == 2
+    assert not code(solver).python_steps
 
 
 class Asks(Gain):

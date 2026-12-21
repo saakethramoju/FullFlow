@@ -23,6 +23,7 @@ import os
 import sysconfig
 import textwrap
 import types
+import weakref
 
 import numpy as np
 
@@ -81,7 +82,16 @@ class Super:
 
 
 class Opaque:
-    """A value only good for an error message."""
+    """A value only good for an error message: a text made from numbers that are known when the code runs.
+
+    Anything else done with it is not compiled.
+    """
+
+    def _used(self, *arguments, **named):
+        raise Unsupported("a text made from values of the solve is used for more than a message")
+
+    __eq__ = __ne__ = __lt__ = __le__ = __gt__ = __ge__ = __hash__ = __bool__ = __len__ = __iter__ = _used
+    __contains__ = __getitem__ = __add__ = __radd__ = __mod__ = __mul__ = __call__ = _used
 
 
 OPAQUE = Opaque()
@@ -92,6 +102,8 @@ OPAQUE = Opaque()
 _trees = {}
 _modules = {}
 _indexes = {}
+# Function -> the class whose name Python puts in front of its private names, or "".
+_private = weakref.WeakKeyDictionary()
 # Files whose lines were asked for since the last solve ended, and the code each compiles to.
 _fresh = set()
 _codes = {}
@@ -297,31 +309,50 @@ def _file_imports(filename):
     return nodes
 
 
-def _is_what_runs(tree, code, alone):
+def _is_what_runs(tree, code):
     """Whether the syntax tree found for a function is the text its code was made from.
 
     A file can be edited after the program loaded it. The program still runs what
-    it loaded, and the text no longer says what that is. ``alone`` says that the
-    tree was parsed from the function's own lines: it is then compiled by itself,
-    which is quick, and the whole file only where that does not settle it, as
-    for a method that uses ``super()`` or a function inside another.
+    it loaded, and the text no longer says what that is. The tree is compiled by
+    itself, which is quick: next to the file's import statements, as Python compiles
+    a file, and without them, as a notebook compiles each statement of a cell. The
+    whole file is compiled only where that does not settle it, as for a method that
+    uses ``super()`` or a function inside another.
     """
     filename = code.co_filename
     if _is_installed(filename):
         return True
-    imports = _file_imports(filename) if alone else None
-    if imports is not None:
+    name = code.co_name
+    if isinstance(tree, ast.Lambda):
+        statement = ast.Expr(value=tree)
+        ast.copy_location(statement, tree)
+    else:
+        statement = tree
+    for imports in (_file_imports(filename), ()):
+        if imports is None:
+            continue
         try:
-            module = compile(ast.Module(body=imports + [tree], type_ignores=[]), filename, "exec", dont_inherit=True)
+            module = compile(ast.Module(body=list(imports) + [statement], type_ignores=[]), filename, "exec",
+                             dont_inherit=True)
         except (SyntaxError, ValueError, TypeError):
-            module = None
-        if module is not None and any(isinstance(item, types.CodeType) and item.co_name == code.co_name
-                                      and _same_code(item, code) for item in module.co_consts):
+            continue
+        if any(isinstance(item, types.CodeType) and item.co_name == name and _same_code(item, code)
+               for item in module.co_consts):
             return True
     codes = _file_codes(filename)
     if codes is None:
         return False
-    return any(_same_code(item, code) for item in codes.get((code.co_name, code.co_firstlineno), ()))
+    for item in codes.get((name, code.co_firstlineno), ()):
+        if _same_code(item, code) and (name != "<lambda>" or _is_at(item, tree)):
+            return True
+    return False
+
+
+def _is_at(code, tree):
+    """Whether ``code``, compiled from a whole file, is the lambda ``tree`` and not another one on its line."""
+    body = tree.body
+    place = (body.lineno, body.end_lineno, body.col_offset, body.end_col_offset)
+    return any(position == place for position in code.co_positions())
 
 
 def _own_lines(code):
@@ -375,7 +406,7 @@ def function_tree(function):
     if tree is not None:
         if isinstance(tree, ast.AsyncFunctionDef):
             raise Unsupported("async function")
-        if not _is_what_runs(tree, code, True):
+        if not _is_what_runs(tree, code):
             raise Unsupported(f"the source file of {code.co_name} was changed after the program loaded it")
         _trees[code] = tree
         return tree
@@ -395,7 +426,7 @@ def function_tree(function):
     tree = found[0]
     if isinstance(tree, ast.AsyncFunctionDef):
         raise Unsupported("async function")
-    if not _is_what_runs(tree, code, False):
+    if not _is_what_runs(tree, code):
         raise Unsupported(f"the source file of {code.co_name} was changed after the program loaded it")
     _trees[code] = tree
     return tree
@@ -549,10 +580,13 @@ class Reader:
                 # Every path raised: what the caller does after this call is never reached.
                 raise Exit
             return self.merge_returns(frame)
-        except Unsupported as error:
+        except Exception as error:
             if not hasattr(error, "where"):
                 node = self.context.node
-                error.where = (function, getattr(node, "lineno", None))
+                try:
+                    error.where = (function, getattr(node, "lineno", None))
+                except Exception:
+                    pass
             raise
         finally:
             self.frames.pop()
@@ -691,12 +725,12 @@ class Reader:
             return
         if isinstance(target, ast.Attribute):
             owner = self.expression(target.value, frame)
-            current = self.attribute(owner, target.attr)
+            current = self.attribute(owner, self.private(target.attr, frame))
             value = self.binary(op, current, self.expression(node.value, frame), inplace=isinstance(current, Array))
-            if isinstance(current, Array) and not current.readonly and self.context.is_view(owner, target.attr) is False:
+            if isinstance(current, Array) and not current.readonly and self.context.is_view(owner, self.private(target.attr, frame)) is False:
                 self.library.assign_into(self, current, value)
                 return
-            self.set_attribute(owner, target.attr, value)
+            self.set_attribute(owner, self.private(target.attr, frame), value)
             return
         if isinstance(target, ast.Subscript):
             owner = self.writable(target.value, self.expression(target.value, frame), frame)
@@ -729,7 +763,7 @@ class Reader:
                 for t, v in zip(target.elts, items):
                     self.assign(t, v, frame)
         elif isinstance(target, ast.Attribute):
-            self.set_attribute(self.expression(target.value, frame), target.attr, value)
+            self.set_attribute(self.expression(target.value, frame), self.private(target.attr, frame), value)
         elif isinstance(target, ast.Subscript):
             owner = self.writable(target.value, self.expression(target.value, frame), frame)
             index = self.index_expression(target.slice, frame)
@@ -782,7 +816,7 @@ class Reader:
                 self.code.raise_error()
                 raise Exit
             return
-        self.code.fail(self.code.logical_not(self.truth(test)).value, "error")
+        self.code.fail(self.code.builder.not_(self.truth(test)), "error")
 
     def s_Delete(self, node, frame):
         for target in node.targets:
@@ -1230,7 +1264,26 @@ class Reader:
         return OPAQUE
 
     def e_Attribute(self, node, frame):
-        return self.attribute(self.expression(node.value, frame), node.attr)
+        return self.attribute(self.expression(node.value, frame), self.private(node.attr, frame))
+
+    @staticmethod
+    def private(name, frame):
+        """``name`` as Python knows it inside ``frame``'s function: ``__gain`` written in a class is ``_Class__gain``."""
+        if not name.startswith("__") or name.endswith("__"):
+            return name
+        function = frame.function
+        found = _private.get(function)
+        if found is None:
+            # The classes the function is written in, innermost last: what is followed by <locals> is a function.
+            parts = getattr(function, "__qualname__", "").split(".")
+            classes = [part for index, part in enumerate(parts[:-1])
+                       if part != "<locals>" and (index + 1 >= len(parts) or parts[index + 1] != "<locals>")]
+            found = _private[function] = classes[-1].lstrip("_") if classes else ""
+        if not found:
+            return name
+        mangled = f"_{found}{name}"
+        # Python wrote the name it uses into the function's code.
+        return mangled if mangled in function.__code__.co_names else name
 
     def attribute(self, owner, name):
         if isinstance(owner, Unbound):
@@ -1379,7 +1432,15 @@ class Reader:
                     self.library.told_apart(left, right)
                 return (left is right) == (op is ast.Is)
             if not runtime(left) or not runtime(right):
-                # A runtime number is never the same object as a known one.
+                known, other = (right, left) if runtime(left) else (left, right)
+                if type(known) is bool and isinstance(other, Scalar) and other.kind == "b" and not other.numpy:
+                    # A truth value of Python is one of two objects: it is True where it equals True.
+                    same = self.library.compare(self, "==", other, known)
+                    return same if op is ast.Is else self.logical_not(same)
+                if isinstance(known, (int, float)) and type(known) is not bool and isinstance(other, Scalar):
+                    # Python may or may not keep one object for equal numbers.
+                    raise Unsupported("asking whether a number of the solve is one particular number")
+                # A runtime number is never the same object as a known one of another kind.
                 return op is ast.IsNot
             raise Unsupported("identity of runtime values")
         if op in (ast.In, ast.NotIn):
@@ -1418,17 +1479,17 @@ class Reader:
         if isinstance(function_node, ast.Attribute):
             owner = self.expression(function_node.value, frame)
             if runtime(owner):
-                return self.library.runtime_method(self, owner, function_node.attr, args, kwargs)
+                return self.library.runtime_method(self, owner, self.private(function_node.attr, frame), args, kwargs)
             if type(owner) is Super:
-                found = self.attribute(owner, function_node.attr)
+                found = self.attribute(owner, self.private(function_node.attr, frame))
                 if isinstance(found, types.MethodType):
                     # The method of the class further up, not the object's own way to be evaluated.
                     return self.call(found.__func__, [found.__self__] + list(args), kwargs)
                 return self.call(found, args, kwargs)
-            method = self.library.known_method(self, owner, function_node.attr, args, kwargs)
+            method = self.library.known_method(self, owner, self.private(function_node.attr, frame), args, kwargs)
             if method is not NotImplemented:
                 return method
-            function = self.attribute(owner, function_node.attr)
+            function = self.attribute(owner, self.private(function_node.attr, frame))
         else:
             function = self.expression(function_node, frame)
         if isinstance(function, Unbound):
