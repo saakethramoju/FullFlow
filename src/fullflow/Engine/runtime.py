@@ -383,7 +383,7 @@ def _kept_reads(cache) -> None:
     changes gives the same numbers, so a note that is out of date does no harm.
     """
     from .compiler import cache as kept
-    from .compiler.context import _READ_NUMBERS, item_kinds, lies_ready
+    from .compiler.context import _READ_NUMBERS, _shallow, item_kinds, lies_ready
 
     record = kept.note(_reads_key(cache))
     if not record:
@@ -394,7 +394,7 @@ def _kept_reads(cache) -> None:
         for place, name in record.get("reads", ()):
             component = components[int(place)]
             value = getattr(component, "__dict__", {}).get(str(name))
-            if type(value) in _READ_NUMBERS or lies_ready(value) or item_kinds(value) is not None:
+            if type(value) in _READ_NUMBERS or lies_ready(value) or item_kinds(value, lists=_shallow) is not None:
                 marks[(id(component), str(name))] = component
     except (IndexError, TypeError, ValueError):
         return
@@ -422,6 +422,16 @@ def _compiled_program(cache, max_passes: int, tolerance: float, dt: float):
         cache._asked_again = compiled
         return None
     cache.__dict__.pop("_asked_again", None)
+    kit = _kit(cache)
+    # Code made before for the values the model has now takes the place of new code.
+    found = fitting_again(cache, program)
+    if found is not None:
+        compiled.fits_again = not compiled.stale
+        set_aside(cache, kit)
+        if found.load(dt):
+            cache._checked_compiled = found
+            return found
+        compiled = found
     # A value the code was compiled for has changed. What changes is read as the code
     # runs from now on; changes of another kind compile again a few times at most.
     if not read_what_changed(cache, compiled):
@@ -431,6 +441,8 @@ def _compiled_program(cache, max_passes: int, tolerance: float, dt: float):
             cache._unfit_solve = compiled
             return None
         cache._compiled_rebuilds = rebuilds + 1
+    if found is None:
+        set_aside(cache, kit)
     cache.__dict__.pop("_compiled_transient", None)
     from .compiler.program import compiled_transient
 
@@ -546,7 +558,65 @@ def read_what_changed(cache, compiled):
         changes = changes_of(cache)
         for key, guard in others.items():
             changes.failed(key, guard)
+    # Code made for a name or a list fits again when a study gives the model that name once more.
+    compiled.fits_again = bool(others) and not compiled.stale
     return bool(states or attributes or others or compiled.stale)
+
+
+# What a cache holds for one compiled program: the code, and the step loops made on it.
+_KIT = ("_compiled_transient", "_compiled_reason", "_plain_steps", "_plain_steps_reason", "_lanes", "_early_steps")
+# Programs kept aside for a network, beside the one in use.
+_ASIDE = 4
+
+
+def _kit(cache):
+    """What ``cache`` holds for its compiled program, to set aside or to put back."""
+    return {name: cache.__dict__[name] for name in _KIT if name in cache.__dict__}
+
+
+def set_aside(cache, kit) -> None:
+    """Keep the code of ``kit`` for a later solve that it fits again.
+
+    A study may switch a name or another value that code takes as fixed back and
+    forth between a few choices. Each choice gets its code once: the code that no
+    longer fits is kept here, and found by ``fitting_again`` when its choice comes back.
+    """
+    entry = kit.get("_compiled_transient")
+    if entry is None or entry[1] is None or not entry[1].__dict__.get("fits_again"):
+        return
+    aside = cache.__dict__.setdefault("_set_aside", [])
+    # Code made from another schedule fits nothing any more.
+    aside[:] = [other for other in aside if other["_compiled_transient"][0] is entry[0]
+                and other["_compiled_transient"][1] is not entry[1]]
+    aside.append(kit)
+    del aside[:-_ASIDE]
+
+
+def fitting_again(cache, program):
+    """Put code back that was set aside and fits the model as it is now; the code, or None.
+
+    Every assumption of the code and of its step loops is checked here, and once
+    more by whatever uses the code first in this solve.
+    """
+    aside = cache.__dict__.get("_set_aside")
+    if not aside:
+        return None
+    for kit in reversed(aside):
+        kept, compiled = kit["_compiled_transient"]
+        if kept is not program or compiled.stale:
+            continue
+        try:
+            fits = compiled.assumptions_hold(True)
+        except Exception:
+            fits = False
+        if not fits:
+            continue
+        aside.remove(kit)
+        for name in _KIT + ("_checked_compiled", "_entries_checked"):
+            cache.__dict__.pop(name, None)
+        cache.__dict__.update(kit)
+        return compiled
+    return None
 
 
 def forget_compiled(cache, compiled):
@@ -555,6 +625,12 @@ def forget_compiled(cache, compiled):
     What changed is read by the next code as it runs, where code can read it so.
     Other changes make new code a few times at most, after which Python evaluates.
     """
+    kit = _kit(cache)
+    # Code made before for the values the model has now takes the place of new code.
+    if fitting_again(cache, compiled.program) is not None:
+        compiled.fits_again = not compiled.stale
+        set_aside(cache, kit)
+        return True
     if not read_what_changed(cache, compiled):
         rebuilds = cache.__dict__.get("_compiled_rebuilds", 0)
         if rebuilds >= 4:
@@ -563,6 +639,7 @@ def forget_compiled(cache, compiled):
     for name in ("_compiled_transient", "_compiled_reason", "_plain_steps", "_plain_steps_reason",
                  "_lanes", "_checked_compiled", "_entries_checked", "_early_steps"):
         cache.__dict__.pop(name, None)
+    set_aside(cache, kit)
     return True
 
 

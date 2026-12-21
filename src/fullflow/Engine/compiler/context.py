@@ -311,28 +311,59 @@ def read_number(value, whole=True):
     return kind in _READ_NUMBERS
 
 
-def item_kinds(value, whole=True):
+def item_kinds(value, whole=True, lists=None):
     """What each item of a tuple of tables and numbers is, or None for anything else.
 
     Such a tuple is what a component keeps when it works something out once and uses
     it until its inputs change. Code can read each item as it runs. A whole number
     counts as a float, and only with ``whole``.
+
+    With ``lists``, a list and a dictionary with names for keys count too, as a study
+    gives a component its coefficients in one: ("list", kinds) and ("dict", names,
+    kinds). An item of theirs that is neither a table nor a number is taken as fixed
+    and stands in the kinds as ("=", its contents), found with ``lists(item)``.
     """
-    if type(value) is not tuple or not value:
+    kind = type(value)
+    if kind is tuple:
+        if not value:
+            return None
+        kinds = []
+        for item in value:
+            if lies_ready(item):
+                kinds.append("table")
+            elif type(item) is int:
+                if not (whole and -_EXACT <= item <= _EXACT):
+                    return None
+                kinds.append("f")
+            elif type(item) in _READ_NUMBERS:
+                kinds.append(number_kind(item)[0])
+            else:
+                return None
+        return tuple(kinds)
+    if lists is None or not value or len(value) > 256:
         return None
-    kinds = []
-    for item in value:
+    if kind is list:
+        items = value
+    elif kind is dict:
+        if not all(type(key) is str for key in value):
+            return None
+        items = value.values()
+    else:
+        return None
+    kinds, read = [], False
+    for item in items:
         if lies_ready(item):
             kinds.append("table")
-        elif type(item) is int:
-            if not (whole and -_EXACT <= item <= _EXACT):
-                return None
-            kinds.append("f")
-        elif type(item) in _READ_NUMBERS:
-            kinds.append(number_kind(item)[0])
+        elif read_number(item, whole):
+            kinds.append("f" if type(item) is int else number_kind(item)[0])
         else:
-            return None
-    return tuple(kinds)
+            kinds.append(("=", lists(item)))
+            continue
+        read = True
+    if not read:
+        # Nothing in it that code could read as it runs.
+        return None
+    return ("list", tuple(kinds)) if kind is list else ("dict", tuple(value), tuple(kinds))
 
 
 class Own:
@@ -350,7 +381,7 @@ class Own:
 
 
 class ItemKinds:
-    """What the items of the tuple ``owner.name`` are; see ``item_kinds``."""
+    """What the items of the tuple, the list or the dictionary ``owner.name`` are; see ``item_kinds``."""
 
     __slots__ = ("owner", "name")
 
@@ -360,11 +391,22 @@ class ItemKinds:
 
     @property
     def kinds(self):
-        return item_kinds(getattr(self.owner, self.name, None))
+        return item_kinds(getattr(self.owner, self.name, None), lists=fixed_items(self.owner))
+
+
+def fixed_items(owner):
+    """How the items of a list that ``owner`` holds are told from others where they are taken as fixed.
+
+    By what they hold where a State is the owner, which gets copies of them at
+    a restore; else an object among them by which object it is.
+    """
+    if isinstance(owner, State):
+        return lambda item: _shallow(item, 0, {})
+    return _shallow
 
 
 class ItemNumber:
-    """The number at ``index`` of the tuple ``owner.name``."""
+    """The number at ``index`` of the tuple or the list ``owner.name``, or under that name in the dictionary."""
 
     __slots__ = ("owner", "name", "index")
 
@@ -1161,7 +1203,8 @@ class Context:
             self.varying_reads += 1
             return self.number_slot(reader, owner, name, value)
         if marked or self.in_place:
-            kinds = None if lies_ready(value) else item_kinds(value, whole=marked)
+            kinds = None if lies_ready(value) else item_kinds(value, whole=marked,
+                                                              lists=fixed_items(owner) if marked else None)
             if kinds is not None or lies_ready(value):
                 self.varying_reads += 1
                 # Code that goes on to store the attribute is read again, from a slot.
@@ -1230,6 +1273,12 @@ class Context:
             value = getattr(state, name)
             found = value_kind(value)
             if found is None:
+                if name == "_value" and self.varying and (id(state), name) in self.varying:
+                    # A list or a dictionary of numbers that a study changes: each number is read as the code runs.
+                    kinds = item_kinds(value, lists=fixed_items(state))
+                    if kinds is not None:
+                        self.varying_reads += 1
+                        return self.items(reader, state, name, kinds)
                 # None, strings and other objects are taken as fixed.
                 self._guard(state, name, value)
                 self._held_by_state(value)
@@ -1463,22 +1512,39 @@ class Context:
 
         The code assumes how many items there are, what each is and the shape of
         each table: another tuple of that make can take its place without new code.
+        A list and a dictionary are read the same way; see ``item_kinds``.
         """
         key = (id(owner), name, "items")
         if key not in self.guards:
             self._assume(key, Guard(ItemKinds(owner, name), "kinds", kinds, None))
+        if kinds[0] == "list":
+            places, each, make = range(len(kinds[1])), kinds[1], list
+        elif kinds[0] == "dict":
+            places, each, make = kinds[1], kinds[2], lambda items: dict(zip(kinds[1], items))
+        else:
+            places, each, make = range(len(kinds)), kinds, tuple
         found = []
         views = self.layout.views
-        for index, kind in enumerate(kinds):
+        held = None
+        for index, kind in zip(places, each):
             if kind == "table":
                 found.append(self.table(reader, owner, name, index))
+                continue
+            if type(kind) is tuple:
+                # Neither a table nor a number: as it is, and assumed with the kinds.
+                if held is None:
+                    held = getattr(owner, name)
+                found.append(held[index])
                 continue
             view = views.get((id(owner), name, index))
             if view is None:
                 view = views[(id(owner), name, index)] = ItemNumber(owner, name, index)
             slot = self.layout.find(view, "value") or self.layout.slot(view, "value", kind, ())
-            found.append(self.load_slot(reader, slot))
-        return tuple(found)
+            scalar = self.load_slot(reader, slot)
+            if slot.kind == "f":
+                scalar.whole = True
+            found.append(scalar)
+        return make(found)
 
     def constant_pointer(self, code, index, kind="constant"):
         name = f"{kind}_{index}"

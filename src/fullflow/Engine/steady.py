@@ -87,6 +87,7 @@ class SteadyRows:
         self.varying = set()        # ids of States whose values changed after code was made for them
         self.varying_attributes = {}    # the same for plain attributes: (id(owner), name) -> owner
         self.changes = None         # what the solves found that code must not take as fixed; see ``runtime.Changes``
+        self.aside = []             # code given up for a value it took as fixed, kept for when that value returns
         self.loaded = False         # the buffers hold the network's values
         self.checked = False        # every assumption was checked in this solve
         self.ahead = False          # the buffers hold values the network does not
@@ -140,6 +141,7 @@ class SteadyRows:
         self.varying = set()
         self.varying_attributes = {}
         self.changes = None
+        self.aside = []
 
     def finished(self, cache):
         """A solve ended: keep its schedule and its time, and choose once both ways were timed."""
@@ -300,6 +302,10 @@ class SteadyRows:
             # The model's own code may put back what the code was made for, as it does after a
             # restore: Python evaluates this solve's first point, and the code is asked again.
             return False
+        self.mixed = True
+        # Code made before for the values the model has now takes the place of new code.
+        if self._fitting_again(cache, compiled):
+            return True
         # A value the code was made for has changed. What changes is read by the next code
         # as it runs; changes of another kind make new code a few times at most.
         if runtime.read_what_changed(cache, compiled):
@@ -310,16 +316,44 @@ class SteadyRows:
             if self.rebuilds > _REBUILDS:
                 self._stay("the model changed between solves each time code was made for it")
                 return False
+        if compiled.fits_again:
+            self.aside.append(compiled)
+            del self.aside[:-runtime._ASIDE]
         cache.__dict__.pop("_compiled_transient", None)
         began = time.perf_counter()
         with runtime.building():
             compiled = compiled_transient(cache, self.program)
         self.build_seconds += time.perf_counter() - began
-        self.mixed = True
         if compiled is None or not compiled.load(0.0):
             self._stay(cache.__dict__.get("_compiled_reason") or "its values changed while they were read")
             return False
         self.compiled = compiled
+        self.loaded = self.checked = True
+        return True
+
+    def _fitting_again(self, cache, given_up):
+        """Use code that was set aside and fits the model as it is now; see ``runtime.set_aside``.
+
+        ``given_up`` is the code that no longer fits. It is set aside in its turn.
+        """
+        from . import runtime
+
+        found = None
+        for other in reversed(self.aside):
+            if other.program is not self.program or other.stale:
+                continue
+            other.serve(cache, self.program)
+            if other.load(0.0):
+                found = other
+                break
+        self.aside = [other for other in self.aside
+                      if other is not found and other is not given_up and other.program is self.program]
+        if found is None:
+            return False
+        if not given_up.stale:
+            self.aside.append(given_up)
+            del self.aside[:-runtime._ASIDE]
+        self.compiled = found
         self.loaded = self.checked = True
         return True
 

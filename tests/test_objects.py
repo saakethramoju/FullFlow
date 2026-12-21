@@ -739,3 +739,157 @@ def test_a_path_that_a_component_holds_survives_a_restore(route):
     network.restore(start)
     assert part.source == pathlib.Path("tables/pump.csv")
     assert float(part.x.value) == 0.0
+
+
+# ---- Numbers in a list or a dictionary ----------------------------------------------------
+
+class Orifice(Component):
+    """dy/dt = -cd * area * sqrt(y), with its coefficients in a dictionary and a list."""
+
+    def __init__(self, name, network, y, coefficients, y_dot=None):
+        self.areas = [0.2, 0.3, "unused"]
+        self.setup()
+
+    def evaluate_states(self):
+        held = self.coefficients.value
+        k = held["cd"] * self.areas[0] + (0.01 if held["law"] == "sqrt" else 0.0)
+        self.y_dot.value = -k * max(self.y.value, 0.0) ** 0.5
+
+    @property
+    def dynamics(self):
+        return [(self.y, self.y_dot)]
+
+
+def orifice(changes, compiled=True, restore=True):
+    before = runtime.COMPILED
+    runtime.COMPILED = compiled
+    try:
+        network = Network("Orifice")
+        part = Orifice("Orifice", network, y=State(1.0), coefficients={"cd": 0.6, "law": "sqrt", "area": 0.2})
+        network.track("y", part.y)
+        solver = Transient(network)
+        start = network.snapshot()
+        found = []
+        for change in changes:
+            if restore:
+                network.restore(start)
+            else:
+                part.y.value, network.time.value = 1.0, 0.0
+            change(part)
+            found.append(float(solver.solve(dt=0.01, t_final=1.0, history="tracked")["tracked"]["y"]["values"][-1]))
+        return found, solver
+    finally:
+        runtime.COMPILED = before
+
+
+def entry(k):
+    def change(part):
+        part.coefficients.value["cd"] = 0.6 + 0.01 * k
+    return change
+
+
+def another(k):
+    def change(part):
+        part.coefficients.value = {"cd": 0.6 + 0.01 * k, "law": "sqrt", "area": 0.2}
+    return change
+
+
+def listed(k):
+    def change(part):
+        part.areas[0] = 0.2 + 0.01 * k
+    return change
+
+
+@pytest.mark.parametrize("change", [entry, another, listed],
+                         ids=["an entry of a dictionary in a State", "another dictionary", "an item of a list"])
+def test_a_number_in_a_list_or_a_dictionary_is_read_as_the_code_runs(change, code_at_once, builds):
+    changes = [change(k) for k in range(10)]
+    found, solver = orifice(changes)
+    expected, _ = orifice(changes, compiled=False)
+    assert len(set(expected)) == 10
+    assert found == pytest.approx(expected, rel=1e-12)
+    # Code once, and once more when the first change was seen.
+    assert len(builds) == 2
+    assert not code(solver).python_steps
+
+
+def test_what_is_not_a_number_in_such_a_dictionary_still_counts(code_at_once, builds):
+    def law(k):
+        def change(part):
+            part.coefficients.value["cd"] = 0.6 + 0.01 * k
+            part.coefficients.value["law"] = "sqrt" if k < 6 else "linear"
+        return change
+
+    changes = [law(k) for k in range(10)]
+    found, solver = orifice(changes)
+    expected, _ = orifice(changes, compiled=False)
+    assert found == pytest.approx(expected, rel=1e-12)
+    assert abs(found[6] - found[5]) > 1e-4
+
+
+def test_a_dictionary_that_gets_another_entry_is_read_again(code_at_once):
+    pytest.importorskip("llvmlite")
+
+    def grown(k):
+        def change(part):
+            part.coefficients.value["cd"] = 0.6 + 0.01 * k
+            if k >= 5:
+                part.coefficients.value[f"extra {k}"] = 1.0
+        return change
+
+    changes = [grown(k) for k in range(9)]
+    found, _ = orifice(changes)
+    assert found == pytest.approx(orifice(changes, compiled=False)[0], rel=1e-12)
+
+
+# ---- A choice that comes back ---------------------------------------------------------------
+
+def test_a_name_switched_back_and_forth_gets_code_for_each_choice_once(code_at_once, builds):
+    names = ["sqrt", "linear"] * 10 + ["sqrt", "cubic", "linear", "cubic", "sqrt"]
+    found, solver = law_study(names)
+    assert found == pytest.approx(law_study(names, compiled=False)[0], rel=1e-12)
+    assert len(builds) == 3
+    assert not code(solver).python_steps
+
+
+def test_a_name_switched_back_and_forth_in_steady_solves(code_at_once, builds):
+    class Leak(Component):
+        def __init__(self, name, network, upstream, flow, law="sqrt"):
+            self.error = 0.0
+            self.setup()
+
+        def evaluate_states(self):
+            dp = self.upstream.value - 1.0e5
+            if self.law.value == "sqrt":
+                self.error = self.flow.value - 1.0e-3 * max(dp, 0.0) ** 0.5
+            else:
+                self.error = self.flow.value - 2.0e-6 * dp
+
+        @property
+        def balances(self):
+            return [(self.flow, self.error)]
+
+    def study(compiled):
+        before = runtime.COMPILED
+        runtime.COMPILED = compiled
+        try:
+            network = Network("Leak")
+            up = State(2.0e5)
+            part = Leak("Leak", network, upstream=up, flow=State(0.1))
+            solver = SteadyState(network)
+            start = network.snapshot()
+            found = []
+            for k in range(16):
+                network.restore(start)
+                part.law.value = "sqrt" if k % 2 == 0 else "linear"
+                up.value = 2.0e5 + 1.0e4 * k
+                solver.solve()
+                found.append(float(part.flow.value))
+            return found
+        finally:
+            runtime.COMPILED = before
+
+    found = study(True)
+    made = len(builds)
+    assert found == pytest.approx(study(False), rel=1e-10)
+    assert made == 2

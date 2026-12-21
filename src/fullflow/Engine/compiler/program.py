@@ -186,6 +186,7 @@ class CompiledTransient:
         changes = cache.__dict__.get("_changes")
         self.unreadable = dict(changes.unreadable) if changes is not None else {}
         self.stale = False          # found out of date while it ran: not loaded again
+        self.fits_again = False     # given up for a value it took as fixed, and good again when that value returns
         self.python_branches = []   # why branches that return to Python when taken could not compile
         self.entry_contexts = []    # assumptions of extra entries, checked by their users
         self.python_io = {}         # step index -> (read slot keys, written slots)
@@ -1300,7 +1301,9 @@ class CompiledTransient:
         left out: where the code still reads one of those as fixed, it cannot read
         it any other way.
         """
-        from .context import _OWN_NAMES, _READ_NUMBERS, _Namespace, check, item_kinds, lies_ready, read_number
+        from fullflow.System.State import State
+        from .context import (_OWN_NAMES, _READ_NUMBERS, _Namespace, check, fixed_items, item_kinds, lies_ready,
+                              read_number)
 
         known = self.cache.__dict__.get("_varying_attributes") or ()
         found = {}
@@ -1309,8 +1312,10 @@ class CompiledTransient:
             for key, guard in context.guards.items():
                 if key in known or key in found:
                     continue
-                if key not in reads and not (type(guard.owner) is _Namespace and guard.name not in _OWN_NAMES):
-                    # Neither a plain attribute of an object nor a global.
+                held = type(guard.owner) is State and guard.name == "_value" and type(guard.value) in (list, dict)
+                if key not in reads and not held \
+                        and not (type(guard.owner) is _Namespace and guard.name not in _OWN_NAMES):
+                    # Neither a plain attribute of an object, nor a global, nor a list that a State holds.
                     continue
                 before = guard.value
                 try:
@@ -1324,7 +1329,11 @@ class CompiledTransient:
                 elif type(before) is np.ndarray:
                     if not lies_ready(now):
                         continue
-                elif type(before) is not tuple or item_kinds(now) is None:
+                elif type(before) is tuple:
+                    if item_kinds(now) is None:
+                        continue
+                elif type(before) not in (list, dict) or type(now) is not type(before) \
+                        or item_kinds(now, lists=fixed_items(guard.owner)) is None:
                     continue
                 if not check(guard):
                     found[key] = guard.owner
