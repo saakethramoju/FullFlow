@@ -47,6 +47,11 @@ class TransientHistory:
         self.output_times.extend(block.times.tolist())
         self.records.defer(block)
 
+    def amend(self, network, cache, issue=None):
+        """Record again the point a run stops at: what stopped it there belongs to that point."""
+        if self.mode == "full":
+            self.records.capture(network, cache, issue)
+
     def capture_final(self, network, cache, issue=None):
         """Retain one final checkpoint for lightweight history modes."""
         if self.mode != "full":

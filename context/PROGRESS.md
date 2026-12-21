@@ -24,6 +24,9 @@ Since `NEXT_STEPS.md`:
   - Rates on compiled steps: the rate of a rate was taken from the wrong values, a rate changed with `history="full"` after a very short step, and a tracked rate failed where a `Map` input sat at the end of its axis. `tests/test_rates.py` (8), `tests/test_short_steps.py` (20).
   - Times too close to step between: a switch within a few billionths of a second of the start or the end of its step, and a long run that adds up a little short of `t_final`, stopped the solve (5.0.1 too). A run takes no step of its own choosing shorter than `shortest_step` (a millionth of `dt`, or what rounding allows for `rtol`). Thirty-two cases of three review scripts finish; `tests/test_step_times.py` (33, 22 of them fail without the rule). The owner's study of ten thousand flights of the private model, which had one flight that stopped, has none; see `RESULTS.md`.
 
+- **The owner's four other models as baselines** (two transient models with switches, one with a custom component, one steady): each on 5.0.1 and on this code. They showed one fault of this code, fixed (a run stopped by an abort after compiled steps could not be saved afterwards), and that 5.0.1 starts two of them from Lookup results of a trial point; see "Four more private models" in `RESULTS.md`. Their scripts and results are kept outside the repository.
+- Four passes over the examples after the step-time change: every saved value is the same as in the same pass before it.
+
 ## Being done
 
 - Section 1 of `NEXT_STEPS.md` (correctness and reliability). The study above was its first part.

@@ -351,6 +351,26 @@ Six examples differ from the released 5.0.1 by more than 1e-6 in a tracked value
 
 The last two are at the level where 5.0.1 changes its own answer when its inputs move in the thirteenth digit. Every other example is within 1e-6. Of the 56 scripts that track values, 34 are identical to the last bit (Python 3.13, before the last changes; of the 45 in the table above, measured again, 23 are).
 
+### Four more private models
+
+The owner's four other models were added as baselines next to the examples and the private vehicle model: two transient models with located switches (one on a property package, one on property maps), a transient model with a custom component on a property package, and a steady model. Each was solved on 5.0.1 and on this code (Python 3.14). "Corrected 5.0.1" is 5.0.1 with every Lookup result worked out from the inputs it has at that moment, never taken from an earlier evaluation.
+
+| Model | First solve | Repeat in a study | Largest track difference from released 5.0.1 | From corrected 5.0.1 |
+| --- | --- | --- | --- | --- |
+| Transient, property package, switches | 1.7x | 3.2x | 1.0 (a valve state), 0.18 in a ratio of flows | 9.3e-9 |
+| The same with more switches | 1.7x | 3.0x | 1.0, 0.14 | 1.9e-8 |
+| Transient, property maps, switches | 2.6x | 71x | 2.6e-8 | |
+| Transient, custom component, property package | 1.0x | 3.8x | 1.3e-2, at the first kept point only | 0.0 in Python, 1.5e-6 on compiled code |
+| Steady | 1.1x | 1.4x | 0.0 | |
+
+What the differences are:
+
+- **5.0.1 starts two of these models from results of a trial point.** A volume takes its pressure, temperature and density from a Lookup on a property package. After the first evaluations 5.0.1 puts the States back and leaves the package's object where a trial point had moved it, so the first kept row holds a density that is not the package's density at that row's own pressure and temperature (6e-4 apart), and the mass the run integrates from is that density times the volume. Every track then differs, by up to 18 % in the first second, and a relief valve opens a step earlier. With the Lookup results worked out afresh 5.0.1 gives this code's tracks to 2e-8. The repeat of 5.0.1's own solve after `Network.restore()` stops with an error in both models; here it repeats.
+- **In the third of them only the first kept row differs**, for the same reason: 5.0.1 records a saturation temperature that is not the package's at the pressure in the same row. Every later row is the same to the last digit.
+- **Compiled against Python, 1.5e-6 in that model.** Solved with `rtol=1e-12`, 5.0.1 and compiled code agree to 1.4e-10: the equations are the same. At the default tolerance 5.0.1 is 1.3e-6 from that solution and compiled code 1.35e-6: a mass fraction that has decayed to 1e-11 is held to 1e-6 by either, and the flow through a vent that depends on a small pressure difference follows it. The two routes differ by what the tolerance leaves in each. Compiled code moves by 2e-6 when every number moves in the thirteenth digit, 5.0.1 by 2.5e-10: its iterates end further below the tolerance here.
+- **A fault of this code that these models showed, now fixed:** a run that a Sequence abort stopped after compiled steps recorded its last point before the abort was noted, so `save()` after the solve stopped with "changed since the successful solve" (`history="full"`). The abort is now part of the point the run stops at (`tests/test_switching.py`).
+- What runs in Python in them: the functions of Lookups on the property package, and in one model three Lookups whose own plain functions return a dictionary of numbers. The package takes 75 to 87 % of a repeat; FullFlow's own share of the repeat is 13 to 25 %.
+
 ## First solve
 
 A script that is run once pays for everything on its first solve, and the owner asked for first solves to come before repeated ones. Two things decide a first solve: whether code is made for it at all, and what making it costs.

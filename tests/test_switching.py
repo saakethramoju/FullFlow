@@ -119,6 +119,16 @@ def test_single_steps_match_the_general_solver(kind, history, monkeypatch):
         assert notes(compiled) == notes(python)
 
 
+@pytest.mark.parametrize("history", ["tracked", "full"])
+@pytest.mark.parametrize("enabled", [False, True])
+def test_a_run_that_an_abort_stopped_can_be_saved_afterwards(history, enabled, monkeypatch, tmp_path):
+    """The abort belongs to the point the run stopped at, also where compiled steps reached it."""
+    solver, result = solve("abort", enabled, monkeypatch, history)
+    assert result["events"]["abort"] is not None
+    solver.save(str(tmp_path / "run.h5"))
+    solver._linearization_source.validate()
+
+
 @pytest.mark.parametrize("kind", ["event", "sampled", "sensor"])
 def test_repeat_of_single_steps_is_exact(kind, monkeypatch):
     monkeypatch.setattr(lane, "ENABLED", True)

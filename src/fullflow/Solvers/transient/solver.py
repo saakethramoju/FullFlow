@@ -157,6 +157,11 @@ class Transient:
 
         return tuple(sorted(breakpoints))
 
+    def _stopped_at(self, cache) -> None:
+        """An abort found after the point it stops the run at was recorded is part of that point."""
+        self._linearization_issue = "An event or operating mode changed at this timestep."
+        self.history.amend(self.network, cache, self._linearization_issue)
+
     def _pick_timestep(
         self,
         dt: float,
@@ -906,6 +911,7 @@ class Transient:
                     stop_reason = str(abort_record.get("message") or "Sequence abort requested.")
                     if verbose:
                         self.printer.print_sequence_abort(abort_record)
+                    self._stopped_at(self._cache())
                 break
 
             if accuracy is not None:
@@ -934,6 +940,7 @@ class Transient:
                                 stop_reason = str(abort_record.get("message") or "Sequence abort requested.")
                                 if verbose:
                                     self.printer.print_sequence_abort(abort_record)
+                                self._stopped_at(self._cache())
                                 break
                         continue
                 # A network or a step the compiled code does not take is solved in Python, by the same method.
@@ -963,6 +970,7 @@ class Transient:
                                 stop_reason = str(abort_record.get("message") or "Sequence abort requested.")
                                 if verbose:
                                     self.printer.print_sequence_abort(abort_record)
+                                self._stopped_at(self._cache())
                                 break
                         continue
 
