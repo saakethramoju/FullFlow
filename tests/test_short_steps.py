@@ -104,6 +104,7 @@ def test_a_step_of_about_the_feedback_takes_its_rates_over_a_probe_step(route, s
 
 def test_a_step_of_many_times_the_feedback_keeps_its_backward_differences(route, monkeypatch):
     left = 6.0 * FEEDBACK
+    monkeypatch.setattr(rates, "FEEDBACK_TIMES", None)
     plain = solve(left)[2]
     monkeypatch.setattr(rates, "FEEDBACK_TIMES", 4.0)
     network, solver, result = solve(left)
@@ -137,6 +138,8 @@ def test_a_short_step_newton_cannot_solve_takes_its_rates_over_a_probe_step(rout
             return None
         return engine_solve(self, **options)
 
+    # Backward differences first, whatever the feedback of the rates.
+    monkeypatch.setattr(rates, "FEEDBACK_TIMES", None)
     monkeypatch.setattr(Switching, "_solve", no_compiled_solve)
     monkeypatch.setattr(TransientStepSolve, "_engine_run_once", no_engine_solve)
     network, solver, result = solve(3.0 * FEEDBACK)
