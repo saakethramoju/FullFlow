@@ -94,8 +94,7 @@ def test_the_feedback_of_a_rate_is_measured_where_rates_are_probed(route):
 
 
 @pytest.mark.parametrize("share", [0.5, 0.9, 1.0, 1.1])
-def test_a_step_of_about_the_feedback_takes_its_rates_over_a_probe_step(route, share, monkeypatch):
-    monkeypatch.setattr(rates, "FEEDBACK_TIMES", 4.0)
+def test_a_step_of_about_the_feedback_takes_its_rates_over_a_probe_step(route, share):
     network, solver, result = solve(share * FEEDBACK)
     acceleration, force = at_kept_time(result)
     assert abs(acceleration - force) < 5e-3 * force
@@ -104,10 +103,10 @@ def test_a_step_of_about_the_feedback_takes_its_rates_over_a_probe_step(route, s
 
 def test_a_step_of_many_times_the_feedback_keeps_its_backward_differences(route, monkeypatch):
     left = 6.0 * FEEDBACK
+    network, solver, result = solve(left)
+    # The same solve with every step left to backward differences.
     monkeypatch.setattr(rates, "FEEDBACK_TIMES", None)
     plain = solve(left)[2]
-    monkeypatch.setattr(rates, "FEEDBACK_TIMES", 4.0)
-    network, solver, result = solve(left)
     assert solver.step_solver.engine_statistics["long_rates"] == 0
     assert np.array_equal(np.asarray(result["time"]), np.asarray(plain["time"]))
     for name in ("acceleration", "force"):

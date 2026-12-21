@@ -12,7 +12,7 @@ Before `NEXT_STEPS.md` (see `RESULTS.md` and `CHECKS.md` for all of it):
 Since `NEXT_STEPS.md`:
 
 - **A study that stopped in some runs.** A switch located just before a kept time leaves a very short step. Where a model reads a rate of change back into its equations, backward differences over such a step have no sensible solution. A step shorter than a probe step that Newton cannot solve now takes its rates over a probe step (`RateContext.long_step`, `Switching._attempt`, `TransientStepSolve._short_step`). Every flight of the study of the private vehicle model completes.
-- **The feedback time of the rates is measured** where the rates are probed (`RateContext.closing`). Nothing uses it while `FEEDBACK_TIMES` is None; see "Open".
+- **The feedback time of the rates is measured** where the rates are probed (`RateContext.closing`), and a step shorter than four times it takes its rates over a probe step from the start (`FEEDBACK_TIMES = 4.0`, the owner's decision). The study of the private vehicle model then has no kept point that is far from its neighbours; before, about one flight in twenty-five had one.
 - **Newton starts again with a new matrix** where the matrix it kept led it away, in the compiled attempt (`stepping.attempt`) and in the general step (`_engine_run_once`). No step of the study goes to the slower method any more, and a solve repeated in one process repeats to the last digit.
 - **The same numbers in every process.** The rates were worked through in the order of their place in memory. They are worked through in the order they were made (`RateContext.ordered`). Runs in worker processes equal the same runs in one process to the last digit.
 - Tests: `tests/test_short_steps.py` (16).
@@ -27,7 +27,7 @@ Since `NEXT_STEPS.md`:
 
 ## Open
 
-- **For the owner:** whether a step of only a few feedback times takes its rates over a probe step from the start (`FEEDBACK_TIMES = 4.0`). Without it, a step that Newton does solve with backward differences can still be far off at one point; see "For the owner to decide" in `RESULTS.md`.
+- The owner asked that `.derivative` be made sure of in general. Not yet looked at: a rate just after a switch that is followed by a fast change (the two look-ahead steps average over it), second derivatives over short steps, and rates under `accuracy=...`.
 - A transient solve has no such check of its step rows against Python (the consistency rows are compared once, the step rows never). One comparison at the first step of each newly made program would catch code that is wrong from the start.
 - A step of a chosen accuracy (`accuracy=...`) takes no rates over a probe step. Not yet tried on a model whose rates feed back.
 - No test makes the compiled attempt start again with a new matrix; the general step has one, and the private model's study exercises both.

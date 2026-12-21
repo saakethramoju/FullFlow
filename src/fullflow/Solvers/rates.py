@@ -51,7 +51,7 @@ PROBE_FRACTION = 0.1
 # differences. With a number here it also does so from the start where the step is shorter
 # than that many times the feedback of the rates (``RateContext.feedback``), over which a
 # backward difference is not to be trusted.
-FEEDBACK_TIMES = None
+FEEDBACK_TIMES = 4.0
 # A first change of the rates below this says nothing about how the next one compares.
 _MEASURABLE = 1e-4
 _PROBE_ITERATIONS = 30
