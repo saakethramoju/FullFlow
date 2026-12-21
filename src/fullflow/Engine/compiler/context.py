@@ -8,6 +8,7 @@ was; those assumptions are recorded as guards and checked before the code runs.
 from __future__ import annotations
 
 import collections
+import copy
 import functools
 import hashlib
 import math
@@ -340,8 +341,9 @@ def item_kinds(value, whole=True, lists=None):
             else:
                 return None
         return tuple(kinds)
-    if lists is None or not value or len(value) > 256:
+    if lists is None:
         return None
+    names = None
     if kind is list:
         items = value
     elif kind is dict:
@@ -349,6 +351,13 @@ def item_kinds(value, whole=True, lists=None):
             return None
         items = value.values()
     else:
+        # An object that holds numbers under names of its own, as a settings object does.
+        mine = kind.__flags__ & _HEAP_TYPE or kind is types.SimpleNamespace
+        fields = _fields(value) if mine and not isinstance(value, _CONTAINERS) else None
+        if not fields:
+            return None
+        names, items = tuple(fields), fields.values()
+    if not items or len(items) > 256:
         return None
     kinds, read = [], False
     for item in items:
@@ -363,7 +372,25 @@ def item_kinds(value, whole=True, lists=None):
     if not read:
         # Nothing in it that code could read as it runs.
         return None
+    if names is not None:
+        return ("object", kind, tuple(Field(name) for name in names), tuple(kinds))
     return ("list", tuple(kinds)) if kind is list else ("dict", tuple(value), tuple(kinds))
+
+
+class Field(str):
+    """The name of an attribute, where an item is found under it and not by a position or a key."""
+
+    __slots__ = ()
+
+
+def item_of(value, index):
+    """``value[index]``, or the attribute of ``value`` that a ``Field`` names."""
+    if type(index) is Field:
+        return getattr(value, index)
+    return value[index]
+
+
+_CONTAINERS = (list, tuple, dict, set, frozenset, str, bytes, float, int, complex, BaseException)
 
 
 class Own:
@@ -417,7 +444,7 @@ class ItemNumber:
 
     @property
     def value(self):
-        return getattr(self.owner, self.name)[self.index]
+        return item_of(getattr(self.owner, self.name), self.index)
 
 
 class TableShape:
@@ -443,8 +470,8 @@ class TableShape:
         value = getattr(self.owner, self.name, None)
         if self.index is not None:
             try:
-                value = value[self.index]
-            except (TypeError, IndexError, KeyError):
+                value = item_of(value, self.index)
+            except (TypeError, IndexError, KeyError, AttributeError):
                 return None
         if not lies_ready(value):
             return None
@@ -881,6 +908,8 @@ class Context:
         self.unreadable = {}
         # ids of the objects that States hold, and of what is inside them.
         self.state_objects = set()
+        # Objects made for the reader in place of ones whose numbers are read as the code runs.
+        self.stand_ins = {}
         self.code = None
 
     def release(self):
@@ -1195,6 +1224,9 @@ class Context:
         from the start where a component has code of its own that runs between steps.
         ``source`` says that a module or a class holds the value, as program text does.
         """
+        if isinstance(value, (Scalar, Array)):
+            # What a stand-in holds; see ``_stand_in``.
+            return value
         key = (id(owner), name)
         if source:
             self.source_reads.add(key)
@@ -1217,6 +1249,8 @@ class Context:
         return value
 
     def set_attribute(self, reader, owner, name, value, direct=False):
+        if id(owner) in self.stand_ins:
+            raise Unsupported(f"changing a {type(owner).__name__} whose numbers change between solves")
         if isinstance(owner, State) and name in _SLOT_ATTRIBUTES:
             if name != "_value":
                 raise Unsupported("changing the history of a State")
@@ -1495,7 +1529,7 @@ class Context:
         """
         value = getattr(owner, name)
         if index is not None:
-            value = value[index]
+            value = item_of(value, index)
         if not lies_ready(value):
             raise Unsupported("a table that is not a contiguous array of floats")
         key = (id(owner), name, index)
@@ -1521,6 +1555,8 @@ class Context:
             places, each, make = range(len(kinds[1])), kinds[1], list
         elif kinds[0] == "dict":
             places, each, make = kinds[1], kinds[2], lambda items: dict(zip(kinds[1], items))
+        elif kinds[0] == "object":
+            places, each, make = kinds[2], kinds[3], lambda items: self._stand_in(getattr(owner, name), kinds[2], items)
         else:
             places, each, make = range(len(kinds)), kinds, tuple
         found = []
@@ -1534,7 +1570,7 @@ class Context:
                 # Neither a table nor a number: as it is, and assumed with the kinds.
                 if held is None:
                     held = getattr(owner, name)
-                found.append(held[index])
+                found.append(item_of(held, index))
                 continue
             view = views.get((id(owner), name, index))
             if view is None:
@@ -1545,6 +1581,23 @@ class Context:
                 scalar.whole = True
             found.append(scalar)
         return make(found)
+
+    def _stand_in(self, value, names, items):
+        """An object like ``value`` that holds ``items`` under ``names``: what the reader reads in its place.
+
+        Its numbers are the ones the code reads as it runs. It is nothing the model
+        holds, so code that would change it is not compiled.
+        """
+        try:
+            made = copy.copy(value)
+            for name, item in zip(names, items):
+                object.__setattr__(made, str(name), item)
+        except Exception:
+            raise Unsupported(f"reading a {type(value).__name__} whose numbers change between solves") from None
+        if type(made) is not type(value) or made is value:
+            raise Unsupported(f"reading a {type(value).__name__} whose numbers change between solves")
+        self.stand_ins[id(made)] = made
+        return made
 
     def constant_pointer(self, code, index, kind="constant"):
         name = f"{kind}_{index}"

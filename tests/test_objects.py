@@ -119,7 +119,8 @@ def test_a_name_given_at_every_evaluation_is_followed_in_a_steady_solve(code_at_
     pytest.importorskip("llvmlite")
     compiled, network = pipe_flows()
     rows = steady.rows_for(network)
-    assert rows.compiled is not None and len(rows.compiled.python_steps) == 2
+    # Both components run in Python, so no code is kept for this model.
+    assert rows.compiled is None and "set by a component that runs in Python" in rows.reason
     runtime.COMPILED = False
     try:
         python, _ = pipe_flows()
@@ -346,9 +347,10 @@ def test_a_whole_number_used_as_a_count_is_still_right(code_at_once, builds):
     values = (1, 2, 3, 4, 5, 6, 7, 8, 9)
     compiled, solver = gains(values, kind=Counted)
     assert compiled == pytest.approx(gains(values, compiled=False, kind=Counted)[0], rel=1e-12)
-    # New code for the first counts, then the component runs in Python.
+    # New code for the first counts, then the component runs in Python: the only one, so Python solves.
     assert len(builds) <= 12
-    assert code(solver).python_steps
+    assert code(solver) is None
+    assert "one solve after another" in solver._cache()._compiled_reason
 
 
 class Asks(Gain):
@@ -893,3 +895,127 @@ def test_a_name_switched_back_and_forth_in_steady_solves(code_at_once, builds):
     made = len(builds)
     assert found == pytest.approx(study(False), rel=1e-10)
     assert made == 2
+
+
+# ---- Numbers of a settings object -----------------------------------------------------------
+
+class Config:
+    """What a study gives a component in one object."""
+
+    def __init__(self, gain, law="sqrt", table=None):
+        self.gain = gain
+        self.law = law
+        self.table = np.array([1.0, 2.0, 4.0]) if table is None else table
+
+    def scaled(self, value):
+        return self.gain * value
+
+
+class Configured(Component):
+    def __init__(self, name, network, y, config, y_dot=None):
+        self.helper = Config(0.25)
+        self.setup()
+
+    def evaluate_states(self):
+        config = self.config.value
+        k = config.scaled(0.1) * float(np.interp(self.y.value, [0.0, 0.5, 1.0], config.table)) + self.helper.gain
+        self.y_dot.value = -k * (max(self.y.value, 0.0) ** 0.5 if config.law == "sqrt" else self.y.value)
+
+    @property
+    def dynamics(self):
+        return [(self.y, self.y_dot)]
+
+
+def configured(changes, compiled=True):
+    before = runtime.COMPILED
+    runtime.COMPILED = compiled
+    try:
+        network = Network("Configured")
+        part = Configured("Configured", network, y=State(1.0), config=Config(1.0))
+        Bystander("Bystander", network, y=State(1.0))
+        network.track("y", part.y)
+        solver = Transient(network)
+        start = network.snapshot()
+        found = []
+        for change in changes:
+            network.restore(start)
+            change(part)
+            found.append(float(solver.solve(dt=0.01, t_final=1.0, history="tracked")["tracked"]["y"]["values"][-1]))
+        return found, solver
+    finally:
+        runtime.COMPILED = before
+
+
+def in_the_state(k):
+    def change(part):
+        part.config.value.gain = 1.0 + 0.05 * k
+    return change
+
+
+def another_object(k):
+    def change(part):
+        part.config.value = Config(1.0 + 0.05 * k, table=np.array([1.0, 2.0, 4.0 + 0.1 * k]))
+    return change
+
+
+def another_helper(k):
+    def change(part):
+        part.helper = Config(0.25 + 0.01 * k)
+    return change
+
+
+@pytest.mark.parametrize("change", [in_the_state, another_object, another_helper],
+                         ids=["a number of the object a State holds", "another object in the State",
+                              "another object as a plain attribute"])
+def test_the_numbers_of_a_settings_object_are_read_as_the_code_runs(change, code_at_once, builds):
+    changes = [change(k) for k in range(10)]
+    found, solver = configured(changes)
+    expected, _ = configured(changes, compiled=False)
+    assert len(set(expected)) == 10
+    assert found == pytest.approx(expected, rel=1e-12)
+    assert len(builds) == 2
+    assert not code(solver).python_steps
+
+
+def test_a_name_in_a_settings_object_still_counts(code_at_once):
+    pytest.importorskip("llvmlite")
+
+    def change(k):
+        def apply(part):
+            part.config.value = Config(1.0 + 0.05 * k, law="sqrt" if k % 4 else "linear")
+        return apply
+
+    changes = [change(k) for k in range(12)]
+    found, _ = configured(changes)
+    assert found == pytest.approx(configured(changes, compiled=False)[0], rel=1e-12)
+
+
+def test_a_component_that_changes_its_settings_object_stays_right(code_at_once):
+    pytest.importorskip("llvmlite")
+
+    class Counts(Configured):
+        def evaluate_states(self):
+            config = self.config.value
+            config.calls = getattr(config, "calls", 0) + 1
+            self.y_dot.value = -config.gain * self.y.value
+
+    def study(compiled):
+        before = runtime.COMPILED
+        runtime.COMPILED = compiled
+        try:
+            network = Network("Counts")
+            part = Counts("Counts", network, y=State(1.0), config=Config(1.0))
+            Bystander("Bystander", network, y=State(1.0))
+            network.track("y", part.y)
+            solver = Transient(network)
+            start = network.snapshot()
+            found = []
+            for k in range(8):
+                network.restore(start)
+                part.config.value.gain = 1.0 + 0.05 * k
+                found.append(float(solver.solve(dt=0.01, t_final=1.0, history="tracked")["tracked"]["y"]["values"][-1]))
+            return found
+        finally:
+            runtime.COMPILED = before
+
+    assert study(True) == pytest.approx(study(False), rel=1e-12)

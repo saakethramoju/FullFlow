@@ -682,9 +682,24 @@ class Shared(Component):
         return [(self.level, self.rate)]
 
 
+class Beside(Component):
+    """A component that compiles, beside one that does not: code is made while not every component runs in Python."""
+
+    def __init__(self, name, network, amount, amount_dot=None):
+        self.setup()
+
+    def evaluate_states(self):
+        self.amount_dot.value = -self.amount.value
+
+    @property
+    def dynamics(self):
+        return [(self.amount, self.amount_dot)]
+
+
 def test_changing_a_held_array_stays_in_python():
     network = Network("Shared")
     Shared("Shared", network, level=State(1.0), rate=State(0.0))
+    Beside("Beside", network, amount=State(1.0))
     found = compare(network, dt=0.1, t_final=0.3)
     assert list(found["python"].values()) == ["Shared.evaluate_states (test_compiler.py, line %d): changing an array the model holds"
                                               % (Shared.evaluate_states.__code__.co_firstlineno + 2)]
@@ -724,6 +739,7 @@ class TwoNames(Component):
 def test_two_names_for_an_array_written_in_a_loop_stay_in_python():
     network = Network("TwoNames")
     TwoNames("TwoNames", network, level=State(1.0), rate=State(0.0))
+    Beside("Beside", network, amount=State(1.0))
     found = compare(network, dt=0.1, t_final=0.3)
     assert [reason.split(": ")[-1] for reason in found["python"].values()] == \
         ["changing an array with two names inside a branch or loop"]
@@ -966,3 +982,17 @@ def test_a_polynomial_of_numpy_is_compiled(monkeypatch):
     assert not runtime.python_notes(solver._cache())
     monkeypatch.setattr(runtime, "COMPILED", False)
     assert found == pytest.approx(_last_y(_Polynomial)[0], rel=1e-14)
+
+
+def test_a_model_whose_components_all_run_in_python_gets_no_code():
+    """Code that calls back into Python for every component would only be slower than Python."""
+    network = Network("Shared")
+    Shared("Shared", network, level=State(1.0), rate=State(0.0))
+    solver = Transient(network)
+    solver.solve(dt=0.1, t_final=0.3, history="tracked")
+    cache = solver._cache()
+    assert cache.__dict__["_compiled_transient"][1] is None
+    notes = runtime.python_notes(cache)
+    assert len(notes) == 1 and notes[0][0] == "The whole model"
+    assert notes[0][1].startswith("every component runs in Python: Shared.evaluate_states (test_compiler.py, line ")
+    assert notes[0][1].endswith("changing an array the model holds")

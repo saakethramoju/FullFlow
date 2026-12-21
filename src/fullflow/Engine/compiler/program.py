@@ -1302,8 +1302,8 @@ class CompiledTransient:
         it any other way.
         """
         from fullflow.System.State import State
-        from .context import (_OWN_NAMES, _READ_NUMBERS, _Namespace, check, fixed_items, item_kinds, lies_ready,
-                              read_number)
+        from .context import (_OWN_NAMES, _READ_NUMBERS, _Namespace, _fields, check, fixed_items, item_kinds,
+                              lies_ready, read_number)
 
         known = self.cache.__dict__.get("_varying_attributes") or ()
         found = {}
@@ -1312,7 +1312,8 @@ class CompiledTransient:
             for key, guard in context.guards.items():
                 if key in known or key in found:
                     continue
-                held = type(guard.owner) is State and guard.name == "_value" and type(guard.value) in (list, dict)
+                held = type(guard.owner) is State and guard.name == "_value" and guard.value is not None \
+                    and type(guard.value) is not str
                 if key not in reads and not held \
                         and not (type(guard.owner) is _Namespace and guard.name not in _OWN_NAMES):
                     # Neither a plain attribute of an object, nor a global, nor a list that a State holds.
@@ -1332,8 +1333,9 @@ class CompiledTransient:
                 elif type(before) is tuple:
                     if item_kinds(now) is None:
                         continue
-                elif type(before) not in (list, dict) or type(now) is not type(before) \
+                elif type(now) is not type(before) or not (type(before) in (list, dict) or _fields(before)) \
                         or item_kinds(now, lists=fixed_items(guard.owner)) is None:
+                    # Not a list, a dictionary or an object with numbers that code can read as it runs.
                     continue
                 if not check(guard):
                     found[key] = guard.owner
@@ -1450,6 +1452,11 @@ def compiled_transient(cache, program, reorder=False):
                 reason = why
     finally:
         sys.setrecursionlimit(limit)
+    if compiled is not None and compiled.steps and len(compiled.python_steps) == len(compiled.steps):
+        # Code that calls back into Python for every component gives nothing: Python solves by itself.
+        reasons = list(dict.fromkeys(compiled.python_steps.values()))
+        reason = "every component runs in Python: " + "; ".join(reasons[:3]) + ("; ..." if len(reasons) > 3 else "")
+        compiled = None
     cache._compiled_transient = (program, compiled)
     cache._compiled_reason = reason
     return compiled
