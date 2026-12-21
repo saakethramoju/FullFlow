@@ -331,6 +331,7 @@ def run(plan, work):
     old_dt = inputs[4]
     last_time = inputs[5]
     h2 = inputs[6]
+    shortest = inputs[7]
     flags = drivers.zeros(8)
     given = drivers.numbers(work, "flags")
     for index in drivers.passes(8):
@@ -433,7 +434,8 @@ def run(plan, work):
         dt_step = target - now
         t_new = min(now + dt_step, t_final)
         tolerance = 1.0e-12 * max(1.0, abs(now), abs(t_final))
-        if t_final - t_new <= tolerance or t_new >= t_final:
+        # The step that ends the run, or would leave less than the shortest step of it, is not plain.
+        if t_final - t_new <= max(tolerance, shortest) or t_new >= t_final:
             blocked = True
         dt = t_new - now
         for index in drivers.passes(plan.start_count):

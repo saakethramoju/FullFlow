@@ -20,6 +20,9 @@ Since `NEXT_STEPS.md`:
 - **A steady solve checks its compiled rows against Python** at the point it ended at (`SteadyRows.agree`, `refused`), after Newton and after the solver that takes over from it. Rows that differ by more than 1e-6 of their scale send the solve, and the network, to Python.
 - **The reason for a component that runs in Python names the right line.** A statement that read a State and then met something code cannot take was reported at a line of `State.py`.
 - The guides, the changelog and the records give the limits as they are now: the code of the last seven values of a kind that cannot be read as the code runs, Python from the eighth new one in a row, whole numbers read as whole numbers.
+- **A seventh review** (two reviewers, one on what the compiler reads, one on rates, steps and reliability) found thirty cases; their scripts are kept outside the repository. Done of them so far:
+  - Rates on compiled steps: the rate of a rate was taken from the wrong values, a rate changed with `history="full"` after a very short step, and a tracked rate failed where a `Map` input sat at the end of its axis. `tests/test_rates.py` (8), `tests/test_short_steps.py` (20).
+  - Times too close to step between: a switch within a few billionths of a second of the start or the end of its step, and a long run that adds up a little short of `t_final`, stopped the solve (5.0.1 too). A run takes no step of its own choosing shorter than `shortest_step` (a millionth of `dt`, or what rounding allows for `rtol`). Thirty-two cases of three review scripts finish; `tests/test_step_times.py` (33, 22 of them fail without the rule). The owner's study of ten thousand flights of the private model, which had one flight that stopped, has none; see `RESULTS.md`.
 
 ## Being done
 
@@ -27,7 +30,15 @@ Since `NEXT_STEPS.md`:
 
 ## Open
 
-- The owner asked that `.derivative` be made sure of in general. Not yet looked at: a rate just after a switch that is followed by a fast change (the two look-ahead steps average over it), second derivatives over short steps, and rates under `accuracy=...`.
+The owner asked that `.derivative` be made sure of in general. Open from the seventh review, rates and steps first:
+
+- An unknown whose own rate is in its Balance (`Balance(variable=q, function=head - R * q - L * q.derivative)`) jumps to its steady value at a switch and in `initialize()`, in 5.0.1 as well: the consistency solve holds the rate and moves the unknown. Thought through, not built: such an unknown keeps its value there when its equation is mostly a rate equation at the look-ahead step (the part of the row that comes through the rate is larger than the direct part), its row is replaced by "keep the value" in all four consistency routes, and the look-ahead steps then give its rate. A model whose rate only feeds back weakly, as the private model's does, must stay as it is.
+- A Sequence or a Sensor that reads a rate takes its first reading as 0, before any rate is known.
+- A kept iteration matrix that is moved to another step size keeps entries of rates and rebuilds the row scales from them, which loosens what a step accepts by orders of magnitude after one very short step.
+- The feedback time is not measured where rates are below 1 in size, or before the first switch of a run without `initialize()`; `accuracy=...` with rates that feed back gives wild values without a warning; the rates at a switch differ a little between the routes and between a first solve and its repeats.
+- `history="minimal"` grows in memory with the number of steps; a note in the cache folder with a value that is not a number stops a solve; compiled files under each other's names crash.
+- What the compiler reads (sixteen cases): calls that change the model's own objects are run while code is made, even in a branch never taken; containers changed in place that are not seen; reads of helpers that run natively; arithmetic and comparisons that differ from Python's at the edges (floor division, `~` on a boolean array, `range` with a negative step, `==` between objects with their own `__eq__`, whole numbers beyond 64 bits); code made again at every solve in three patterns; the steady check with very steep rows; restore of some container kinds.
+- A check of compiled code against Python where a solve starts, as the structural answer to that whole kind.
 - A transient solve has no such check of its step rows against Python (the consistency rows are compared once, the step rows never). One comparison at the first step of each newly made program would catch code that is wrong from the start.
 - A step of a chosen accuracy (`accuracy=...`) takes no rates over a probe step. Not yet tried on a model whose rates feed back.
 - No test makes the compiled attempt start again with a new matrix; the general step has one, and the private model's study exercises both.
@@ -44,6 +55,7 @@ Since `NEXT_STEPS.md`:
 ## Next
 
 1. Four passes over the examples on this code, each against the same pass before the sixth round, and the slow tests.
-2. A seventh independent review, repeated until a round finds nothing.
-3. The rest of section 1: the test failures on record, every example with and without compilation, the cache under faults, networks of 100, 1,000 and 5,000 unknowns.
-4. Sections 2 to 4: the second solve, the private vehicle model at its newest revision with fresh 5.0.1 baselines, and the steady Newton loop and linearization in compiled code.
+2. The open cases of the seventh review, in the order above; then an eighth review, repeated until a round finds nothing.
+3. The owner's four other models as baselines next to the examples and the private vehicle model: each on 5.0.1 and on this code, first solve and repeats, with and without compilation.
+4. The rest of section 1: the test failures on record, every example with and without compilation, the cache under faults, networks of 100, 1,000 and 5,000 unknowns.
+5. Sections 2 to 4: the second solve, the private vehicle model at its newest revision with fresh 5.0.1 baselines, and the steady Newton loop and linearization in compiled code.

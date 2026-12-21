@@ -23,7 +23,7 @@ from fullflow.Engine.worth import worth_of
 from .results import TransientHistory, DiagnosticSummary
 from .runtime import TransientRuntimeCache
 from .settings import TransientSettings
-from .events import SequenceSwitches
+from .events import SequenceSwitches, shortest_step
 
 
 class _StartingPoint:
@@ -162,12 +162,18 @@ class Transient:
         dt: float,
         t_final: float,
         sequence_breakpoints: tuple[float, ...] = (),
+        shortest: float = 0.0,
     ) -> float:
-        """Return the next timestep, shortened at final time or sequence breakpoints."""
+        """Return the next timestep, shortened at final time or sequence breakpoints.
+
+        A step that would leave less than ``shortest`` before ``t_final`` ends there.
+        """
         current_time = float(self.network.time.value)
         target_time = min(current_time + dt, t_final)
 
         tolerance = 1.0e-12 * max(1.0, abs(current_time), abs(target_time))
+        if tolerance < t_final - target_time <= shortest:
+            target_time = t_final
 
         for breakpoint_time in sequence_breakpoints:
             if breakpoint_time <= current_time + tolerance:
@@ -827,6 +833,7 @@ class Transient:
             worth_of(self.network).begin(self._cache(), self._steps_left(t_final, dt))
             # Compiled here, the first solve takes its first steps as every later one does.
             self._single_steps(self._cache(), switches, state_settings)
+        switches.shortest = shortest_step(dt, least_squares_settings.rtol)
         rate_context.configure(cache)
         rate_context.adopt()
         if rate_context.nodes:
@@ -976,6 +983,7 @@ class Transient:
                 transient_settings.dt,
                 step_final,
                 sequence_breakpoints,
+                switches.shortest,
             )
             if dt_step <= 0.0:
                 raise ValueError(f"dt is too small to advance network.time at t={current_time:g}.")

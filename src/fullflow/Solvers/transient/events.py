@@ -13,6 +13,16 @@ from .consistency import ConsistencySolver
 
 # Times closer than this many times their size are one time.
 _RESOLUTION = 64.0 * float(np.finfo(float).eps)
+# A run takes no step of its own choosing shorter than this part of its step, the precision a
+# switch is located with, nor shorter than rounding lets an integrated State meet the tolerance over.
+_SHORTEST = 1.0e-6
+_ROUNDING = 4.0 * float(np.finfo(float).eps)
+
+
+def shortest_step(nominal, rtol):
+    """The shortest step a run of step ``nominal`` and tolerance ``rtol`` chooses to take."""
+    return max(_SHORTEST * nominal, _ROUNDING / rtol)
+
 
 class SequenceSwitches:
     """Probe discontinuous controllers outside the implicit residual evaluation."""
@@ -31,6 +41,8 @@ class SequenceSwitches:
         self._right_limits = {}
         self.probes = 0
         self._guard_history = None
+        # The shortest step the run chooses to take; see ``shortest_step``.
+        self.shortest = 0.0
         self.consistency = ConsistencySolver(solver)
         # Takes steps of a chosen accuracy in place of single backward Euler steps, for a run that asks.
         self.accurate = None
@@ -140,6 +152,7 @@ class SequenceSwitches:
         """Shorten a trial step near a predicted discrete transition.
 
         ``inputs`` gives the guard inputs of each event Sequence when the network does not hold them.
+        The step is not shortened to less than ``self.shortest``, nor so as to leave less than that.
         """
         if not self.sequences:
             return dt
@@ -190,8 +203,9 @@ class SequenceSwitches:
             )
         except Exception:
             return dt
-        floor = max(minimum_dt, self._time_resolution(time_value, time_value+dt))
-        return min(dt, max(floor, 1.25 * (event_time-time_value)))
+        floor = max(minimum_dt, self.shortest, self._time_resolution(time_value, time_value+dt))
+        limited = max(floor, 1.25 * (event_time-time_value))
+        return limited if dt - limited >= self.shortest else dt
 
     def _restore(self, checkpoint):
         checkpoint.restore()
@@ -438,13 +452,18 @@ class SequenceSwitches:
                 return diagnostics, True, pending
             # The same trial steps, solved in the compiled buffers while they can be.
             trials = self._event_trials(t_start, t_new, settings)
+            # No step shorter than ``least`` is taken to a switch or left after one: a switch in
+            # the last of the step is taken at its end, one right after its start that much later.
+            least = self.shortest
             for iteration in range(40):
-                if high - low <= tolerance:
+                if (high - low <= tolerance or t_new - low <= least or high - t_start <= least
+                        or t_new - t_start < 2.0 * least):
                     break
                 candidate_time = (
                     self._predict_time(low_guards, high_guards, low, high)
                     if iteration < 8 else 0.5 * (low+high)
                 )
+                candidate_time = min(max(candidate_time, t_start + least), t_new - least)
                 if not low < candidate_time < high:
                     break
                 self.probes += 1

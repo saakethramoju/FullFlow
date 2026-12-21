@@ -312,7 +312,7 @@ class Lane:
         controls = max(len(self.controls), 1)
         work = _Holder()
         arrays = {
-            "inputs": np.zeros(7), "flags": np.zeros(8), "stops": np.full(4, np.inf),
+            "inputs": np.zeros(8), "flags": np.zeros(8), "stops": np.full(4, np.inf),
             "starts": np.full(8, np.inf), "lower": np.zeros(n), "upper": np.zeros(n), "mask": np.zeros(m),
             "model": np.zeros(4), "matrix": np.zeros((n, n)), "lu": np.zeros((n, n)), "raw": np.zeros((m, n)),
             "piv": np.zeros(n), "column": np.zeros(n), "row": np.zeros(m), "prior": np.zeros(n),
@@ -643,7 +643,8 @@ class Lane:
             dt_step = target - current
             t_new = min(current + dt_step, t_final)
             tolerance = 1.0e-12 * max(1.0, abs(current), abs(t_final))
-            if t_final - t_new <= tolerance or t_new >= t_final:
+            # The step that ends the run, or would leave less than the shortest step of it, is not plain.
+            if t_final - t_new <= max(tolerance, switches.shortest) or t_new >= t_final:
                 break
             dt = t_new - current
             if any(start > current + switches._time_resolution(start, current)
@@ -833,7 +834,8 @@ class Lane:
         flags[stepping.HAS_OLDER] = has_older
         flags[stepping.RECOVERY] = step._one_sided_recovery_steps
         put("inputs", [t, t_final, nominal_dt, rtol, old_dt if old_dt is not None else 0.0,
-                       last_time if last_time is not None else 0.0, older[1] if has_older else 0.0])
+                       last_time if last_time is not None else 0.0, older[1] if has_older else 0.0,
+                       switches.shortest])
         put("flags", flags)
         put("stops", self._stops(t, breakpoints))
         tolerance = 1.0e-12 * max(1.0, abs(t))

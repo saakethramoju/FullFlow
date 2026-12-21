@@ -325,6 +325,17 @@ Compiled code and Python give the same numbers to four digits in every row. Back
 
 In the 62 example scripts every saved value is the same with the rule and without it.
 
+### Times too close to step between
+
+A step can also come out shorter than any step can be solved over. The row of an integrated State is its change less the step times its rate, divided by the step: over a step of 2e-8 s rounding alone leaves about 1e-8 in it, the tolerance itself. Such steps came from three places: a switch located within that distance of the end of its step (the rest of the step is then that short), a switch located that soon after the start of its step, and a run of many steps whose times add up a little short of `t_final`. The run then stopped with `TransientStepError`, in 5.0.1 as well, or went on after halving the step until some step took the switch, hundreds of microseconds late.
+
+A run now takes no step of its own choosing shorter than a millionth of `dt`, or than four times the rounding of a number divided by `rtol` (`shortest_step` in `Solvers/transient/events.py`; 1e-7 s for `dt = 0.1` and `rtol = 1e-8`). A switch found in the last of its step is taken at the end of the step, one found right after the start that much later, the step that would leave less than that before the time a run has to stop at ends there, and a step is not shortened ahead of a switch to less than that or so as to leave less. The search for a switch tries no time closer to either end of the step. Times that are given, such as the starts of commands and the times of samples, are kept as they are.
+
+- The thirty-two cases of three scripts of the seventh review (a level that reaches its line from 1e-13 s to 3e-9 s after a kept time, a position that reaches it on the kept time, an oscillator from t = 300 to 320 with `dt = 0.001`) stopped with an error on compiled code and in Python. All of them finish, with the switch within a shortest step of where it is.
+- `tests/test_step_times.py`: 33 cases on both routes; 22 of them fail with the rule switched off.
+- **A private vehicle model**, in a study of ten thousand of its flights: the one flight that stopped, at a switch a few hundred-millionths of a second before a kept time, completes; 5.0.1 stops in the same flight. One more flight changed: the code before had taken one of its switches late after halving the step, on another operating system, and stopped in it on this one. The other flights give the apogee and the downrange of a run of the study on that other operating system to within 2.5e-7 (the median is 1.2e-8), which is what two systems' own rounding leaves in a flight to apogee.
+- The first hundred and fifty flights of the study, and six flights of an earlier revision of the model, are the same to the last digit with the rule and without it.
+
 ## Accuracy
 
 Six examples differ from the released 5.0.1 by more than 1e-6 in a tracked value. In four of them the cause is an error in 5.0.1: after a failed step it restores its checkpoint but keeps what its Lookups had cached for the failed step's inputs. With that corrected in 5.0.1 (caches cleared after each restore), the differences are:

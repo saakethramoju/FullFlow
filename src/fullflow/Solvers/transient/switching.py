@@ -1018,11 +1018,15 @@ class Switching:
         if boundary_time > t_start and self._boundary(saved, t_start, boundary_time, rtol):
             found = self._event_step(t_start, t_new, dt, rtol, passes + 1)
             return found[0], found[1], found[2], True, found[4]
+        # ``_run_event_step``: no step shorter than ``least`` is taken to a switch or left after one.
+        least = switches.shortest
         for iteration in range(40):
-            if high - low <= tolerance:
+            if (high - low <= tolerance or t_new - low <= least or high - t_start <= least
+                    or t_new - t_start < 2.0 * least):
                 break
             candidate = (switches._predict_time(low_guards, high_guards, low, high)
                          if iteration < 8 else 0.5 * (low + high))
+            candidate = min(max(candidate, t_start + least), t_new - least)
             if not low < candidate < high:
                 break
             switches.probes += 1
@@ -1278,6 +1282,8 @@ class Switching:
             # ``_pick_timestep``
             target = min(t + nominal, step_final)
             tolerance = 1.0e-12 * max(1.0, abs(t), abs(target))
+            if tolerance < step_final - target <= switches.shortest:
+                target = step_final
             for point in breakpoints:
                 if point <= t + tolerance:
                     continue
