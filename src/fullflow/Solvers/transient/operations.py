@@ -16,6 +16,7 @@ from fullflow.Solvers.steady_state.settings import LeastSquaresSettings, StateEv
 from fullflow.Exceptions import SensorDataStop, SolverSetupError, TransientStepError
 from .newton import JacobianStructure, ModifiedNewtonFailure, solve_modified_newton
 from fullflow.Solvers.equation_scaling import EquationScaling
+from fullflow.Solvers import rates as rate_module
 from fullflow.Engine.runtime import (
     ScheduleChanged, _read_all_states, engine_enabled, restore_states, resume, retrace, suspend,
     verify_evaluation,
@@ -141,7 +142,7 @@ class TransientStepSolve:
             "fast_path_jacobian_retentions",
         ), 0)
         self.engine_statistics = {"fallbacks": 0, "rescales": 0, "compiled_jacobians": 0,
-                                  "python_points": 0}
+                                  "python_points": 0, "long_rates": 0}
         self._active_compiled = None
         self._compiled_stale = False
         self._compiled_last = False
@@ -294,6 +295,10 @@ class TransientStepSolve:
         model = self._engine_jacobian
         self._reset_prediction_history()
         self._engine_jacobian = model
+        rates = self.network.__dict__.get("_rate_context")
+        if rates is not None:
+            # The trial's rates went with it.
+            rates.over = None
 
     def _record_accepted_step(
         self, cache, previous_x: np.ndarray, t_new: float, dt: float, residual_count: int,
@@ -796,21 +801,27 @@ class TransientStepSolve:
         commit: bool = True,
         trial_guess: np.ndarray | None = None,
         event_jacobian_seed=None,
+        long_rates: bool = True,
     ) -> StepDiagnostics:
-        """Solve an implicit timestep; optionally defer acceptance for event checks."""
+        """Solve an implicit timestep; optionally defer acceptance for event checks.
+
+        A step shorter than a probe step may be solved with its rates of change measured over
+        a probe step; see ``RateContext.long_step``. ``long_rates`` False leaves that out, for
+        the substeps of a step of a chosen accuracy.
+        """
+        rates = self.network.__dict__.get("_rate_context")
+        span = None
+        if rates is not None:
+            rates.over = None
+            if long_rates:
+                span = rates.long_step(dt)
         if engine_enabled():
-            for _ in range(3):
-                try:
-                    diagnostics = self._engine_run_once(
-                        t_new=t_new, dt=dt, least_squares_settings=least_squares_settings,
-                        state_settings=state_settings, commit=commit, trial_guess=trial_guess,
-                    )
-                except ScheduleChanged:
-                    self._engine_colored = None
-                    continue
-                if diagnostics is not None:
-                    return diagnostics
-                break
+            options = dict(t_new=t_new, dt=dt, least_squares_settings=least_squares_settings,
+                           state_settings=state_settings, commit=commit, trial_guess=trial_guess)
+            diagnostics = (self._engine_steps(options) if span is None
+                           else self._short_step(options, rates, span))
+            if diagnostics is not None:
+                return diagnostics
         self.work_statistics["implicit_step_calls"] += 1
         least_squares_settings.validate()
         state_settings.validate()
@@ -1326,6 +1337,33 @@ class TransientStepSolve:
             return linear
         return guess
 
+    def _short_step(self, options, rates, span):
+        """``_engine_steps`` for a step shorter than the probe step ``span``.
+
+        Backward differences are the rule. Rates measured over a probe step are used once
+        Newton cannot solve the step with them, or before them where the step is too short
+        for rates that feed back; see ``RateContext.long_step``. None hands the step to the
+        general solver, which takes backward differences.
+        """
+        for over in ((span, None) if rates.fed_back(options["dt"]) else (None, span)):
+            rates.over = over
+            diagnostics = self._engine_steps(options)
+            if diagnostics is not None:
+                if over is not None:
+                    self.engine_statistics["long_rates"] += 1
+                return diagnostics
+        rates.over = None
+        return None
+
+    def _engine_steps(self, options):
+        """``_engine_run_once``, again where the order of the components changed under it."""
+        for _ in range(3):
+            try:
+                return self._engine_run_once(**options)
+            except ScheduleChanged:
+                self._engine_colored = None
+        return None
+
     def _engine_run_once(self, *, t_new, dt, least_squares_settings, state_settings, commit, trial_guess):
         """Modified Newton on the scheduled residual; None hands the step to the general solver."""
         from fullflow.Engine.newton import NewtonFailure, newton_solve
@@ -1394,12 +1432,31 @@ class TransientStepSolve:
                 rebuild_cost = len(self._engine_colored[1].colors)
             else:
                 rebuild_cost = len(x0)
-            try:
-                x, r, iterations, builds = newton_solve(
+            began_with = []
+
+            def model_getter(xv, rv, force):
+                made = self._engine_model(cache, xv, rv, force, dt)
+                if not began_with:
+                    # Whether the solve begins with a matrix that was made at another point.
+                    began_with.append(not made[1])
+                return made
+
+            def solve():
+                return newton_solve(
                     fun, start, rtol=least_squares_settings.rtol, lower=lower, upper=upper,
-                    model_getter=lambda xv, rv, force: self._engine_model(cache, xv, rv, force, dt),
-                    rebuild_cost=rebuild_cost,
+                    model_getter=model_getter, rebuild_cost=rebuild_cost,
                 )
+
+            try:
+                try:
+                    x, r, iterations, builds = solve()
+                except NewtonFailure:
+                    if not began_with or not began_with[0]:
+                        raise
+                    # That matrix led the solve away from the solution: it begins again at its
+                    # start with a matrix made there, as the compiled attempt does.
+                    self._engine_jacobian = None
+                    x, r, iterations, builds = solve()
                 if self._last_debug_error is not None:
                     raise NewtonFailure("accepted point came from an invalid evaluation")
                 if self._compiled_last:

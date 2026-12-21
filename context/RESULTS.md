@@ -289,6 +289,38 @@ What is kept has to keep its shape. The tables this model works out have a lengt
 
 A fault was found and removed on the way. Where the order of a model's components had been kept from an earlier run, the code was made again every time it was asked for outside the compiled step loop. Flights never ask, which is why no measurement showed it; a changed table did.
 
+## Very short steps
+
+A switch that is located just before a kept time leaves a step far shorter than `dt` to that time. A model that reads a rate of change back into the equations that set the quantity it is the rate of (an acceleration taken from a velocity, used in the pressure that sets the thrust) cannot take such a step with backward differences: the rate feeds back after a time of its own, and a difference over a step of about that time divides by nothing. Newton then fails on the step, or finds a solution far from the model's state an instant before. 5.0.1 has this too.
+
+What is done for it:
+
+- A step shorter than a probe step (a tenth of `dt`) that Newton cannot solve with backward differences is solved with its rates measured over a probe step, from a start that lies back along the stored rate. Only steps that failed before take this path, so every solve that ran before gives the numbers it gave.
+- The feedback time of a model's rates is measured where the rates are probed, from how fast the probe and the consistency solve close on them. It costs nothing, and nothing uses it yet; see "For the owner to decide".
+- A step that Newton cannot solve with the iteration matrix it kept from earlier steps is started again with a matrix made at its start, in the compiled attempt and in the general step alike. Before, such a step went to the slower method, and the first solve of a process took it another way than the later ones did.
+- The rates of a model were worked through in the order of their place in memory, which differs from one process to the next. They are worked through in the order they were made.
+
+**A small model** (`tests/test_short_steps.py`: a sled whose speed is read at a point that shifts with its acceleration and with the square of it; the feedback time is 0.53 ms, measured as 0.56 ms; `dt` 0.05). The acceleration at the kept time, where the force over the mass is 3.300, for a switch located that many feedback times before it:
+
+| Feedback times left to the kept time | Backward differences | Rates over a probe step |
+| --- | --- | --- |
+| 0.5 | -2.003 | 3.3015 |
+| 0.9 | 2.237 | 3.3003 |
+| 1.0 | 3.271 | 3.3000 |
+| 1.1 | 3.303 | 3.2997 |
+| 3 | 3.3032 | 3.2959 |
+| 6 | 3.3032 | not used |
+
+Compiled code and Python give the same numbers to four digits in every row. Backward differences are right from about two feedback times on, and a rate over a probe step lags a change within the step (the last rows), which is why it is not simply used for every short step.
+
+**A private vehicle model**, in a study of its flights with located switches on four worker processes (Python 3.14):
+
+- Every flight completes. Before, some stopped with `TransientStepError`, after minutes each in the slower method; the study as a whole now takes a fifth of the time.
+- No step goes to the slower method any more.
+- The flights of three runs of the study are the same as the same flights taken one after another in one process, to the last digit of every time and of the track compared. Before, some flights differed between two runs of the study by up to 1.8e-8 of a track's largest value.
+- A flight taken twice in one process repeats to the last digit, also where a step has to start again with a new matrix. Before, such a flight differed by 2e-8 the second time.
+- Two flights of an earlier revision of the model, without and with located switches, are unchanged to the last digit.
+
 ## Accuracy
 
 Six examples differ from the released 5.0.1 by more than 1e-6 in a tracked value. In four of them the cause is an error in 5.0.1: after a failed step it restores its checkpoint but keeps what its Lookups had cached for the failed step's inputs. With that corrected in 5.0.1 (caches cleared after each restore), the differences are:
@@ -516,6 +548,8 @@ What follows from that decision, for the owner to know:
 3. **The folder `fullflow_cache` now also holds small notes for each model,** in `notes/`: how long its runs took, and the order its components were found to need. Deleting the folder is still safe; the notes are made again.
 
 Decided since, and built: `history="minimal"` with `store` in place of `history="summary"`; a State as the `group` of `Map.from_hdf5`; processes that save to one file take turns; Python 3.14 as the version FullFlow is developed, checked and released on; the workflows as simple as they were in 5.0.1.
+
+Open: **whether a step of only a few feedback times takes its rates over a probe step from the start.** Today that happens only once Newton has failed on the step. Where Newton does find a solution of such a step, it is the one in the middle column of the table under "Very short steps": far from the model's state an instant before, and recorded at a kept time. On a private vehicle model that happens in about one flight in twenty-five of a study, at one point of the flight. With `FEEDBACK_TIMES = 4.0` in `Solvers/rates.py` every step shorter than four measured feedback times takes the right-hand column, and no such point is left in the study. It changes the numbers at those steps, of which a flight of that model has one on average and four at most. At one in five of them the acceleration moves by more than a thousandth of its largest value, the points that were far off among them, and at half of them by less than 1e-7. The tracks of such a flight then no longer agree with 5.0.1 to 1e-6 at those points. Models whose rates do not feed back are not touched. Both ways are built and checked by `tests/test_short_steps.py`.
 
 Decided since: no function is offered for a custom component's own tables. They are read where they lie once a study is seen to change them, without anything written in the model for it.
 

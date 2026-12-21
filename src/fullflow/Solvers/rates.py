@@ -46,6 +46,14 @@ _active = [None]
 
 # Probe step as a fraction of the nominal step size.
 PROBE_FRACTION = 0.1
+# A step shorter than a probe step can measure its rates of change over a probe step; see
+# ``RateContext.long_step``. It does so once Newton could not solve it with backward
+# differences. With a number here it also does so from the start where the step is shorter
+# than that many times the feedback of the rates (``RateContext.feedback``), over which a
+# backward difference is not to be trusted.
+FEEDBACK_TIMES = None
+# A first change of the rates below this says nothing about how the next one compares.
+_MEASURABLE = 1e-4
 _PROBE_ITERATIONS = 30
 _MIXING_DEPTH = 6
 _RATE_TOLERANCE = 1e-10
@@ -179,6 +187,12 @@ class RateContext:
         self.supplied = None
         # Steps for which a chained node of order m still reports its probe rate.
         self.hold = {}
+        # The time a trial step's rates are measured over, where the step itself is too
+        # short for it; see ``long_step``.
+        self.over = None
+        # How long a rate takes to feed back into what it is the rate of, as last measured
+        # where the rates were probed; 0.0 where it does not. See ``closing``.
+        self.feedback = 0.0
         self.evaluating = set()
 
     # Binding --------------------------------------------------------------
@@ -302,6 +316,8 @@ class RateContext:
                 raise DerivativeError(
                     "A State derivative has no accepted history in this run; create "
                     "the .derivative before solving.")
+            if self.over is not None and id(node) in self.known:
+                return (_current(source) - self._start(id(node), history)) / self.over
             return (_current(source) - history) / self.h
         rate = self.known.get(id(node))
         if rate is not None and not self.solving:
@@ -366,10 +382,88 @@ class RateContext:
         history = self.history.get(id(node))
         if history is None:
             return None
+        if self.over is not None and id(node) in self.known:
+            return self._start(id(node), history), self.over
         return history, self.h
+
+    def long_step(self, dt):
+        """The time to measure rates over in a step of ``dt`` that is too short for it, or None.
+
+        A backward difference over a very short step divides by that step everything
+        the accepted point leaves open. Where a rate of change feeds back into the
+        quantity it is the rate of, the equations of such a step have no sensible
+        solution: Newton fails on them, or finds one that throws the unknowns far from
+        where they were an instant before. The rates of the step are then measured over
+        the step a probe takes, from a start that lies back along the stored rate:
+
+            (value - (history - (probe step - dt) * stored rate)) / probe step
+
+        For a step as long as a probe step this is the backward difference itself. A
+        rate so measured follows a change within the step only in part, so backward
+        differences stay the rule: this is used where Newton cannot solve the step with
+        them, and for a step that ``fed_back`` finds too short for them.
+
+        None when the step is not shorter than a probe step, or a rate has no stored
+        value to go back along.
+        """
+        nominal = self.nominal_dt
+        if (not self.nodes or self.mode != "transient" or self.linear is not None
+                or not nominal or not math.isfinite(nominal) or nominal <= 0.0):
+            return None
+        span = PROBE_FRACTION * nominal
+        if not 0.0 < dt < span:
+            return None
+        for node in self.nodes:
+            key = id(node)
+            if key in self.hold or self._chain(node) is None:
+                continue
+            history, rate = self.history.get(key), self.known.get(key)
+            if (history is None or rate is None or np.shape(rate) != np.shape(history)
+                    or not np.all(np.isfinite(rate))):
+                return None
+        return span
+
+    def _start(self, key, history):
+        """Where the difference over ``self.over`` starts: back from ``history`` along the stored rate."""
+        return history - (self.over - self.h) * self.known[key]
+
+    def closing(self, first, second, turned):
+        """Take the feedback of the rates from how their probe and the consistency solve close on them.
+
+        ``first`` and ``second`` are the sizes of the first two changes of the rates in
+        that iteration, which is the plain one up to there, and ``turned`` says that the
+        second points back against the first. Where a quantity moves by c times its own
+        rate of change, a backward difference over a step h has 1 - c / h for its weight:
+        nothing at h = c, and little for a few times c, so that it stretches whatever
+        the accepted point leaves open. The same c makes the changes of the probed rates
+        turn about and shrink by c (3 h - c) / ((h - c) (2 h - c)) from one to the next,
+        with h the probe step, which is solved for c here. Changes that keep their
+        direction come from a feedback that steadies the difference instead.
+        """
+        if not first > _MEASURABLE or not self.nominal_dt:
+            return
+        if not turned:
+            self.feedback = 0.0
+            return
+        ratio = second / first
+        step = PROBE_FRACTION * self.nominal_dt
+        self.feedback = 0.5 * step * (3.0 - math.sqrt(9.0 - 8.0 * ratio / (1.0 + ratio)))
+
+    def fed_back(self, dt):
+        """Whether a step of ``dt`` is too short for backward differences of rates that feed back."""
+        return FEEDBACK_TIMES is not None and dt < FEEDBACK_TIMES * self.feedback
 
     def _values(self):
         return {id(node): _current(node.source) for node in self.nodes}
+
+    def ordered(self, rates):
+        """The keys of ``rates`` in the order their derivatives were made.
+
+        The numbers of a solve must not depend on where its objects lie in memory,
+        which the keys themselves follow.
+        """
+        serials = {id(node): node.serial for node in self.nodes}
+        return sorted(rates, key=lambda key: serials.get(key, -1))
 
     def accept(self):
         """An accepted step: store operator values as rates and restart histories."""
@@ -380,6 +474,7 @@ class RateContext:
             self.history = self._values()
             self.known = rates
             self.trial = False
+            self.over = None
             self.hold = {key: steps - 1 for key, steps in self.hold.items() if steps > 1}
         else:
             self.history = self._values()
@@ -391,6 +486,7 @@ class RateContext:
         self.history = self._values()
         self.known = {}
         self.trial = False
+        self.over = None
         self.hold = {}
 
     def invalidate(self):
@@ -398,6 +494,7 @@ class RateContext:
         self.history = {}
         self.known = {}
         self.trial = False
+        self.over = None
         self.hold = {}
 
     # Probe ----------------------------------------------------------------
@@ -600,6 +697,8 @@ def prepare(network, cache, nominal_dt):
     context.history = {}
     context.known = {}
     context.trial = False
+    context.over = None
+    context.feedback = 0.0
     context.allow_unknown = True
     context.used_unknown = False
     return context
@@ -628,7 +727,7 @@ def initialize(context, solver, settings, state_settings, resolve, always=False)
     if not (always or context.used_unknown):
         return
     cache = solver._cache()
-    keys = sorted(context.known)
+    keys = context.ordered(context.known)
     shapes = [np.shape(context.known[key]) for key in keys]
 
     def flatten(rates):
@@ -659,13 +758,16 @@ def initialize(context, solver, settings, state_settings, resolve, always=False)
         # The probe is deterministic: an unchanged point gives the last probe's rates.
         if np.array_equal(point, cache.iteration_value_array()):
             context.known, context.hold = unflatten(image), hold
+            if not residuals:
+                # The rates leave the point where it is: they do not feed back.
+                context.feedback = 0.0
             return
         context.probe(solver, settings, state_settings)
         hold = dict(context.hold)
-        if sorted(context.known) != keys or any(
+        if context.ordered(context.known) != keys or any(
                 np.shape(context.known[key]) != shape for key, shape in zip(keys, shapes)):
             # A branch read different derivatives at this point: restart the mixing.
-            keys = sorted(context.known)
+            keys = context.ordered(context.known)
             shapes = [np.shape(context.known[key]) for key in keys]
             r = image = flatten(context.known)
             residuals, images = [], []
@@ -677,6 +779,8 @@ def initialize(context, solver, settings, state_settings, resolve, always=False)
         f = g - r
         scale = np.maximum(np.maximum(np.abs(g), np.abs(r)), 1.0)
         norm = float(np.max(np.abs(f) / scale, initial=0.0))
+        if len(residuals) == 1:
+            context.closing(previous_norm, norm, float(np.dot(f / scale, residuals[0] / scale)) < 0.0)
         if norm <= _RATE_TOLERANCE:
             return
         if norm <= _RATE_NOISE and norm > 0.5 * previous_norm:

@@ -1,0 +1,47 @@
+# Progress
+
+The handoff record of the work that `NEXT_STEPS.md` asks for. Measured numbers are in `RESULTS.md`; this file says what is done, what is being done, what is open, what did not work, and what comes next.
+
+## Done
+
+Before `NEXT_STEPS.md` (see `RESULTS.md` and `CHECKS.md` for all of it):
+
+- The compiled backend, the `accuracy` argument, `history="minimal"`, the cache folder, steady solves on compiled rows.
+- Six rounds of independent review of what the code reads as it runs. The cases of all six are fixed; the cases of rounds one to five have tests, those of round six do not yet.
+
+Since `NEXT_STEPS.md`:
+
+- **A study that stopped in some runs.** A switch located just before a kept time leaves a very short step. Where a model reads a rate of change back into its equations, backward differences over such a step have no sensible solution. A step shorter than a probe step that Newton cannot solve now takes its rates over a probe step (`RateContext.long_step`, `Switching._attempt`, `TransientStepSolve._short_step`). Every flight of the study of the private vehicle model completes.
+- **The feedback time of the rates is measured** where the rates are probed (`RateContext.closing`). Nothing uses it while `FEEDBACK_TIMES` is None; see "Open".
+- **Newton starts again with a new matrix** where the matrix it kept led it away, in the compiled attempt (`stepping.attempt`) and in the general step (`_engine_run_once`). No step of the study goes to the slower method any more, and a solve repeated in one process repeats to the last digit.
+- **The same numbers in every process.** The rates were worked through in the order of their place in memory. They are worked through in the order they were made (`RateContext.ordered`). Runs in worker processes equal the same runs in one process to the last digit.
+- Tests: `tests/test_short_steps.py` (16).
+
+## Being done
+
+- Section 1 of `NEXT_STEPS.md` (correctness and reliability). The study above was its first part.
+
+## Open
+
+- **For the owner:** whether a step of only a few feedback times takes its rates over a probe step from the start (`FEEDBACK_TIMES = 4.0`). Without it, a step that Newton does solve with backward differences can still be far off at one point; see "For the owner to decide" in `RESULTS.md`.
+- Tests for the twenty-four cases of the sixth review round.
+- The steady solver does not yet compare its compiled rows with Python at the converged point.
+- The documents still give the limits of the fifth round in three places (how many kinds of code are kept, after how many solves a value is left to Python).
+- A step of a chosen accuracy (`accuracy=...`) takes no rates over a probe step. Not yet tried on a model whose rates feed back.
+- No test makes the compiled attempt start again with a new matrix; the general step has one, and the private model's study exercises both.
+- Sections 2 to 9 of `NEXT_STEPS.md`.
+
+## Tried, and not kept
+
+- **Holding the rates** at their stored values over a short step. It solves the step, but a quantity whose own equation is written with its rate does not move at all over such a step.
+- **Rates over a probe step for every short step.** Smooth where the rates feed back, but where they do not, the rate at the kept time lags a change within the step: 3.2959 where backward differences give the right 3.3032, in the small model of `RESULTS.md`.
+- **Choosing between the two solutions by how far the rates jump.** The rates of quantities that hardly change are all noise over a short step, so nearly every short step was flagged.
+- **Choosing by how far the unknowns move.** An unknown that moves with time alone hides the others in the largest movement, and one unknown at a time flags hundreds of steps that are only slightly off.
+- **A smaller difference step for the matrix of a short step.** Newton then solves the backward-difference equations, but their solution is the one that is far off.
+
+## Next
+
+1. Tests for the sixth review round, the steady check against Python, and the limits in the documents.
+2. A seventh independent review, repeated until a round finds nothing.
+3. The rest of section 1: the test failures on record, every example with and without compilation, the cache under faults, networks of 100, 1,000 and 5,000 unknowns.
+4. Sections 2 to 4: the second solve, the private vehicle model at its newest revision with fresh 5.0.1 baselines, and the steady Newton loop and linearization in compiled code.

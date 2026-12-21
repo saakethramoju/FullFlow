@@ -101,7 +101,10 @@ class RateView:
         if context is None or name.startswith("__"):
             raise AttributeError(name)
         if name == "h":
-            return float("nan") if context.h is None else context.h
+            if context.h is None:
+                return float("nan")
+            # The time a difference is taken over, which ``long_step`` can make longer than the step.
+            return context.h if context.over is None else context.over
         kind, _, key = name.partition("_")
         if kind == "case":
             return rate_case(context, int(key))
@@ -111,9 +114,13 @@ class RateView:
             return rate_mode(context, int(key))
         if kind in ("history", "known"):
             try:
-                return getattr(context, kind)[int(key)]
+                value = getattr(context, kind)[int(key)]
             except KeyError:
                 pass
+            else:
+                if kind == "history" and context.over is not None and int(key) in context.known:
+                    return context._start(int(key), value)
+                return value
             node = _node(context, int(key))
             if node is None:
                 raise AttributeError(name)

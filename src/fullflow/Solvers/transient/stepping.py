@@ -28,7 +28,8 @@ RESIDUALS, BUILDS = 0, 1
 # Positions in the input ``flags`` numbers.
 HAS_PRIOR, HAS_LAST, HAS_LAST_DT, HAS_LAST_TIME, CONTROLS, HAS_OLDER, RECOVERY, FULL_HISTORY = range(8)
 # Positions in the ``trial`` numbers of one step attempt.
-T_NEW, T_DT, T_RTOL, T_MODE, T_STATUS, T_CALLS, T_BUILDS, T_ITERATIONS, T_WHY = range(9)
+# ``T_OVER`` is the time the step's rates are measured over when that is not the step; else 0.
+T_NEW, T_DT, T_RTOL, T_MODE, T_STATUS, T_CALLS, T_BUILDS, T_ITERATIONS, T_WHY, T_OVER = range(10)
 # Where an attempt starts: the accepted point, a prediction from the last steps, or ``guess``.
 FROM_POINT, FROM_PREDICTION, FROM_GUESS = 0.0, 1.0, 2.0
 # How an attempt or a consistency solve ended.
@@ -881,7 +882,8 @@ def _solve(p, x, r, dt, t_new, rtol, lower, upper, mask, previous, base, model, 
            row, raw, tally):
     """``newton_solve`` from ``x``, whose rows are ``r``; True with the solution and its rows in place.
 
-    ``tally`` gains the evaluations and matrices used and holds the iterations taken.
+    ``tally`` gains the evaluations and matrices used and holds the iterations taken, why
+    the solve failed, and whether it began with a matrix that was made elsewhere.
     """
     n, m = p.n, p.m
     scaled = drivers.zeros(m)
@@ -898,6 +900,9 @@ def _solve(p, x, r, dt, t_new, rtol, lower, upper, mask, previous, base, model, 
     failed = not _model(p, x, r, dt, t_new, False, lower, upper, mask, previous, base, model, matrix, lu,
                         piv, column, row, raw, jac, probe, r_probe, tally, built)
     here = built[0] != 0.0
+    tally[4] = 0.0
+    if not failed and not here:
+        tally[4] = 1.0
     norm = 0.0
     iterations = 0
     why = NO_MATRIX if failed else 0.0
@@ -1011,6 +1016,7 @@ def attempt(plan, work):
     dt = numbers[T_DT]
     rtol = numbers[T_RTOL]
     mode = numbers[T_MODE]
+    over = numbers[T_OVER]
     inputs = drivers.numbers(work, "inputs")
     now = inputs[0]
     old_dt = inputs[4]
@@ -1063,12 +1069,14 @@ def attempt(plan, work):
     x = drivers.zeros(n)
     r = drivers.zeros(m)
     base = drivers.zeros(1)
-    tally = drivers.zeros(4)
+    tally = drivers.zeros(5)
 
     values[plan.clock] = t_new
     scalars[0] = dt
     if plan.h >= 0:
         values[plan.h] = dt
+        if over > 0.0:
+            values[plan.h] = over
     status = SOLVED
     if drivers.call(plan.commands) != 0:
         status = ENTRY_STOPPED
@@ -1099,6 +1107,22 @@ def attempt(plan, work):
         if solved:
             solved = _solve(plan.single, x, r, dt, t_new, rtol, lower, upper, mask, previous, base, model, matrix,
                             lu, piv, column, row, raw, tally)
+            if not solved and tally[4] != 0.0 and tally[3] != NEEDS_PYTHON:
+                # The matrix this solve began with was made elsewhere and led it away from the
+                # solution: it begins again at its start with a matrix made there, as
+                # ``_engine_run_once`` does.
+                taken = tally[2]
+                for j in drivers.passes(n):
+                    x[j] = start[j]
+                solved = _residual(plan, x, r)
+                tally[0] += 1.0
+                if solved and _finite(plan, r):
+                    model[HAS] = 0.0
+                    solved = _solve(plan.single, x, r, dt, t_new, rtol, lower, upper, mask, previous, base, model,
+                                    matrix, lu, piv, column, row, raw, tally)
+                    tally[2] += taken
+                else:
+                    solved = False
         if not solved:
             status = NEWTON_FAILED
 
@@ -1154,7 +1178,7 @@ def settle(plan, work):
     raw = drivers.numbers(work, "settle_raw")
     x = drivers.zeros(n)
     r = drivers.zeros(m)
-    tally = drivers.zeros(4)
+    tally = drivers.zeros(5)
     for k in drivers.passes(n):
         x[k] = base[p.columns[k]]
     if model[HAS] == 0.0:

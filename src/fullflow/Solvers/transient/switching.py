@@ -14,6 +14,7 @@ import math
 
 import numpy as np
 
+from fullflow.Solvers import rates as rate_module
 from fullflow.Solvers.state_copy import field_names
 from fullflow.System.State import State
 
@@ -37,7 +38,6 @@ class Switching:
 
     def __init__(self, lane):
         from fullflow.Engine.compiler import drivers
-        from fullflow.Solvers import rates as rate_module
         from fullflow.Solvers.transient.lane import rate_module_view
 
         self.lane = lane
@@ -64,6 +64,8 @@ class Switching:
         # Rates: which derivatives a probe gives, and where compiled code reads them.
         self.chains = []
         self.bases = []
+        # (history, stored rate) of each derivative that compiled code takes as a difference.
+        self.histories = []
         if context is not None:
             view = rate_module_view(context)
             seen = {}
@@ -81,6 +83,9 @@ class Switching:
                 if known is None or known.buffer != "values":
                     raise Leave("a rate the code does not hold")
                 self.chains.append((id(node), seen[id(base)], known))
+                history = layout.find(view, f"history_{id(node)}")
+                if history is not None and history.buffer == "values" and history.size == known.size:
+                    self.histories.append((history, known))
             self.modes = np.array([slot.offset for key, slot in layout.slots.items()
                                    if key[0] == id(view) and key[1].startswith("mode_")], dtype=np.intp)
         else:
@@ -287,15 +292,71 @@ class Switching:
         """Solve an uncommitted step from the accepted point; False when it did not converge.
 
         With an accuracy to keep, the step is taken as that needs, unless ``plain`` asks
-        for the one backward Euler step itself.
+        for the one backward Euler step itself. A step shorter than a probe step may be
+        solved with its rates measured over a probe step, as ``TransientStepSolve.run_once``
+        does: once Newton cannot solve it with backward differences, or before them where
+        the step is too short for rates that feed back.
         """
         if self.accuracy is not None and not plain:
             return self._accurate_attempt(t_new, dt, rtol)
+        span = self._long_step(dt) if self.accuracy is None else None
+        if span is None:
+            return self._solve(t_new, dt, rtol, guess)
+        lane = self.lane
+        values = lane.compiled.buffers["values"]
+        begun = self._save(), self._save_arrays(self._MODEL + self._HISTORY)
+        why, counts = None, (0, 0, 0)
+        for over in ((span, 0.0) if lane.rates.fed_back(dt) else (0.0, span)):
+            if why is not None:
+                self._restore(begun[0])
+                self._restore_arrays(begun[1])
+            if over:
+                # ``RateContext._start``: each difference starts back along the stored rate.
+                for history, known in self.histories:
+                    values[history.offset:history.offset + history.size] -= (
+                        (over - dt) * values[known.offset:known.offset + known.size])
+            solved = self._solve(t_new, dt, rtol, guess, over)
+            self.counts = counts = tuple(a + b for a, b in zip(counts, self.counts))
+            if solved:
+                if over:
+                    lane.step.engine_statistics["long_rates"] += 1
+                return True
+            if why is None or not over:
+                # What backward differences failed on is what the step reports.
+                why = self.why
+            if self.why == _WHY[stepping.NEEDS_PYTHON]:
+                break
+        self.why = why
+        self._restore(begun[0])
+        self._restore_arrays(begun[1])
+        return False
+
+    def _long_step(self, dt):
+        """``RateContext.long_step`` on the buffers: the time to measure rates over, or None."""
+        context = self.lane.rates
+        if context is None or not self.histories:
+            return None
+        nominal = context.nominal_dt
+        if not nominal or not math.isfinite(nominal) or nominal <= 0.0:
+            return None
+        span = self.probe_fraction * nominal
+        if not 0.0 < dt < span:
+            return None
+        values = self.lane.compiled.buffers["values"]
+        if not all(np.all(np.isfinite(values[known.offset:known.offset + known.size]))
+                   for _, known in self.histories):
+            return None
+        return span
+
+    def _solve(self, t_new, dt, rtol, guess=None, over=0.0):
+        """One compiled attempt; ``over`` is the time its rates are measured over when not ``dt``."""
         lane = self.lane
         compiled, step = lane.compiled, lane.step
         self._context(dt, False)
-        numbers = np.zeros(9)
+        self.why = None
+        numbers = np.zeros(10)
         numbers[stepping.T_NEW], numbers[stepping.T_DT], numbers[stepping.T_RTOL] = t_new, dt, rtol
+        numbers[stepping.T_OVER] = over
         numbers[stepping.T_MODE] = stepping.FROM_PREDICTION
         if guess is not None and guess.shape == self.lower.shape and np.all(np.isfinite(guess)) \
                 and np.all(guess >= self.lower) and np.all(guess <= self.upper):
@@ -519,7 +580,7 @@ class Switching:
             return
         values = lane.compiled.buffers["values"]
         known = self._probe(t, rtol)
-        keys = sorted(known)
+        keys = context.ordered(known)
         shapes = [np.shape(known[key]) for key in keys]
 
         def flatten(rates):
@@ -546,6 +607,8 @@ class Switching:
             # The probe is deterministic: an unchanged point gives the last probe's rates.
             if np.array_equal(point, values[lane.unknown_slots]):
                 self._set_known(unflatten(image))
+                if not residuals:
+                    context.feedback = 0.0
                 return
             known = self._probe(t, rtol)
             g = image = flatten(known)
@@ -554,6 +617,8 @@ class Switching:
             f = g - r
             scale = np.maximum(np.maximum(np.abs(g), np.abs(r)), 1.0)
             norm = float(np.max(np.abs(f) / scale, initial=0.0))
+            if len(residuals) == 1:
+                context.closing(previous_norm, norm, float(np.dot(f / scale, residuals[0] / scale)) < 0.0)
             if norm <= module._RATE_TOLERANCE:
                 self._set_known(known)
                 return
@@ -712,7 +777,7 @@ class Switching:
             self.synced = None
             context.allow_unknown = False
             known = self._probe(t, rtol)
-            keys = sorted(known)
+            keys = context.ordered(known)
             shapes = [np.shape(known[key]) for key in keys]
 
             def flatten(rates):
@@ -745,6 +810,8 @@ class Switching:
                 resolve()
                 if np.array_equal(point, values[lane.unknown_slots]):
                     final = unflatten(image)
+                    if not residuals:
+                        context.feedback = 0.0
                     break
                 known = self._probe(t, rtol)
                 g = image = flatten(known)
@@ -753,6 +820,8 @@ class Switching:
                 f = g - r
                 scale = np.maximum(np.maximum(np.abs(g), np.abs(r)), 1.0)
                 norm = float(np.max(np.abs(f) / scale, initial=0.0))
+                if len(residuals) == 1:
+                    context.closing(previous_norm, norm, float(np.dot(f / scale, residuals[0] / scale)) < 0.0)
                 if norm <= module._RATE_TOLERANCE:
                     final = known
                     break

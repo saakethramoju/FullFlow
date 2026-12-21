@@ -431,7 +431,7 @@ class AccurateSteps:
         """One backward Euler substep, accepted: histories and rates move on, commands do not."""
         step = self.solver.step_solver
         diagnostics = step.run_once(t_new=t_sub, dt=h, least_squares_settings=settings,
-                                    state_settings=self.state_settings, commit=False)
+                                    state_settings=self.state_settings, commit=False, long_rates=False)
         step.accept_trial(commands=False)
         return diagnostics
 

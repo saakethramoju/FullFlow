@@ -320,7 +320,7 @@ class Lane:
             "outputs": np.zeros(4), "start": np.zeros(n), "x": np.zeros(n),
             "table": np.zeros((capacity, columns)),
             # One step attempt: what it is given and what it found.
-            "trial": np.zeros(9), "guess": np.zeros(n), "residual": np.zeros(m),
+            "trial": np.zeros(10), "guess": np.zeros(n), "residual": np.zeros(m),
         }
         settle = self._settle_plan(stepping)
         if settle is not None:
@@ -1273,6 +1273,8 @@ class Lane:
         unknowns at the solved point, or None when the step needs Python. The
         network keeps its values at ``t0``.
         """
+        from fullflow.Solvers import rates as rate_module
+
         compiled, cache, step, switches, context = self.compiled, self.cache, self.step, self.switches, self.rates
         if (not ENABLED or self.inputs is None or self.solver._cache() is not cache
                 or getattr(step, "_active_compiled", None) is not None):
@@ -1294,6 +1296,10 @@ class Lane:
             dt = t_new - t0
             if not (dt > 0.0 and guess.shape == lower.shape and np.all(np.isfinite(guess))
                     and np.all(guess >= lower) and np.all(guess <= upper)):
+                return None
+            if context is not None and context.long_step(dt) is not None:
+                # A step this short may need its rates measured over a probe step, which the
+                # general step looks after.
                 return None
             saved = (context.trial, context.h) if context is not None else None
             if context is not None:
