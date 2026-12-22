@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from collections import OrderedDict
+import array
+from collections import OrderedDict, deque
+from copy import copy
 
 import numpy as np
 
@@ -38,7 +40,7 @@ _SIGNATURE_TYPES = (str, int, float, bool, type(None), bytes, complex, np.number
                     np.ndarray, list, tuple, dict, set, frozenset)
 _SIGNATURE_EXACT = frozenset(_SIGNATURE_TYPES)
 _CAPTURED_TYPES = (str, int, float, bool, type(None), bytes, np.ndarray, list, tuple, dict, set, frozenset,
-                   Component)
+                   deque, array.array, bytearray, Component)
 
 
 def _frozen(value) -> bool:
@@ -99,16 +101,43 @@ def _copy(value, array_cache=None):
             current[key] = (value, copied)
             return copied
         return value.copy()
-    if isinstance(value, OrderedDict):
+    if kind is OrderedDict:
         return OrderedDict((_copy(k, array_cache), _copy(v, array_cache)) for k, v in tuple(value.items()))
     if isinstance(value, dict):
-        return {_copy(k, array_cache): _copy(v, array_cache) for k, v in tuple(value.items())}
+        items = [(_copy(k, array_cache), _copy(v, array_cache)) for k, v in tuple(dict.items(value))]
+        if kind is not dict:
+            # A class made from the dictionary: the same class with what else it holds, as the
+            # default of a defaultdict. Its items go in as a plain dictionary takes them: a
+            # class may do something else with what it is given, as a Counter counts it.
+            try:
+                copied = copy(value)
+                dict.clear(copied)
+                for key, item in items:
+                    dict.__setitem__(copied, key, item)
+                if type(copied) is kind and copied is not value:
+                    return copied
+            except Exception:
+                pass
+        return dict(items)
     if isinstance(value, (list, tuple, set, frozenset)):
         items = [_copy(v, array_cache) for v in tuple(value)]
         if isinstance(value, tuple) and hasattr(value, "_fields"):
             # A named tuple takes its items one by one.
             return type(value)(*items)
         return type(value)(items)
+    if isinstance(value, deque):
+        items = [_copy(v, array_cache) for v in tuple(value)]
+        if kind is deque:
+            return deque(items, value.maxlen)
+        try:
+            copied = copy(value)
+            deque.clear(copied)
+            deque.extend(copied, items)
+            return copied if type(copied) is kind and copied is not value else value
+        except Exception:
+            return value
+    if kind is array.array or kind is bytearray:
+        return value[:]
     return value
 
 
@@ -133,6 +162,13 @@ def _same(actual, expected, _active=None):
         )
     if isinstance(expected, (set, frozenset)):
         return type(actual) is type(expected) and actual == expected
+    if isinstance(expected, deque):
+        return (type(actual) is type(expected) and actual.maxlen == expected.maxlen and len(actual) == len(expected)
+                and all(_same(left, right, _active) for left, right in zip(tuple(actual), tuple(expected))))
+    if type(expected) is array.array:
+        return type(actual) is array.array and actual.typecode == expected.typecode and actual == expected
+    if type(expected) is bytearray:
+        return type(actual) is bytearray and actual == expected
     if isinstance(expected, (float, complex, np.number)) and np.isnan(expected):
         return isinstance(actual, (int, float, complex, np.number)) and bool(np.isnan(actual))
     if isinstance(expected, (str, int, float, bool, type(None), bytes, complex, np.number)):

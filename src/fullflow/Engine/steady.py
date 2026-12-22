@@ -16,9 +16,14 @@ _TRIAL = 2
 _FASTER = 0.97
 # Compiled code made for values that keep changing between solves is made again this often.
 _REBUILDS = 4
-# Rows from compiled code and from Python at the point a solve ended, each against its scale,
-# may differ by this much. Rounding is many times less; rows of another model are more.
+# Rows from compiled code and from Python at the point a solve ended may differ by this much
+# of the size of the terms a row is made of. Rounding is many times less, also where numbers
+# are kept as 32-bit floats; rows of another model are more.
 _AGREE = 1e-6
+# The size of each row's terms is asked of Python at this many solves on new code: by how far
+# its rows change when every unknown is moved by this part of its own size.
+_SIZED = 3
+_MOVED = 1e-3
 
 
 def _structure(cache, max_passes, tolerance):
@@ -92,6 +97,9 @@ class SteadyRows:
         self.varying = set()        # ids of States whose values changed after code was made for them
         self.varying_attributes = {}    # the same for plain attributes: (id(owner), name) -> owner
         self.changes = None         # what the solves found that code must not take as fixed; see ``runtime.Changes``
+        self.sizes = None           # how large the terms of each row are, as Python showed; see ``same``
+        self.sized = 0              # solves at which that was asked for the code at hand
+        self._sized_code = None     # the code they were asked for
         self.aside = []             # code given up for a value it took as fixed, kept for when that value returns
         self.loaded = False         # the buffers hold the network's values
         self.checked = False        # every assumption was checked in this solve
@@ -396,6 +404,54 @@ class SteadyRows:
         if compiled.shape != python.shape:
             return False
         return bool(np.max(np.abs(compiled - python), initial=0.0) <= _AGREE)
+
+    def moved(self, x, lower, upper):
+        """A point near ``x`` at which Python is asked how large the terms of its rows are; None once it is known.
+
+        Every unknown is moved by about ``_MOVED`` of its size, each by another amount, so
+        that the terms of a row do not cancel in what the move does to it.
+        """
+        if self._sized_code is not self.compiled:
+            self._sized_code, self.sizes, self.sized = self.compiled, None, 0
+        if self.sized >= _SIZED:
+            return None
+        x = np.asarray(x, dtype=float)
+        step = _MOVED * np.maximum(np.abs(x), 1.0) * (0.5 + (0.6180339887498949 * np.arange(1, len(x) + 1)) % 1.0)
+        there = x + step
+        over = there > upper
+        there[over] = x[over] - step[over]
+        if np.any(there < lower):
+            return None
+        return there
+
+    def same(self, found, rows, there=None, scaled=None):
+        """Whether the rows compiled code gave where a solve ended are the rows Python gives there.
+
+        ``found`` are the compiled rows and ``rows`` Python's. They differ by how numbers
+        are rounded, which is little against the terms a row is made of and can be much
+        against the row itself, which is near zero at a solution. How large the terms
+        are is asked of Python alone, never of the code that is being checked: ``there``
+        holds the rows of both at the point ``moved`` gave, where they are compared too.
+        The sizes found at the first solves are kept for the later ones. While none are
+        known, ``scaled`` rows of both are compared as the solver scaled them.
+        """
+        found, rows = np.asarray(found, dtype=float), np.asarray(rows, dtype=float)
+        if found.shape != rows.shape:
+            return False
+        if self._sized_code is not self.compiled:
+            self._sized_code, self.sizes, self.sized = self.compiled, None, 0
+        if there is not None:
+            code, python = (np.asarray(part, dtype=float) for part in there)
+            if code.shape == rows.shape == python.shape and np.all(np.isfinite(python)) and np.all(np.isfinite(rows)):
+                size = np.abs(python - rows) / _MOVED + np.maximum(np.abs(python), np.abs(rows))
+                self.sizes = size if self.sizes is None or self.sizes.shape != size.shape else np.maximum(self.sizes, size)
+                self.sized += 1
+                if not np.all(np.abs(code - python) <= _AGREE * np.maximum(self.sizes, np.finfo(float).tiny)):
+                    return False
+        if self.sizes is None or self.sizes.shape != rows.shape:
+            return scaled is None or self.agree(*scaled)
+        size = np.maximum(np.maximum(self.sizes, np.abs(rows)), np.finfo(float).tiny)
+        return bool(np.all(np.abs(found - rows) <= _AGREE * size))
 
     def refused(self):
         """The rows a solve with compiled code ended on are not the rows Python gives there."""

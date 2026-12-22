@@ -38,6 +38,8 @@ _BUFFERS = ("values", "values_t", "previous", "second", "x", "x_t", "out", "out_
             "held_out", "keep_values", "keep_previous", "keep_second", "work")
 
 
+# Why a Lookup runs in Python as a step of its own, where the code would call its function only when it reads the result.
+_READ_BY_PYTHON = "its function runs in Python, and a component that runs in Python reads what it returns"
 # Why a step runs in Python that reads a State which got another name or object while the model was solved.
 _CHANGED = "it reads a State whose value is not a number and changes while the model is solved"
 # Why a step that reads what a step in Python gives a State runs in Python too.
@@ -226,6 +228,9 @@ class CompiledTransient:
         started = time.perf_counter()
         self.fixed = self._fixed_states()
         read = self._read(0)
+        while self._read_by_python():
+            self._discard(read)
+            read = self._read(0)
         written = {key[0] for key in self.layout.written if key[1] == "_value"}
         rebuild = bool(read[2].known_reads & self.layout.written) or bool(self.fixed & written)
         self.fixed -= written
@@ -840,23 +845,35 @@ class CompiledTransient:
         from fullflow.System.State import State
 
         found = Trace()
+        # The same without what lies on objects the components share; see ``runtime._compiled_in_order``.
+        found.unshared = Trace()
         traced = self.program.trace
         for index, (reads, writes) in self.step_io.items():
             components = self.program.blocks[index].components
-            for keys, target, known in ((reads, found.reads, traced.reads), (writes, found.writes, traced.writes)):
-                items = set()
+            for keys, target, own, known in ((reads, found.reads, found.unshared.reads, traced.reads),
+                                              (writes, found.writes, found.unshared.writes, traced.writes)):
+                items, shared = set(), set()
                 for owner_id, name in keys:
                     owner = self.layout.owners.get(owner_id)
-                    if isinstance(owner, State) and name == "_value":
-                        items.add(owner)
+                    if isinstance(owner, State):
+                        if name == "_value":
+                            items.add(owner)
                     elif isinstance(owner, Component):
                         attribute = _attribute(owner, name)
                         if attribute is not None:
                             items.add(attribute)
+                    elif not type(owner).__module__.startswith("fullflow."):
+                        # A number on an object of the model's own, which one component leaves
+                        # there for another, orders the two as a State between them does.
+                        attribute = _attribute(owner, name)
+                        if attribute is not None:
+                            shared.add(attribute)
                 for component in components:
-                    extra = items - known.get(id(component), set())
-                    if extra:
-                        target.setdefault(id(component), set()).update(extra)
+                    before = known.get(id(component), set())
+                    if items - before:
+                        own.setdefault(id(component), set()).update(items - before)
+                    if (items | shared) - before:
+                        target.setdefault(id(component), set()).update((items | shared) - before)
         return found if (found.reads or found.writes) else None
 
     def _fixed_python_steps(self):
@@ -953,6 +970,38 @@ class CompiledTransient:
             for item in self.program.trace.writes.get(id(component), ()):
                 if isinstance(item, State) and item._expr is None and value_kind(item._value) is None:
                     self.unreadable.setdefault((id(item), "_value"), (_GIVEN, item))
+
+    def _read_by_python(self):
+        """Give to Python the Lookups whose result a step in Python reads; True when there was one.
+
+        The code calls a function that runs in Python where compiled code reads its
+        result, and keeps what it returned in a memo. A step in Python reads the Lookup
+        itself, which holds what its function last returned in Python, for whatever
+        inputs that was. Such a Lookup runs in Python at its own place, as a step, and
+        everything reads what it gives there.
+        """
+        outputs = self.layout.outside_outputs
+        if not outputs or not self.python_steps:
+            return False
+        reads = self.program.trace.reads
+        read = {id(item) for index in self.python_steps for component in self._step_components(index)
+                for item in reads.get(id(component), ())}
+        found = False
+        for index in range(len(self.steps)):
+            if index in self.python_steps:
+                continue
+            for component in self._step_components(index):
+                state = getattr(component, "output", None)
+                if state is None or outputs.get(id(state)) is not component:
+                    continue
+                if id(state) in read or any(id(named) in read for named in component._output_states.values()):
+                    del outputs[id(state)]
+                    self.python_steps[index] = _READ_BY_PYTHON
+                    self._python_slots(index)
+                    self._given_in_python(index)
+                    found = True
+                    break
+        return found
 
     def _objects_passed(self):
         """Whether a step in Python reads a name or an object that another step in Python gives.
@@ -1062,6 +1111,29 @@ class CompiledTransient:
         self.steps[index][0]()
         _, writes = self.python_io[index]
         self.layout.gather_slots(self.buffers, writes)
+        # A step in Python can also give another value to what the code reads as it runs.
+        self.layout.gather_slots(self.buffers, self._read_as_it_runs())
+
+    def _read_as_it_runs(self):
+        """The slots of the numbers that the code reads as it runs from the model's own objects.
+
+        They are the numbers of a component, a class, a module or another object that
+        were seen to change, and that the code does not store itself. They are read
+        when a solve starts and, as a step in Python may change them too, after each
+        such step.
+        """
+        slots = self.layout.slots
+        found = self.__dict__.get("_marked_slots")
+        if found is None or found[0] != len(slots):
+            marks = self.cache.__dict__.get("_varying_attributes") or {}
+            written = self.layout.written
+            chosen = [slots[key] for key in marks if key in slots and key not in written
+                      and slots[key].buffer != "work"]
+            for key, view in self.layout.views.items():
+                if key[:2] in marks and (id(view), "value") in slots:
+                    chosen.append(slots[(id(view), "value")])
+            found = self._marked_slots = (len(slots), tuple(chosen))
+        return found[1]
 
     def _python_step_tangents(self, index):
         """Values as above; tangents by small differences of this step in Python.
@@ -1260,7 +1332,8 @@ class CompiledTransient:
     @property
     def outside(self):
         """The Lookups whose function runs in Python, called from the compiled code."""
-        return self.layout.outside_list
+        called = self.layout.outside_outputs
+        return [record for record in self.layout.outside_list if id(record.component.output) in called]
 
     def forget_outside(self):
         """Empty the memos of functions that run in Python: a new solve may find them changed."""

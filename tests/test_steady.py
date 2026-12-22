@@ -275,3 +275,72 @@ def test_rows_that_python_does_not_accept_are_not_trusted(early, monkeypatch):
     rows = steady.rows_for(network)
     assert rows.choice is False and rows.compiled is None
     assert "not the rows Python gives" in rows.reason
+
+
+def test_rows_that_are_wrong_and_steep_are_not_trusted_either(early, monkeypatch):
+    """Rows that are wrong by a large factor are steep. Their own slope must not be the measure of what counts as zero."""
+    from fullflow.Engine.compiler.program import CompiledTransient
+
+    network, parts, _ = orifices()
+    start = network.snapshot()
+    expected = solve(network, compiled=False)
+    residual = CompiledTransient.residual
+
+    def steep_rows(self, x):
+        # The rows of the model a thousandth away, a million times as large: zero at another point.
+        rows = residual(self, np.asarray(x, dtype=float) / 1.001)
+        return None if rows is None else 1.0e6 * rows
+
+    monkeypatch.setattr(CompiledTransient, "residual", steep_rows)
+    for _ in range(4):
+        network.restore(start)
+        assert same(solve(network), expected)
+    rows = steady.rows_for(network)
+    assert rows.choice is False and "not the rows Python gives" in rows.reason
+
+
+class Pipe(Component):
+    """A pipe whose loss coefficients are kept as 32-bit floats."""
+
+    def __init__(self, name, network, upstream, downstream, flow):
+        self.error = 0.0
+        self.ks = None
+        self.setup()
+
+    def evaluate_states(self):
+        k = self.ks[1] * (1.0 + self.ks[0] * self.flow.value)
+        self.error = (self.upstream.value - self.downstream.value) - k * self.flow.value * abs(self.flow.value)
+
+    @property
+    def balances(self):
+        return [(self.flow, self.error)]
+
+
+@pytest.mark.parametrize("size", [1.0, 1.0e9])
+def test_numbers_kept_as_32_bit_floats_keep_their_code_in_any_units(early, size):
+    """Compiled code works them out in double precision: the seventh digit of every term, whatever its size."""
+    def run(compiled):
+        before = runtime.COMPILED
+        runtime.COMPILED = compiled
+        try:
+            network = Network("Pipe")
+            flow, upstream = State(0.3), State(1.5e5 * size)
+            pipe = Pipe("Pipe", network, upstream=upstream, downstream=1.0e5 * size, flow=flow)
+            pipe.ks = np.array([0.37, 1.3e5 * size]).astype(np.float32)
+            solver = SteadyState(network)
+            start = network.snapshot()
+            flows = []
+            for k in range(6):
+                network.restore(start)
+                upstream.value = (1.5e5 + 1e3 * k) * size
+                solver.solve(verbose=False)
+                flows.append(float(flow.value))
+        finally:
+            runtime.COMPILED = before
+        return flows, network
+
+    python, _ = run(False)
+    compiled, network = run(True)
+    assert compiled == pytest.approx(python, rel=1e-6)
+    rows = steady.rows_for(network)
+    assert rows.compiled is not None and rows.choice is not False

@@ -282,7 +282,8 @@ class NonlinearSolve:
                 # The solver that took over from Newton ended on compiled rows. Where the rows in
                 # Python are other rows at that point, the compiled ones are not the model's:
                 # the solve is taken again in Python, which evaluates this network from here on.
-                if not compiled_rows.agree(sol.scaled_fun, scaling.residual(cache.collect_residuals())):
+                rows = cache.collect_residuals()
+                if not compiled_rows.same(sol.fun, rows, None, (sol.scaled_fun, scaling.residual(rows))):
                     compiled_rows.refused()
                     cache.restore_mutable_states(accepted_snapshot)
                     return self.run_once(
@@ -399,8 +400,21 @@ class NonlinearSolve:
                 x, r, _ = polish(counted, x, r, model_getter=model_getter, lower=lower, upper=upper)
                 calls[0] += 1
                 found = r
+                there = None
+                moved = compiled_rows.moved(x, lower, upper) if compiled_rows.used else None
+                if moved is not None:
+                    # How large the terms of the rows are, asked of Python a little way off. The
+                    # time that takes is no part of what the solve took on compiled rows.
+                    asked = time.perf_counter()
+                    try:
+                        there = (fun(moved), in_python(moved))
+                    except Exception:
+                        there = None
+                    if compiled_rows.began is not None:
+                        compiled_rows.began += time.perf_counter() - asked
                 r = in_python(x)
-                if compiled_rows.used and not compiled_rows.agree(found / scales[0], r / scales[0]):
+                if compiled_rows.used and not compiled_rows.same(found, r, there,
+                                                                 (found / scales[0], r / scales[0])):
                     # The compiled rows are not the rows Python gives at the point they ended at:
                     # they are not the model's. The solve is taken again in Python, which
                     # evaluates this network from here on.

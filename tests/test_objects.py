@@ -725,6 +725,91 @@ def test_containers_of_a_class_of_their_own_keep_their_class_in_a_snapshot():
     assert list(copy_state_value(ordered)) == ["b", "a"]
 
 
+class Losses(dict):
+    """A dictionary class of the model's own."""
+
+
+class Window:
+    """A helper object that keeps the last values in a deque."""
+
+    def __init__(self):
+        import collections
+
+        self.values = collections.deque([1.0, 2.0], maxlen=3)
+
+
+def _held():
+    import array
+    import collections
+
+    return {
+        "a defaultdict": (collections.defaultdict(float, a=1.0), lambda held: held.__setitem__("b", 2.0)),
+        "a Counter": (collections.Counter(a=1), lambda held: held.update("b")),
+        "a dictionary of its own class": (Losses(a=1.0), lambda held: held.__setitem__("b", 2.0)),
+        "a deque": (collections.deque([1.0, 2.0], maxlen=3), lambda held: held.append(9.0)),
+        "an array of the array module": (array.array("d", [1.0, 2.0]), lambda held: held.append(9.0)),
+        "a bytearray": (bytearray(b"ab"), lambda held: held.extend(b"c")),
+        "a helper object with a deque": (Window(), lambda held: held.values.append(9.0)),
+        "a list of deques": ([collections.deque([1.0])], lambda held: held[0].append(9.0)),
+    }
+
+
+@pytest.mark.parametrize("kind", list(_held()))
+def test_what_a_component_holds_comes_back_from_a_restore_as_it_was(kind):
+    """Of the same class, with what it held: a defaultdict keeps its default, a deque its length."""
+    held, change = _held()[kind]
+    before = repr(held.values) if isinstance(held, Window) else repr(held)
+
+    class Holds(Chooses):
+        def __init__(self, name, network, x, x_dot=None, y=None):
+            self.held = held
+            self.regime = LAMINAR
+            self.setup()
+
+    network = Network("Holds")
+    part = Holds("Holds", network, x=State(0.0))
+    start = network.snapshot()
+    change(part.held)
+    network.restore(start)
+    after = part.held
+    assert type(after) is type(held)
+    assert (repr(after.values) if isinstance(after, Window) else repr(after)) == before
+    # A second change and restore finds the snapshot as it was.
+    change(part.held)
+    network.restore(start)
+    after = part.held
+    assert (repr(after.values) if isinstance(after, Window) else repr(after)) == before
+
+
+class Drains(Component):
+    """Reads a loss from a defaultdict by a name it was never given: the default counts."""
+
+    def __init__(self, name, network, level, level_dot=None):
+        import collections
+
+        self.losses = collections.defaultdict(lambda: 0.3, inlet=0.1)
+        self.setup()
+
+    def evaluate_states(self):
+        self.level_dot.value = -(self.losses["inlet"] + self.losses["outlet"]) * self.level.value
+
+    @property
+    def dynamics(self):
+        return [(self.level, self.level_dot)]
+
+
+def test_a_model_that_reads_a_defaultdict_solves_again_after_a_restore(route, code_at_once):
+    network = Network("Drains")
+    part = Drains("Tank", network, level=State(1.0))
+    network.track("level", part.level)
+    solver = Transient(network)
+    start = network.snapshot()
+    first = float(solver.solve(dt=0.1, t_final=1.0, history="tracked")["tracked"]["level"]["values"][-1])
+    network.restore(start)
+    again = float(solver.solve(dt=0.1, t_final=1.0, history="tracked")["tracked"]["level"]["values"][-1])
+    assert again == first == pytest.approx(1.04 ** -10, rel=1e-9)
+
+
 def test_a_path_that_a_component_holds_survives_a_restore(route):
     import pathlib
 

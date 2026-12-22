@@ -204,6 +204,31 @@ def built_program(cache, max_passes: int, tolerance: float):
     if entry is not None and entry[0] is program:
         # Made before, or found before that it cannot be made.
         return entry[1]
+    if "_shared_loop" in cache.__dict__ and cache._shared_loop == getattr(cache, "version", None):
+        cache._compiled_reason = _SHARED_LOOP
+        return None
+    if entry is not None and entry[1] is not None:
+        # The components were put in another order since this code was made, as Python does when
+        # an accepted point shows that one of them reads what a later one gives. A model that
+        # shows it again and again reads something Python cannot follow, and every new order would
+        # get new code: after a few, Python goes on alone.
+        orders = cache.__dict__.get("_orders_compiled", (None, 0))
+        count = orders[1] + 1 if orders[0] == getattr(cache, "version", None) else 1
+        cache._orders_compiled = (getattr(cache, "version", None), count)
+        if count > _ORDERS:
+            cache._compiled_transient = (program, None)
+            cache._compiled_reason = _NO_ORDER
+            return None
+        # What the code at hand took as fixed and now finds changed may be what the point showed:
+        # the new code reads it as it runs.
+        try:
+            read_what_changed(cache, entry[1])
+        except Exception:
+            pass
+    elif cache.__dict__.get("_compiled_reason") == _NO_ORDER and cache.__dict__.get(
+            "_orders_compiled", (None, 0)) == (getattr(cache, "version", None), _ORDERS + 1):
+        cache._compiled_transient = (program, None)
+        return None
     _own_copies(cache)
     with building():
         # What an earlier run saw a study change is read as the code runs from the start.
@@ -261,11 +286,44 @@ def _compiled_in_order(cache, program):
             return compiled_transient(cache, program, reorder=attempt < 3), found
         except ScheduleMissed as missed:
             # The compiled code reads or writes what the trace missed: order the components again.
+            rebuilt = _reschedule(cache, program, missed.trace)
+            unshared = getattr(missed.trace, "unshared", None)
+            shared = unshared is not None and (unshared.reads != missed.trace.reads
+                                               or unshared.writes != missed.trace.writes)
+            if shared and _in_loops(rebuilt) > _in_loops(_reschedule(cache, program, unshared)):
+                # Components that leave numbers for each other on an object they share, in a
+                # loop. Python does not see the loop and takes such a model its own way, one
+                # evaluation after the other: no code gives what that gives.
+                entry = cache.__dict__.get("_engine_evaluation")
+                if entry is not None:
+                    cache._engine_evaluation = (entry[0], program)
+                cache.__dict__.pop("_engine_structure", None)
+                cache._compiled_transient = (program, None)
+                cache._compiled_reason = _SHARED_LOOP
+                # Python orders such a model anew at every step: the answer stays what it is.
+                cache._shared_loop = getattr(cache, "version", None)
+                return None, found
             if found is None:
                 found = Trace()
             found.merge(missed.trace)
-            program = _reschedule(cache, program, missed.trace)
+            # ``rebuilt`` is no longer the cache's program after the second ordering: it is put back.
+            entry = cache.__dict__.get("_engine_evaluation")
+            if entry is not None:
+                cache._engine_evaluation = (entry[0], rebuilt)
+            cache.__dict__.pop("_engine_structure", None)
+            program = rebuilt
     return None, found
+
+
+_SHARED_LOOP = "components depend on each other in a loop through numbers they leave on an object they share"
+# New orders of a model's components that get new code before Python goes on alone.
+_ORDERS = 6
+_NO_ORDER = "the order of its components changes from step to step: one of them reads what Python cannot follow"
+
+
+def _in_loops(program) -> int:
+    """How many components ``program`` settles in passes because they depend on each other."""
+    return sum(len(block.components) for block in program.blocks if block.cyclic)
 
 
 def _order_key(cache):

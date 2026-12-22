@@ -1313,7 +1313,9 @@ class Context:
                 return value
             if _plain_value(descriptor):
                 # A value the class holds: the class can be given another, and so can the object.
-                return self.held(reader, owner, name, value, source=True)
+                # A stand-in is another object at every reading, and has nothing of its own
+                # under the name: there the value is asked of the class that holds it.
+                return self.held(reader, klass if id(owner) in self.stand_ins else owner, name, value, source=True)
             return value
         getattr_function = python_method(owner, "__getattr__")
         if getattr_function is not None:
@@ -1457,7 +1459,7 @@ class Context:
         layout = self.layout
         if name == "_value" and id(state) in layout.outside_outputs:
             # What a function that runs in Python returned for its inputs here.
-            return outside.current(self, reader, layout.outside_outputs[id(state)])
+            return outside.itself(self, reader, outside.current(self, reader, layout.outside_outputs[id(state)]))
         slot = layout.find(state, name)
         if slot is None and name == "_value" and id(state) in self.fixed:
             # Nothing changes this State while solving: its value is part of the code.

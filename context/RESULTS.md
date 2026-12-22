@@ -273,6 +273,25 @@ Giving such a component to Python as a whole was built and taken out again. A mo
 
 **Two rows under one name.** A component whose `export_attributes` name a State it also holds as an attribute, as a `Map` does when the model's author keeps its inputs on it, has two rows under one name in a full history. Python records them step by step. The compiled step loop recorded all of the first row and then all of the second, so `time` ran backwards in the result. One of the owner's other models has 14 such series. They are in step order now, and the saved file always was.
 
+### The last five cases of the seventh review
+
+| Case | Before | Now |
+| --- | --- | --- |
+| A controller leaves a number on an object it shares with a component that was made before it | every solve 3.8e-4 off, 19 programs a solve, 111 ms where Python takes 11 ms | Python's numbers, one program, 0.5 ms |
+| The same in a loop, each leaving a number for the other | a first solve 8e-5 from the later ones, 46 ms | no code: Python's numbers at Python's 12 ms |
+| A `Lookup` whose function runs in Python and returns a number, read by a compiled component | 120 programs a solve, 796 ms where Python takes 5 ms | one program, 1.8 ms |
+| The same, read by a component that runs in Python | 120 programs a solve, 778 ms | two programs, 5.4 ms |
+| A settings object replaced and a number of its class changed, both at each solve | a program at every solve, 24.5 ms where Python takes 12.8 ms | three programs, 0.56 ms |
+| A component sets a number on its class as it is evaluated, another reads it | 200 programs a solve, 649 ms where Python takes 13 ms | four programs in the first solve, then Python's time |
+| A steady model with 32-bit floats and numbers of 1e14 | refused after its first solve on compiled rows | kept, 3e-8 from Python |
+| A `defaultdict`, a `Counter`, a `deque`, an `array.array`, a `bytearray` held by a component | not brought back by a restore, as in the released version | brought back |
+
+- Numbers on objects of the model's own order the components as States do (`CompiledTransient.schedule_trace`). Where that would make a loop of components that Python does not see, no code is made (`runtime._compiled_in_order`): what Python gives for such a model depends on every evaluation it made before.
+- A function that runs in Python and returns a number or an array is read as that (`outside.itself`). A step in Python reads the `Lookup` object, not the memo the code keeps, so such a `Lookup` then runs as a step in Python (`CompiledTransient._read_by_python`).
+- What a stand-in object reads from its class is assumed of the class, which is the same object at every build. A number that a step in Python may change is read again after that step (`CompiledTransient._read_as_it_runs`). When Python puts the components in another order, the code at hand first says what it found changed, so that the next code reads it as it runs; after six new orders with new code each, Python goes on alone (`runtime._ORDERS`).
+- The steady check sizes each row by Python's own rows: by how far they change when every unknown is moved by a thousandth, asked at the first three solves on new code and kept (`SteadyRows.same`). The size came from the Jacobian of the compiled rows, which is large where those rows are wrong and steep, and was capped at 1e12.
+- All sixteen scripts of the review's compiler part pass. New tests: `tests/test_order.py` (3), `tests/test_outside.py` (2), `tests/test_changing.py` (3), `tests/test_steady.py` (3), `tests/test_objects.py` (9).
+
 ### The folder of kept code under faults
 
 Two scripts of the seventh review, and what they found beside the many faults that were harmless already (files cut short, emptied, filled at random or with flipped bits, a read-only folder, a file or a dangling link in the folder's place, the folder deleted between the solves of a study, runs killed while compiling, folders of three Python versions read by each other):

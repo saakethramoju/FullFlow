@@ -1840,3 +1840,125 @@ def test_a_method_written_again_is_found_however_it_is_reached(case):
         clean()
     assert expected == pytest.approx([8.0, 8.0, 12.0, 12.0])
     assert found == pytest.approx(expected, rel=1e-12)
+
+
+class Options:
+    """A settings object of the model's own: one number of each object, one of the class."""
+
+    scale = 1.0
+
+    def __init__(self, gain):
+        self.gain = gain
+
+
+class Drained(Component):
+    def __init__(self, name, network, level, flow=None, level_dot=None):
+        self.options = Options(1.0)
+        self.setup()
+
+    def evaluate_states(self):
+        options = self.options
+        self.flow.value = 0.1 * options.gain * options.scale * max(self.level.value, 0.0)
+        self.level_dot.value = -self.flow.value
+
+    @property
+    def dynamics(self):
+        return [(self.level, self.level_dot)]
+
+
+def test_an_object_that_is_replaced_and_a_number_of_its_class_that_changes_settle_together(builds):
+    """Each alone settled after two programs; both together got new code at every solve."""
+    def run(compiled):
+        saved = runtime.COMPILED
+        runtime.COMPILED = compiled
+        Options.scale = 1.0
+        try:
+            network = Network("Options")
+            tank = Drained("Tank", network, level=State(1.0))
+            network.track("level", tank.level)
+            solver = Transient(network)
+            start = network.snapshot()
+            found, programs = [], []
+            for k in range(8):
+                network.restore(start)
+                if k:
+                    tank.options = Options(1.0 + 0.1 * k)
+                    Options.scale = 1.0 + 0.01 * k
+                before = len(builds)
+                found.append(float(solver.solve(dt=0.01, t_final=1.0, history="tracked")["tracked"]["level"]["values"][-1]))
+                programs.append(len(builds) - before)
+        finally:
+            runtime.COMPILED = saved
+            Options.scale = 1.0
+        return found, programs
+
+    python, _ = run(False)
+    compiled, programs = run(True)
+    assert compiled == pytest.approx(python, rel=1e-12)
+    assert programs[4:] == [0, 0, 0, 0]
+
+
+class Sets(Component):
+    """Leaves a number on its class as it is evaluated."""
+
+    duty = 0.0
+
+    def __init__(self, name, network, level, level_dot=None):
+        self.setup()
+
+    def evaluate_states(self):
+        Sets.duty = 0.5 * self.level.value
+        self.level_dot.value = -0.1 * self.level.value
+
+    @property
+    def dynamics(self):
+        return [(self.level, self.level_dot)]
+
+
+class ReadsIt(Component):
+    def __init__(self, name, network, level, reading=None):
+        self.setup()
+
+    def evaluate_states(self):
+        self.reading.value = Sets.duty + self.level.value
+
+
+@pytest.mark.parametrize("first", ["the one that sets it", "the one that reads it"])
+def test_a_number_a_component_leaves_on_its_class_makes_code_a_few_times_at_most(first, builds):
+    """The component that sets it runs in Python, and the other reads the number after it has run.
+
+    Made the other way round, the reader comes first and reads what the evaluation before
+    left: Python settles that at every step, and goes on alone after a few orders were tried.
+    """
+    def run(compiled):
+        saved = runtime.COMPILED
+        runtime.COMPILED = compiled
+        Sets.duty = 0.0
+        try:
+            network = Network("Duty")
+            level = State(1.0)
+            if first == "the one that sets it":
+                Sets("Pump", network, level=level)
+                meter = ReadsIt("Meter", network, level=level)
+            else:
+                meter = ReadsIt("Meter", network, level=level)
+                Sets("Pump", network, level=level)
+            network.track("reading", meter.reading)
+            solver = Transient(network)
+            start = network.snapshot()
+            found, programs = [], []
+            for _ in range(4):
+                network.restore(start)
+                before = len(builds)
+                found.append(np.asarray(solver.solve(dt=0.05, t_final=1.0, history="tracked")["tracked"]["reading"]["values"]))
+                programs.append(len(builds) - before)
+        finally:
+            runtime.COMPILED = saved
+            Sets.duty = 0.0
+        return found, programs
+
+    python, _ = run(False)
+    compiled, programs = run(True)
+    for a, b in zip(python, compiled):
+        assert np.allclose(a, b, rtol=1e-12, atol=0.0)
+    assert programs[0] <= 2 * (runtime._ORDERS + 1) and programs[1:] == [0, 0, 0]

@@ -198,12 +198,12 @@ class Outside:
             places = self._places = ((len(self.outputs), len(layout.slots)), tuple(found))
         extract = self.component._extract_output_value
         for name, plan, offset, count in places[1]:
-            value = extract(result, name)
+            value = result if name == ITSELF else extract(result, name)
             if plan == _NUMBER:
                 work[offset + row] = value
             else:
                 numbers = []
-                _flatten(plan, value, numbers, self.component, name)
+                _flatten(plan, value, numbers, self.component, name or "value")
                 if count:
                     work[offset + row * count:offset + (row + 1) * count] = numbers
 
@@ -226,6 +226,8 @@ class Result:
 
 
 _NUMBER = ("f",)
+# The name under which the value a function returned is kept itself, where it is a number or an array.
+ITSELF = ""
 
 
 def _layout(value, depth=0):
@@ -532,6 +534,36 @@ def _done(context, code, component):
             context.read_log.update(key for key in keys if key not in context.layout.step_log)
         return result
     return None
+
+
+def itself(context, reader, result):
+    """The number or the array that the function of ``result`` returned; ``result`` where it returned anything else.
+
+    A function that returns a number is read by ``lookup.value`` and ``lookup.output``, and
+    what reads it works with a number. Anything else is read by the names of its outputs.
+    """
+    record = result.outside
+    component = record.component
+    if component._output_states:
+        return result
+    found = record.outputs.get(ITSELF)
+    if found is None:
+        state = component.output
+        if state._value is None:
+            component.evaluate_states()
+        try:
+            found = _layout(state.value)
+        except Unsupported:
+            found = (None, 0)
+        if found[0] is not None and found[0][0] not in ("f", "i", "b", "a"):
+            found = (None, 0)
+        record.outputs[ITSELF] = found
+        if found[0] is not None:
+            # Rows filled before now do not hold it.
+            context.layout.forget_outside(record)
+    if found[0] is None:
+        return result
+    return output(context, reader, result, ITSELF)
 
 
 def output(context, reader, result, name):

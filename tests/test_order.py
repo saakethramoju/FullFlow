@@ -124,3 +124,122 @@ def test_code_of_a_model_with_a_note_is_made_once_and_not_again_when_asked_for(m
     # Asked for again, as every step asks that Python directs: the code at hand is given.
     assert runtime.built_program(cache, key[3], key[4]) is code
     assert len(made) == 1
+
+
+class Bus:
+    """A plain object two components share: one leaves numbers on it for the other."""
+
+    def __init__(self):
+        self.demand = 0.0
+        self.supply = 0.0
+
+
+class Consumer(Component):
+    def __init__(self, name, network, level, level_dot=None, flow=None):
+        self.bus = None
+        self.setup()
+
+    def evaluate_states(self):
+        self.flow.value = 0.1 * self.bus.demand
+        self.level_dot.value = -self.flow.value
+
+    @property
+    def dynamics(self):
+        return [(self.level, self.level_dot)]
+
+
+class Controller(Component):
+    def __init__(self, name, network, level, demand=None):
+        self.bus = None
+        self.setup()
+
+    def evaluate_states(self):
+        self.bus.demand = 2.0 * self.level.value
+        self.demand.value = self.bus.demand
+
+
+class Left(Component):
+    """Reads what ``Right`` leaves on the bus and leaves something for it: a loop that only the bus shows."""
+
+    def __init__(self, name, network, level, level_dot=None):
+        self.bus = None
+        self.setup()
+
+    def evaluate_states(self):
+        self.bus.demand = 2.0 * self.level.value + 0.2 * self.bus.supply
+        self.level_dot.value = -0.1 * self.bus.demand
+
+    @property
+    def dynamics(self):
+        return [(self.level, self.level_dot)]
+
+
+class Right(Component):
+    def __init__(self, name, network, level, shown=None):
+        self.bus = None
+        self.setup()
+
+    def evaluate_states(self):
+        self.bus.supply = 0.5 * self.level.value + 0.1 * self.bus.demand
+        self.shown.value = self.bus.supply
+
+
+def shared(kinds, compiled, solves=3):
+    """(the levels of each solve, the programs made in each, the solver) with ``kinds`` on one bus."""
+    made = []
+    original = compiler.CompiledTransient.__init__
+
+    def counting(self, *arguments, **named):
+        made.append(1)
+        original(self, *arguments, **named)
+
+    saved = runtime.COMPILED
+    runtime.COMPILED = compiled
+    compiler.CompiledTransient.__init__ = counting
+    try:
+        network = Network("Bus")
+        level = State(1.0)
+        parts = [kind(kind.__name__, network, level=level) for kind in kinds]
+        bus = Bus()
+        for part in parts:
+            part.bus = bus
+        network.track("level", level)
+        solver = Transient(network)
+        start = network.snapshot()
+        levels, programs = [], []
+        for _ in range(solves):
+            network.restore(start)
+            before = len(made)
+            levels.append(np.asarray(solver.solve(dt=0.1, t_final=1.0, history="tracked")["tracked"]["level"]["values"]))
+            programs.append(len(made) - before)
+    finally:
+        runtime.COMPILED = saved
+        compiler.CompiledTransient.__init__ = original
+    return levels, programs, solver
+
+
+@pytest.mark.parametrize("kinds", [(Controller, Consumer), (Consumer, Controller)])
+def test_a_number_left_on_a_shared_object_orders_the_two_components(kinds):
+    """The consumer may be made first: it is evaluated after the controller all the same."""
+    python, _, _ = shared(kinds, False)
+    compiled, programs, solver = shared(kinds, True)
+    for a, b in zip(python, compiled):
+        assert np.array_equal(a, b)
+    # Backward Euler of level' = -0.2 level.
+    assert compiled[0][-1] == pytest.approx(1.02 ** -10, rel=1e-12)
+    assert programs[1:] == [0, 0]
+    assert solver._cache()._plain_steps[1] is not None
+
+
+def test_a_loop_through_a_shared_object_is_left_to_python():
+    """Python does not see such a loop, and what it gives depends on every evaluation it made: no code gives that."""
+    python, _, _ = shared((Left, Right), False)
+    compiled, programs, solver = shared((Left, Right), True)
+    # The code is read until the loop shows, in the first solve, and not again.
+    assert programs[1:] == [0, 0]
+    entry = solver._cache().__dict__.get("_compiled_transient")
+    assert entry is None or entry[1] is None
+    assert any("loop" in why for _, why in runtime.python_notes(solver._cache()))
+    for a, b in zip(python[1:], compiled[1:]):
+        assert np.array_equal(a, b)
+    assert compiled[0] == pytest.approx(python[0], rel=1e-9)

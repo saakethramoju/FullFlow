@@ -186,7 +186,9 @@ Nothing has to be switched on, and there is no setting. What the compiler cannot
 - A component that prints, draws random numbers, or changes a list or another object is run in Python at every evaluation.
 - Where only one side of a test does such a thing, as in `if self.pressure.value > self.limit.value: self.exceeded.append(self.time.value)`, the component stays compiled, and Python takes the steps at which the model goes that way. A model that goes that way step after step has its compiled code tried less and less often, after 1, 2, 4 and up to 64 steps, so that such a stretch takes about as long as it does in Python. The code takes over again once the model has left that side.
 - A component that gives another one a name, a dictionary or another object through a State at every evaluation is run in Python, and so is the component that reads it. A number, an array of numbers or a truth value passed the same way keeps both compiled.
+- A `Lookup` whose function runs in Python, and whose result a component that runs in Python reads, runs in Python at its own place among the components.
 - A network whose components cannot be put in one fixed order, or that has a `Lookup` with input priorities, is solved by the general solver below.
+- Components that leave numbers for each other on an object they share are put in the order that needs, as if a State went between them. Where they do so in a loop, which no State shows, Python solves the model as before.
 - A model in which every component has to run in Python gets no compiled code at all: Python solves it as before.
 
 With `verbose=True` the summary ends with a table, "Evaluated in Python", that names each of these and gives the reason.

@@ -475,3 +475,95 @@ def test_a_result_that_cannot_update_comes_from_its_function():
     network.restore(start)
     again = solver.solve(dt=0.02, t_final=1.0, history="tracked", verbose=False)
     close(first, again, 0.0)
+
+
+def searching(level):
+    """Stands for a function that iterates until it is done: one the compiler does not read."""
+    k = 0
+    while True:
+        k += 1
+        if k > 2:
+            break
+    return 1.5 * level
+
+
+class Fed(Component):
+    def __init__(self, name, network, level, inflow, level_dot=None):
+        self.setup()
+
+    def evaluate_states(self):
+        self.level_dot.value = 1.0 - 0.5 * self.inflow.value
+
+    @property
+    def dynamics(self):
+        return [(self.level, self.level_dot)]
+
+
+class FedAndNoted(Fed):
+    """Keeps what it was given in a list, so it runs in Python."""
+
+    def __init__(self, name, network, level, inflow, level_dot=None):
+        self.seen = []
+        self.setup()
+
+    def evaluate_states(self):
+        self.seen.append(self.inflow.value)
+        self.level_dot.value = 1.0 - 0.5 * self.inflow.value
+
+
+def fed(kind, compiled, solves=3):
+    from fullflow.Engine.compiler import program as compiler
+
+    made = []
+    original = compiler.CompiledTransient.__init__
+
+    def counting(self, *arguments, **named):
+        made.append(1)
+        original(self, *arguments, **named)
+
+    saved = runtime.COMPILED
+    runtime.COMPILED = compiled
+    compiler.CompiledTransient.__init__ = counting
+    try:
+        network = Network("Fed")
+        level = State(1.2)
+        law = Lookup("Law", network, searching, level=level)
+        kind("Tank", network, level=level, inflow=law)
+        # A component that is compiled whatever the tank is.
+        Fed("Other", network, level=State(0.3), inflow=State(0.5))
+        network.track("level", level)
+        solver = Transient(network)
+        start = network.snapshot()
+        levels, programs = [], []
+        for _ in range(solves):
+            network.restore(start)
+            before = len(made)
+            levels.append(np.asarray(solver.solve(dt=0.05, t_final=1.0, history="tracked")["tracked"]["level"]["values"]))
+            programs.append(len(made) - before)
+    finally:
+        runtime.COMPILED = saved
+        compiler.CompiledTransient.__init__ = original
+    return levels, programs, solver
+
+
+def test_a_number_from_a_function_that_runs_in_python_is_read_as_a_number():
+    """The Lookup itself is given to a component, which reads ``inflow.value``: the component stays compiled."""
+    python, _, _ = fed(Fed, False)
+    compiled, programs, solver = fed(Fed, True)
+    for a, b in zip(python, compiled):
+        assert np.allclose(a, b, rtol=1e-12, atol=0.0)
+    code = solver._cache()._compiled_transient[1]
+    assert code is not None and not code.python_steps and len(code.outside) == 1
+    assert programs[1:] == [0, 0]
+    assert solver._cache()._plain_steps[1] is not None
+
+
+def test_a_component_in_python_reads_such_a_function_through_the_lookup():
+    """The Lookup then runs in Python at its own place, and code is made once: it was made at every step."""
+    python, _, _ = fed(FedAndNoted, False)
+    compiled, programs, solver = fed(FedAndNoted, True)
+    for a, b in zip(python, compiled):
+        assert np.allclose(a, b, rtol=1e-12, atol=0.0)
+    code = solver._cache()._compiled_transient[1]
+    assert code is not None and len(code.python_steps) == 2 and not code.outside
+    assert programs[1:] == [0, 0]
