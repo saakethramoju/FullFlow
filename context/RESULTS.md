@@ -340,15 +340,16 @@ A run now takes no step of its own choosing shorter than a millionth of `dt`, or
 
 `Balance(variable=q, function=head - R * q - L * q.derivative)` with `R = 2`, `L = 1`, `dt = 0.05`, started at 0.2: the head rises from 1 to 3 at t = 0.55, the flow then goes towards 1.5 with the time 0.5 s. A consistency solve held the rate and moved the flow, so the flow was at its steady value at once, in 5.0.1 as well. Its unknown now keeps its value there (`Solvers/transient/carried.py`).
 
-| | Before | Now | Exact |
-| --- | --- | --- | --- |
-| Flow at the first point after the head rises, `event=True` | 1.5026 | 0.4954 | 0.4002 at the switch |
-| Flow at t = 1, `event=True` | 1.5011 | 1.0314 | 1.0528 |
-| Flow at t = 1, `sample_rate=10` or from accepted values (a step late) | 1.5009 | 0.9889 | 1.0528 |
-| Flow after `initialize()` from 0.2 | 0.5000 | 0.2000 | 0.2 |
-| Flow at t = 1 after `initialize()`, no switch | 0.5000 | 0.4554 | 0.4594 |
+| | Before, in Python | Before, compiled | Now, both | Exact |
+| --- | --- | --- | --- | --- |
+| Flow at the first point kept after the head rises (t = 0.550625), `event=True` | 1.5026 | 1.5068 | 0.3962 | 0.4015 |
+| Flow at t = 1, `event=True` | 1.5011 | 1.5029 | 1.0314 | 1.0528 |
+| Flow at t = 1, `sample_rate=20` (acts a step late) | 1.5009 | 1.4991 | 0.9889 | 1.0528 |
+| Flow at t = 1, a Sequence on accepted values (acts a step late) | 0.9889 | 0.9889 | 0.9889 | 1.0528 |
+| Flow after `initialize()` from 0.2 | 0.5000 | 0.5000 | 0.2000 | 0.2 |
+| Flow at t = 1 after `initialize()`, no switch | 0.5000 | 0.5000 | 0.4554 | 0.4594 |
 
-Compiled code and Python give the same numbers in every row. What is left against the exact value is the error of backward Euler at this step.
+Compiled code and Python now give the same numbers in every row. What is left against the exact value is the error of backward Euler at this step.
 
 - The unknown keeps its value where a small change of it moves its own equation more through the rates of a look-ahead step than directly. With `L = 2e-4` (the flow settles in a tenth of a millisecond) the flow is at 1.5 at the first point after the switch, as before.
 - **A private vehicle model** reads an acceleration back into its pressures, and each of its switches asks the question of two equations. No unknown is kept (the parts through the rates are 0.1 % and 0.25 % of the direct ones), every flight is the same to the last digit as before, and a flight with located switches takes 3 to 4 % longer for the six evaluations of the question at each switch; a flight with sampled valves 8 %. Asked in compiled code it would cost about half of that; not done.
