@@ -49,6 +49,7 @@
 - Fixed: results could differ in the last digits from one process to the next, so the runs of a parallel study did not repeat exactly. The rates of change of a model were worked through in the order of their place in memory. They are now worked through in the order they were made, and a run in a worker process gives the numbers of the same run alone, to the last digit.
 - A step that could not be solved with the iteration matrix kept from earlier steps is tried again from where it started, with a new matrix, before the slower method takes it. A solve that met such a step gave slightly different numbers the second time it ran in one process. It now repeats exactly, and such steps are much faster.
 - A steady solve that ran on compiled code compares its rows with Python's at the point it ended at. If they are not the same rows, the solve is taken again in Python and the network stays in Python.
+- Compiled code of a transient network is compared with Python before it gives its first step in a process, at five evaluations of the model. If the two do not give the same numbers, Python solves the network, and the summary says so.
 - Quasi-steady sweeps and `linearize()` work as before.
 
 ## 5.0.1

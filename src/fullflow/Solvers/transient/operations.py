@@ -13,6 +13,7 @@ from scipy import sparse
 from scipy.optimize import Bounds, OptimizeResult, least_squares
 
 from fullflow.Solvers.steady_state.settings import LeastSquaresSettings, StateEvaluationSettings
+from fullflow.System.State import State
 from fullflow.Exceptions import SensorDataStop, SolverSetupError, TransientStepError
 from .newton import JacobianStructure, ModifiedNewtonFailure, solve_modified_newton
 from fullflow.Solvers.equation_scaling import EquationScaling
@@ -72,6 +73,50 @@ SHORTEST_DIFFERENCE = 1.0e-6
 # takes the next step untried, then two, then four, up to the most.
 TRIES = 3
 REST = 64
+
+
+# The rows of compiled code and of Python for one step may differ by this much of the size of
+# the terms a row is made of. Rounding is many times less, also where numbers are kept as
+# 32-bit floats; the rows of another model are more.
+AGREE = 1.0e-6
+# The size of the terms is asked of Python: by how far its rows change when every unknown is
+# moved by about this part of its own size.
+MOVED = 1.0e-3
+# Where nothing could be told, as at a point Python cannot evaluate, it is asked this often at most.
+ASKED = 2
+
+
+def _commands_back(snapshot) -> None:
+    """Give the States their numbers of ``snapshot`` back, as after commands were taken for a step that is not solved.
+
+    Commands are numbers. What else a State holds was not changed, and is not replaced by a copy.
+    """
+    for entry in snapshot:
+        if entry[0] != "state" or type(entry[2]) not in (float, int, bool):
+            continue
+        state = entry[1]
+        if state._value is not entry[2]:
+            state._value = entry[2]
+
+
+def _put_back(held) -> None:
+    """Give each State in ``held`` the very objects it held; ``held`` lists (the State, its value, the values before).
+
+    A restore puts copies into the States. For a State that no evaluation gives a value,
+    the copy is of what it held anyway, and the model may ask which object that is.
+    """
+    for state, value, previous, second in held:
+        if state._value is not value:
+            state._value = value
+        if state._previous is not previous:
+            state._previous = previous
+        if state._second_previous is not second:
+            state._second_previous = second
+
+
+def compared(compiled) -> bool:
+    """Whether ``compiled`` was compared with Python already, or asked as often as it is."""
+    return compiled.__dict__.get("agrees") is not None or compiled.__dict__.get("asked", 0) >= ASKED
 
 
 def rest_after(tries):
@@ -1504,6 +1549,121 @@ class TransientStepSolve:
                 self._engine_colored = None
         return None
 
+    def check_code(self, *, dt, state_settings):
+        """Compare the code at hand with Python at the point the network holds, where it was not compared yet.
+
+        The rows are those of a step of ``dt`` that starts and ends here: the time stays
+        what it is, and no command is taken that the network does not hold already. True,
+        False, or None when there is no code, when it was compared before or when nothing
+        can be told. The network is left as it was. See ``_rows_agree``.
+        """
+        from fullflow.Engine.runtime import compiled_program, refuse
+
+        if not engine_enabled():
+            return None
+        cache = self._cache_getter()
+        if not cache.iteration_variables:
+            return None
+        rates = self.network.__dict__.get("_rate_context")
+        # What a step sets for itself and the next one sets anew: nothing follows this that would.
+        told = [(component, component.__dict__.get("_transient_dt")) for component in cache.component_list]
+        kept = (rates.h, rates.trial, rates.over) if rates is not None else None
+        mine = {name: self.__dict__.get(name) for name in (
+            "_active_time", "_active_dt", "_active_state_settings", "_active_cache", "_active_compiled",
+            "_compiled_stale", "_compiled_last", "_last_debug_x", "_last_debug_residual", "_last_debug_error",
+            "_last_valid_x", "_last_valid_residual")}
+        proven = cache.__dict__.get("_schedule_proven")
+        now = float(self.network.time.value)
+        snapshot, held, compiled = None, (), None
+        try:
+            if rates is not None:
+                rates.over = None
+            cache.set_transient_context(dt=dt)
+            compiled = compiled_program(cache, state_settings.max_passes, state_settings.tolerance, dt)
+            if compiled is None or compared(compiled):
+                return None
+            snapshot = cache.snapshot_mutable_states()
+            self._active_time, self._active_dt = now, float(dt)
+            self._active_state_settings, self._active_cache = state_settings, cache
+            # The States that no evaluation gives a value keep the objects they hold.
+            given = {id(state) for state in cache.iteration_variables}
+            given.update(id(state) for state in compiled.program.written)
+            given.update(key[0] for key in compiled.layout.written if key[1] == "_value")
+            held = [(state, state._value, state._previous, state._second_previous)
+                    for state in cache.all_state_refs if type(state) is State and id(state) not in given]
+            compiled.asked = compiled.__dict__.get("asked", 0) + 1
+            verdict = self._rows_agree(cache, compiled, cache.iteration_value_array())
+            if verdict is not None:
+                compiled.agrees = verdict
+            return verdict
+        finally:
+            if snapshot is not None:
+                cache.clear_sequence_command_pending()
+                restore_states(cache, snapshot)
+                _put_back(held)
+            self.network.time.value = now
+            for component, size in told:
+                if size is not None:
+                    component._transient_dt = size
+            if kept is not None:
+                rates.h, rates.trial, rates.over = kept
+            self.__dict__.update(mine)
+            if proven is None:
+                cache.__dict__.pop("_schedule_proven", None)
+            else:
+                cache._schedule_proven = proven
+            if compiled is not None and compiled.__dict__.get("agrees") is False:
+                refuse(cache, compiled)
+
+    def _rows_agree(self, cache, compiled, x0):
+        """Whether ``compiled`` gives the rows Python gives for the step at hand; None when that cannot be told.
+
+        The rows are compared at ``x0`` and at a point a little way off. They differ by how
+        numbers are rounded, which is little against the terms a row is made of. How large
+        those are is asked of Python alone: by how far its rows change between the two
+        points, each unknown moved by another amount so that the terms do not cancel in it.
+        Each of the two takes the point a little way off first, so that neither meets what
+        an evaluation before the step left behind, as the result that a ``Lookup`` keeps
+        for inputs it has seen. Python is asked for its rows there once more at the end. A
+        model whose rows are not the same the second time keeps something from one
+        evaluation to the next, and its code is not held to rows that Python does not
+        repeat itself.
+        """
+        lower, upper = cache.lower_bound_array(), cache.upper_bound_array()
+        x0 = np.array(x0, dtype=float)
+        step = MOVED * np.maximum(np.abs(x0), 1.0) * (0.5 + (0.6180339887498949 * np.arange(1, len(x0) + 1)) % 1.0)
+        x1 = x0 + step
+        over = x1 > upper
+        x1[over] = x0[over] - step[over]
+        if np.any(x1 < lower):
+            return None
+        work, engine = dict(self.work_statistics), dict(self.engine_statistics)
+        try:
+            code = [compiled.residual(x) for x in (x1, x0)]
+            if code[0] is None or code[1] is None:
+                return None
+            python = [np.asarray(self.residual(x), dtype=float) for x in (x1, x0, x1)]
+            if self._last_debug_error is not None:
+                return None
+        except Exception:
+            return None
+        finally:
+            # The solver's own work is counted, not this.
+            self.work_statistics.update(work)
+            self.engine_statistics.update(engine)
+            self._last_debug_error = None
+            # Python evaluated the last point: the code starts again from its values.
+            self._compiled_stale = True
+        if any(rows.shape != python[0].shape or not np.all(np.isfinite(rows)) for rows in python):
+            return None
+        if any(np.shape(rows) != python[0].shape for rows in code):
+            return False
+        size = np.abs(python[1] - python[0]) / MOVED + np.maximum(np.abs(python[0]), np.abs(python[1]))
+        allowed = AGREE * np.maximum(size, np.finfo(float).tiny)
+        if np.any(np.abs(python[2] - python[0]) > allowed):
+            return None
+        return bool(np.all(np.abs(code[0] - python[0]) <= allowed) and np.all(np.abs(code[1] - python[1]) <= allowed))
+
     def _engine_run_once(self, *, t_new, dt, least_squares_settings, state_settings, commit, trial_guess,
                          ahead=False, fine=None):
         """Modified Newton on the scheduled residual; None hands the step to the general solver."""
@@ -1525,27 +1685,44 @@ class TransientStepSolve:
         handed_over = False
         tried, handed = False, 0
         try:
-            self.network.time.value = t_new
-            if hasattr(cache, "configure_sensor_balances"):
-                cache.configure_sensor_balances(t_new, stop_on_missing=True)
-            cache.set_transient_context(dt=dt)
-            cache.apply_sequence_commands(t_new)
-            self._active_cache = cache
-            self._last_valid_x = None
-            self._last_valid_residual = None
-            x0 = cache.iteration_value_array()
-            residual_count = len(cache.transient_items)
-            handed = self.engine_statistics["python_points"]
-            if self._rest:
-                # The rows handed their points to Python at the last steps; see ``TRIES``.
-                self._rest -= 1
-                self._active_compiled = None
-            else:
-                self._active_compiled = compiled_program(
-                    cache, state_settings.max_passes, state_settings.tolerance, dt)
-            tried = self._active_compiled is not None
+            for again in (False, True):
+                self.network.time.value = t_new
+                if hasattr(cache, "configure_sensor_balances"):
+                    cache.configure_sensor_balances(t_new, stop_on_missing=True)
+                cache.set_transient_context(dt=dt)
+                cache.apply_sequence_commands(t_new)
+                self._active_cache = cache
+                self._last_valid_x = None
+                self._last_valid_residual = None
+                x0 = cache.iteration_value_array()
+                residual_count = len(cache.transient_items)
+                handed = self.engine_statistics["python_points"]
+                if self._rest:
+                    # The rows handed their points to Python at the last steps; see ``TRIES``.
+                    if not again:
+                        self._rest -= 1
+                    self._active_compiled = None
+                else:
+                    self._active_compiled = compiled_program(
+                        cache, state_settings.max_passes, state_settings.tolerance, dt)
+                tried = self._active_compiled is not None
+                if again or not tried or compared(self._active_compiled):
+                    break
+                # Code that has given no step yet in this process, as code made for this step is.
+                # It is compared with Python where the step starts: what was set for the step
+                # is taken back, and set again afterwards.
+                cache.clear_sequence_command_pending()
+                _commands_back(accepted_snapshot)
+                self.network.time.value = accepted_time
+                self.check_code(dt=dt, state_settings=state_settings)
+                self._active_time, self._active_dt = float(t_new), float(dt)
+                self._active_state_settings = state_settings
             self._compiled_stale = False
             self._compiled_last = False
+            if tried and not compared(self._active_compiled):
+                # Other code again than the code that was just compared: Python takes this step.
+                self._active_compiled = None
+                tried = False
             guess = None
             if trial_guess is not None:
                 candidate = np.asarray(trial_guess, dtype=float)

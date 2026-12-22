@@ -119,8 +119,8 @@ def test_outside_lookup_runs_from_compiled_steps(kind, history):
     assert np.array_equal(python["time"], new["time"])
     close(python, new)
     if kind != "several":
-        # Python is called for new inputs only.
-        assert 0 < runs <= python_runs
+        # Python is called for new inputs only, and five times where the code is compared with Python.
+        assert 0 < runs <= python_runs + 5 * len(compiled.outside)
     if history == "full":
         for name, entry in python["components"]["Bottle"].items():
             old = np.asarray(entry["values"], dtype=float)

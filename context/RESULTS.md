@@ -292,6 +292,24 @@ Giving such a component to Python as a whole was built and taken out again. A mo
 - The steady check sizes each row by Python's own rows: by how far they change when every unknown is moved by a thousandth, asked at the first three solves on new code and kept (`SteadyRows.same`). The size came from the Jacobian of the compiled rows, which is large where those rows are wrong and steep, and was capped at 1e12.
 - All sixteen scripts of the review's compiler part pass. New tests: `tests/test_order.py` (3), `tests/test_outside.py` (2), `tests/test_changing.py` (3), `tests/test_steady.py` (3), `tests/test_objects.py` (9).
 
+### The code is compared with Python before its first step
+
+Every fault of the reviews that gave wrong numbers was code that did not do what Python does, and each was found by someone who looked. The code is now asked itself. Before a program gives its first step in a process, the rows of a step are evaluated on it and in Python at the point the solve stands at and at a point where every unknown is moved by about a thousandth (`TransientStepSolve.check_code`, `_rows_agree`). They may differ by a millionth of the size of a row's terms, which Python's own rows give: by how far they change between the two points. Python is asked a third time, and a model that does not repeat its own rows is left alone. Code that differs is given up for the network, and the summary names the reason.
+
+| | Measured |
+| --- | --- |
+| Transient examples and the private models whose code was compared | all: the same rows to the last bit in all but one, 1e-16 there |
+| A model with numbers kept as 32-bit floats | 4e-10 of what is allowed apart, kept |
+| Examples whose values changed | 0 of 62 scripts |
+| Flights of the private vehicle model | every number the same |
+| First solve of an example that compiles, on a first run ever | within the run-to-run scatter: 1.245 and 1.257 s before, 1.255 and 1.264 s now in one of them |
+| Repeats | the same |
+
+- The comparison is made at the time the network holds, with the commands it holds. A first version took a trial step to the next time and put the network back: the flights of the private model then had other points. Taking the commands of a time the solver has not chosen changes a Sequence for good, which no restore of the States undoes.
+- A restore puts copies into the States. The States that no evaluation gives a value get the very objects back that they held, since a model may ask which object it is given.
+- Code that is made in the middle of a step is compared where that step starts, and the step is then set up again. Having Python take that one step in its place gave another answer in a model that asks which object it holds, as Python's first Jacobian puts copies into the States.
+- `tests/test_agree.py` (4): code that agrees is asked once and kept, the comparison is no part of the work that is counted, code with other rows is given up with Python's numbers as the result, and a model that does not repeat its own rows keeps its code.
+
 ### The folder of kept code under faults
 
 Two scripts of the seventh review, and what they found beside the many faults that were harmless already (files cut short, emptied, filled at random or with flipped bits, a read-only folder, a file or a dangling link in the folder's place, the folder deleted between the solves of a study, runs killed while compiling, folders of three Python versions read by each other):

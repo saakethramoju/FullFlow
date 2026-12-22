@@ -15,7 +15,7 @@ from fullflow.Exports.HDF5 import run_group_path
 
 from .diagnostics import TransientPrinter
 from .evaluation import TransientStateEvaluator
-from .operations import StepDiagnostics, TransientStepSolve
+from .operations import StepDiagnostics, TransientStepSolve, compared
 from fullflow.Solvers.results import DeferredList
 from fullflow.Solvers.stored import stored_values
 from fullflow.Solvers.state_copy import copy_state_value
@@ -926,6 +926,12 @@ class Transient:
         self.step_solver.nominal_dt = dt
         rate_context.configure(cache)
         rate_context.adopt()
+        compiled = self._compiled_code()
+        if compiled is not None and not compared(compiled):
+            # Code that has given no step yet in this process is compared with Python before
+            # the first rates are taken from its steps.
+            self.step_solver.check_code(dt=dt, state_settings=state_settings)
+            cache = self._cache()
         if rate_context.nodes:
             self._initialize_rates(rate_context, cache, switches, least_squares_settings, state_settings)
             self._read_again(rate_context, cache, switches, least_squares_settings, state_settings)
@@ -1006,6 +1012,11 @@ class Transient:
                         self.printer.print_sequence_abort(abort_record)
                     self._stopped_at(self._cache())
                 break
+
+            compiled = self._compiled_code()
+            if compiled is not None and not compared(compiled):
+                # Code that has given no step yet in this process is compared with Python first.
+                self.step_solver.check_code(dt=transient_settings.dt, state_settings=state_settings)
 
             if accuracy is not None:
                 lane = (self._plain_steps(switches)

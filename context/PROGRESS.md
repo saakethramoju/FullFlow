@@ -44,6 +44,7 @@ Since `NEXT_STEPS.md`:
 - **Code that a value of the solve may or may not run.** A list or an iterator of the function's own changed on one side of a test showed the change on both sides; a `try` dropped what its block had done before the failure and took its handler on every way through the code; a `return` or a `break` on a side that went to Python left no code for the whole model. Ten of the 24 cases of `tests/test_branches.py` gave wrong numbers. A side that Python takes at every step cost 2.7 times Python alone and costs 1.07 times now. See "Code that a value of the solve may or may not run" in `RESULTS.md`.
 - **Seventh review, what code reads.** All sixteen cases pass. A to G, K, M and O: objects that say themselves what they are equal to, calls that would change the model while code is made, containers changed in place, helpers whose reads were not followed. H to J, L, N and P: numbers on shared objects, functions in Python that return a number, code made at every solve or step, the steady check, and what a restore brings back; see "The last five cases of the seventh review" in `RESULTS.md`.
 - **Python's `sum` of floats**, with its correction of the rounding, and **two rows under one name** in a full history, which ran backwards in time on compiled steps.
+- **The code is compared with Python before its first step** in a process, at five evaluations once; see the section of that name in `RESULTS.md`. The steady check, which was there, sizes its rows by Python's own.
 
 ## Being done
 
@@ -60,9 +61,7 @@ The owner asked that `.derivative` be made sure of in general. Open from the sev
 - The Python around a look-ahead and a short step grew with the last three changes (what an unknown may move by, the sizes for the feedback): a few percent of a flight with located switches, to be won back in section 3.
 - A model with one component that runs in Python has no compiled step loop, and Python evaluates the whole model once at every accepted step to confirm the order of its components: 1.3 to 1.5 times as fast as Python alone in a model of eleven components, where the ten compiled ones alone would be a hundred times as fast. A step loop that calls such a component, and checks what it read and wrote as it runs, would lift that. For section 3 or 8.
 - The note that keeps a model's order for its next run names components and States, not the objects they share: a model ordered by a number on a shared object is read once more at each run.
-- A check of compiled code against Python where a solve starts, as the structural answer to that whole kind.
 - The question "which unknowns keep their values" is asked in Python at each switch: six evaluations and as much again of Python, 3 to 8 % of a flight of the private model with switches. Asked inside the compiled consistency solve it would cost about half. For section 3.
-- A transient solve has no such check of its step rows against Python (the consistency rows are compared once, the step rows never). One comparison at the first step of each newly made program would catch code that is wrong from the start.
 - No test makes the compiled attempt start again with a new matrix; the general step has one, and the private model's study exercises both.
 - Sections 2 to 9 of `NEXT_STEPS.md`.
 

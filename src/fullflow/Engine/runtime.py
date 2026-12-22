@@ -207,6 +207,9 @@ def built_program(cache, max_passes: int, tolerance: float):
     if "_shared_loop" in cache.__dict__ and cache._shared_loop == getattr(cache, "version", None):
         cache._compiled_reason = _SHARED_LOOP
         return None
+    if "_refused" in cache.__dict__ and cache._refused == getattr(cache, "version", None):
+        cache._compiled_reason = _OTHER_ROWS
+        return None
     if entry is not None and entry[1] is not None:
         # The components were put in another order since this code was made, as Python does when
         # an accepted point shows that one of them reads what a later one gives. A model that
@@ -316,6 +319,15 @@ def _compiled_in_order(cache, program):
 
 
 _SHARED_LOOP = "components depend on each other in a loop through numbers they leave on an object they share"
+_OTHER_ROWS = "its code gave other numbers than Python at the first step it was used for"
+
+
+def refuse(cache, compiled) -> None:
+    """Give up code whose rows are not the rows Python gives: Python solves this network from here on."""
+    for name in _KIT + ("_checked_compiled", "_entries_checked", "_set_aside", "_unfit_entries", "_unfit_solve"):
+        cache.__dict__.pop(name, None)
+    cache._refused = getattr(cache, "version", None)
+    cache._compiled_reason = _OTHER_ROWS
 # New orders of a model's components that get new code before Python goes on alone.
 _ORDERS = 6
 _NO_ORDER = "the order of its components changes from step to step: one of them reads what Python cannot follow"
