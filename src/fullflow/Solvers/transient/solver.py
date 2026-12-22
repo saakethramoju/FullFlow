@@ -301,6 +301,7 @@ class Transient:
         # Initial rates use the last solve's step, or a default when there is none.
         context = rates.prepare(self.network, self._runtime_cache, self._rate_dt)
         self._given = rate_readers(self.network)
+        self.step_solver.nominal_dt = self._rate_dt
         try:
             switches, reused = self._initialize_consistent(
                 settings, state_settings, ignore_balances, statistics=statistics,
@@ -883,6 +884,7 @@ class Transient:
             # Compiled here, the first solve takes its first steps as every later one does.
             self._single_steps(self._cache(), switches, state_settings)
         switches.shortest = shortest_step(dt, least_squares_settings.rtol)
+        self.step_solver.nominal_dt = dt
         rate_context.configure(cache)
         rate_context.adopt()
         if rate_context.nodes:

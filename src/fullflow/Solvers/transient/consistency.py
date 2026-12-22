@@ -45,6 +45,7 @@ class ConsistencySolver:
         self._kept = np.zeros(0)
         self._entry = None
         self._asking = {}
+        self._valid = None
 
     @staticmethod
     def references(cache):
@@ -108,12 +109,18 @@ class ConsistencySolver:
             points = []
             held = None
 
+            real = [True]
+
             def traced(values):
                 result = None if held is None else held(values)
                 if result is None:
                     result = residual(values)
+                    # Rows that stand in for a point the network cannot be evaluated at are not its rows.
+                    last = self._valid[0] if self._valid is not None else values
+                    real[0] = last is not None and np.array_equal(last, values)
                     full = cache.iteration_value_array()
                 else:
+                    real[0] = True
                     self.reconciliation_residual_calls += 1
                     full = self._held_point
                 if len(points) < 2:
@@ -129,8 +136,12 @@ class ConsistencySolver:
                 colored = self._colored(cache, program, indices, variables, n, m)
                 last = [None]
 
+                def rows(values):
+                    found = traced(values)
+                    return found if real[0] else None
+
                 def model_getter(x, r, force):
-                    matrix = self._keep_matrix(colored.build(traced, x, r, lower, upper))
+                    matrix = self._keep_matrix(colored.build(rows, x, r, lower, upper))
                     # Row scales are fitted once so the merit function stays fixed.
                     row_scale = None if last[0] is None else last[0].row_scale
                     model = JacobianModel.from_jacobian(matrix, x, mask, 0.0, None, row_scale)
@@ -528,6 +539,7 @@ class ConsistencySolver:
         else:
             kept = self._asked(found, variables, residual, valid)
         self._found, self._kept, self._entry = found, kept, None
+        self._valid = valid
         if self._keeps():
             self._entry = tuple((state, float(state.value)) for state in variables)
             plain = residual

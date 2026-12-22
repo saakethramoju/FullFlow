@@ -15,6 +15,7 @@ import math
 import numpy as np
 
 from fullflow.Solvers import rates as rate_module
+from fullflow.Solvers.transient.operations import ORDINARY as _ORDINARY
 from fullflow.Solvers.state_copy import field_names
 from fullflow.System.State import State
 
@@ -359,9 +360,10 @@ class Switching:
         compiled, step = lane.compiled, lane.step
         self._context(dt, False)
         self.why = None
-        numbers = np.zeros(10)
+        numbers = np.zeros(11)
         numbers[stepping.T_NEW], numbers[stepping.T_DT], numbers[stepping.T_RTOL] = t_new, dt, rtol
         numbers[stepping.T_OVER] = over
+        numbers[stepping.T_FIRST] = self._first(dt, rtol)
         numbers[stepping.T_MODE] = stepping.FROM_PREDICTION
         if guess is not None and guess.shape == self.lower.shape and np.all(np.isfinite(guess)) \
                 and np.all(guess >= self.lower) and np.all(guess <= self.upper):
@@ -421,6 +423,14 @@ class Switching:
         flags[stepping.CONTROLS] = 1.0
         lane.put("inputs", inputs)
         lane.put("flags", flags)
+
+    def _first(self, dt, rtol):
+        """``TransientStepSolve.start_rtol`` for the compiled attempt; 0.0 is the tolerance itself."""
+        lane = self.lane
+        nominal = lane.step.nominal_dt
+        if not lane.plan.holds_step or not nominal or not dt < _ORDINARY * nominal:
+            return 0.0
+        return rtol * dt / nominal
 
     def _controls_changed(self, old, new):
         for index, sampled in enumerate(self.lane.plan.sampled):

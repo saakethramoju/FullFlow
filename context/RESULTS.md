@@ -336,6 +336,24 @@ A run now takes no step of its own choosing shorter than a millionth of `dt`, or
 - **A private vehicle model**, in a study of ten thousand of its flights: the one flight that stopped, at a switch a few hundred-millionths of a second before a kept time, completes; 5.0.1 stops in the same flight. One more flight changed: the code before had taken one of its switches late after halving the step, on another operating system, and stopped in it on this one. The other flights give the apogee and the downrange of a run of the study on that other operating system to within 2.5e-7 (the median is 1.2e-8), which is what two systems' own rounding leaves in a flight to apogee.
 - The first hundred and fifty flights of the study, and six flights of an earlier revision of the model, are the same to the last digit with the rule and without it.
 
+### What a step is held to after a very short step
+
+An equation counts as solved against the largest entry of its row of the iteration matrix. A matrix kept from one step size was moved to another by shifting the terms of integrated States alone. The entries a rate puts into a row, which go as one over the step size, stayed as a very short step had made them, the row scales were fitted from them again, and every later step counted as solved at its starting point: three cases of a script of the seventh review, in 5.0.1 as well.
+
+| Case (`dt = 0.05`) | Before | Now |
+| --- | --- | --- |
+| Inertia of a line in a Balance, head stepped over 1e-9 s: flow at t = 1 (by hand 1.1921) | 0.3307, never moves again | 1.1921 |
+| The same over 1e-7 s, compiled: largest residual of the Balance at a kept point | 9.9e-2 | below 1e-5 |
+| An unknown defined as a rate, switch located 1e-7 s before a kept time: off from that rate at the end of the run | 59 % | below 1e-5 |
+| Sled whose acceleration feeds back, switch 5e-7 s after a kept time: acceleration at 0.35 (force 3.6) | -16,574 in Python, -416 compiled | 3.60 |
+| `Map` input at the end of its axis: another equation, `y = x * x`, off by | 5.6e-5 | below 1e-6 |
+
+- The matrix is moved to another step size only where that is exact; where the equations hold the step size in a rate or through a component's `dt`, it is made anew (`TransientStepSolve._holds_step`, `Plan.holds_step`). A model of that kind takes a Newton iteration on a short step unless its start passes a test tightened by the proportion of the step to `dt` (`start_rtol`). A difference that lands where the model cannot be evaluated is taken the other way.
+- Twenty of the script's twenty-two cases pass (ten did), and all four of the `Map` script. The two left are one kept point each: an unknown defined as a rate is 2.6e-5 from that rate at the end of a step of 1e-5 s, because the row is held to the largest entry of its row at that step size, which is 5,000 times what it is at `dt`. Bringing the row scales of a short step to those of `dt` needs the matrix apart in a part that goes with the step and one that does not; not done.
+- **A private vehicle model**: the same flights within 1.6e-7 in apogee and downrange (median 1.8e-8), no flight with another number of points, tracks within 2.0e-7 of 5.0.1; evaluations of a flight with located switches down by 0.4 %, its time within 1.5 % of before with the question of the last section included.
+- Eight example scripts change, all in models that read a rate or the step size: by 1e-13 to 8e-8, and three by more for a reason of their own. `25sudden_valve_opening` is solved to `rtol=1e-5` and moves by 2.5e-5. In `31cruise_control` an acceleration moves by 4.0e-6: against the same model solved to `rtol=1e-12`, the track is 2.5e-6 off before and 2.8e-6 off now, in different directions. `26engine_startup` changes in two flows that are zero to rounding (1e-12).
+- `tests/test_scales.py`: 22 cases.
+
 ### An equation written with the rate of its own unknown
 
 `Balance(variable=q, function=head - R * q - L * q.derivative)` with `R = 2`, `L = 1`, `dt = 0.05`, started at 0.2: the head rises from 1 to 3 at t = 0.55, the flow then goes towards 1.5 with the time 0.5 s. A consistency solve held the rate and moved the flow, so the flow was at its steady value at once, in 5.0.1 as well. Its unknown now keeps its value there (`Solvers/transient/carried.py`).

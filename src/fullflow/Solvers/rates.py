@@ -193,6 +193,9 @@ class RateContext:
         # How long a rate takes to feed back into what it is the rate of, as last measured
         # where the rates were probed; 0.0 where it does not. See ``closing``.
         self.feedback = 0.0
+        # Whether a rate was taken over the step of a trial in this run: the equations then
+        # hold the step size other than as the time States are integrated over.
+        self.stepped = False
         self.evaluating = set()
 
     # Binding --------------------------------------------------------------
@@ -316,6 +319,7 @@ class RateContext:
                 raise DerivativeError(
                     "A State derivative has no accepted history in this run; create "
                     "the .derivative before solving.")
+            self.stepped = True
             if self.over is not None and id(node) in self.known:
                 return (_current(source) - self._start(id(node), history)) / self.over
             return (_current(source) - history) / self.h
@@ -382,6 +386,7 @@ class RateContext:
         history = self.history.get(id(node))
         if history is None:
             return None
+        self.stepped = True
         if self.over is not None and id(node) in self.known:
             return self._start(id(node), history), self.over
         return history, self.h
@@ -718,6 +723,7 @@ def prepare(network, cache, nominal_dt):
     context.trial = False
     context.over = None
     context.feedback = 0.0
+    context.stepped = False
     context.allow_unknown = True
     context.used_unknown = False
     return context

@@ -29,6 +29,8 @@ Since `NEXT_STEPS.md`:
 
   - An unknown whose own rate is in its Balance keeps its value at a switch and in `initialize()` (`Solvers/transient/carried.py`; the question is asked of each such equation at each instant, in Python on both routes). A Sequence or a Sensor that reads a rate reads the rate of the start (`Transient._read_again`). A group Balance that reads the rate of its group no longer stops at the start (`rates.listing`). `tests/test_rate_equations.py` (35, 25 of them fail without it).
 
+  - A matrix moved to another step size kept the entries of a very short step, and every later step counted as solved where it stood. It is moved only where that is exact and made anew otherwise; a short step of such a model takes a Newton iteration unless its start passes a tightened test; a difference past the end of a table is taken the other way. `tests/test_scales.py` (22).
+
 ## Being done
 
 - Section 1 of `NEXT_STEPS.md` (correctness and reliability). The study above was its first part.
@@ -37,7 +39,7 @@ Since `NEXT_STEPS.md`:
 
 The owner asked that `.derivative` be made sure of in general. Open from the seventh review, rates and steps first:
 
-- A kept iteration matrix that is moved to another step size keeps entries of rates and rebuilds the row scales from them, which loosens what a step accepts by orders of magnitude after one very short step.
+- At the end of a step far shorter than `dt`, an equation whose largest entries come through a rate is held less closely in its own terms, in the proportion of `dt` to the step: 2.6e-5 for an unknown defined as a rate after a step of 1e-5 s. The row scales of such a step would have to be those of `dt`, which needs the matrix in two parts (one that goes with the step size, one that does not). The same two parts would let one matrix serve every step size of a model that reads rates, which is the first idea of section 3.
 - The feedback time is not measured where rates are below 1 in size, or before the first switch of a run without `initialize()`; `accuracy=...` with rates that feed back gives wild values without a warning; the rates at a switch differ a little between the routes and between a first solve and its repeats.
 - `history="minimal"` grows in memory with the number of steps; a note in the cache folder with a value that is not a number stops a solve; compiled files under each other's names crash.
 - What the compiler reads (sixteen cases): calls that change the model's own objects are run while code is made, even in a branch never taken; containers changed in place that are not seen; reads of helpers that run natively; arithmetic and comparisons that differ from Python's at the edges (floor division, `~` on a boolean array, `range` with a negative step, `==` between objects with their own `__eq__`, whole numbers beyond 64 bits); code made again at every solve in three patterns; the steady check with very steep rows; restore of some container kinds.

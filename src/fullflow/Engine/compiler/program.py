@@ -1206,7 +1206,12 @@ class CompiledTransient:
             h = probe[j] - x[j]
             moved = self.residual(probe)
             if moved is None:
-                return None
+                # A point the model cannot be evaluated at, as past the end of a table: the other way.
+                probe[j] = x[j] - h
+                h = probe[j] - x[j]
+                moved = self.residual(probe)
+                if moved is None:
+                    return None
             column = (moved - rows) / h
             if not np.all(np.isfinite(column)):
                 return None

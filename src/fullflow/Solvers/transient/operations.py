@@ -60,6 +60,40 @@ class StepDiagnostics:
         return float(np.sqrt(np.mean(self.residual**2))) if len(self.residual) else 0.0
 
 
+# A step at least this part of the run's step size is one of ordinary length.
+ORDINARY = 0.7
+
+_READS_DT = {}
+
+
+def _names(code):
+    """The names a code object uses, with those of the functions written inside it."""
+    names = set(code.co_names)
+    for constant in code.co_consts:
+        if hasattr(constant, "co_names"):
+            names |= _names(constant)
+    return names
+
+
+def _reads_dt(kind):
+    """Whether the code of a component class, below ``Component``, names the step size."""
+    from fullflow.System.Component import Component
+
+    found = _READS_DT.get(kind)
+    if found is None:
+        found = False
+        for base in kind.__mro__:
+            if base is Component or base is object:
+                break
+            for value in vars(base).values():
+                value = getattr(value, "fget", value)
+                code = getattr(getattr(value, "__func__", value), "__code__", None)
+                if code is not None and _names(code) & {"dt", "_transient_dt"}:
+                    found = True
+        _READS_DT[kind] = found
+    return found
+
+
 def invalid_trial_residual(x, last_valid_x, last_valid_residual, gain=10.0):
     """Rows for a trial point the network cannot be evaluated at, or None with no valid point yet.
 
@@ -141,6 +175,8 @@ class TransientStepSolve:
             "colored_jacobian_builds", "colored_jacobian_rejections",
             "fast_path_jacobian_retentions",
         ), 0)
+        # The step size of the run at hand, which single steps can be shorter than.
+        self.nominal_dt = None
         self.engine_statistics = {"fallbacks": 0, "rescales": 0, "compiled_jacobians": 0,
                                   "python_points": 0, "long_rates": 0}
         self._active_compiled = None
@@ -1156,7 +1192,8 @@ class TransientStepSolve:
         if not force and model is not None and model.key == key:
             if abs(dt - model.dt) <= 0.3 * model.dt:
                 return model, False
-            rescaled = self._engine_rescaled(cache, model, x, r, dt, key)
+            # Moved to the new step size where only integrated States hold it; made anew otherwise.
+            rescaled = None if self._holds_step(cache) else self._engine_rescaled(cache, model, x, r, dt, key)
             if rescaled is not None:
                 return rescaled, False
         jacobian = self._compiled_jacobian(x, r, cache)
@@ -1175,8 +1212,14 @@ class TransientStepSolve:
                 restore_states(cache, snapshot)
                 colored = self._engine_colored = ((key, program), ColoredJacobian(pattern, len(x), len(r)))
             lower, upper = cache.lower_bound_array(), cache.upper_bound_array()
-            jacobian = colored[1].build(self.residual, x, r, lower, upper,
-                                        probe=self._engine_probe(cache, program, colored))
+            probe = self._engine_probe(cache, program, colored)
+
+            def rows(trial, k):
+                # Rows that stand in for a point the model cannot be evaluated at are no rows of it.
+                found = probe(trial, k)
+                return None if self._last_debug_error is not None else found
+
+            jacobian = colored[1].build(self.residual, x, r, lower, upper, probe=rows)
             self._compiled_stale = True
             self._compiled_last = False
         self.work_statistics["newton_jacobian_builds"] += 1
@@ -1196,6 +1239,36 @@ class TransientStepSolve:
         self._engine_scale_step = step
         self._engine_jacobian = model
         return model, True
+
+    def start_rtol(self, cache, dt, rtol):
+        """What the starting point of a step has to pass to be taken as it is, or None for ``rtol``.
+
+        A row counts as solved against the largest entry of its row of the matrix. Where
+        the equations hold the step size in a rate, that entry grows as the step shrinks,
+        so a step far shorter than ``dt`` would take a start as solved that a step of
+        ``dt`` would not. Such a step takes its start only where it would also pass with
+        every scale the smaller that the step is shorter; otherwise Newton takes a step.
+        """
+        nominal = self.nominal_dt
+        if not nominal or not dt < ORDINARY * nominal or not self._holds_step(cache):
+            return None
+        return rtol * dt / nominal
+
+    def _holds_step(self, cache):
+        """Whether the equations hold the step size other than as the time States are integrated over.
+
+        They do where a rate was taken over the step of a trial, and where a component's own
+        code reads ``dt``.
+        """
+        from fullflow.Solvers import rates
+
+        context = rates.context_for(self.network)
+        if context is not None and context.stepped:
+            return True
+        found = cache.__dict__.get("_reads_dt")
+        if found is None:
+            found = cache._reads_dt = any(_reads_dt(type(component)) for component in cache.component_list)
+        return found
 
     def _compiled_residual(self, x):
         """Rows at ``x`` from compiled code; Python evaluates points it cannot."""
@@ -1452,6 +1525,7 @@ class TransientStepSolve:
                 return newton_solve(
                     fun, start, rtol=least_squares_settings.rtol, lower=lower, upper=upper,
                     model_getter=model_getter, rebuild_cost=rebuild_cost,
+                    start_rtol=self.start_rtol(cache, dt, least_squares_settings.rtol),
                 )
 
             try:

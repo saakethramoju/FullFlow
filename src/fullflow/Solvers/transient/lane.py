@@ -320,7 +320,7 @@ class Lane:
             "outputs": np.zeros(4), "start": np.zeros(n), "x": np.zeros(n),
             "table": np.zeros((capacity, columns)),
             # One step attempt: what it is given and what it found.
-            "trial": np.zeros(10), "guess": np.zeros(n), "residual": np.zeros(m),
+            "trial": np.zeros(11), "guess": np.zeros(n), "residual": np.zeros(m),
         }
         settle = self._settle_plan(stepping)
         if settle is not None:
@@ -357,6 +357,10 @@ class Lane:
         plan.has_predict = self.predict is not None
         plan.clock = self.clock_slot.offset
         plan.h = self.h_slot.offset if self.h_slot is not None else -1
+        # Whether the equations hold the step size other than as the time States are integrated
+        # over: in a rate taken over the step, or read by a component.
+        plan.holds_step = self.h_slot is not None or any(
+            key[1] == "_transient_dt" for key in layout.slots)
         plan.now = self.now_slot if self.now_slot is not None else 0
         plan.dt = self.dt_slot if self.dt_slot is not None else 0
         plan.unknowns = np.array(self.unknown_slots, dtype=np.int64)
@@ -1203,7 +1207,8 @@ class Lane:
         step._on_buffers = True
         try:
             newton_solve(fun, start, rtol=rtol, lower=lower, upper=upper,
-                         model_getter=model_getter, rebuild_cost=compiled.jacobian_cost)
+                         model_getter=model_getter, rebuild_cost=compiled.jacobian_cost,
+                         start_rtol=step.start_rtol(cache, dt, rtol))
         except NewtonFailure:
             return False
         finally:

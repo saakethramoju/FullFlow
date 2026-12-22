@@ -181,7 +181,13 @@ class ColoredJacobian:
             h = trial[group] - x[group]
             r = fun(trial) if probe is None else probe(trial, k)
             if r is None or not np.all(np.isfinite(r)):
-                raise NewtonFailure("non-finite residual in Jacobian probe")
+                # A point the model cannot be evaluated at, as past the end of a table: the other way.
+                h = -h
+                trial[group] = x[group] + h
+                h = trial[group] - x[group]
+                r = fun(trial) if probe is None else probe(trial, k)
+                if r is None or not np.all(np.isfinite(r)):
+                    raise NewtonFailure("non-finite residual in Jacobian probe")
             diff = r - r0
             for position, j in enumerate(group):
                 rows = self.rows[j]
@@ -207,7 +213,7 @@ SINGLE_ITERATIONS = 40
 
 
 def newton_solve(fun, x_start, *, model_getter, rtol, lower, upper, max_iterations=12,
-                 r_start=None, rebuild_cost=1):
+                 r_start=None, rebuild_cost=1, start_rtol=None):
     """Iterate from ``x_start``; ``model_getter(x, r, force)`` returns (JacobianModel, built).
 
     Between builds the matrix receives Broyden updates from accepted iterates.
@@ -217,6 +223,7 @@ def newton_solve(fun, x_start, *, model_getter, rtol, lower, upper, max_iteratio
     does not reduce the residual. With a matrix built at the current iterate a
     failed step is backtracked. Returns (x, r, iterations, builds); the network
     holds the evaluation of ``x`` on return. Raises NewtonFailure otherwise.
+    ``start_rtol``, when given, is what the starting point has to pass to be taken as it is.
     """
     x = np.array(x_start, dtype=float)
     r = fun(x) if r_start is None else r_start
@@ -226,7 +233,7 @@ def newton_solve(fun, x_start, *, model_getter, rtol, lower, upper, max_iteratio
     builds = int(here)
     scaled = r / model.row_scale
     norm = float(np.max(np.abs(scaled))) if len(scaled) else 0.0
-    if norm <= rtol:
+    if norm <= (rtol if start_rtol is None else start_rtol):
         if here:
             r = fun(x)
         return x, r, 0, builds
