@@ -131,14 +131,14 @@ def test_a_short_step_newton_cannot_solve_takes_its_rates_over_a_probe_step(rout
     refused = []
     compiled_solve, engine_solve = Switching._solve, TransientStepSolve._engine_run_once
 
-    def no_compiled_solve(self, t_new, dt, rtol, guess=None, over=0.0):
+    def no_compiled_solve(self, t_new, dt, rtol, guess=None, over=0.0, polish=False):
         if dt < 0.1 * DT and not over:
             # As Newton leaves a step it cannot solve.
             refused.append(dt)
             self.why = "too many iterations"
             self.counts = (0, 0, 0)
             return False
-        return compiled_solve(self, t_new, dt, rtol, guess, over)
+        return compiled_solve(self, t_new, dt, rtol, guess, over, polish)
 
     def no_engine_solve(self, **options):
         context = self.network.__dict__.get("_rate_context")

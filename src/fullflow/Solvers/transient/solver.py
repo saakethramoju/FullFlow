@@ -466,6 +466,45 @@ class Transient:
 
         rates.initialize(context, self, settings, state_settings, resolve)
 
+    def _measure_feedback(self, context, cache, switches, settings, state_settings):
+        """Measure the feedback of the rates at the point the network holds, which ends as it was.
+
+        See ``rates.measure``: the point is made consistent with rates moved a little, twice.
+        """
+        from fullflow.Solvers import rates
+        from fullflow.Solvers.linearization.checkpoints import OperatingCheckpoint
+
+        t = float(self.network.time.value)
+        checkpoint = OperatingCheckpoint(self.network, cache, capture_signature=False)
+        kept = (dict(context.history), dict(context.known), dict(context.hold), context.h, context.trial,
+                context.over)
+
+        def resolve():
+            cache.set_transient_context(dt=0.0)
+            known, hold = context.known, context.hold
+            switches.consistency.solve(cache, t, settings, state_settings,
+                                       switches.consistency.references(cache))
+            context.known, context.hold = known, hold
+            cache.clear_previous_values()
+            cache.store_previous_values()
+
+        try:
+            rates.measure(context, self, settings, state_settings, resolve)
+        except SensorDataStop:
+            raise
+        except Exception:
+            pass
+        finally:
+            checkpoint.restore()
+            cache.clear_sequence_command_pending()
+            self.step_solver.discard_trial()
+            (context.history, context.known, context.hold, context.h, context.trial,
+             context.over) = kept
+        if context.feedback is None:
+            # Nothing to go by: the rates do not feed back here.
+            context.feedback = 0.0
+        context.measured_at = t
+
     def _read_again(self, context, cache, switches, settings, state_settings):
         """Sequences and Sensors read the start again, now that its rates are known.
 
@@ -890,6 +929,13 @@ class Transient:
         if rate_context.nodes:
             self._initialize_rates(rate_context, cache, switches, least_squares_settings, state_settings)
             self._read_again(rate_context, cache, switches, least_squares_settings, state_settings)
+            if accuracy is not None and rate_context.due():
+                # Steps of a chosen accuracy are cut into substeps, which must not be shorter than
+                # rates that feed back allow: that is measured before the first of them.
+                self._measure_feedback(rate_context, cache, switches, least_squares_settings, state_settings)
+            # A step shorter than a probe step has it measured first, where it was not at that point.
+            self.step_solver.measure_feedback = lambda: self._measure_feedback(
+                rate_context, self._cache(), switches, least_squares_settings, state_settings)
         run_metadata = dict(metadata or {})
         run_metadata.update(cache.dynamic_mode_summary())
         run_metadata["history"] = history

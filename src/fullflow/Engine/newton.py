@@ -213,7 +213,7 @@ SINGLE_ITERATIONS = 40
 
 
 def newton_solve(fun, x_start, *, model_getter, rtol, lower, upper, max_iterations=12,
-                 r_start=None, rebuild_cost=1, start_rtol=None):
+                 r_start=None, rebuild_cost=1, start_rtol=None, polish=False):
     """Iterate from ``x_start``; ``model_getter(x, r, force)`` returns (JacobianModel, built).
 
     Between builds the matrix receives Broyden updates from accepted iterates.
@@ -224,6 +224,8 @@ def newton_solve(fun, x_start, *, model_getter, rtol, lower, upper, max_iteratio
     failed step is backtracked. Returns (x, r, iterations, builds); the network
     holds the evaluation of ``x`` on return. Raises NewtonFailure otherwise.
     ``start_rtol``, when given, is what the starting point has to pass to be taken as it is.
+    ``polish`` takes one more step from where the tolerance was met and keeps it where it
+    brings the rows closer, for an answer that is differenced afterwards.
     """
     x = np.array(x_start, dtype=float)
     r = fun(x) if r_start is None else r_start
@@ -233,10 +235,23 @@ def newton_solve(fun, x_start, *, model_getter, rtol, lower, upper, max_iteratio
     builds = int(here)
     scaled = r / model.row_scale
     norm = float(np.max(np.abs(scaled))) if len(scaled) else 0.0
+    def finish(x, r, scaled, norm, iterations):
+        if polish and norm > 0.0:
+            dx = model.step(scaled)
+            if np.all(np.isfinite(dx)):
+                trial = np.clip(x + dx, lower, upper)
+                r_trial = fun(trial)
+                if (r_trial is not None and np.all(np.isfinite(r_trial))
+                        and float(np.max(np.abs(r_trial / model.row_scale))) < norm):
+                    return trial, r_trial, iterations, builds
+                # The network holds the evaluation of the answer on return.
+                r = fun(x)
+        return x, r, iterations, builds
+
     if norm <= (rtol if start_rtol is None else start_rtol):
         if here:
             r = fun(x)
-        return x, r, 0, builds
+        return finish(x, r, scaled, norm, 0)
     threshold = 3.0 + float(rebuild_cost)
     iterations = 0
     while iterations < max_iterations:
@@ -259,7 +274,7 @@ def newton_solve(fun, x_start, *, model_getter, rtol, lower, upper, max_iteratio
                 trial_scaled = r_trial / model.row_scale
                 trial_norm = float(np.max(np.abs(trial_scaled))) if len(trial_scaled) else 0.0
                 if trial_norm <= rtol:
-                    return trial, r_trial, iterations, builds
+                    return finish(trial, r_trial, trial_scaled, trial_norm, iterations)
                 if trial_norm < norm:
                     moved = True
                     break

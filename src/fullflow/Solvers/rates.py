@@ -46,6 +46,9 @@ _active = [None]
 
 # Probe step as a fraction of the nominal step size.
 PROBE_FRACTION = 0.1
+# A look-ahead step takes one more Newton step from where the tolerance was met: its answer is
+# differenced over a tenth of a step, which magnifies what the tolerance leaves in it.
+POLISH = True
 # A step shorter than a probe step can measure its rates of change over a probe step; see
 # ``RateContext.long_step``. It does so once Newton could not solve it with backward
 # differences. With a number here it also does so from the start where the step is shorter
@@ -54,6 +57,8 @@ PROBE_FRACTION = 0.1
 FEEDBACK_TIMES = 4.0
 # A first change of the rates below this says nothing about how the next one compares.
 _MEASURABLE = 1e-4
+_FLOOR = 1e-4
+_BUMP = 1e-3
 _PROBE_ITERATIONS = 30
 _MIXING_DEPTH = 6
 _RATE_TOLERANCE = 1e-10
@@ -191,8 +196,12 @@ class RateContext:
         # short for it; see ``long_step``.
         self.over = None
         # How long a rate takes to feed back into what it is the rate of, as last measured
-        # where the rates were probed; 0.0 where it does not. See ``closing``.
-        self.feedback = 0.0
+        # where the rates were probed; 0.0 where it does not, None before it is measured.
+        # See ``closing``.
+        self.feedback = None
+        # The time of the point it was last measured at.
+        self.measured_at = None
+        self._orders = None
         # Whether a rate was taken over the step of a trial in this run: the equations then
         # hold the step size other than as the time States are integrated over.
         self.stepped = False
@@ -432,31 +441,84 @@ class RateContext:
         """Where the difference over ``self.over`` starts: back from ``history`` along the stored rate."""
         return history - (self.over - self.h) * self.known[key]
 
-    def closing(self, first, second, turned):
+    def closing(self, first, second, rates, floor, at, shapes):
         """Take the feedback of the rates from how their probe and the consistency solve close on them.
 
-        ``first`` and ``second`` are the sizes of the first two changes of the rates in
-        that iteration, which is the plain one up to there, and ``turned`` says that the
-        second points back against the first. Where a quantity moves by c times its own
-        rate of change, a backward difference over a step h has 1 - c / h for its weight:
-        nothing at h = c, and little for a few times c, so that it stretches whatever
-        the accepted point leaves open. The same c makes the changes of the probed rates
-        turn about and shrink by c (3 h - c) / ((h - c) (2 h - c)) from one to the next,
-        with h the probe step, which is solved for c here. Changes that keep their
-        direction come from a feedback that steadies the difference instead.
+        ``first`` and ``second`` are the first two changes of the rates in that iteration,
+        which is the plain one up to there, ``rates`` what the second change led to, with
+        the ``shapes`` of the quantities they are the rates of, and ``floor`` the size
+        below which a rate counts as that size (``floors``). Where a quantity moves by c
+        times its own rate of change, a backward difference over a step h has 1 - c / h for
+        its weight: nothing at h = c, and little for a few times c, so that it stretches
+        whatever the accepted point leaves open. The same c makes the changes of the probed
+        rate turn about and shrink by c (3 h - c) / ((h - c) (2 h - c)) from one to the next,
+        with h the probe step, which is solved for c here. Each quantity is looked at by
+        itself, and the one whose rate turns about most strongly counts: a model can hold
+        such a feedback next to one that steadies the difference, whose changes keep their
+        direction. Changes too small to go by leave what was measured before. ``at`` is
+        the time of the point, which the measurement is kept with.
         """
-        if not first > _MEASURABLE or not self.nominal_dt:
+        if not self.nominal_dt:
             return
-        if not turned:
-            self.feedback = 0.0
+        scale = np.maximum(np.abs(rates), floor)
+        ratio, measured, start = 0.0, False, 0
+        for shape in shapes:
+            stop = start + (int(np.prod(shape)) if shape else 1)
+            size = scale[start:stop]
+            counted = size > 0.0
+            before = first[start:stop][counted] / size[counted]
+            after = second[start:stop][counted] / size[counted]
+            start = stop
+            if not len(before) or not float(np.max(np.abs(before))) > _MEASURABLE:
+                continue
+            measured = True
+            ratio = max(ratio, -float(np.dot(after, before) / np.dot(before, before)))
+        if not measured:
             return
-        ratio = second / first
+        self.measured_at = at
         step = PROBE_FRACTION * self.nominal_dt
         self.feedback = 0.5 * step * (3.0 - math.sqrt(9.0 - 8.0 * ratio / (1.0 + ratio)))
 
+    def due(self):
+        """Whether the feedback of the rates has to be measured before a short step is taken.
+
+        It is measured for free where a start or a switch changes the rates, and kept from
+        then on. A run that comes to a step shorter than a probe step without one has it
+        measured there, in a model whose equations read a rate over the step.
+        """
+        return FEEDBACK_TIMES is not None and self.stepped and self.feedback is None
+
+    def floors(self, keys, shapes, sizes):
+        """For each number of the rates ``keys``, the size below which it counts as that size.
+
+        ``sizes`` gives the largest value of the quantity each rate is the rate of. A rate
+        counts as at least the one that changes its quantity by ``_FLOOR`` of that in a
+        step: what the tolerance of a look-ahead step leaves in a rate is far below it,
+        whatever the units of the model.
+        """
+        orders = self._orders
+        if orders is None or orders[0] != len(self.nodes):
+            orders = self._orders = (len(self.nodes), {
+                id(node): chain[1] for node in self.nodes for chain in (self._chain(node),) if chain is not None})
+        orders = orders[1]
+        parts = []
+        for key, shape in zip(keys, shapes):
+            count = int(np.prod(shape)) if shape else 1
+            parts.append(np.full(count, _FLOOR * sizes.get(key, 0.0) / self.nominal_dt ** orders.get(key, 1)))
+        return np.concatenate(parts or [np.zeros(0)])
+
+    def sizes(self):
+        """{derivative: the largest value of the quantity it is the rate of}, as the network holds them."""
+        found = {}
+        for node in self.nodes:
+            chain = self._chain(node)
+            if chain is not None:
+                found[id(node)] = float(np.max(np.abs(_numeric(_current(chain[0]))), initial=0.0))
+        return found
+
     def fed_back(self, dt):
         """Whether a step of ``dt`` is too short for backward differences of rates that feed back."""
-        return FEEDBACK_TIMES is not None and dt < FEEDBACK_TIMES * self.feedback
+        return FEEDBACK_TIMES is not None and self.feedback is not None and dt < FEEDBACK_TIMES * self.feedback
 
     def _values(self):
         return {id(node): _current(node.source) for node in self.nodes}
@@ -600,7 +662,7 @@ class RateContext:
                         cache.store_previous_values()
                     step_solver.run_once(
                         t_new=t0 + i * sub, dt=sub, least_squares_settings=settings,
-                        state_settings=state_settings, commit=False,
+                        state_settings=state_settings, commit=False, polish=POLISH,
                     )
                     step_solver.discard_trial()
                 for key, base in bases.items():
@@ -722,7 +784,8 @@ def prepare(network, cache, nominal_dt):
     context.known = {}
     context.trial = False
     context.over = None
-    context.feedback = 0.0
+    context.feedback = None
+    context.measured_at = None
     context.stepped = False
     context.allow_unknown = True
     context.used_unknown = False
@@ -783,9 +846,6 @@ def initialize(context, solver, settings, state_settings, resolve, always=False)
         # The probe is deterministic: an unchanged point gives the last probe's rates.
         if np.array_equal(point, cache.iteration_value_array()):
             context.known, context.hold = unflatten(image), hold
-            if not residuals:
-                # The rates leave the point where it is: they do not feed back.
-                context.feedback = 0.0
             return
         context.probe(solver, settings, state_settings)
         hold = dict(context.hold)
@@ -805,7 +865,8 @@ def initialize(context, solver, settings, state_settings, resolve, always=False)
         scale = np.maximum(np.maximum(np.abs(g), np.abs(r)), 1.0)
         norm = float(np.max(np.abs(f) / scale, initial=0.0))
         if len(residuals) == 1:
-            context.closing(previous_norm, norm, float(np.dot(f / scale, residuals[0] / scale)) < 0.0)
+            context.closing(residuals[0], f, g, context.floors(keys, shapes, context.sizes()),
+                            float(context.time.value), shapes)
         if norm <= _RATE_TOLERANCE:
             return
         if norm <= _RATE_NOISE and norm > 0.5 * previous_norm:
@@ -829,6 +890,50 @@ def initialize(context, solver, settings, state_settings, resolve, always=False)
             r = g
         del residuals[:-_MIXING_DEPTH], images[:-_MIXING_DEPTH]
     raise DerivativeError("Rates did not converge between consistency and probe.")
+
+
+def flat(rates, keys):
+    """The rates ``keys`` in one array."""
+    return np.concatenate([np.ravel(np.asarray(rates[key], dtype=float)) for key in keys] or [np.zeros(0)])
+
+
+def unflat(vector, keys, shapes):
+    """``flat`` taken apart again."""
+    rates, start = {}, 0
+    for key, shape in zip(keys, shapes):
+        size = int(np.prod(shape)) if shape else 1
+        part = vector[start:start + size]
+        rates[key] = float(part[0]) if not shape else part.reshape(shape).copy()
+        start += size
+    return rates
+
+
+def measure(context, solver, settings, state_settings, resolve):
+    """Measure the feedback of the rates at the point the network holds; see ``RateContext.closing``.
+
+    The rates are moved by a thousandth of their size, and the point is made consistent with
+    them and probed again, twice: the two changes of the rates that follow are what the
+    measurement goes by. The caller puts the network back.
+    """
+    keys = context.ordered(context.known)
+    shapes = [np.shape(context.known[key]) for key in keys]
+    floor = context.floors(keys, shapes, context.sizes())
+    at = float(context.time.value)
+    r = flat(context.known, keys)
+    r = r + _BUMP * np.maximum(np.abs(r), floor)
+    hold = dict(context.hold)
+    changes = []
+    for _ in range(2):
+        context.known, context.hold = unflat(r, keys, shapes), dict(hold)
+        resolve()
+        context.probe(solver, settings, state_settings)
+        if context.ordered(context.known) != keys or any(
+                np.shape(context.known[key]) != shape for key, shape in zip(keys, shapes)):
+            return
+        g = flat(context.known, keys)
+        changes.append(g - r)
+        r = g
+    context.closing(changes[0], changes[1], r, floor, at, shapes)
 
 
 def steady(network):

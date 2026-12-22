@@ -177,6 +177,8 @@ class TransientStepSolve:
         ), 0)
         # The step size of the run at hand, which single steps can be shorter than.
         self.nominal_dt = None
+        # Measures the feedback of the rates at the point the network holds; set by the run.
+        self.measure_feedback = None
         self.engine_statistics = {"fallbacks": 0, "rescales": 0, "compiled_jacobians": 0,
                                   "python_points": 0, "long_rates": 0}
         self._active_compiled = None
@@ -840,12 +842,14 @@ class TransientStepSolve:
         trial_guess: np.ndarray | None = None,
         event_jacobian_seed=None,
         long_rates: bool = True,
+        polish: bool = False,
     ) -> StepDiagnostics:
         """Solve an implicit timestep; optionally defer acceptance for event checks.
 
         A step shorter than a probe step may be solved with its rates of change measured over
         a probe step; see ``RateContext.long_step``. ``long_rates`` False leaves that out, for
-        the substeps of a step of a chosen accuracy.
+        the substeps of a step of a chosen accuracy. ``polish`` takes one more Newton step
+        from where the tolerance was met, for a look-ahead step, whose answer is differenced.
         """
         rates = self.network.__dict__.get("_rate_context")
         span = None
@@ -855,7 +859,8 @@ class TransientStepSolve:
                 span = rates.long_step(dt)
         if engine_enabled():
             options = dict(t_new=t_new, dt=dt, least_squares_settings=least_squares_settings,
-                           state_settings=state_settings, commit=commit, trial_guess=trial_guess)
+                           state_settings=state_settings, commit=commit, trial_guess=trial_guess,
+                           polish=polish)
             diagnostics = (self._engine_steps(options) if span is None
                            else self._short_step(options, rates, span))
             if diagnostics is not None:
@@ -1425,6 +1430,8 @@ class TransientStepSolve:
         for rates that feed back; see ``RateContext.long_step``. None hands the step to the
         general solver, which takes backward differences.
         """
+        if self.measure_feedback is not None and rates.due():
+            self.measure_feedback()
         for over in ((span, None) if rates.fed_back(options["dt"]) else (None, span)):
             rates.over = over
             diagnostics = self._engine_steps(options)
@@ -1444,7 +1451,8 @@ class TransientStepSolve:
                 self._engine_colored = None
         return None
 
-    def _engine_run_once(self, *, t_new, dt, least_squares_settings, state_settings, commit, trial_guess):
+    def _engine_run_once(self, *, t_new, dt, least_squares_settings, state_settings, commit, trial_guess,
+                         polish=False):
         """Modified Newton on the scheduled residual; None hands the step to the general solver."""
         from fullflow.Engine.newton import NewtonFailure, newton_solve
         from fullflow.Engine.runtime import compiled_program
@@ -1525,7 +1533,7 @@ class TransientStepSolve:
                 return newton_solve(
                     fun, start, rtol=least_squares_settings.rtol, lower=lower, upper=upper,
                     model_getter=model_getter, rebuild_cost=rebuild_cost,
-                    start_rtol=self.start_rtol(cache, dt, least_squares_settings.rtol),
+                    start_rtol=self.start_rtol(cache, dt, least_squares_settings.rtol), polish=polish,
                 )
 
             try:

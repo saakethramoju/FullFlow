@@ -320,7 +320,7 @@ class Lane:
             "outputs": np.zeros(4), "start": np.zeros(n), "x": np.zeros(n),
             "table": np.zeros((capacity, columns)),
             # One step attempt: what it is given and what it found.
-            "trial": np.zeros(11), "guess": np.zeros(n), "residual": np.zeros(m),
+            "trial": np.zeros(12), "guess": np.zeros(n), "residual": np.zeros(m),
         }
         settle = self._settle_plan(stepping)
         if settle is not None:
@@ -1130,7 +1130,8 @@ class Lane:
                                           step._accepted_control_values,
                                           self._control_values(self.controls, values),
                                           step._older_step, lower, upper)
-                if not self._newton(x0 if guess is None else guess, t_new, dt, rtol, lower, upper):
+                if not self._newton(x0 if guess is None else guess, t_new, dt, rtol, lower, upper,
+                                    polish=_polish()):
                     self.probe_reason = "newton"
                     return None
                 if entry is not None and not compiled.call_entry(entry):
@@ -1181,7 +1182,7 @@ class Lane:
             self._probe_entries[key] = found + (tuple(bases),)
         return found[0], found[1]
 
-    def _newton(self, start, t_new, dt, rtol, lower, upper):
+    def _newton(self, start, t_new, dt, rtol, lower, upper, polish=False):
         """Solve the step in the buffers from ``start``, as run_once does; False when it needs Python."""
         from fullflow.Engine.newton import NewtonFailure, newton_solve
 
@@ -1208,7 +1209,7 @@ class Lane:
         try:
             newton_solve(fun, start, rtol=rtol, lower=lower, upper=upper,
                          model_getter=model_getter, rebuild_cost=compiled.jacobian_cost,
-                         start_rtol=step.start_rtol(cache, dt, rtol))
+                         start_rtol=step.start_rtol(cache, dt, rtol), polish=polish)
         except NewtonFailure:
             return False
         finally:
@@ -1855,6 +1856,12 @@ def _copy_model(model):
     else:
         copied.updates = list(model.updates)
     return copied
+
+
+def _polish():
+    from fullflow.Solvers import rates
+
+    return rates.POLISH
 
 
 def rate_module_view(context):

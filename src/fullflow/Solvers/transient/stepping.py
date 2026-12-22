@@ -29,7 +29,8 @@ RESIDUALS, BUILDS = 0, 1
 HAS_PRIOR, HAS_LAST, HAS_LAST_DT, HAS_LAST_TIME, CONTROLS, HAS_OLDER, RECOVERY, FULL_HISTORY = range(8)
 # Positions in the ``trial`` numbers of one step attempt.
 # ``T_OVER`` is the time the step's rates are measured over when that is not the step; else 0.
-T_NEW, T_DT, T_RTOL, T_MODE, T_STATUS, T_CALLS, T_BUILDS, T_ITERATIONS, T_WHY, T_OVER, T_FIRST = range(11)
+(T_NEW, T_DT, T_RTOL, T_MODE, T_STATUS, T_CALLS, T_BUILDS, T_ITERATIONS, T_WHY, T_OVER, T_FIRST,
+ T_POLISH) = range(12)
 # Where an attempt starts: the accepted point, a prediction from the last steps, or ``guess``.
 FROM_POINT, FROM_PREDICTION, FROM_GUESS = 0.0, 1.0, 2.0
 # How an attempt or a consistency solve ended.
@@ -907,11 +908,12 @@ def _model(p, x, r, dt, t_new, force, lower, upper, mask, previous, base, model,
     return True
 
 
-def _solve(p, x, r, dt, t_new, rtol, first, lower, upper, mask, previous, base, model, matrix, lu, piv,
-           column, row, raw, tally):
+def _solve(p, x, r, dt, t_new, rtol, first, polish, lower, upper, mask, previous, base, model, matrix, lu,
+           piv, column, row, raw, tally):
     """``newton_solve`` from ``x``, whose rows are ``r``; True with the solution and its rows in place.
 
-    ``first`` is what the starting point has to pass to be taken as it is.
+    ``first`` is what the starting point has to pass to be taken as it is. ``polish``, when
+    not zero, takes one more step from where the tolerance was met.
 
     ``tally`` gains the evaluations and matrices used and holds the iterations taken, why
     the solve failed, and whether it began with a matrix that was made elsewhere.
@@ -1027,6 +1029,29 @@ def _solve(p, x, r, dt, t_new, rtol, first, lower, upper, mask, previous, base, 
             if not failed:
                 why = NOT_CONVERGED
             failed = True
+    if not failed and polish != 0.0:
+        # One more step from where the tolerance was met, kept where it brings the rows closer.
+        norm = _scaled_norm(p, r, row, scaled)
+        if norm > 0.0 and _step(p, lu, piv, column, scaled, dx):
+            for j in drivers.passes(n):
+                trial[j] = min(max(x[j] + dx[j], lower[j]), upper[j])
+            better = _rows(p, trial, r_trial, base)
+            tally[0] += 1.0
+            if better and not _finite(p, r_trial):
+                better = False
+            if better and not _scaled_norm(p, r_trial, row, trial_scaled) < norm:
+                better = False
+            if better:
+                for j in drivers.passes(n):
+                    x[j] = trial[j]
+                for i in drivers.passes(m):
+                    r[i] = r_trial[i]
+            else:
+                # The buffers end at the answer.
+                failed = not _rows(p, x, r, base)
+                tally[0] += 1.0
+                if failed:
+                    why = NEEDS_PYTHON
     tally[2] = iterations
     tally[3] = why
     return not failed
@@ -1053,6 +1078,7 @@ def attempt(plan, work):
     first = numbers[T_FIRST]
     if not first > 0.0:
         first = rtol
+    polish = numbers[T_POLISH]
     inputs = drivers.numbers(work, "inputs")
     now = inputs[0]
     old_dt = inputs[4]
@@ -1141,8 +1167,8 @@ def attempt(plan, work):
             solved = False
             tally[3] = BAD_STEP
         if solved:
-            solved = _solve(plan.single, x, r, dt, t_new, rtol, first, lower, upper, mask, previous, base, model,
-                            matrix, lu, piv, column, row, raw, tally)
+            solved = _solve(plan.single, x, r, dt, t_new, rtol, first, polish, lower, upper, mask, previous, base,
+                            model, matrix, lu, piv, column, row, raw, tally)
             if not solved and tally[4] != 0.0 and tally[3] != NEEDS_PYTHON:
                 # The matrix this solve began with was made elsewhere and led it away from the
                 # solution: it begins again at its start with a matrix made there, as
@@ -1154,8 +1180,8 @@ def attempt(plan, work):
                 tally[0] += 1.0
                 if solved and _finite(plan, r):
                     model[HAS] = 0.0
-                    solved = _solve(plan.single, x, r, dt, t_new, rtol, first, lower, upper, mask, previous, base,
-                                    model, matrix, lu, piv, column, row, raw, tally)
+                    solved = _solve(plan.single, x, r, dt, t_new, rtol, first, polish, lower, upper, mask, previous,
+                                    base, model, matrix, lu, piv, column, row, raw, tally)
                     tally[2] += taken
                 else:
                     solved = False
@@ -1232,8 +1258,8 @@ def settle(plan, work):
             worst = max(worst, abs(r[i]))
         if worst > rtol:
             iterated = 1.0
-            solved = _solve(p, x, r, 0.0, 0.0, rtol, rtol, lower, upper, mask, previous, base, model, matrix, lu,
-                            piv, column, row, raw, tally)
+            solved = _solve(p, x, r, 0.0, 0.0, rtol, rtol, 0.0, lower, upper, mask, previous, base, model, matrix,
+                            lu, piv, column, row, raw, tally)
             if solved:
                 # Leave the buffers at the solution, not at the last trial point.
                 solved = _held(p, x, r, base)

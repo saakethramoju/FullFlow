@@ -238,11 +238,16 @@ class Line:
 
     judged = slice(0, 1)
 
-    def __init__(self, rate=1.0, floor=0.0, ceiling=math.inf):
+    def __init__(self, rate=1.0, floor=0.0, ceiling=math.inf, shortest=0.0):
         self.rate, self.floor, self.ceiling = rate, floor, ceiling
+        # The shortest substep that is known to be safe, as where rates feed back: none shorter is asked for.
+        self.shortest = shortest
         self.t, self.y = 0.0, np.array([1.0])
         self.solves = self.singles = 0
         self.sizes = []
+
+    def least(self):
+        return self.shortest
 
     @staticmethod
     def smooth():
@@ -263,6 +268,7 @@ class Line:
     numbers = unknowns
 
     def _solve(self, h):
+        assert h >= self.shortest * (1.0 - 1e-12)
         if not self.floor <= h <= self.ceiling:
             return False
         self.y = self.y / (1.0 + self.rate * h)
@@ -323,6 +329,22 @@ def test_where_only_the_whole_step_converges_it_is_one_backward_euler_step():
     assert steps.misses == 1 and route.singles == 1 and steps.coarsest == math.inf
     # What failed once is not tried again at every level: the first row, then the step itself.
     assert route.solves == 2
+
+
+def test_no_substep_shorter_than_the_route_allows_is_asked_for():
+    """As in a model whose rates feed back: a shorter substep would be solved, to a wrong answer."""
+    steps, route = control(1e-6), Line(shortest=0.3)
+    assert steps.advance(route, 0.0, 1.0, 1.0, 1e-10)
+    assert route.t == 1.0
+    # The whole way, in two rows at the most, was not close enough: the run says so.
+    assert steps.misses == 1 and min(route.sizes) >= 0.3
+
+
+def test_a_route_that_allows_short_substeps_is_followed_as_before():
+    plain, floored = Line(), Line(shortest=1e-9)
+    for route in (plain, floored):
+        assert control(1e-6).advance(route, 0.0, 1.0, 1.0, 1e-10)
+    assert plain.y[0] == floored.y[0] and plain.solves == floored.solves
 
 
 def test_a_step_too_large_to_solve_is_cut_and_not_tried_again_at_once():

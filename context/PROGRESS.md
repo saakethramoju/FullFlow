@@ -31,6 +31,8 @@ Since `NEXT_STEPS.md`:
 
   - A matrix moved to another step size kept the entries of a very short step, and every later step counted as solved where it stood. It is moved only where that is exact and made anew otherwise; a short step of such a model takes a Newton iteration unless its start passes a tightened test; a difference past the end of a table is taken the other way. `tests/test_scales.py` (22).
 
+  - The feedback time of the rates is measured against the size of each rate, kept until measured again, and measured when a short step comes up with nothing known (`RateContext.closing`, `rates.measure`). Look-ahead steps take one more Newton step after they converge (`rates.POLISH`), and the steps before the first compiled stretch of a solve get their row scales (`Switching._load`): Python and compiled code agree on the rates at a switch to 5e-8, and a first solve after `initialize()` equals its repeats. A step of a chosen accuracy takes no substep shorter than four feedback times (`least_substep`). `tests/test_feedback.py` (38, 16 of them fail without it).
+
 ## Being done
 
 - Section 1 of `NEXT_STEPS.md` (correctness and reliability). The study above was its first part.
@@ -40,13 +42,12 @@ Since `NEXT_STEPS.md`:
 The owner asked that `.derivative` be made sure of in general. Open from the seventh review, rates and steps first:
 
 - At the end of a step far shorter than `dt`, an equation whose largest entries come through a rate is held less closely in its own terms, in the proportion of `dt` to the step: 2.6e-5 for an unknown defined as a rate after a step of 1e-5 s. The row scales of such a step would have to be those of `dt`, which needs the matrix in two parts (one that goes with the step size, one that does not). The same two parts would let one matrix serve every step size of a model that reads rates, which is the first idea of section 3.
-- The feedback time is not measured where rates are below 1 in size, or before the first switch of a run without `initialize()`; `accuracy=...` with rates that feed back gives wild values without a warning; the rates at a switch differ a little between the routes and between a first solve and its repeats.
+- With `accuracy=...`, a substep is solved to a tolerance on its rows. In a row whose largest entry comes through a rate of a large number, that leaves more in the unknown than the accuracy asked for: on the sled of the review the two routes then differ by 0.4 % at the first kept point and compiled code reports six stretches where Python reports one. One more Newton step in each substep removes it in a trial (the routes agree to 1e-6, one stretch each, in fewer than half the steps). To be built as a check of the last Newton correction against what the unknowns are judged by, which costs no evaluation where it passes; the same check on steps shorter than `dt` closes the case of the line above.
 - `history="minimal"` grows in memory with the number of steps; a note in the cache folder with a value that is not a number stops a solve; compiled files under each other's names crash.
 - What the compiler reads (sixteen cases): calls that change the model's own objects are run while code is made, even in a branch never taken; containers changed in place that are not seen; reads of helpers that run natively; arithmetic and comparisons that differ from Python's at the edges (floor division, `~` on a boolean array, `range` with a negative step, `==` between objects with their own `__eq__`, whole numbers beyond 64 bits); code made again at every solve in three patterns; the steady check with very steep rows; restore of some container kinds.
 - A check of compiled code against Python where a solve starts, as the structural answer to that whole kind.
 - The question "which unknowns keep their values" is asked in Python at each switch: six evaluations and as much again of Python, 3 to 8 % of a flight of the private model with switches. Asked inside the compiled consistency solve it would cost about half. For section 3.
 - A transient solve has no such check of its step rows against Python (the consistency rows are compared once, the step rows never). One comparison at the first step of each newly made program would catch code that is wrong from the start.
-- A step of a chosen accuracy (`accuracy=...`) takes no rates over a probe step. Not yet tried on a model whose rates feed back.
 - No test makes the compiled attempt start again with a new matrix; the general step has one, and the private model's study exercises both.
 - Sections 2 to 9 of `NEXT_STEPS.md`.
 

@@ -26,6 +26,23 @@ SUBSTEPS = (1, 2, 3, 4, 5, 6, 7, 8)
 ACCEPTED, REJECTED, UNSOLVED = 1, 2, 3
 
 
+def least_substep(context):
+    """The shortest substep that backward differences can take in a model with the rates of ``context``.
+
+    Zero where no rate feeds back into what it is the rate of. Where rates do, a difference
+    over less than a few times their feedback has no sensible solution
+    (``RateContext.closing``), and where that feedback could not be measured, a probe step
+    is the shortest that is known to be safe.
+    """
+    from fullflow.Solvers import rates
+
+    if context is None or rates.FEEDBACK_TIMES is None or not context.stepped:
+        return 0.0
+    if context.feedback is None:
+        return rates.PROBE_FRACTION * context.nominal_dt if context.nominal_dt else 0.0
+    return rates.FEEDBACK_TIMES * context.feedback
+
+
 class Control:
     """The steps of one solve of a chosen accuracy: how large they are and how each is judged.
 
@@ -114,8 +131,12 @@ class Control:
         first = route.unknowns()
         table, errors = [], []
         accepted = False
+        least = route.least()
         for j in range(most):
             count = SUBSTEPS[j]
+            if size / count < least:
+                # Substeps too short for backward differences of rates that feed back are not taken.
+                break
             if j:
                 route.again(start)
             if not route.substeps(start, now, size / count, end, count):
@@ -164,7 +185,9 @@ class Control:
         # Substeps are solved more closely than the error they are combined to reach.
         if self.tight is None:
             self.tight = max(min(rtol, 1.0e-3 * allowed), 1.0e-13)
-        smallest = 1.0e-6 * max(abs(dt), 1.0e-300)
+        # Two rows are the least to compare, and the second halves the step.
+        least = route.least()
+        smallest = max(1.0e-6 * max(abs(dt), 1.0e-300), 2.0 * least)
         reach = self.reach if self.reach is not None else dt
         unsolved = 0
         tried = []          # (accuracy reached, step, rows) of the attempts from this point that gave rows to compare
@@ -176,6 +199,19 @@ class Control:
         while now < t_new:
             most = max(self.rows(allowed), forced)
             left = t_new - now
+            if left < 2.0 * least:
+                # Too short to be cut in two: the rest of the way is one step, and the run says so.
+                if not route.single(t_new, left):
+                    self.peaks = peaks
+                    self.set_report(report)
+                    return False
+                self.misses += 1
+                if self.missed is None:
+                    self.missed = now
+                self.coarsest = math.inf
+                self.peaks = np.maximum(self.peaks, np.abs(route.unknowns()))
+                now = t_new
+                break
             # The rest of the way in one step, or in two equal ones, rather than a sliver at the end.
             whole = reach >= left * (1.0 - 1.0e-9)
             size = left if whole else (0.5 * left if reach > 0.5 * left else reach)
@@ -427,11 +463,17 @@ class AccurateSteps:
                     control.tight = min(settings.rtol, 10.0 * control.tight)
         return True
 
-    def _substep(self, t_sub, h, settings):
+    def least(self):
+        """The shortest substep backward differences can take here; see ``least_substep``."""
+        from fullflow.Solvers.rates import context_for
+
+        return least_substep(context_for(self.solver.network))
+
+    def _substep(self, t_sub, h, settings, long_rates=False):
         """One backward Euler substep, accepted: histories and rates move on, commands do not."""
         step = self.solver.step_solver
         diagnostics = step.run_once(t_new=t_sub, dt=h, least_squares_settings=settings,
-                                    state_settings=self.state_settings, commit=False, long_rates=False)
+                                    state_settings=self.state_settings, commit=False, long_rates=long_rates)
         step.accept_trial(commands=False)
         return diagnostics
 
@@ -480,7 +522,9 @@ class AccurateSteps:
 
     def single(self, t_new, left):
         try:
-            self.last = self._substep(t_new, left, self.settings)
+            # The one step left to take where nothing closer can be: with its rates over a
+            # probe step where it is too short for backward differences.
+            self.last = self._substep(t_new, left, self.settings, long_rates=True)
         except SensorDataStop:
             raise
         except Exception:

@@ -294,7 +294,7 @@ class Switching:
         self.lane.put("flags", flags)
 
     # ---- One attempt -----------------------------------------------------------------
-    def _attempt(self, t_new, dt, rtol, guess=None, plain=False):
+    def _attempt(self, t_new, dt, rtol, guess=None, plain=False, polish=False, long=False):
         """Solve an uncommitted step from the accepted point; False when it did not converge.
 
         With an accuracy to keep, the step is taken as that needs, unless ``plain`` asks
@@ -305,11 +305,13 @@ class Switching:
         """
         if self.accuracy is not None and not plain:
             return self._accurate_attempt(t_new, dt, rtol)
-        span = self._long_step(dt) if self.accuracy is None else None
+        span = self._long_step(dt) if self.accuracy is None or long else None
         if span is None:
-            return self._solve(t_new, dt, rtol, guess)
+            return self._solve(t_new, dt, rtol, guess, polish=polish)
         lane = self.lane
         values = lane.compiled.buffers["values"]
+        if lane.rates.due():
+            self._measure(float(lane.get("inputs")[0]), rtol)
         begun = self._save(), self._save_arrays(self._MODEL + self._HISTORY)
         why, counts = None, (0, 0, 0)
         for over in ((span, 0.0) if lane.rates.fed_back(dt) else (0.0, span)):
@@ -321,7 +323,7 @@ class Switching:
                 for history, known in self.histories:
                     values[history.offset:history.offset + history.size] -= (
                         (over - dt) * values[known.offset:known.offset + known.size])
-            solved = self._solve(t_new, dt, rtol, guess, over)
+            solved = self._solve(t_new, dt, rtol, guess, over, polish)
             self.counts = counts = tuple(a + b for a, b in zip(counts, self.counts))
             if solved:
                 if over:
@@ -354,16 +356,21 @@ class Switching:
             return None
         return span
 
-    def _solve(self, t_new, dt, rtol, guess=None, over=0.0):
-        """One compiled attempt; ``over`` is the time its rates are measured over when not ``dt``."""
+    def _solve(self, t_new, dt, rtol, guess=None, over=0.0, polish=False):
+        """One compiled attempt; ``over`` is the time its rates are measured over when not ``dt``.
+
+        ``polish`` takes one more Newton step from where the tolerance was met, for a
+        look-ahead step, whose answer is differenced.
+        """
         lane = self.lane
         compiled, step = lane.compiled, lane.step
         self._context(dt, False)
         self.why = None
-        numbers = np.zeros(11)
+        numbers = np.zeros(12)
         numbers[stepping.T_NEW], numbers[stepping.T_DT], numbers[stepping.T_RTOL] = t_new, dt, rtol
         numbers[stepping.T_OVER] = over
         numbers[stepping.T_FIRST] = self._first(dt, rtol)
+        numbers[stepping.T_POLISH] = float(polish)
         numbers[stepping.T_MODE] = stepping.FROM_PREDICTION
         if guess is not None and guess.shape == self.lower.shape and np.all(np.isfinite(guess)) \
                 and np.all(guess >= self.lower) and np.all(guess <= self.upper):
@@ -649,7 +656,7 @@ class Switching:
                 # The matrix of the last probe of this size under the same commands.
                 self._recall_model(k)
             # A probe is a difference over backward Euler steps, whatever the accuracy of the run.
-            if not self._attempt(t0 + dt, dt, rtol, plain=True):
+            if not self._attempt(t0 + dt, dt, rtol, plain=True, polish=rate_module.POLISH):
                 raise Leave("a rate probe did not converge: " + self.why)
             self.probe_models[k] = ((t0, h0), self._save_arrays(self._MODEL))
             self.mode_models[(self._mode(), k)] = self.probe_models[k][1]
@@ -663,6 +670,59 @@ class Switching:
                 rate = rate + weight * sample[base]
             rates[key] = rate
         return rates
+
+    def _measure(self, t, rtol):
+        """``Transient._measure_feedback`` on the buffers, which end as they were.
+
+        Two plain rounds of consistency and probe from rates moved a little; see
+        ``rates.measure``.
+        """
+        from fullflow.Solvers import rates as module
+
+        lane = self.lane
+        context = lane.rates
+        values = lane.compiled.buffers["values"]
+        if lane.settler is None:
+            # No unknown is solved where the network is made consistent: no rate can feed
+            # back into what it is the rate of there.
+            context.feedback, context.measured_at = 0.0, t
+            return
+        saved = self._save(), self._save_arrays(self._MODEL + self._HISTORY + self._SETTLE)
+        attributes = (self.kept, self.settled, dict(self.mode_models), dict(self.probe_models),
+                      self.why, self.counts)
+        try:
+            known = {key: (values[slot.offset:slot.offset + slot.size].reshape(slot.shape).copy()
+                           if slot.shape else float(values[slot.offset])) for key, _, slot in self.chains}
+            keys = context.ordered(known)
+            shapes = [np.shape(known[key]) for key in keys]
+            floor = context.floors(keys, shapes, self._sizes())
+            r = module.flat(known, keys)
+            r = r + module._BUMP * np.maximum(np.abs(r), floor)
+            references = self._references()
+            changes = []
+            for _ in range(2):
+                self._set_known(module.unflat(r, keys, shapes))
+                self._settle(t, rtol, references)
+                g = module.flat(self._probe(t, rtol), keys)
+                changes.append(g - r)
+                r = g
+            context.closing(changes[0], changes[1], r, floor, t, shapes)
+        except Leave:
+            pass
+        finally:
+            self._restore(saved[0])
+            self._restore_arrays(saved[1])
+            (self.kept, self.settled, self.mode_models, self.probe_models,
+             self.why, self.counts) = attributes
+        if context.feedback is None:
+            # Nothing to go by: the rates do not feed back here.
+            context.feedback = 0.0
+        context.measured_at = t
+
+    def _sizes(self):
+        """``RateContext.sizes`` from the buffers."""
+        bases = self._bases()
+        return {key: float(np.max(np.abs(bases[index]), initial=0.0)) for key, index, _ in self.chains}
 
     def _set_known(self, rates):
         values = self.lane.compiled.buffers["values"]
@@ -706,8 +766,6 @@ class Switching:
             # The probe is deterministic: an unchanged point gives the last probe's rates.
             if np.array_equal(point, values[lane.unknown_slots]):
                 self._set_known(unflatten(image))
-                if not residuals:
-                    context.feedback = 0.0
                 return
             known = self._probe(t, rtol)
             g = image = flatten(known)
@@ -717,7 +775,7 @@ class Switching:
             scale = np.maximum(np.maximum(np.abs(g), np.abs(r)), 1.0)
             norm = float(np.max(np.abs(f) / scale, initial=0.0))
             if len(residuals) == 1:
-                context.closing(previous_norm, norm, float(np.dot(f / scale, residuals[0] / scale)) < 0.0)
+                context.closing(residuals[0], f, g, context.floors(keys, shapes, self._sizes()), t, shapes)
             if norm <= module._RATE_TOLERANCE:
                 self._set_known(known)
                 return
@@ -780,6 +838,13 @@ class Switching:
         self.lower, self.upper = cache.lower_bound_array(), cache.upper_bound_array()
         lane.put("lower", self.lower)
         lane.put("upper", self.upper)
+        if context is not None and lane.h_slot is not None:
+            # The compiled equations read a rate taken over the step.
+            context.stepped = True
+        # Which rows are scaled by their entries of the matrix: all but those of integrated States.
+        rows = len(lane.get("mask"))
+        lane.put("mask", [bool(item.force_steady) for item in cache.transient_items][:rows]
+                 + [True] * max(0, rows - len(cache.transient_items)))
         self.control_offsets = np.asarray(lane.plan.control_offsets, dtype=np.intp)
         return True
 
@@ -909,8 +974,6 @@ class Switching:
                 resolve()
                 if np.array_equal(point, values[lane.unknown_slots]):
                     final = unflatten(image)
-                    if not residuals:
-                        context.feedback = 0.0
                     break
                 known = self._probe(t, rtol)
                 g = image = flatten(known)
@@ -920,7 +983,7 @@ class Switching:
                 scale = np.maximum(np.maximum(np.abs(g), np.abs(r)), 1.0)
                 norm = float(np.max(np.abs(f) / scale, initial=0.0))
                 if len(residuals) == 1:
-                    context.closing(previous_norm, norm, float(np.dot(f / scale, residuals[0] / scale)) < 0.0)
+                    context.closing(residuals[0], f, g, context.floors(keys, shapes, self._sizes()), t, shapes)
                 if norm <= module._RATE_TOLERANCE:
                     final = known
                     break
@@ -1286,9 +1349,17 @@ class Switching:
         buffers["second"][self.second_slots] = math.nan
         return True
 
+    def least(self):
+        """``AccurateSteps.least``."""
+        from .accurate import least_substep
+
+        return least_substep(self.lane.rates) if self.lane.plan.holds_step else 0.0
+
     def single(self, t_new, left):
         self._forget()
-        return (self._counted(self._attempt(t_new, left, self.rtol, plain=True))
+        # The one step left to take where nothing closer can be: with its rates over a probe
+        # step where it is too short for backward differences.
+        return (self._counted(self._attempt(t_new, left, self.rtol, plain=True, long=True))
                 and self.lane.compiled.call_entry(self.substep))
 
     def _accurate_attempt(self, t_new, dt, rtol):

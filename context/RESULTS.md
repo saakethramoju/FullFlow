@@ -300,7 +300,7 @@ What is done for it:
 - A step that Newton cannot solve with the iteration matrix it kept from earlier steps is started again with a matrix made at its start, in the compiled attempt and in the general step alike. Before, such a step went to the slower method, and the first solve of a process took it another way than the later ones did.
 - The rates of a model were worked through in the order of their place in memory, which differs from one process to the next. They are worked through in the order they were made.
 
-**A small model** (`tests/test_short_steps.py`: a sled whose speed is read at a point that shifts with its acceleration and with the square of it; the feedback time is 0.53 ms, measured as 0.56 ms; `dt` 0.05). The acceleration at the kept time, where the force over the mass is 3.300, for a switch located that many feedback times before it:
+**A small model** (`tests/test_short_steps.py`: a sled whose speed is read at a point that shifts with its acceleration and with the square of it; the feedback time is 0.53 ms, measured as 0.54 ms; `dt` 0.05). The acceleration at the kept time, where the force over the mass is 3.300, for a switch located that many feedback times before it:
 
 | Feedback times left to the kept time | Backward differences | Rates over a probe step |
 | --- | --- | --- |
@@ -373,6 +373,46 @@ Compiled code and Python now give the same numbers in every row. What is left ag
 - **A private vehicle model** reads an acceleration back into its pressures, and each of its switches asks the question of two equations. No unknown is kept (the parts through the rates are 0.1 % and 0.25 % of the direct ones), every flight is the same to the last digit as before, and a flight with located switches takes 3 to 4 % longer for the six evaluations of the question at each switch; a flight with sampled valves 8 %. Asked in compiled code it would cost about half of that; not done.
 - A Sequence function and a Sensor line that read a rate read the rate of the start: fourteen of the sixteen cases of a script of the seventh review give the switch where the rate passes the line (0.24 for 0.231, the first kept time after it). The two others are a Sensor line on the rate of `x * x`, passed at 0.26: the rate of the step at 0.24 is -6.105 where the exact rate is -5.686, and the line is at -6.
 - `tests/test_rate_equations.py`: 35 cases on both routes; 25 of them fail on the code before.
+
+### How the feedback of the rates is measured, and what a look-ahead step is held to
+
+Three scripts of the seventh review, all on the sled of `tests/test_short_steps.py` (`dt = 0.05`; its feedback time is 0.30 ms at the start and 0.53 ms after its switch).
+
+**The measurement.** The change of the rates from one look-ahead to the next was measured against `max(|rate|, 1)`, so rates far below 1 never counted as measured, and a start that the consistency solve left where it was counted as "no feedback". Each rate is now measured against its own size (`RateContext.closing` in `Solvers/rates.py`), a measurement is kept until there is another one, and where a step shorter than a look-ahead step comes up with nothing measured, it is measured then: the rates are moved a little and two look-aheads show how the change comes back (`rates.measure`).
+
+| Switch one feedback time before a kept time: acceleration there, against the force | Before | Now |
+| --- | --- | --- |
+| The model as it is | 3.3000 for 3.3 | 3.3000 for 3.3 |
+| Its numbers a ten-thousandth (other units) | 24 % low | 0.06 % off |
+| The same, switch 0.9 feedback times before | 39 % low | 0.09 % off |
+| Feedback time measured in the other units | 0 | 0.537 ms |
+| Feedback time before the first switch, no `initialize()` | 0 | measured at the first short step |
+
+A run that never takes a short step measures nothing, and pays nothing. The 0.06 % of the other units is the tolerance: numbers far below 1 are held to `rtol` itself, not to that fraction of them.
+
+For the record: a step of 1.5, 2 and 3 feedback times takes its rates over a look-ahead step, and the acceleration at its end is 1.3e-3, 1.7e-3 and 2.2e-3 off, where backward differences would be 4.3e-4, 6.4e-5 and 1.2e-5 off there. That is the price of the margin of four feedback times: the feedback time is measured at one instant and changes along the run (by 1.8 times in this model).
+
+**Look-ahead steps.** The rates after a start or a switch come from two look-ahead steps as `(-3 q0 + 4 q1 - q2) / (dt / 5)`. Each was solved to `rtol`, and what that leaves is multiplied by 400 for `dt = 0.05`. Python and compiled code stop Newton at different iterates, so the two gave different rates. A look-ahead step now takes one more Newton step after it has converged and keeps it where it brings the rows closer (`rates.POLISH`). Separately, the steps of a compiled solve that come before its first stretch of plain steps were solved with every row counted against 1, not against the size of its matrix entries, so a first solve after `initialize()` differed from its repeats.
+
+| | Before | Now |
+| --- | --- | --- |
+| Acceleration recorded at the switch, Python against compiled | 4.7e-4 apart | 3.0e-8 |
+| The unknown of the Balance there | 6.9e-4 apart | 4.4e-8 |
+| First solve after `initialize()` against its repeats, largest of a track | 3.4e-5 | 0, to the last digit |
+
+**Steps of a chosen accuracy.** Substeps were plain backward differences however short, and substeps shorter than the feedback time magnify what the start leaves open. No substep is now shorter than four feedback times (`least_substep` in `Solvers/transient/accurate.py`); a stretch that would need shorter ones is followed as closely as these reach and reported, and one too short to be cut in two is one backward Euler step with its rates over a look-ahead step.
+
+| Worst acceleration at a kept point, against the force there | Before | Now |
+| --- | --- | --- |
+| No switch, `accuracy=1e-5`, compiled | -420 for 1.2, no warning | 1.2043 for 1.2, warning |
+| No switch, `accuracy=1e-5`, Python | -2.67 for 1.2, warning | 1.4014 for 1.4, warning |
+| Switch one feedback time before a kept time, `accuracy=1e-3`, compiled | -27 for 3.9 | 1.2043 for 1.2, warning |
+| The same in Python | 5,531 for 4.5, no warning | 1.2043 for 1.2, warning |
+
+The slow solution of the model has the acceleration 0.1 % above the force, and the first kept point carries what the given start leaves open (an unknown given as 0 that belongs at 3e-4), which is what the warning is about. In the first two rows the two routes still differ by 0.4 % at that one point, and compiled code counts six stretches where Python counts one: a substep is solved to a tolerance on the rows, and in a row whose largest entry comes through a rate of a large number that leaves more in the unknown than the accuracy asked for. Next in line.
+
+- **A private vehicle model**: tracks of three flights within 1.1e-7, 2.1e-7 and 2.1e-7 of 5.0.1, a repeat the same as the first solve to the last digit, and three hundred flights of a study within 1.5e-7 in apogee and downrange of the same flights before, with no other number of points. A flight with located switches takes 4 to 5 % longer than before this section (3.5 % more evaluations of the model), all of it the one more evaluation in each look-ahead step.
+- `tests/test_feedback.py`: 38 cases on both routes; 16 of them fail on the code before.
 
 ## Accuracy
 
