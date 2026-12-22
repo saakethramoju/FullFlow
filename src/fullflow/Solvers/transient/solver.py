@@ -596,6 +596,20 @@ class Transient:
             return None
         return lane.special
 
+    def _made_again(self, switches, state_settings):
+        """Make code before the first step of a solve whose code was given up there; True when there is code again.
+
+        The step loop found the code made for other values than the network holds now and
+        gave it up. New code is made here, with what changed read as it runs, so that
+        the solve takes its first step as a first solve does. Once in a solve.
+        """
+        cache = self._cache()
+        if self._remade or cache.__dict__.get("_compiled_transient") is not None:
+            return False
+        self._remade = True
+        self._compile_at_start(cache, switches, state_settings)
+        return self._compiled_code() is not None
+
     def _compile_at_start(self, cache, switches, state_settings):
         """Compile the residual and the step entries before the first step, with what they read in place."""
         from fullflow.Engine import runtime
@@ -898,6 +912,7 @@ class Transient:
         self.history = TransientHistory(history, kept)
         self.step_diagnostics = DeferredList()
         summary_stats = DiagnosticSummary()
+        self._remade = False
         solve_start_time = time.perf_counter()
         # What a minimal history that fails on the way still has to give.
         self._run = {"filename": filename, "group_path": group_path, "metadata": dict(metadata or {}),
@@ -1047,6 +1062,8 @@ class Transient:
                                 self._stopped_at(self._cache())
                                 break
                         continue
+                    if summary_stats.steps == 0 and self._made_again(switches, state_settings):
+                        continue
                 # A network or a step the compiled code does not take is solved in Python, by the same method.
 
             if accuracy is None and unfinished_endpoint is None and pending_abort_time is None:
@@ -1076,6 +1093,8 @@ class Transient:
                                     self.printer.print_sequence_abort(abort_record)
                                 self._stopped_at(self._cache())
                                 break
+                        continue
+                    if summary_stats.steps == 0 and self._made_again(switches, state_settings):
                         continue
 
             step_final = t_final

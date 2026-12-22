@@ -553,7 +553,9 @@ class Lane:
             if not taken and saved is not None:
                 context.trial, context.h = saved
         if taken:
+            # The code took steps: what it handed to Python before them was not in a row with what follows.
             self.failed = 0
+            self.step._handed = 0
         elif self.tried:
             self.failed += 1
             self.rest = rest_after(self.failed)
@@ -691,16 +693,17 @@ class Lane:
                    for _, start in switches._starts):
                 break
             saved = (values.copy(), buffers["previous"].copy(), buffers["second"].copy())
-            values[self.clock_slot.offset] = t_new
             buffers["scalars"][0] = dt
             if self.h_slot is not None:
                 values[self.h_slot.offset] = dt
             if self.predict is not None:
+                # Asked at the time the step starts from: a Sequence may read the time among its inputs.
                 values[self.now_slot] = current
                 values[self.dt_slot] = dt_step
                 if not compiled.call_entry(self.predict):
                     self._restore(saved)
                     break
+            values[self.clock_slot.offset] = t_new
             if not compiled.call_entry(self.commands):
                 self._restore(saved)
                 break

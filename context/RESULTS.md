@@ -336,6 +336,28 @@ The eighth review found that the comparison above left the model a thousandth of
 - The last four rows of the table were not regressions; 5.0.1 has them too.
 - Regression: 819 quick tests on Python 3.13, 3.14 and 3.11 and 265 without llvmlite; the eight scripts of the review on these points; flights of the private vehicle model the same in every number, 102 and 171 times 5.0.1 on a repeat; 301 campaign flights the same in every number; four passes over the examples; the four other private models the same in every series. 27 new tests, 22 of which fail on the code before.
 
+### The solver faults of the eighth review
+
+Seven cases on the way a solve takes its steps. None of them is in 5.0.1; each came in with the compiled step loop or the rules around it.
+
+| Case | Before | Now |
+| --- | --- | --- |
+| A run whose first step is shorter than a tenth of `dt`, with an equation that reads a rate: a table with a breakpoint a millisecond after the start, a controller sampled ten times a step, solves of 2 ms each | `AttributeError` on compiled code | solved, as Python solves it |
+| A steady sweep of a component that counts its evaluations or keeps a peak | `AttributeError` at the solve that makes code, and at every later one | solved |
+| An `event=True` Sequence with the time among its inputs | one point more before each switch on the compiled step loop, 2.2e-4 of a value off after it | the points and the numbers of Python |
+| A model that goes a way Python has to take for two steps in every forty | the rests doubled at every visit: 1000 ms where Python takes 1200 ms | 293 ms; 265 ms with no rests at all |
+| A repeat on a network that has compiled equations and no step loop, with an equation that reads a rate | 9e-10 from the first solve | the first solve, to the last digit |
+| A repeat with a sampled controller that is an object which changes itself (keeps a reading, draws noise) | 2e-12 to 6e-12 from the first solve | the first solve, to the last digit |
+| A network with a component that reads and then writes an attribute of its own | no step loop; 4 to 8 % slower than in Python | the same: see below |
+
+- The feedback of the rates was asked for before any step of the run had been solved (`Switching.why`, `counts`); the note of a model's order read a list that only the transient cache has (`runtime._other_states`).
+- The step loop asked whether a switch lies ahead after it had moved the clock to the end of the step: a Sequence that reads the time through its inputs saw the switch one step early. It asks first now, in the kernel and in the loop that Python drives.
+- The count of steps in a row whose rows handed a point to Python was cleared only by a step of the general loop. Steps that the step loop takes in between clear it too.
+- Whether the equations hold the step size in a rate was known to a first solve from its evaluations in Python, and to a repeat only after its first step. The compiled rows say so themselves now (`TransientStepSolve._reads_step`).
+- Code that is given up where a solve starts is made again before the first step, which the step loop then takes as in a first solve (`Transient._made_again`). A step that was solved on code which the model outgrew while it ran is taken again on the code made in its place, where the general solver took it before and ended elsewhere in the last digits.
+- Not lifted: a component that reads what it wrote at its evaluation before (a peak, a counter) cannot be put in one fixed order with the others by reading its code, so its network has no step loop, and Python evaluates the model once at each accepted step to confirm the order. The general loop gives exactly the numbers of 5.0.1 there. A step loop for such a model would have to evaluate twice at each accepted point and compare, as that check does; it is listed with the other work on the step loop.
+- Regression: 841 quick tests on Python 3.13, 3.14 and 3.11 and 269 without llvmlite; flights of the private vehicle model the same in every number, 100 and 173 times 5.0.1 on a repeat; 301 campaign flights the same in every number; four passes over the examples with every value of every pass as before; the four other private models the same in every series. 22 new tests, 13 of which fail on the code before.
+
 ### The folder of kept code under faults
 
 Two scripts of the seventh review, and what they found beside the many faults that were harmless already (files cut short, emptied, filled at random or with flipped bits, a read-only folder, a file or a dangling link in the folder's place, the folder deleted between the solves of a study, runs killed while compiling, folders of three Python versions read by each other):

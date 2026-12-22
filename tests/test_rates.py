@@ -138,3 +138,50 @@ def test_a_tracked_rate_of_a_map_output_at_the_end_of_its_axis_is_solved(route):
     assert np.allclose(result["time"], [0.0, 0.05, 0.1, 0.15, 0.2], rtol=0.0, atol=1e-12)
     # cd falls by 1.5 over 0.25 of alpha, and alpha by 0.5 a second.
     assert np.asarray(result["tracked"]["cd rate"]["values"], dtype=float)[1:] == pytest.approx(-3.0, rel=1e-6)
+
+
+class Spring(Component):
+    """A mass on a spring."""
+
+    def __init__(self, name, network, x, v, k=4.0, c=0.3, x_dot=None, v_dot=None):
+        self.setup()
+
+    def evaluate_states(self):
+        self.x_dot.value = self.v.value
+        self.v_dot.value = -self.k.value * self.x.value - self.c.value * self.v.value
+
+    @property
+    def dynamics(self):
+        return [(self.x, self.x_dot), (self.v, self.v_dot)]
+
+
+class Label(Component):
+    """Runs in Python at every evaluation: it formats a string."""
+
+    def __init__(self, name, network, value, out=None):
+        self.text = ""
+        self.setup()
+
+    def evaluate_states(self):
+        self.text = "x = %.3f" % self.value.value
+        self.out.value = 2.0 * self.value.value
+
+
+@pytest.mark.parametrize("extra", [None, Label])
+def test_a_repeat_of_a_model_that_reads_a_rate_is_the_first_solve(extra, route):
+    """Also where a component runs in Python, so that the general loop takes the steps on compiled equations:
+    whether the equations hold the step size is known before the first step of every solve."""
+    network = Network("Lag")
+    x, lag = State(1.0), State(0.0)
+    Spring("Mass", network, x=x, v=State(0.0))
+    Balance("Lag", network, variable=lag, function=0.2 * lag.derivative - (x - lag))
+    if extra is not None:
+        extra("Extra", network, value=x)
+    network.track("lag", lag)
+    solver = Transient(network)
+    start = network.snapshot()
+    found = []
+    for _ in range(3):
+        network.restore(start)
+        found.append(np.asarray(solver.solve(dt=0.01, t_final=1.0, history="tracked")["tracked"]["lag"]["values"]))
+    assert np.array_equal(found[1], found[0]) and np.array_equal(found[2], found[0])

@@ -191,6 +191,8 @@ class Switching:
         self.fresh = False     # the assumptions were checked by the call just before
         self.spans = {}
         self.unfit = False     # the last start found the code made for other values
+        self.why = None
+        self.counts = (0, 0, 0)
 
     def begin(self, full=False):
         """Start a run: nothing is carried over from the last one. ``full`` keeps a full history."""
@@ -205,6 +207,9 @@ class Switching:
         # the instant at hand, NaN where it moves; see ``carried``.
         self.kept = np.zeros(0)
         self.settled = self.changed = self.sensor_events = False
+        # Why the last solve did not converge, and what it took: calls, matrices, iterations.
+        self.why = None
+        self.counts = (0, 0, 0)
         # ``accurate.Control`` of a run that takes steps of a chosen accuracy, and that accuracy.
         # None takes plain backward Euler steps.
         self.control = None

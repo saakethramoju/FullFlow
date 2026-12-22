@@ -206,3 +206,62 @@ def test_newton_starts_again_where_a_kept_matrix_led_it_away(monkeypatch):
     assert solver.step_solver.engine_statistics["fallbacks"] == 0
     acceleration, force = at_kept_time(result)
     assert abs(acceleration - force) < 5e-3 * force
+
+
+# ---- A run that begins with a short step ---------------------------------------------------
+
+def heated(first=None, rate=None):
+    """A mass heated through a command: C T' = q - T, solved for T by a Balance that reads the rate of T."""
+    network = Network("Heated")
+    T, command = State(1.0), State(0.0)
+    if first is not None:
+        Sequence("Heater", network, target=command, times=[0.0, first, 10.0], values=[0.0, 1.0, 1.0])
+    elif rate is not None:
+        Sequence("Heater", network, target=command, inputs=[T], sample_rate=rate,
+                 function=lambda t, T: 1.0 if T < 2.0 else 0.0)
+    Balance("Heat", network, variable=T, function=2.0 * T.derivative - (3.0 * (1.0 + command) - T))
+    network.track("T", T)
+    return network
+
+
+@pytest.mark.parametrize("kind, dt", [("a breakpoint a millisecond after the start", 0.05),
+                                      ("a breakpoint a billionth of a second after the start", 0.05),
+                                      ("a controller sampled at a thousand times a second", 0.05),
+                                      ("a controller sampled ten times a step", 0.1)])
+def test_a_run_whose_first_step_is_short_is_solved(kind, dt, route):
+    """The feedback of the rates is asked for before any step of the run was solved."""
+    from fullflow.Engine import runtime
+
+    def build():
+        if "billionth" in kind:
+            return heated(first=1.0e-9)
+        if "breakpoint" in kind:
+            return heated(first=1.0e-3)
+        return heated(rate=1000.0 if "thousand" in kind else 100.0)
+
+    saved = runtime.COMPILED
+    runtime.COMPILED = False
+    try:
+        expected = float(Transient(build()).solve(dt=dt, t_final=0.6, history="tracked")["tracked"]["T"]["values"][-1])
+    finally:
+        runtime.COMPILED = saved
+    network = build()
+    solver = Transient(network)
+    start = network.snapshot()
+    for _ in range(2):
+        network.restore(start)
+        found = float(solver.solve(dt=dt, t_final=0.6, history="tracked")["tracked"]["T"]["values"][-1])
+        assert found == pytest.approx(expected, rel=1e-6)
+
+
+def test_solves_shorter_than_a_tenth_of_a_step_follow_each_other(route):
+    """As a script takes them that steps the model together with another program."""
+    network = Network("Heated")
+    T = State(1.0)
+    Balance("Heat", network, variable=T, function=2.0 * T.derivative - (3.0 - T))
+    network.track("T", T)
+    solver = Transient(network)
+    for k in range(1, 31):
+        last = float(solver.solve(dt=0.05, t_final=0.002 * k, history="tracked")["tracked"]["T"]["values"][-1])
+    # T' = (3 - T) / 2 from 1: backward Euler over thirty steps of 2 ms.
+    assert last == pytest.approx(3.0 - 2.0 / (1.0 + 0.001) ** 30, rel=1e-6)

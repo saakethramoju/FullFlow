@@ -191,6 +191,41 @@ def test_the_check_of_new_rows_leaves_what_the_components_keep(early):
     assert rows.compiled is not None and rows.choice is True
 
 
+class Restricted(Component):
+    """Flow through two restrictions in a row; the pressure between them makes the flows equal."""
+
+    def __init__(self, name, network, inlet, outlet, middle, k1, k2, flow=None, out=None):
+        self.calls = 0
+        self.peak = 0.0
+        self.setup()
+
+    def evaluate_states(self):
+        self.calls += 1
+        d1 = self.inlet.value - self.middle.value
+        d2 = self.middle.value - self.outlet.value
+        self.flow.value = self.k1.value * math.copysign(math.sqrt(abs(d1) + 1e-30), d1)
+        self.out.value = self.k2.value * math.copysign(math.sqrt(abs(d2) + 1e-30), d2)
+        self.peak = max(self.peak, self.middle.value)
+
+    @property
+    def balances(self):
+        return [(self.middle, self.flow.value - self.out.value)]
+
+
+def test_a_sweep_of_a_component_that_counts_its_evaluations_is_solved(early):
+    """Such a component reads what it wrote at its evaluation before: the note of the model's order is kept
+    for a steady network as for a transient one."""
+    network = Network("Sweep")
+    inlet = State(8.0e5)
+    pipe = Restricted("Pipe", network, inlet=inlet, outlet=State(1.0e5), middle=State(2.0e5), k1=1.0e-3, k2=2.0e-3)
+    solver = SteadyState(network)
+    for value in np.linspace(8.0e5, 9.0e5, 6):
+        inlet.value = float(value)
+        solver.solve(verbose=False)
+        assert float(pipe.middle.value) == pytest.approx(0.2 * value + 8.0e4, rel=1e-6)
+    assert pipe.calls > 0 and pipe.peak >= float(pipe.middle.value)
+
+
 def test_another_balance_is_another_model(early):
     network, parts, component = orifices()
     start = network.snapshot()

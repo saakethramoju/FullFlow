@@ -203,3 +203,89 @@ def test_the_step_after_compiled_steps_that_changed_a_command_is_an_ordinary_ste
     assert len(found[True][0]) == len(found[False][0])
     for mine, expected in zip(found[True], found[False]):
         assert mine == pytest.approx(expected, rel=1e-8, abs=1e-10)
+
+
+# ---- The time among the inputs of a Sequence ------------------------------------------------
+
+IGNITION = 0.1
+
+
+def inside(since):
+    return 0.321 < since < 0.777 or since > 1.234
+
+
+def windows(on_input):
+    """A valve that is half shut inside two windows of time counted from an ignition time."""
+    network = Network("Windows")
+    pressure, opening = State(2.0), State(1.0)
+    if on_input:
+        Sequence("Valve", network, target=opening, inputs=[network.time - IGNITION], event=True,
+                 function=lambda t, since: 0.5 if inside(since) else 1.0)
+    else:
+        Sequence("Valve", network, target=opening, event=True,
+                 function=lambda t: 0.5 if inside(t - IGNITION) else 1.0)
+    Bottle("Bottle", network, pressure=pressure, opening=opening, leak=State(0.3), vent=State(0.0))
+    network.track("pressure", pressure)
+    return network
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_a_switch_on_the_time_as_an_input_is_found_in_its_own_step(enabled, monkeypatch):
+    """The step loop asks whether a switch comes at the time its step starts from, not at the time it ends at."""
+    monkeypatch.setattr(lane, "ENABLED", enabled)
+    found = {}
+    for on_input in (False, True):
+        result = Transient(windows(on_input)).solve(dt=0.05, t_final=2.0, history="tracked")
+        found[on_input] = (np.asarray(result["time"]), np.asarray(result["tracked"]["pressure"]["values"]))
+    times, pressures = found[False]
+    # Forty steps, the start, and a point at each of the three switches.
+    assert len(times) == 44
+    for switch in (0.421, 0.877, 1.334):
+        assert np.min(np.abs(times - switch)) < 1e-5
+    assert np.array_equal(found[True][0], times)
+    assert np.allclose(found[True][1], pressures, rtol=1e-9, atol=0.0)
+
+
+# ---- A sampled controller that is an object ------------------------------------------------
+
+class Remembering:
+    """Keeps its last reading."""
+
+    def __init__(self):
+        self.last = 0.0
+
+    def __call__(self, t, pressure):
+        self.last = pressure
+        return min(max(0.2 * (6.0 - pressure), 0.0), 1.0)
+
+
+class Noisy:
+    """Adds measurement noise to its reading."""
+
+    def __init__(self):
+        self.generator = np.random.default_rng(1234)
+
+    def __call__(self, t, pressure):
+        reading = pressure + 0.05 * self.generator.standard_normal()
+        return min(max(0.2 * (6.0 - reading), 0.0), 1.0)
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+@pytest.mark.parametrize("controller", [Remembering, Noisy])
+def test_a_repeat_with_a_controller_that_changes_itself_is_the_first_solve(controller, enabled, monkeypatch):
+    """Code is made again for what the controller changed in itself: the solve that makes it takes
+    its steps as the first one did."""
+    monkeypatch.setattr(lane, "ENABLED", enabled)
+    network = Network("Sampled")
+    pressure, opening = State(2.0), State(0.5)
+    Sequence("Controller", network, target=opening, inputs=[pressure], sample_rate=50.0, function=controller())
+    Bottle("Bottle", network, pressure=pressure, opening=opening, leak=State(0.3), vent=State(0.0))
+    network.track("pressure", pressure)
+    solver = Transient(network)
+    start = network.snapshot()
+    runs = []
+    for _ in range(4):
+        network.restore(start)
+        runs.append(np.asarray(solver.solve(dt=0.02, t_final=1.0, history="tracked")["tracked"]["pressure"]["values"]))
+    for run in runs[1:]:
+        assert np.array_equal(run, runs[0])

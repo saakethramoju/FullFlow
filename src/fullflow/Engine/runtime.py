@@ -338,6 +338,12 @@ def _in_loops(program) -> int:
     return sum(len(block.components) for block in program.blocks if block.cyclic)
 
 
+def _other_states(cache):
+    """The States of the network of ``cache`` in the order it found them: of a transient or of a steady solve."""
+    states = getattr(cache, "all_state_refs", None)
+    return cache.state_refs if states is None else states
+
+
 def _order_key(cache):
     """A name for the order of this model's components: the same at every run of its script.
 
@@ -370,7 +376,7 @@ def _keep_order(cache, program, missed) -> None:
         return
     places = {id(component): index for index, component in enumerate(program.components)}
     states = {id(state): ["x", index] for index, state in enumerate(cache.iteration_variables)}
-    for index, state in enumerate(cache.all_state_refs):
+    for index, state in enumerate(_other_states(cache)):
         states.setdefault(id(state), ["s", index])
     record = {}
     for name in ("reads", "writes"):
@@ -401,7 +407,7 @@ def _kept_order(cache, program):
     if not record:
         return None
     components = program.components
-    unknowns, others = cache.iteration_variables, cache.all_state_refs
+    unknowns, others = cache.iteration_variables, _other_states(cache)
     found = Trace()
     try:
         for name in ("reads", "writes"):

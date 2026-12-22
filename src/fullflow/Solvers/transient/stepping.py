@@ -492,7 +492,6 @@ def run(plan, work):
                 saved_raw[i, j] = raw[i, j]
         saved_counts = (counts[RESIDUALS], counts[BUILDS])
 
-        values[plan.clock] = t_new
         scalars[0] = dt
         if plan.h >= 0:
             values[plan.h] = dt
@@ -501,10 +500,12 @@ def run(plan, work):
         builds = 0
         iterations = 0
         if plan.has_predict:
+            # Asked at the time the step starts from: a Sequence may read the time among its inputs.
             values[plan.now] = now
             values[plan.dt] = dt_step
             if drivers.call(plan.predict) != 0:
                 failed = True
+        values[plan.clock] = t_new
         if not failed and drivers.call(plan.commands) != 0:
             failed = True
         if failed:

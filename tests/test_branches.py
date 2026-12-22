@@ -497,3 +497,67 @@ def test_an_error_that_python_raises_on_some_ways_only_is_left_to_python(kind):
     _, solver = same_as_python(kind)
     code = code_of(solver)
     assert code is None or code.python_steps
+
+
+class Watch(Component):
+    """Logs the times at which a pressure is above a limit."""
+
+    def __init__(self, name, network, pressure, limit, time, factor=None):
+        self.exceeded = []
+        self.setup()
+
+    def evaluate_states(self):
+        if self.pressure.value > self.limit.value:
+            self.exceeded.append(self.time.value)
+            self.factor.value = 1.5
+        else:
+            self.factor.value = 1.0
+
+
+class Lagging(Component):
+    """A pressure that follows a command with a lag; its leak is scaled by a factor."""
+
+    def __init__(self, name, network, pressure, command, factor, pressure_dot=None):
+        self.setup()
+
+    def evaluate_states(self):
+        self.pressure_dot.value = (20.0 * (self.command.value - self.pressure.value)
+                                   - 0.1 * self.factor.value * self.pressure.value)
+
+    @property
+    def dynamics(self):
+        return [(self.pressure, self.pressure_dot)]
+
+
+def test_short_visits_to_python_do_not_add_up_to_a_solve_in_python(monkeypatch):
+    """Above its limit for two steps in every forty: the steps between two visits do not count as a row of them."""
+    from fullflow import Sequence
+    from fullflow.Solvers.transient import lane
+
+    pulses = 30
+    times, values, t = [0.0], [1.0], 0.0
+    for _ in range(pulses):
+        times += [t + 0.36, t + 0.37, t + 0.41, t + 0.42]
+        values += [1.0, 9.0, 9.0, 1.0]
+        t += 0.42
+    network = Network("Pulses")
+    pressure, command = State(1.0), State(1.0)
+    Sequence("Command", network, target=command, times=times, values=values)
+    watch = Watch("Watch", network, pressure=pressure, limit=5.0, time=network.time)
+    Lagging("Bottle", network, pressure=pressure, command=command, factor=watch.factor)
+    network.track("pressure", pressure)
+    taken = [0]
+    run = lane.Lane.run
+
+    def counted(self, *arguments, **named):
+        steps = run(self, *arguments, **named)
+        taken[0] += steps
+        return steps
+
+    monkeypatch.setattr(lane.Lane, "run", counted)
+    solver = Transient(network)
+    solver.solve(dt=0.01, t_final=t, history="tracked")
+    steps = round(t / 0.01)
+    assert watch.exceeded
+    # All but the steps of each visit, the one after it and one of rest.
+    assert taken[0] >= steps - 5 * pulses

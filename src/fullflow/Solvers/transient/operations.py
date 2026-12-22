@@ -1358,6 +1358,20 @@ class TransientStepSolve:
             found = cache._reads_dt = any(_reads_dt(type(component)) for component in cache.component_list)
         return found
 
+    def _reads_step(self, compiled):
+        """Note where the equations of ``compiled`` read a rate taken over the step, as an evaluation in Python notes it."""
+        from fullflow.Engine.compiler.rates import rate_view
+        from fullflow.Solvers import rates
+
+        context = rates.context_for(self.network)
+        if context is None or context.stepped:
+            return
+        found = compiled.__dict__.get("_reads_h")
+        if found is None:
+            found = compiled._reads_h = compiled.layout.find(rate_view(context), "h") is not None
+        if found:
+            context.stepped = True
+
     def _compiled_residual(self, x):
         """Rows at ``x`` from compiled code; Python evaluates points it cannot."""
         compiled = self._active_compiled
@@ -1711,6 +1725,8 @@ class TransientStepSolve:
                 # Other code again than the code that was just compared: Python takes this step.
                 self._active_compiled = None
                 tried = False
+            if self._active_compiled is not None:
+                self._reads_step(self._active_compiled)
             guess = None
             if trial_guess is not None:
                 candidate = np.asarray(trial_guess, dtype=float)
@@ -1747,6 +1763,7 @@ class TransientStepSolve:
             else:
                 rebuild_cost = len(x0)
             began_with = []
+            out_of_date = False
 
             def model_getter(xv, rv, force):
                 made = self._engine_model(cache, xv, rv, force, dt)
@@ -1781,12 +1798,12 @@ class TransientStepSolve:
                     raise NewtonFailure("accepted point came from an invalid evaluation")
                 if self._compiled_last:
                     if not self._active_compiled.store():
+                        out_of_date = True
                         raise NewtonFailure("a value compiled as fixed changed during the step")
                     # The compiled schedule was checked for every branch when it was built.
                     cache._schedule_proven = self._active_compiled.schedule_holds
             except NewtonFailure as failure:
                 self.last_newton_failure = str(failure)
-                self.engine_statistics["fallbacks"] += 1
                 self._engine_jacobian = None
                 changed = retrace(cache, points)
                 cache.clear_sequence_command_pending()
@@ -1794,7 +1811,15 @@ class TransientStepSolve:
                 self.network.time.value = accepted_time
                 handed_over = True
                 if changed:
+                    self.engine_statistics["fallbacks"] += 1
                     raise ScheduleChanged("component dependencies changed during Newton")
+                if out_of_date:
+                    # The step was solved, on code that the model has outgrown while it ran. It is
+                    # taken again from its start: the code made in its place takes it as the
+                    # code before would have, where the general solver would end elsewhere in
+                    # the last digits.
+                    raise ScheduleChanged("a value compiled as fixed changed during the step")
+                self.engine_statistics["fallbacks"] += 1
                 return None
             self.work_statistics["newton_attempts"] += 1
             self._active_equation_scaling = EquationScaling(
