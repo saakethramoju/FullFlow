@@ -267,3 +267,33 @@ def test_a_solve_that_forecasts_said_was_short_gets_code_once_it_has_run_long(mo
     # Python took steps for ten builds' time, not for the whole solve.
     assert 10 * record.cost <= record.python_seconds <= 10 * record.cost + 2 * STEP
     close(found, eager_answer(models.oscillator, dt=0.01, t_final=4.0))
+
+
+@pytest.mark.parametrize("words", [
+    '{"python": "fast", "compiled": "slow"}', '{"spent": {"a": 1}}', '{"spent": null}', '{"python": [1, 2]}',
+    '{"python": NaN, "compiled": Infinity}', '{"python": -1.0, "compiled": true, "spent": "3"}',
+    '{"reads": [1, 2], "writes": 7}', '{"reads": {"0": [["a", "x", 3]]}}', '{"made": "yes"}', '[1, 2]', '"words"',
+    '{"python": 1e400}', '{"reads": [[0, "level"], [99, "x"], 5]}', "{", "",
+])
+def test_a_note_of_another_make_only_means_that_the_runs_are_timed_again(monkeypatch, words):
+    """Whatever lies in the folder under a note's name: no solve stops over it, and no result changes."""
+    from fullflow.Engine.compiler import cache
+
+    solve = dict(dt=0.01, t_final=4.0)
+    monkeypatch.setattr(worth, "_KEEP", 0.0)
+    first, has_code, record = run_of_a_script(models.oscillator, **solve)
+    notes = sorted((cache.folder() / "notes").iterdir())
+    assert notes
+    # Every name a note is kept under, the ones this model has and the ones it would have.
+    names = {path.name for path in notes} | {record.mark, record.mark + "-order", record.mark + "-reads"}
+    for run in range(3):
+        for name in names:
+            (cache.folder() / "notes" / name).write_text(words)
+        found, has_code, record = run_of_a_script(models.oscillator, **solve)
+        close(first, found)
+        # What the run kept of the note are times that are numbers.
+        assert all(type(value) is float and 0.0 <= value < float("inf")
+                   for name, value in record.note.items() if name != "made")
+        assert record.note.get("made", True) is True
+    eager = eager_answer(models.oscillator, **solve)
+    close(first, eager)

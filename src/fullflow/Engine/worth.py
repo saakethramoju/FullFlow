@@ -40,6 +40,22 @@ _KEEP = 0.5
 _FASTER = 0.9
 
 
+def _times(kept, found):
+    """What a note says of earlier runs: its times, each a number, and whether code was made.
+
+    Anything else in the file is left out, so that a note of another make, or one that
+    another tool wrote under this name, only means that the runs are timed again.
+    """
+    note = {}
+    for name in ("python", "compiled", "spent"):
+        value = kept.number(found, name)
+        if value is not None:
+            note[name] = value
+    if found.get("made") is True:
+        note["made"] = True
+    return note
+
+
 def _mark(cache):
     """A name for the model of ``cache`` that is the same at every run of its script.
 
@@ -160,7 +176,7 @@ class Worth:
             return False
         if self.mark is None:
             self.mark = _mark(cache)
-            self.note = kept.note(self.mark) or {}
+            self.note = _times(kept, kept.note(self.mark) or {})
             self.kept_before = kept.saved
         python, compiled = self.note.get("python"), self.note.get("compiled")
         if python and compiled:

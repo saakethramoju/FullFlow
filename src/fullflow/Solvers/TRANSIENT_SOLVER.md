@@ -211,9 +211,9 @@ Each timestep is solved by Newton's method with Broyden updates. The Jacobian is
 
 #### The cache folder
 
-Compiling takes from a fraction of a second to a few seconds. The result is kept so that the next run of the same model loads it instead. Everything is in one folder, `fullflow_cache`, in the directory Python was started from. A note inside says what it is, and the folder keeps itself out of Git.
+Compiling takes from a fraction of a second to a few seconds. The result is kept so that the next run of the same model loads it instead. Everything is in one folder, `fullflow_cache`, in the directory Python was started from. A note inside says what it is, and the folder keeps itself out of Git. A file in it that is cut short, changed, or left under another file's name by a sync or a restore, is compiled again.
 
-The folder also holds the notes about how long each script's solve took, about the order its components were found to need, and about which plain attributes a study was seen to change, in `notes`. They are a few numbers each. A note that no longer fits its model costs a little time and changes no result.
+The folder also holds the notes about how long each script's solve took, about the order its components were found to need, and about which plain attributes a study was seen to change, in `notes`. They are a few numbers each. A note that no longer fits its model, or a file of another kind under a note's name, costs a little time and changes no result.
 
 The folder holds at most 256 MB; the files used longest ago are removed first. It is safe to delete at any time. If it cannot be written, FullFlow compiles on every run that is long enough to need it. Changing the numbers of States in a script does not compile again. Adding, removing or rewiring components does.
 
@@ -359,7 +359,7 @@ where `q_new` is the value the solver is working out for the end of the step and
 
 ## History, output, and linearization
 
-By default (`history="full"`), the solver retains the initial state and every accepted timestep. With `history="tracked"`, it retains only registered track time histories, final Component values, sparse events, aggregate diagnostics, and a final checkpoint. With `history="minimal"`, it retains only the values named in the `store` argument, aggregate diagnostics, sparse events, and a final operating checkpoint. Numerical retries and event rollback are the same in every mode.
+By default (`history="full"`), the solver retains the initial state and every accepted timestep. With `history="tracked"`, it retains only registered track time histories, final Component values, sparse events, aggregate diagnostics, and a final checkpoint. With `history="minimal"`, it retains only the values named in the `store` argument, aggregate diagnostics, sparse events, and a final operating checkpoint. Numerical retries and event rollback are the same in every mode. With a tracked or a minimal history, a solve holds in memory what it was asked to keep and the last few tens of thousands of steps, however many steps it takes.
 
 ### `history="minimal"` and `store`
 

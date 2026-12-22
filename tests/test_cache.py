@@ -176,3 +176,40 @@ def test_a_model_is_the_same_code_at_every_run_of_its_script():
         found.append(done.stdout.strip().splitlines()[-1])
     assert found[0].startswith("programs ") and int(found[0].split()[1]) >= 2
     assert found[0] == found[1] == found[2]
+
+
+def test_a_file_under_another_file_s_name_is_made_again(folder):
+    """Two files that changed places, each whole: neither is taken for the code its name stands for."""
+    first, _ = solve()
+    code = [path for path in files(folder) if len(path.name) == 64]
+    assert len(code) >= 2
+    contents = [path.read_bytes() for path in code]
+    # Every file gets the bytes of the next one, as a sync or a restore can leave them.
+    for path, other in zip(code, contents[1:] + contents[:1]):
+        path.write_bytes(other)
+    saved, loaded = cache.saved, cache.loaded
+    again, _ = solve()
+    assert np.array_equal(first, again)
+    assert cache.loaded == loaded and cache.saved > saved
+    third, _ = solve()
+    assert np.array_equal(first, third)
+    assert cache.loaded > loaded
+
+
+def test_the_name_a_file_is_kept_under_is_part_of_what_it_holds(folder):
+    cache.save("a" * 64, b"some code")
+    cache.save("b" * 64, b"other code")
+    assert cache.load("a" * 64) == b"some code" and cache.load("b" * 64) == b"other code"
+    (folder / "aa" / ("a" * 64)).write_bytes((folder / "bb" / ("b" * 64)).read_bytes())
+    assert cache.load("a" * 64) is None
+    # The file that was not what its name said is gone, and the other one is as it was.
+    assert not (folder / "aa" / ("a" * 64)).exists()
+    assert cache.load("b" * 64) == b"other code"
+
+
+@pytest.mark.parametrize("value, found", [(1.5, 1.5), (3, 3.0), (0, 0.0), (-1.0, None), (float("nan"), None),
+                                          (float("inf"), None), (True, None), ("3", None), (None, None),
+                                          ([1.0], None), ({"a": 1}, None)])
+def test_a_number_of_a_note_is_a_number_or_nothing(value, found):
+    assert cache.number({"time": value}, "time") == found
+    assert cache.number({}, "time") is None

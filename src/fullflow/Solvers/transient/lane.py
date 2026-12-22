@@ -38,6 +38,10 @@ EXACT = False
 SWITCHING = True
 # Record every step of a full history the slow way, as a check.
 REPLAY = False
+# The steps one run of compiled steps holds before it hands them to the history. A run ends
+# there and the next one begins where it ended, so that what a long solve holds in memory
+# while it runs does not grow with its length. A full history keeps every step in any case.
+HELD_STEPS = 32768
 
 
 def matrix_cost(compiled):
@@ -773,6 +777,9 @@ class Lane:
                 step._one_sided_recovery_steps -= 1
             accepted_controls = committed
             t = t_new
+            if len(steps) >= HELD_STEPS and history.mode != "full":
+                # Enough steps to hand over; the next run begins here.
+                break
         if not steps:
             return 0
         full = history.mode == "full"
@@ -902,10 +909,14 @@ class Lane:
                 special.reason = "the first commands need Python"
                 return 0
         by_special = False
+        held = 0
         while True:
             if compiled.quick:
                 # No compiled code is running here, so this is where it can be replaced.
                 compiled.ran()
+            if held >= HELD_STEPS and not full and (special is None or special.unfinished is None):
+                # Enough steps to hand over; the next run begins here.
+                break
             if plain:
                 keep = (values.copy(), buffers["previous"].copy(), buffers["second"].copy())
                 if not compiled.call_entry(self.stepper):
@@ -923,6 +934,7 @@ class Lane:
                     rows.append(arrays[slot.offset:slot.offset + count * width].reshape(count, width)[
                         :, :self.row_width].copy())
                     looped += count
+                    held += count
                     by_special = False
                     if special is not None and self.events:
                         switches._guard_history = self._guard_memory()
@@ -937,6 +949,7 @@ class Lane:
             if row is None:
                 break
             rows.append(row[None, :])
+            held += 1
             by_special = True
             if special.sensor_events:
                 # Commands a Sensor event started change the times steps must end at.

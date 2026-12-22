@@ -346,7 +346,8 @@ def _kept_order(cache, program):
                             items.add(attribute)
                     else:
                         items.add((unknowns if item[0] == "x" else others)[item[1]])
-    except (IndexError, KeyError, TypeError, ValueError):
+    except Exception:
+        # Whatever the file holds that is not such a note: there is no note.
         return None
     return found if found.reads or found.writes else None
 
@@ -370,8 +371,9 @@ def _keep_reads(cache) -> None:
         return
     known = kept.note(_reads_key(cache)) or {}
     try:
-        rows.update((int(place), str(name)) for place, name in known.get("reads", ()))
-    except (TypeError, ValueError):
+        rows.update([(int(place), str(name)) for place, name in known.get("reads", ())])
+    except Exception:
+        # Whatever the file holds that is not such a note: what this run found is kept alone.
         pass
     kept.keep_note(_reads_key(cache), {"reads": [list(row) for row in sorted(rows)]})
 
@@ -396,7 +398,8 @@ def _kept_reads(cache) -> None:
             value = getattr(component, "__dict__", {}).get(str(name))
             if type(value) in _READ_NUMBERS or lies_ready(value) or item_kinds(value, lists=_shallow) is not None:
                 marks[(id(component), str(name))] = component
-    except (IndexError, TypeError, ValueError):
+    except Exception:
+        # Whatever the file holds that is not such a note: there is no note.
         return
     if marks:
         cache.__dict__.setdefault("_varying_attributes", {}).update(marks)

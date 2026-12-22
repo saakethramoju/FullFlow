@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import struct
 import tempfile
@@ -70,6 +71,15 @@ def name(text, machine):
     return digest.hexdigest()
 
 
+def _seal(key, code):
+    """What a file holds ahead of its code: a digest of the name it is kept under and of the code.
+
+    A file that is whole but lies under another file's name, as after a sync or a
+    restore, is then not taken for that one's code.
+    """
+    return hashlib.sha256(key.encode() + b"\n" + code).digest()
+
+
 def load(key):
     """The code saved as ``key``, or None."""
     global loaded
@@ -83,8 +93,8 @@ def load(key):
         return None
     start = len(_MARK) + _DIGEST
     code = data[start:]
-    if data[:len(_MARK)] != _MARK or hashlib.sha256(code).digest() != data[len(_MARK):start] or not code:
-        # Cut short or changed on disk: compile again and write it anew.
+    if data[:len(_MARK)] != _MARK or not code or _seal(key, code) != data[len(_MARK):start]:
+        # Cut short, changed on disk or another file's: compile again and write it anew.
         try:
             path.unlink()
         except OSError:
@@ -115,7 +125,7 @@ def save(key, code):
         handle, temporary = tempfile.mkstemp(dir=directory, prefix=".new-")
         with os.fdopen(handle, "wb") as file:
             file.write(_MARK)
-            file.write(hashlib.sha256(code).digest())
+            file.write(_seal(key, code))
             file.write(code)
         # Another process may write the same file; whole files replace each other.
         os.replace(temporary, directory / key)
@@ -133,15 +143,28 @@ def save(key, code):
 
 
 def note(key):
-    """What ``keep_note`` kept under ``key``: a dictionary of numbers, or None."""
+    """What ``keep_note`` kept under ``key``: a dictionary, or None.
+
+    The file may be anything: cut short, another tool's, or a note of another make
+    under the same name. Whoever reads a note takes from it only what is of the kind
+    it expects, and does without the rest.
+    """
     where = folder()
     if where is None:
         return None
     try:
         found = json.loads((where / "notes" / key).read_text())
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
     return found if isinstance(found, dict) else None
+
+
+def number(record, name):
+    """``record[name]`` where it is a number that is finite and not negative; None otherwise."""
+    value = record.get(name)
+    if type(value) not in (int, float) or not 0.0 <= value < math.inf:
+        return None
+    return float(value)
 
 
 def keep_note(key, record):

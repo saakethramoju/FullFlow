@@ -217,9 +217,23 @@ Of the 39 transient solves in the table, none is more than 10% or 0.2 s slower t
 
 - Every word (`initial`, `final`, `min`, `max`, `time_min`, `time_max`, `trace`) gives exactly what the full history of the same solve has, in Python and on compiled steps. With located switches, a full history on compiled code differs from a tracked one by 1.5e-10 (it did before); a minimal history equals the tracked one to the last bit.
 - A solve that keeps tracked values by their names runs on the step loop that is already there. A value that is not tracked and is kept as an extreme or a trace needs a step loop of its own, made once in a process: 0.15 s for the spring and mass. A formula written again for each solve keeps that loop.
-- Without a trace, nothing grows with the number of steps.
+- Without a trace, nothing grows with the number of steps. While a solve ran on compiled steps that was not so: every step of a run of compiled steps was held until the run ended, a third of a kilobyte for each step of a spring and mass, 1.5 GB for four million steps (a script of the seventh review). A run now hands its steps to the history after 32,768 of them and the next run begins where it ended (`lane.HELD_STEPS`). Eight million steps need 4 MB more than two million. A million steps take 0.28 s where they took 0.36 s, since the same memory is used again. The numbers are the same to the last digit: for the spring and mass with a tracked and a minimal history on both step loops, for every test with a hand-over after five steps, and for a long flight of the private vehicle model with a hand-over every 500 steps, which costs it 1.3 ms each time. A full history keeps every step in any case.
 - A file of runs: 14.7 kB and 2.0 ms a run for ten single values, where the tables of a run's solver numbers alone took 6 kB more. Four processes saved 600 runs to one file at once and all arrived whole; without taking turns the same run stops on HDF5's own lock.
 - A solve that fails writes what it reached, with `success` false and the error as its stop reason.
+
+### The folder of kept code under faults
+
+Two scripts of the seventh review, and what they found beside the many faults that were harmless already (files cut short, emptied, filled at random or with flipped bits, a read-only folder, a file or a dangling link in the folder's place, the folder deleted between the solves of a study, runs killed while compiling, folders of three Python versions read by each other):
+
+| Fault | Before | Now |
+| --- | --- | --- |
+| Two files of compiled code that changed places, each whole | the process ends with a segmentation fault | both are made again, same results |
+| A note whose values are words, lists, `null` or dictionaries | every solve stops with `TypeError` until the folder is deleted | the runs are timed again, same results |
+| A note of another layout under the name of the order or the changes of a model | `AttributeError` at every solve | no note, same results |
+
+- The name a file is kept under is part of the digest the file starts with (`cache._seal`), so a file that is whole but is another file's is not loaded.
+- Of a note, only numbers that are finite and not negative are taken as times (`cache.number`, `worth._times`), and whatever cannot be read as the order or the changes of a model is no note.
+- All thirty cases of the two scripts pass. `tests/test_cache.py` and `tests/test_worth.py`: 28 new cases; 9 of the 15 with notes fail on the code before, and the one with files that changed places ends its process there.
 
 ## Maps
 

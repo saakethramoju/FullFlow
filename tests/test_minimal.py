@@ -547,3 +547,57 @@ def test_a_state_that_holds_a_formula_is_followed_through_the_solve(route):
     assert kept["largest"] == expected.max() and kept["least"] == expected.min() and kept["last"] == expected[-1]
     assert np.array_equal(np.asarray(kept["alias"], dtype=float), np.asarray(tracked["pressure"]["values"], dtype=float))
     assert kept["first"] == 1.0
+
+
+@pytest.mark.parametrize("stepper", [True, False])
+@pytest.mark.parametrize("history", ["minimal", "tracked"])
+def test_a_long_solve_hands_its_steps_over_as_it_goes(compiled, monkeypatch, history, stepper):
+    """What a solve holds while it runs does not grow with its length, and the numbers do not change."""
+    from fullflow.Solvers.transient import lane
+
+    monkeypatch.setattr(lane, "STEPPER", stepper)
+    handed = []
+    finish = lane.Lane._finish
+
+    def watched(self, steps, *arguments, **options):
+        handed.append(len(steps))
+        return finish(self, steps, *arguments, **options)
+
+    monkeypatch.setattr(lane.Lane, "_finish", watched)
+    found = {}
+    for limit in (lane.HELD_STEPS, 100):
+        monkeypatch.setattr(lane, "HELD_STEPS", limit)
+        del handed[:]
+        network, x, v = models.oscillator(frequency=2.0)
+        store = {"store": {"x": (x, "final"), "high": (x, "max"), "when": (v, "time_min"), "v": (v, "trace")}}
+        result = Transient(network).solve(dt=0.001, t_final=2.0005, history=history,
+                                          **(store if history == "minimal" else {}))
+        if history == "minimal":
+            found[limit] = [np.asarray(result[name]) for name in ("x", "high", "when", "v", "time")]
+        else:
+            found[limit] = [np.asarray(result["tracked"][name]["values"]) for name in ("x", "v")] + [
+                np.asarray(result["time"])]
+        assert sum(handed) >= 1990
+        if limit == 100:
+            # A run of compiled steps ends within one filling of its table of the limit.
+            assert max(handed) <= 100 + 64 and len(handed) >= 12
+    for one, other in zip(found[lane.HELD_STEPS], found[100]):
+        assert np.array_equal(one, other)
+
+
+def test_a_full_history_keeps_every_step_of_a_run_together(compiled, monkeypatch):
+    from fullflow.Solvers.transient import lane
+
+    handed = []
+    finish = lane.Lane._finish
+
+    def watched(self, steps, *arguments, **options):
+        handed.append(len(steps))
+        return finish(self, steps, *arguments, **options)
+
+    monkeypatch.setattr(lane.Lane, "_finish", watched)
+    monkeypatch.setattr(lane, "HELD_STEPS", 100)
+    network, x, v = models.oscillator(frequency=2.0)
+    full = Transient(network).solve(dt=0.001, t_final=1.0, history="full")
+    assert max(handed) > 900
+    assert len(full["time"]) == 1001
