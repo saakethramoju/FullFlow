@@ -46,9 +46,6 @@ _active = [None]
 
 # Probe step as a fraction of the nominal step size.
 PROBE_FRACTION = 0.1
-# A look-ahead step takes one more Newton step from where the tolerance was met: its answer is
-# differenced over a tenth of a step, which magnifies what the tolerance leaves in it.
-POLISH = True
 # A step shorter than a probe step can measure its rates of change over a probe step; see
 # ``RateContext.long_step``. It does so once Newton could not solve it with backward
 # differences. With a number here it also does so from the start where the step is shorter
@@ -452,29 +449,43 @@ class RateContext:
         its weight: nothing at h = c, and little for a few times c, so that it stretches
         whatever the accepted point leaves open. The same c makes the changes of the probed
         rate turn about and shrink by c (3 h - c) / ((h - c) (2 h - c)) from one to the next,
-        with h the probe step, which is solved for c here. Each quantity is looked at by
-        itself, and the one whose rate turns about most strongly counts: a model can hold
-        such a feedback next to one that steadies the difference, whose changes keep their
-        direction. Changes too small to go by leave what was measured before. ``at`` is
-        the time of the point, which the measurement is kept with.
+        with h the probe step, which is solved for c here.
+
+        Only the quantities whose rates turn about are gone by: a model can hold such a
+        feedback next to one that steadies the difference, whose changes keep their
+        direction and would hide it. Among them each counts by how far its rate moved, so
+        that a rate that hardly moved, whose second change is as much what the tolerance
+        of the look-ahead left as anything, says next to nothing. Changes too small to go
+        by leave what was measured before. ``at`` is the time of the point, which the
+        measurement is kept with.
         """
         if not self.nominal_dt:
             return
         scale = np.maximum(np.abs(rates), floor)
-        ratio, measured, start = 0.0, False, 0
-        for shape in shapes:
-            stop = start + (int(np.prod(shape)) if shape else 1)
-            size = scale[start:stop]
-            counted = size > 0.0
-            before = first[start:stop][counted] / size[counted]
-            after = second[start:stop][counted] / size[counted]
-            start = stop
-            if not len(before) or not float(np.max(np.abs(before))) > _MEASURABLE:
-                continue
-            measured = True
-            ratio = max(ratio, -float(np.dot(after, before) / np.dot(before, before)))
-        if not measured:
+        counted = scale > 0.0
+        scale = np.where(counted, scale, 1.0)
+        before = np.where(counted, first / scale, 0.0)
+        after = np.where(counted, second / scale, 0.0)
+        if not len(before) or not float(np.max(np.abs(before))) > _MEASURABLE:
             return
+        turned, moved = -after * before, before * before
+        sizes = [int(np.prod(shape)) if shape else 1 for shape in shapes]
+        if len(sizes) == len(before):
+            # Every quantity is one number.
+            about = turned > 0.0
+            turned, moved = float(np.sum(turned[about])), float(np.sum(moved[about]))
+        else:
+            total_turned = total_moved = 0.0
+            start = 0
+            for size in sizes:
+                stop = start + size
+                part = float(np.sum(turned[start:stop]))
+                if part > 0.0:
+                    total_turned += part
+                    total_moved += float(np.sum(moved[start:stop]))
+                start = stop
+            turned, moved = total_turned, total_moved
+        ratio = turned / moved if moved > 0.0 else 0.0
         self.measured_at = at
         step = PROBE_FRACTION * self.nominal_dt
         self.feedback = 0.5 * step * (3.0 - math.sqrt(9.0 - 8.0 * ratio / (1.0 + ratio)))
@@ -662,7 +673,7 @@ class RateContext:
                         cache.store_previous_values()
                     step_solver.run_once(
                         t_new=t0 + i * sub, dt=sub, least_squares_settings=settings,
-                        state_settings=state_settings, commit=False, polish=POLISH,
+                        state_settings=state_settings, commit=False, ahead=True,
                     )
                     step_solver.discard_trial()
                 for key, base in bases.items():

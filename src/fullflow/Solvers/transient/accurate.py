@@ -74,6 +74,7 @@ class Control:
         self.peaks = None       # the largest size each unknown has had
         self.tight = None       # how closely substeps are solved
         self.barrier = None     # [a step too large to solve, accepted steps it still holds for]
+        self.judged_against = None      # what each unknown is judged against in the attempt at hand
         # What the run says when it ends: how many stretches could not be followed as closely as
         # asked, the first time that happened, and the least closely one of them was followed
         # (inf for one backward Euler step).
@@ -92,10 +93,25 @@ class Control:
         """More rows for a smaller error: each row cancels one more power of the step."""
         return int(min(max(math.ceil(-0.75 * math.log10(allowed)) + 1, 3), len(SUBSTEPS)))
 
+    def sizes(self, *points):
+        """What each unknown is judged against: the largest it has been, and not less than ``SMALL``."""
+        size = self.peaks
+        for point in points:
+            size = np.maximum(size, np.abs(point))
+        return np.maximum(size, self.SMALL * np.maximum(size, 1.0))
+
+    def fine(self):
+        """How far each unknown may still move where Newton stops on a substep of this attempt.
+
+        The tolerance of a substep is one on its rows, which can leave more in an unknown
+        than the answers are combined to reach: Newton goes on until its next step would
+        move no unknown by more than ``tight`` of what the unknown is judged against.
+        """
+        return None if self.judged_against is None else self.tight * self.judged_against
+
     def error(self, fine, coarse, start, allowed):
         """How many times the allowed error two answers for the unknowns differ by."""
-        size = np.maximum(self.peaks, np.maximum(np.abs(fine), np.abs(start)))
-        scale = np.maximum(size, self.SMALL * np.maximum(size, 1.0))
+        scale = self.sizes(fine, start)
         error = np.abs(fine - coarse) / (allowed * scale)
         if not np.all(np.isfinite(error)):
             return math.inf
@@ -129,6 +145,7 @@ class Control:
         smooth = route.smooth()
         start = route.mark()
         first = route.unknowns()
+        self.judged_against = self.sizes(first)
         table, errors = [], []
         accepted = False
         least = route.least()
@@ -450,7 +467,7 @@ class AccurateSteps:
                 tight = settings if control.tight >= settings.rtol else dataclasses.replace(
                     settings, rtol=control.tight)
                 try:
-                    self.last = self._substep(t_sub, h, tight)
+                    self.last = self._substep(t_sub, h, tight, fine=control.fine())
                     break
                 except SensorDataStop:
                     raise
@@ -469,11 +486,12 @@ class AccurateSteps:
 
         return least_substep(context_for(self.solver.network))
 
-    def _substep(self, t_sub, h, settings, long_rates=False):
+    def _substep(self, t_sub, h, settings, long_rates=False, fine=None):
         """One backward Euler substep, accepted: histories and rates move on, commands do not."""
         step = self.solver.step_solver
         diagnostics = step.run_once(t_new=t_sub, dt=h, least_squares_settings=settings,
-                                    state_settings=self.state_settings, commit=False, long_rates=long_rates)
+                                    state_settings=self.state_settings, commit=False, long_rates=long_rates,
+                                    fine=fine)
         step.accept_trial(commands=False)
         return diagnostics
 

@@ -1189,17 +1189,18 @@ class CompiledTransient:
             return None
         return self.buffers["held_out"][:self.consistency_rows].copy()
 
-    def difference_jacobian(self, x, rows, upper):
+    def difference_jacobian(self, x, rows, upper, shorter=1.0):
         """d rows / d x at ``x`` from differences of the compiled rows, or None.
 
         ``rows`` are the rows at ``x``. Each unknown takes the step of the
-        compiled step loop, so both make the same matrix.
+        compiled step loop, shortened by ``shorter`` as there, so both make the
+        same matrix.
         """
         x = np.asarray(x, dtype=float)
         jacobian = np.empty((len(rows), len(x)))
         probe = x.copy()
         for j in range(len(x)):
-            h = _DIFFERENCE * max(abs(x[j]), 1.0)
+            h = _DIFFERENCE * shorter * max(abs(x[j]), 1.0)
             if x[j] + h > upper[j]:
                 h = -h
             probe[j] = x[j] + h

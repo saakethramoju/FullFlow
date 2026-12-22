@@ -29,8 +29,10 @@ RESIDUALS, BUILDS = 0, 1
 HAS_PRIOR, HAS_LAST, HAS_LAST_DT, HAS_LAST_TIME, CONTROLS, HAS_OLDER, RECOVERY, FULL_HISTORY = range(8)
 # Positions in the ``trial`` numbers of one step attempt.
 # ``T_OVER`` is the time the step's rates are measured over when that is not the step; else 0.
+# ``T_FINE`` is not zero where the ``fine`` numbers say how far each unknown may still move.
+# ``T_SHORTER`` is what the difference step of a matrix is shortened by; 0 for not at all.
 (T_NEW, T_DT, T_RTOL, T_MODE, T_STATUS, T_CALLS, T_BUILDS, T_ITERATIONS, T_WHY, T_OVER, T_FIRST,
- T_POLISH) = range(12)
+ T_FINE, T_SHORTER) = range(13)
 # Where an attempt starts: the accepted point, a prediction from the last steps, or ``guess``.
 FROM_POINT, FROM_PREDICTION, FROM_GUESS = 0.0, 1.0, 2.0
 # How an attempt or a consistency solve ended.
@@ -95,8 +97,11 @@ def _jacobian(plan, x, jac):
     return True
 
 
-def _matrix(plan, x, r, upper, jac, probe, r_probe, tally):
-    """d rows / d x at ``x``, whose rows are ``r``: exact derivatives, or differences of the rows."""
+def _matrix(plan, x, r, upper, shorter, jac, probe, r_probe, tally):
+    """d rows / d x at ``x``, whose rows are ``r``: exact derivatives, or differences of the rows.
+
+    ``shorter`` is what the difference step is shortened by; see ``TransientStepSolve.shorter``.
+    """
     if plan.exact:
         return _jacobian(plan, x, jac)
     n, m = plan.n, plan.m
@@ -104,7 +109,7 @@ def _matrix(plan, x, r, upper, jac, probe, r_probe, tally):
         probe[j] = x[j]
     for j in drivers.passes(n):
         # The step of ``ColoredJacobian``, turned around at an upper bound.
-        h = _DIFFERENCE * max(abs(x[j]), 1.0)
+        h = _DIFFERENCE * shorter * max(abs(x[j]), 1.0)
         if x[j] + h > upper[j]:
             h = -h
         probe[j] = x[j] + h
@@ -302,6 +307,17 @@ def _predict(plan, x0, old_time, dt, prior, last, old_dt, last_time, flags, cont
     for j in drivers.passes(n):
         guess[j] = quadratic[j]
     return True
+
+
+def _next_step(plan, lu, piv, column, scaled, x, lower, upper, fine, dx, trial):
+    """Where the next Newton step leads, and how many times what ``fine`` allows it moves an unknown."""
+    if not _step(plan, lu, piv, column, scaled, dx):
+        return 0.0
+    moved = 0.0
+    for j in drivers.passes(plan.n):
+        trial[j] = min(max(x[j] + dx[j], lower[j]), upper[j])
+        moved = max(moved, abs(trial[j] - x[j]) / fine[j])
+    return moved
 
 
 def _scaled_norm(plan, r, row, scaled):
@@ -517,7 +533,7 @@ def run(plan, work):
                     if not abs(dt - model[DT]) <= 0.3 * model[DT]:
                         failed = True
                 else:
-                    if not _matrix(plan, x, r, upper, jac, trial, r_trial, extra):
+                    if not _matrix(plan, x, r, upper, 1.0, jac, trial, r_trial, extra):
                         failed = True
                     else:
                         counts[BUILDS] += 1
@@ -611,7 +627,7 @@ def run(plan, work):
                             rebuild = True
                     if rebuild:
                         # A fresh matrix at the current iterate.
-                        if not _matrix(plan, x, r, upper, jac, trial, r_trial, extra):
+                        if not _matrix(plan, x, r, upper, 1.0, jac, trial, r_trial, extra):
                             failed = True
                             break
                         counts[BUILDS] += 1
@@ -867,8 +883,8 @@ def _rescale(p, x, previous, dt, t_new, mask, model, matrix, lu, piv, column, ro
     return True
 
 
-def _model(p, x, r, dt, t_new, force, lower, upper, mask, previous, base, model, matrix, lu, piv, column,
-           row, raw, jac, trial, r_trial, tally, built):
+def _model(p, x, r, dt, t_new, force, shorter, lower, upper, mask, previous, base, model, matrix, lu, piv,
+           column, row, raw, jac, trial, r_trial, tally, built):
     """The iteration matrix for ``x``, as ``_engine_model`` chooses it; False when none can be made.
 
     ``built[0]`` says whether it was built at ``x``.
@@ -894,7 +910,7 @@ def _model(p, x, r, dt, t_new, force, lower, upper, mask, previous, base, model,
         if p.integrated_count >= 0 and _rescale(p, x, previous, dt, t_new, mask, model, matrix, lu, piv,
                                                  column, row, raw, jac):
             return True
-    if not _matrix(p, x, r, upper, jac, trial, r_trial, tally):
+    if not _matrix(p, x, r, upper, shorter, jac, trial, r_trial, tally):
         return False
     tally[1] += 1.0
     use_scale = model[HAS] != 0.0 and model[SCALE_TIME] == t_new
@@ -908,12 +924,14 @@ def _model(p, x, r, dt, t_new, force, lower, upper, mask, previous, base, model,
     return True
 
 
-def _solve(p, x, r, dt, t_new, rtol, first, polish, lower, upper, mask, previous, base, model, matrix, lu,
-           piv, column, row, raw, tally):
+def _solve(p, x, r, dt, t_new, rtol, first, check, fine, shorter, lower, upper, mask, previous, base, model,
+           matrix, lu, piv, column, row, raw, tally):
     """``newton_solve`` from ``x``, whose rows are ``r``; True with the solution and its rows in place.
 
-    ``first`` is what the starting point has to pass to be taken as it is. ``polish``, when
-    not zero, takes one more step from where the tolerance was met.
+    ``first`` is what the starting point has to pass to be taken as it is. Where ``check``
+    is not zero, ``fine`` says how far each unknown may still move, and Newton goes on from
+    where the tolerance was met as ``newton_solve`` does with its ``fine``. ``shorter`` is
+    what the difference step of a matrix is shortened by.
 
     ``tally`` gains the evaluations and matrices used and holds the iterations taken, why
     the solve failed, and whether it began with a matrix that was made elsewhere.
@@ -930,14 +948,15 @@ def _solve(p, x, r, dt, t_new, rtol, first, polish, lower, upper, mask, previous
     r_probe = drivers.zeros(m)
     built = drivers.zeros(1)
     converged = False
-    failed = not _model(p, x, r, dt, t_new, False, lower, upper, mask, previous, base, model, matrix, lu,
-                        piv, column, row, raw, jac, probe, r_probe, tally, built)
+    failed = not _model(p, x, r, dt, t_new, False, shorter, lower, upper, mask, previous, base, model, matrix,
+                        lu, piv, column, row, raw, jac, probe, r_probe, tally, built)
     here = built[0] != 0.0
     tally[4] = 0.0
     if not failed and not here:
         tally[4] = 1.0
     norm = 0.0
     iterations = 0
+    last = 0.0
     why = NO_MATRIX if failed else 0.0
     if not failed:
         norm = _scaled_norm(p, r, row, scaled)
@@ -981,6 +1000,13 @@ def _solve(p, x, r, dt, t_new, rtol, first, polish, lower, upper, mask, previous
                     if not here:
                         break
                 if converged:
+                    if check != 0.0 and not p.held:
+                        # What the rows did over this step, for the matrix, should Newton go on.
+                        last = 1.0
+                        for j in drivers.passes(n):
+                            dx[j] = trial[j] - x[j]
+                        for i in drivers.passes(m):
+                            change[i] = trial_scaled[i] - scaled[i]
                     for j in drivers.passes(n):
                         x[j] = trial[j]
                     for i in drivers.passes(m):
@@ -1018,8 +1044,8 @@ def _solve(p, x, r, dt, t_new, rtol, first, polish, lower, upper, mask, previous
                     rebuild = True
             if rebuild:
                 # A fresh matrix at the current iterate.
-                if not _model(p, x, r, dt, t_new, True, lower, upper, mask, previous, base, model, matrix,
-                              lu, piv, column, row, raw, jac, probe, r_probe, tally, built):
+                if not _model(p, x, r, dt, t_new, True, shorter, lower, upper, mask, previous, base, model,
+                              matrix, lu, piv, column, row, raw, jac, probe, r_probe, tally, built):
                     failed = True
                     why = NO_MATRIX
                     break
@@ -1029,29 +1055,59 @@ def _solve(p, x, r, dt, t_new, rtol, first, polish, lower, upper, mask, previous
             if not failed:
                 why = NOT_CONVERGED
             failed = True
-    if not failed and polish != 0.0:
-        # One more step from where the tolerance was met, kept where it brings the rows closer.
+    if not failed and check != 0.0:
+        # On from where the tolerance was met, while the next step moves an unknown by more
+        # than it may and by less than the step before.
+        following = drivers.zeros(n)
+        move = drivers.zeros(n)
         norm = _scaled_norm(p, r, row, scaled)
-        if norm > 0.0 and _step(p, lu, piv, column, scaled, dx):
-            for j in drivers.passes(n):
-                trial[j] = min(max(x[j] + dx[j], lower[j]), upper[j])
-            better = _rows(p, trial, r_trial, base)
+        size = _next_step(p, lu, piv, column, scaled, x, lower, upper, fine, move, trial)
+        if size > 1.0 and last != 0.0:
+            # What the rows did over the step that led here goes into the matrix first, as
+            # after every other step.
+            if _broyden(p, dx, change, matrix, lu, piv, column):
+                model[AGE] += 1.0
+            size = _next_step(p, lu, piv, column, scaled, x, lower, upper, fine, move, trial)
+        trial_norm = 0.0
+        smaller = 0.0
+        for further in drivers.passes(p.max_iterations):
+            if not size > 1.0:
+                break
+            good = _rows(p, trial, r_trial, base)
             tally[0] += 1.0
-            if better and not _finite(p, r_trial):
-                better = False
-            if better and not _scaled_norm(p, r_trial, row, trial_scaled) < norm:
-                better = False
-            if better:
-                for j in drivers.passes(n):
-                    x[j] = trial[j]
-                for i in drivers.passes(m):
-                    r[i] = r_trial[i]
-            else:
+            if good and not _finite(p, r_trial):
+                good = False
+            if good:
+                trial_norm = _scaled_norm(p, r_trial, row, trial_scaled)
+                if not trial_norm <= max(norm, rtol):
+                    good = False
+            if good:
+                if not p.held:
+                    for j in drivers.passes(n):
+                        dx[j] = trial[j] - x[j]
+                    for i in drivers.passes(m):
+                        change[i] = trial_scaled[i] - scaled[i]
+                    if _broyden(p, dx, change, matrix, lu, piv, column):
+                        model[AGE] += 1.0
+                smaller = _next_step(p, lu, piv, column, trial_scaled, trial, lower, upper, fine, move,
+                                     following)
+                if not smaller < size:
+                    good = False
+            if not good:
                 # The buffers end at the answer.
                 failed = not _rows(p, x, r, base)
                 tally[0] += 1.0
                 if failed:
                     why = NEEDS_PYTHON
+                break
+            for j in drivers.passes(n):
+                x[j] = trial[j]
+                trial[j] = following[j]
+            for i in drivers.passes(m):
+                r[i] = r_trial[i]
+                scaled[i] = trial_scaled[i]
+            norm = trial_norm
+            size = smaller
     tally[2] = iterations
     tally[3] = why
     return not failed
@@ -1078,7 +1134,11 @@ def attempt(plan, work):
     first = numbers[T_FIRST]
     if not first > 0.0:
         first = rtol
-    polish = numbers[T_POLISH]
+    check = numbers[T_FINE]
+    fine = drivers.numbers(work, "fine")
+    shorter = numbers[T_SHORTER]
+    if not shorter > 0.0:
+        shorter = 1.0
     inputs = drivers.numbers(work, "inputs")
     now = inputs[0]
     old_dt = inputs[4]
@@ -1167,8 +1227,8 @@ def attempt(plan, work):
             solved = False
             tally[3] = BAD_STEP
         if solved:
-            solved = _solve(plan.single, x, r, dt, t_new, rtol, first, polish, lower, upper, mask, previous, base,
-                            model, matrix, lu, piv, column, row, raw, tally)
+            solved = _solve(plan.single, x, r, dt, t_new, rtol, first, check, fine, shorter, lower, upper, mask,
+                            previous, base, model, matrix, lu, piv, column, row, raw, tally)
             if not solved and tally[4] != 0.0 and tally[3] != NEEDS_PYTHON:
                 # The matrix this solve began with was made elsewhere and led it away from the
                 # solution: it begins again at its start with a matrix made there, as
@@ -1180,8 +1240,8 @@ def attempt(plan, work):
                 tally[0] += 1.0
                 if solved and _finite(plan, r):
                     model[HAS] = 0.0
-                    solved = _solve(plan.single, x, r, dt, t_new, rtol, first, polish, lower, upper, mask, previous,
-                                    base, model, matrix, lu, piv, column, row, raw, tally)
+                    solved = _solve(plan.single, x, r, dt, t_new, rtol, first, check, fine, shorter, lower, upper,
+                                    mask, previous, base, model, matrix, lu, piv, column, row, raw, tally)
                     tally[2] += taken
                 else:
                     solved = False
@@ -1258,8 +1318,9 @@ def settle(plan, work):
             worst = max(worst, abs(r[i]))
         if worst > rtol:
             iterated = 1.0
-            solved = _solve(p, x, r, 0.0, 0.0, rtol, rtol, 0.0, lower, upper, mask, previous, base, model, matrix,
-                            lu, piv, column, row, raw, tally)
+            # No number of ``fine`` is read: a consistency solve ends where the tolerance is met.
+            solved = _solve(p, x, r, 0.0, 0.0, rtol, rtol, 0.0, lower, 1.0, lower, upper, mask, previous, base,
+                            model, matrix, lu, piv, column, row, raw, tally)
             if solved:
                 # Leave the buffers at the solution, not at the last trial point.
                 solved = _held(p, x, r, base)

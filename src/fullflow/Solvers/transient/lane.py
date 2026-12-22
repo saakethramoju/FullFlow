@@ -236,6 +236,9 @@ class Lane:
             self.now_slot = layout.find(self.memory, "now").offset
             self.dt_slot = layout.find(self.memory, "dt").offset
         self.h_slot = layout.find(rate_module_view(context), "h") if context is not None else None
+        # What components read as the step size.
+        self.dt_slots = np.array([slot.offset for key, slot in layout.slots.items()
+                                  if key[1] == "_transient_dt" and slot.buffer == "values"], dtype=np.intp)
         self.unknown_slots = np.array([layout.find(state, "_value").offset for state in compiled.unknowns])
         self.record_slots = [layout.find(self.recorder, f"value_{index}") for index in range(len(self.tracked))]
         self.types = []
@@ -320,7 +323,7 @@ class Lane:
             "outputs": np.zeros(4), "start": np.zeros(n), "x": np.zeros(n),
             "table": np.zeros((capacity, columns)),
             # One step attempt: what it is given and what it found.
-            "trial": np.zeros(12), "guess": np.zeros(n), "residual": np.zeros(m),
+            "trial": np.zeros(13), "guess": np.zeros(n), "residual": np.zeros(m), "fine": np.ones(n),
         }
         settle = self._settle_plan(stepping)
         if settle is not None:
@@ -799,6 +802,8 @@ class Lane:
         t = float(self.network.time.value)
         if not compiled.load(nominal_dt, every=False) or layout.soft_failed:
             return 0
+        # Components read the step size the loop takes, whatever the step before it was.
+        values[self.dt_slots] = nominal_dt
         context = self.rates
         if context is not None and self.h_slot is not None and context.h is not None:
             values[self.h_slot.offset] = context.h
@@ -1130,8 +1135,7 @@ class Lane:
                                           step._accepted_control_values,
                                           self._control_values(self.controls, values),
                                           step._older_step, lower, upper)
-                if not self._newton(x0 if guess is None else guess, t_new, dt, rtol, lower, upper,
-                                    polish=_polish()):
+                if not self._newton(x0 if guess is None else guess, t_new, dt, rtol, lower, upper, x0, True):
                     self.probe_reason = "newton"
                     return None
                 if entry is not None and not compiled.call_entry(entry):
@@ -1182,12 +1186,19 @@ class Lane:
             self._probe_entries[key] = found + (tuple(bases),)
         return found[0], found[1]
 
-    def _newton(self, start, t_new, dt, rtol, lower, upper, polish=False):
-        """Solve the step in the buffers from ``start``, as run_once does; False when it needs Python."""
+    def _newton(self, start, t_new, dt, rtol, lower, upper, accepted, ahead=False):
+        """Solve the step in the buffers from ``start``, as run_once does; False when it needs Python.
+
+        ``accepted`` are the unknowns of the point the step leaves, and ``ahead`` says that
+        it is a look-ahead step; see ``TransientStepSolve.fine``.
+        """
         from fullflow.Engine.newton import NewtonFailure, newton_solve
 
         compiled, cache, step = self.compiled, self.cache, self.step
         work = step.work_statistics
+        if self.rates is not None and self.h_slot is not None:
+            # The compiled equations read a rate taken over the step.
+            self.rates.stepped = True
 
         def fun(x):
             residual = compiled.residual(x)
@@ -1209,7 +1220,8 @@ class Lane:
         try:
             newton_solve(fun, start, rtol=rtol, lower=lower, upper=upper,
                          model_getter=model_getter, rebuild_cost=compiled.jacobian_cost,
-                         start_rtol=step.start_rtol(cache, dt, rtol), polish=polish)
+                         start_rtol=step.start_rtol(cache, dt, rtol),
+                         fine=step.fine(cache, dt, rtol, accepted, ahead))
         except NewtonFailure:
             return False
         finally:
@@ -1344,7 +1356,8 @@ class Lane:
                     values[self.h_slot.offset] = dt
                 if not compiled.call_entry(self.commands):
                     return None
-                if not self._newton(np.array(guess, dtype=float), t_new, dt, rtol, lower, upper):
+                if not self._newton(np.array(guess, dtype=float), t_new, dt, rtol, lower, upper,
+                                    values[self.unknown_slots]):
                     return None
                 if not compiled.call_entry(self.inputs):
                     return None
@@ -1856,12 +1869,6 @@ def _copy_model(model):
     else:
         copied.updates = list(model.updates)
     return copied
-
-
-def _polish():
-    from fullflow.Solvers import rates
-
-    return rates.POLISH
 
 
 def rate_module_view(context):

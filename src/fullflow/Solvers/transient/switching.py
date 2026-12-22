@@ -15,6 +15,7 @@ import math
 import numpy as np
 
 from fullflow.Solvers import rates as rate_module
+from fullflow.Solvers.transient import operations as _operations
 from fullflow.Solvers.transient.operations import ORDINARY as _ORDINARY
 from fullflow.Solvers.state_copy import field_names
 from fullflow.System.State import State
@@ -294,20 +295,23 @@ class Switching:
         self.lane.put("flags", flags)
 
     # ---- One attempt -----------------------------------------------------------------
-    def _attempt(self, t_new, dt, rtol, guess=None, plain=False, polish=False, long=False):
+    def _attempt(self, t_new, dt, rtol, guess=None, plain=False, ahead=False, long=False, fine=None):
         """Solve an uncommitted step from the accepted point; False when it did not converge.
 
         With an accuracy to keep, the step is taken as that needs, unless ``plain`` asks
         for the one backward Euler step itself. A step shorter than a probe step may be
         solved with its rates measured over a probe step, as ``TransientStepSolve.run_once``
         does: once Newton cannot solve it with backward differences, or before them where
-        the step is too short for rates that feed back.
+        the step is too short for rates that feed back. ``ahead`` and ``fine`` are those of
+        ``TransientStepSolve.run_once``.
         """
         if self.accuracy is not None and not plain:
             return self._accurate_attempt(t_new, dt, rtol)
+        if fine is None:
+            fine = self._fine(dt, rtol, ahead)
         span = self._long_step(dt) if self.accuracy is None or long else None
         if span is None:
-            return self._solve(t_new, dt, rtol, guess, polish=polish)
+            return self._solve(t_new, dt, rtol, guess, fine=fine)
         lane = self.lane
         values = lane.compiled.buffers["values"]
         if lane.rates.due():
@@ -323,7 +327,7 @@ class Switching:
                 for history, known in self.histories:
                     values[history.offset:history.offset + history.size] -= (
                         (over - dt) * values[known.offset:known.offset + known.size])
-            solved = self._solve(t_new, dt, rtol, guess, over, polish)
+            solved = self._solve(t_new, dt, rtol, guess, over, fine)
             self.counts = counts = tuple(a + b for a, b in zip(counts, self.counts))
             if solved:
                 if over:
@@ -356,21 +360,23 @@ class Switching:
             return None
         return span
 
-    def _solve(self, t_new, dt, rtol, guess=None, over=0.0, polish=False):
+    def _solve(self, t_new, dt, rtol, guess=None, over=0.0, fine=None):
         """One compiled attempt; ``over`` is the time its rates are measured over when not ``dt``.
 
-        ``polish`` takes one more Newton step from where the tolerance was met, for a
-        look-ahead step, whose answer is differenced.
+        ``fine``, when given, is how far each unknown may still move where Newton stops.
         """
         lane = self.lane
         compiled, step = lane.compiled, lane.step
         self._context(dt, False)
         self.why = None
-        numbers = np.zeros(12)
+        numbers = np.zeros(13)
         numbers[stepping.T_NEW], numbers[stepping.T_DT], numbers[stepping.T_RTOL] = t_new, dt, rtol
+        numbers[stepping.T_SHORTER] = self._shorter(dt)
         numbers[stepping.T_OVER] = over
         numbers[stepping.T_FIRST] = self._first(dt, rtol)
-        numbers[stepping.T_POLISH] = float(polish)
+        if fine is not None:
+            numbers[stepping.T_FINE] = 1.0
+            lane.put("fine", fine)
         numbers[stepping.T_MODE] = stepping.FROM_PREDICTION
         if guess is not None and guess.shape == self.lower.shape and np.all(np.isfinite(guess)) \
                 and np.all(guess >= self.lower) and np.all(guess <= self.upper):
@@ -430,6 +436,25 @@ class Switching:
         flags[stepping.CONTROLS] = 1.0
         lane.put("inputs", inputs)
         lane.put("flags", flags)
+
+    def _fine(self, dt, rtol, ahead=False):
+        """``TransientStepSolve.fine`` for the compiled attempt, from the accepted point in the buffers."""
+        lane = self.lane
+        nominal = lane.step.nominal_dt
+        if not _operations.FINE or not nominal or not dt < _ORDINARY * nominal:
+            return None
+        if not ahead and not lane.plan.holds_step:
+            return None
+        x = lane.compiled.buffers["values"][lane.unknown_slots]
+        return (rtol * dt / nominal) * np.maximum(np.abs(x), 1.0)
+
+    def _shorter(self, dt):
+        """``TransientStepSolve.shorter`` for the compiled attempt."""
+        lane = self.lane
+        nominal = lane.step.nominal_dt
+        if not _operations.FINE or not nominal or not dt < _ORDINARY * nominal or not lane.plan.holds_step:
+            return 1.0
+        return max(dt / nominal, _operations.SHORTEST_DIFFERENCE)
 
     def _first(self, dt, rtol):
         """``TransientStepSolve.start_rtol`` for the compiled attempt; 0.0 is the tolerance itself."""
@@ -656,7 +681,7 @@ class Switching:
                 # The matrix of the last probe of this size under the same commands.
                 self._recall_model(k)
             # A probe is a difference over backward Euler steps, whatever the accuracy of the run.
-            if not self._attempt(t0 + dt, dt, rtol, plain=True, polish=rate_module.POLISH):
+            if not self._attempt(t0 + dt, dt, rtol, plain=True, ahead=True):
                 raise Leave("a rate probe did not converge: " + self.why)
             self.probe_models[k] = ((t0, h0), self._save_arrays(self._MODEL))
             self.mode_models[(self._mode(), k)] = self.probe_models[k][1]
@@ -1322,7 +1347,7 @@ class Switching:
             self._forget()
             t_sub = end if index == count - 1 else now + (index + 1) * h
             before = self._save() if control.tight < rtol else None
-            solved = self._counted(self._attempt(t_sub, h, control.tight, plain=True))
+            solved = self._counted(self._attempt(t_sub, h, control.tight, plain=True, fine=control.fine()))
             while not solved and before is not None and control.tight < rtol \
                     and self.why in (_WHY[stepping.NO_DESCENT], _WHY[stepping.NOT_CONVERGED]):
                 # Newton stops where rounding stops it. Substeps are then solved as closely
@@ -1331,7 +1356,7 @@ class Switching:
                 self._restore(before)
                 self._restore_arrays(start[1])
                 self._forget()
-                solved = self._counted(self._attempt(t_sub, h, control.tight, plain=True))
+                solved = self._counted(self._attempt(t_sub, h, control.tight, plain=True, fine=control.fine()))
             if not solved:
                 return False
             if not compiled.call_entry(self.substep):

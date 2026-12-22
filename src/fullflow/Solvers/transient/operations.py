@@ -62,6 +62,11 @@ class StepDiagnostics:
 
 # A step at least this part of the run's step size is one of ordinary length.
 ORDINARY = 0.7
+# Whether a step shorter than that is also held to how far its unknowns still move, and has
+# the difference step of its matrix shortened; see ``TransientStepSolve.fine`` and ``shorter``.
+FINE = True
+# The least a difference step is shortened to: a millionth, the shortest step of a run in ``dt``.
+SHORTEST_DIFFERENCE = 1.0e-6
 
 _READS_DT = {}
 
@@ -842,14 +847,16 @@ class TransientStepSolve:
         trial_guess: np.ndarray | None = None,
         event_jacobian_seed=None,
         long_rates: bool = True,
-        polish: bool = False,
+        ahead: bool = False,
+        fine: np.ndarray | None = None,
     ) -> StepDiagnostics:
         """Solve an implicit timestep; optionally defer acceptance for event checks.
 
         A step shorter than a probe step may be solved with its rates of change measured over
         a probe step; see ``RateContext.long_step``. ``long_rates`` False leaves that out, for
-        the substeps of a step of a chosen accuracy. ``polish`` takes one more Newton step
-        from where the tolerance was met, for a look-ahead step, whose answer is differenced.
+        the substeps of a step of a chosen accuracy. ``ahead`` says that this is a look-ahead
+        step, whose answer is differenced, and ``fine`` how far each unknown may still move
+        where Newton stops, in place of what ``self.fine`` gives for the step; see there.
         """
         rates = self.network.__dict__.get("_rate_context")
         span = None
@@ -860,7 +867,7 @@ class TransientStepSolve:
         if engine_enabled():
             options = dict(t_new=t_new, dt=dt, least_squares_settings=least_squares_settings,
                            state_settings=state_settings, commit=commit, trial_guess=trial_guess,
-                           polish=polish)
+                           ahead=ahead, fine=fine)
             diagnostics = (self._engine_steps(options) if span is None
                            else self._short_step(options, rates, span))
             if diagnostics is not None:
@@ -1201,7 +1208,8 @@ class TransientStepSolve:
             rescaled = None if self._holds_step(cache) else self._engine_rescaled(cache, model, x, r, dt, key)
             if rescaled is not None:
                 return rescaled, False
-        jacobian = self._compiled_jacobian(x, r, cache)
+        shorter = self.shorter(cache, dt)
+        jacobian = self._compiled_jacobian(x, r, cache, shorter)
         if jacobian is None and self._on_buffers:
             # A solve that must leave the network alone does not evaluate it in Python.
             from fullflow.Engine.newton import NewtonFailure
@@ -1224,7 +1232,7 @@ class TransientStepSolve:
                 found = probe(trial, k)
                 return None if self._last_debug_error is not None else found
 
-            jacobian = colored[1].build(self.residual, x, r, lower, upper, probe=rows)
+            jacobian = colored[1].build(self.residual, x, r, lower, upper, probe=rows, shorter=shorter)
             self._compiled_stale = True
             self._compiled_last = False
         self.work_statistics["newton_jacobian_builds"] += 1
@@ -1258,6 +1266,38 @@ class TransientStepSolve:
         if not nominal or not dt < ORDINARY * nominal or not self._holds_step(cache):
             return None
         return rtol * dt / nominal
+
+    def fine(self, cache, dt, rtol, x, ahead=False):
+        """How far each unknown may still move where Newton stops on a step from ``x``, or None.
+
+        The tolerance of a step is one on its rows. Where the equations hold the step size
+        in a rate, a row's largest entry grows as the step shrinks and says ever less about
+        the row's unknown, and what is left in an unknown is divided by the step where a rate
+        is taken over it. A step far shorter than ``dt`` of such a model, and every look-ahead
+        step (``ahead``), whose answers are differenced, is solved until Newton's next step
+        would move no unknown by more than ``rtol`` of its size, less in the proportion of
+        the step to ``dt``; see ``newton_solve``. A step of ordinary length is not held to this.
+        """
+        nominal = self.nominal_dt
+        if not FINE or not nominal or not dt < ORDINARY * nominal:
+            return None
+        if not ahead and not self._holds_step(cache):
+            return None
+        return (rtol * dt / nominal) * np.maximum(np.abs(np.asarray(x, dtype=float)), 1.0)
+
+    def shorter(self, cache, dt):
+        """What the difference step of a matrix is shortened by on a step of ``dt``; 1.0 for not at all.
+
+        Where the equations hold the step size in a rate, a change of an unknown changes the
+        rate by that change over the step. On a step far shorter than ``dt``, a difference step
+        of the usual length would change the rate by far more than it varies along the run,
+        and the matrix would describe rows that are nowhere near the step's. The difference
+        step is shortened in the proportion of the step to ``dt``.
+        """
+        nominal = self.nominal_dt
+        if not FINE or not nominal or not dt < ORDINARY * nominal or not self._holds_step(cache):
+            return 1.0
+        return max(dt / nominal, SHORTEST_DIFFERENCE)
 
     def _holds_step(self, cache):
         """Whether the equations hold the step size other than as the time States are integrated over.
@@ -1298,7 +1338,7 @@ class TransientStepSolve:
         self._compiled_last = False
         return self.residual(x)
 
-    def _compiled_jacobian(self, x, r, cache):
+    def _compiled_jacobian(self, x, r, cache, shorter=1.0):
         """The Jacobian at ``x`` from compiled code, as the compiled step loop makes it, or None."""
         compiled = self._active_compiled
         if compiled is None or self._compiled_stale:
@@ -1311,7 +1351,7 @@ class TransientStepSolve:
             jacobian = None if result is None else result[1]
         else:
             before = self.work_statistics["residual_calls"]
-            jacobian = compiled.difference_jacobian(x, r, cache.upper_bound_array())
+            jacobian = compiled.difference_jacobian(x, r, cache.upper_bound_array(), shorter)
             self.work_statistics["residual_calls"] = before + len(x)
             # Leave the buffers at ``x``, where the caller's rows were evaluated.
             if jacobian is not None and compiled.residual(x) is None:
@@ -1452,7 +1492,7 @@ class TransientStepSolve:
         return None
 
     def _engine_run_once(self, *, t_new, dt, least_squares_settings, state_settings, commit, trial_guess,
-                         polish=False):
+                         ahead=False, fine=None):
         """Modified Newton on the scheduled residual; None hands the step to the general solver."""
         from fullflow.Engine.newton import NewtonFailure, newton_solve
         from fullflow.Engine.runtime import compiled_program
@@ -1530,10 +1570,15 @@ class TransientStepSolve:
                 return made
 
             def solve():
+                # What the step is held to is settled once its rows were evaluated: only then is
+                # it known whether they read a rate taken over the step.
+                rows = fun(start)
+                rtol = least_squares_settings.rtol
                 return newton_solve(
-                    fun, start, rtol=least_squares_settings.rtol, lower=lower, upper=upper,
+                    fun, start, rtol=rtol, lower=lower, upper=upper, r_start=rows,
                     model_getter=model_getter, rebuild_cost=rebuild_cost,
-                    start_rtol=self.start_rtol(cache, dt, least_squares_settings.rtol), polish=polish,
+                    start_rtol=self.start_rtol(cache, dt, rtol),
+                    fine=self.fine(cache, dt, rtol, x0, ahead) if fine is None else fine,
                 )
 
             try:

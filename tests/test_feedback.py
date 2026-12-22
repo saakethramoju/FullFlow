@@ -14,6 +14,7 @@ import pytest
 
 from fullflow import Balance, Component, Network, Sequence, State, Transient
 from fullflow.Engine import runtime
+from fullflow.Solvers import rates
 
 REACH, CURVE, RAMP = 2.0e-4, 5.0e-5, 4.0
 DT, KEPT = 0.05, 0.3
@@ -176,3 +177,49 @@ def test_the_rates_at_a_switch_are_the_same_on_both_routes(monkeypatch):
     python = tracks(solve(sled(-0.01 * DT))[1])
     assert np.array_equal(compiled[0], python[0])
     assert compiled[1] == pytest.approx(python[1], rel=1e-6)
+
+
+@pytest.mark.parametrize("accuracy", [1e-3, 1e-5, 1e-7])
+@pytest.mark.parametrize("left", [None, 0.6 * DT])
+def test_steps_of_a_chosen_accuracy_are_the_same_on_both_routes(monkeypatch, accuracy, left):
+    """A substep is solved until its unknowns no longer move by anything the answers are combined to reach.
+
+    The large momentum makes the largest entry of the Balance's row say little about its
+    unknown: solved to the tolerance on the rows alone, the two routes stopped at different
+    points, and what they left decided which steps were taken.
+    """
+    pytest.importorskip("llvmlite")
+    found = {}
+    for compiled in (True, False):
+        monkeypatch.setattr(runtime, "COMPILED", compiled)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            solver, result = solve(sled(left), accuracy=accuracy)
+        work = solver.work_statistics
+        found[compiled] = (tracks(result), work["implicit_step_calls"], work.get("accuracy_missed_steps", 0))
+    assert found[True][1:] == found[False][1:]
+    assert np.array_equal(found[True][0][0], found[False][0][0])
+    assert found[True][0][1][1:] == pytest.approx(found[False][0][1][1:], rel=1e-6)
+
+
+def test_a_rate_that_hardly_moved_does_not_decide_the_feedback():
+    """Each rate counts by how far it moved: the second change of one that hardly did is mostly what a tolerance left."""
+    context = rates.context_for(Network("Empty"), create=True)
+    context.nominal_dt = 0.1
+    step = rates.PROBE_FRACTION * context.nominal_dt
+
+    def feedback(first, second):
+        context.feedback = None
+        count = len(first)
+        context.closing(np.array(first), np.array(second), np.ones(count), np.zeros(count), 0.0, [()] * count)
+        return context.feedback
+
+    alone = feedback([1e-2], [-1.7e-4])
+    assert alone == pytest.approx(step * 0.017 * 2.0 / 3.0, rel=0.05)
+    # A rate that moved a thirtieth as far and came back by more than it went.
+    assert feedback([1e-2, 3e-4], [-1.7e-4, -3.6e-4]) == pytest.approx(alone, rel=0.1)
+    # One that steadies its difference is left out, however far it moved.
+    assert feedback([1e-2, 5e-2], [-1.7e-4, 2e-2]) == pytest.approx(alone, rel=1e-12)
+    # Nothing turns about: no feedback. Changes too small to go by: nothing is measured.
+    assert feedback([1e-2], [1e-3]) == 0.0
+    assert feedback([1e-6], [-1e-6]) is None

@@ -163,15 +163,18 @@ class ColoredJacobian:
         self.sparse = n > DENSE_LIMIT
 
     def build(self, fun, x: np.ndarray, r0: np.ndarray, lower: np.ndarray, upper: np.ndarray,
-              probe=None):
-        """``probe(trial, k)``, when given, evaluates the probe of color ``k`` in place of ``fun``."""
+              probe=None, shorter=1.0):
+        """``probe(trial, k)``, when given, evaluates the probe of color ``k`` in place of ``fun``.
+
+        ``shorter`` is what the difference step is shortened by; see ``TransientStepSolve.shorter``.
+        """
         n = len(x)
         if self.sparse:
             entries, row_index, column_index = [], [], []
         else:
             jac = np.zeros((len(r0), n))
         for k, group in enumerate(self.colors):
-            h = _STEP * np.maximum(np.abs(x[group]), 1.0)
+            h = _STEP * shorter * np.maximum(np.abs(x[group]), 1.0)
             forward = x[group] + h
             flip = forward > upper[group]
             h = np.where(flip, -h, h)
@@ -213,7 +216,7 @@ SINGLE_ITERATIONS = 40
 
 
 def newton_solve(fun, x_start, *, model_getter, rtol, lower, upper, max_iterations=12,
-                 r_start=None, rebuild_cost=1, start_rtol=None, polish=False):
+                 r_start=None, rebuild_cost=1, start_rtol=None, fine=None):
     """Iterate from ``x_start``; ``model_getter(x, r, force)`` returns (JacobianModel, built).
 
     Between builds the matrix receives Broyden updates from accepted iterates.
@@ -224,8 +227,13 @@ def newton_solve(fun, x_start, *, model_getter, rtol, lower, upper, max_iteratio
     failed step is backtracked. Returns (x, r, iterations, builds); the network
     holds the evaluation of ``x`` on return. Raises NewtonFailure otherwise.
     ``start_rtol``, when given, is what the starting point has to pass to be taken as it is.
-    ``polish`` takes one more step from where the tolerance was met and keeps it where it
-    brings the rows closer, for an answer that is differenced afterwards.
+
+    The tolerance is one on the rows, each against the largest entry of its row of the
+    matrix. ``fine``, when given, says how far each unknown may still move: Newton then
+    goes on from where the tolerance was met while its next step would move an unknown
+    by more than that, as long as each step is smaller than the one before and leaves
+    the rows within the tolerance. It is given where an answer is differenced or combined
+    afterwards, and where a row's largest entry says little about its unknown.
     """
     x = np.array(x_start, dtype=float)
     r = fun(x) if r_start is None else r_start
@@ -235,17 +243,41 @@ def newton_solve(fun, x_start, *, model_getter, rtol, lower, upper, max_iteratio
     builds = int(here)
     scaled = r / model.row_scale
     norm = float(np.max(np.abs(scaled))) if len(scaled) else 0.0
-    def finish(x, r, scaled, norm, iterations):
-        if polish and norm > 0.0:
-            dx = model.step(scaled)
-            if np.all(np.isfinite(dx)):
-                trial = np.clip(x + dx, lower, upper)
-                r_trial = fun(trial)
-                if (r_trial is not None and np.all(np.isfinite(r_trial))
-                        and float(np.max(np.abs(r_trial / model.row_scale))) < norm):
-                    return trial, r_trial, iterations, builds
+    def next_step(x, scaled):
+        """Where the next step leads, and how many times what ``fine`` allows it moves an unknown."""
+        dx = model.step(scaled)
+        if not np.all(np.isfinite(dx)):
+            return x, 0.0
+        trial = np.clip(x + dx, lower, upper)
+        return trial, float(np.max(np.abs(trial - x) / fine, initial=0.0))
+
+    def finish(x, r, scaled, norm, iterations, last=None):
+        if fine is None:
+            return x, r, iterations, builds
+        trial, size = next_step(x, scaled)
+        if size > 1.0 and last is not None:
+            # What the rows did over the step that led here goes into the matrix first, as
+            # after every other step.
+            model.broyden(*last)
+            trial, size = next_step(x, scaled)
+        for _ in range(max_iterations):
+            if not size > 1.0:
+                break
+            r_trial = fun(trial)
+            good = r_trial is not None and np.all(np.isfinite(r_trial))
+            if good:
+                trial_scaled = r_trial / model.row_scale
+                trial_norm = float(np.max(np.abs(trial_scaled))) if len(trial_scaled) else 0.0
+                good = trial_norm <= max(norm, rtol)
+            if good:
+                model.broyden(trial - x, trial_scaled - scaled)
+                following, smaller = next_step(trial, trial_scaled)
+                good = smaller < size
+            if not good:
                 # The network holds the evaluation of the answer on return.
                 r = fun(x)
+                break
+            x, r, scaled, norm, trial, size = trial, r_trial, trial_scaled, trial_norm, following, smaller
         return x, r, iterations, builds
 
     if norm <= (rtol if start_rtol is None else start_rtol):
@@ -274,7 +306,8 @@ def newton_solve(fun, x_start, *, model_getter, rtol, lower, upper, max_iteratio
                 trial_scaled = r_trial / model.row_scale
                 trial_norm = float(np.max(np.abs(trial_scaled))) if len(trial_scaled) else 0.0
                 if trial_norm <= rtol:
-                    return finish(trial, r_trial, trial_scaled, trial_norm, iterations)
+                    return finish(trial, r_trial, trial_scaled, trial_norm, iterations,
+                                  (trial - x, trial_scaled - scaled))
                 if trial_norm < norm:
                     moved = True
                     break

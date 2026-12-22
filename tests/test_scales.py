@@ -206,3 +206,134 @@ def test_a_model_that_reads_a_rate_has_its_matrix_made_anew(monkeypatch):
     assert solver.step_solver.engine_statistics["rescales"] == 0
     # The unknown is the rate it is defined to equal at every kept point.
     assert found["y"][1:] == pytest.approx(found["rate"][1:], rel=1e-5)
+
+
+class Faster(Component):
+    def __init__(self, name, network, x, gain, x_dot=None):
+        self.setup()
+
+    def evaluate_states(self):
+        self.x_dot.value = -3.0 * self.x.value * (1.0 + self.gain.value)
+
+    @property
+    def dynamics(self):
+        return [(self.x, self.x_dot)]
+
+
+class Late:
+    def __init__(self, when):
+        self.when = when
+
+    def __call__(self, t, gain):
+        return 0.5 if t > self.when else gain
+
+
+@pytest.mark.parametrize("left", [1e-2, 1e-5, 1e-7])
+def test_an_unknown_defined_as_a_rate_is_that_rate_at_the_end_of_a_very_short_step(route, left):
+    """A switch located ``left`` seconds before a kept time leaves a step that long."""
+    network = Network("Meter")
+    x, gain, y = State(2.0), State(0.0), State(-24.0)
+    Sequence("Switch", network, target=gain, inputs=[gain], function=Late(0.3 - left), event=True)
+    Faster("Decay", network, x=x, gain=gain)
+    power = x * x
+    Balance("Meter", network, variable=y, function=y - power.derivative)
+    network.track("y", y)
+    network.track("rate", power.derivative)
+    solver, t, found = tracks(network, 1.0)
+    assert found["y"][1:] == pytest.approx(found["rate"][1:], rel=1e-5)
+
+
+@pytest.mark.parametrize("left", [0.6, 1e-4, 1e-5])
+@pytest.mark.parametrize("sign", [-1.0, 1.0])
+def test_a_rate_that_feeds_back_is_right_at_the_end_of_a_very_short_step(route, sign, left):
+    """shift = sign * (c a + d a a), a the rate of momentum + shift: a lag (-1) or the sled (+1).
+
+    The switch is located ``left`` steps before the kept time 0.3. With the lag the step that
+    is left has a solution, however short it is, and a matrix made with a difference step of
+    the usual length says nothing about it.
+    """
+    network = Network("Sled")
+    momentum, clock, command, shift = State(1000.0), State(0.0), State(0.0), State(0.0)
+    Sequence("Boost", network, target=command, inputs=[clock, command], function=Boost(0.3 - left * DT), event=True)
+    body = Sled("Sled", network, momentum=momentum, clock=clock, command=command)
+    acceleration = (momentum + shift).derivative
+    Balance("Shift", network, variable=shift,
+            function=shift - sign * (2.0e-4 * acceleration + 5.0e-5 * acceleration * acceleration))
+    network.track("acceleration", acceleration)
+    network.track("force", body.force)
+    network.track("shift", shift)
+    solver, t, found = tracks(network, 0.6)
+    a, force, moved = found["acceleration"], found["force"], found["shift"]
+    after = t >= 0.3 - 1e-9
+    # Where the acceleration has to be: the force and the lag of the shift, which rises 1.5 times as fast.
+    expected = force + sign * (2.0e-4 + 1.0e-4 * force) * 6.0
+    assert a[after] == pytest.approx(expected[after], rel=0.01)
+    # The Balance as it is written, at every kept point from there on.
+    assert np.max(np.abs(moved - sign * (2.0e-4 * a + 5.0e-5 * a * a))[after]) < 1e-6
+
+
+def test_plain_steps_read_their_own_step_size_after_a_step_taken_in_python(monkeypatch):
+    """A component that reads ``self.dt`` reads the step of the loop, not of the step before it."""
+    pytest.importorskip("llvmlite")
+    from fullflow.Solvers.transient.switching import Leave, Switching
+
+    compiled_solve = Switching._solve
+    left = []
+
+    def no_short_step(self, t_new, dt, rtol, *arguments, **options):
+        if dt < 0.5 * DT:
+            left.append(dt)
+            raise Leave("a short step is taken in Python")
+        return compiled_solve(self, t_new, dt, rtol, *arguments, **options)
+
+    monkeypatch.setattr(Switching, "_solve", no_short_step)
+    solver, t, found = tank(TankWithStep)
+    assert left
+    over = np.abs(found["meter"][1:] - found["level"][1:] * (1.0 + np.diff(t)))
+    none = np.abs(found["meter"][1:] - found["level"][1:])
+    assert np.max(np.minimum(over, none)) < 1e-6
+
+
+def test_a_first_solve_decides_as_its_repeats_do_what_its_steps_are_held_to():
+    """The sled, solved, restored and solved again without ``initialize()``: the same numbers."""
+    pytest.importorskip("llvmlite")
+    network = Network("Sled")
+    momentum, clock, command, shift = State(1000.0), State(0.0), State(0.0), State(0.0)
+    Sequence("Boost", network, target=command, inputs=[clock, command], function=Boost(0.3 - 5.3e-4), event=True)
+    body = Sled("Sled", network, momentum=momentum, clock=clock, command=command)
+    acceleration = (momentum + shift).derivative
+    Balance("Shift", network, variable=shift,
+            function=shift - 2.0e-4 * acceleration - 5.0e-5 * acceleration * acceleration)
+    network.track("acceleration", acceleration)
+    network.track("shift", shift)
+    solver = Transient(network)
+    start = network.snapshot()
+    runs = []
+    for _ in range(3):
+        network.restore(start)
+        result = solver.solve(dt=DT, t_final=0.5, history="tracked")
+        runs.append({name: np.asarray(entry["values"], dtype=float) for name, entry in result["tracked"].items()})
+    for name in runs[0]:
+        assert np.array_equal(runs[0][name], runs[1][name])
+        assert np.array_equal(runs[1][name], runs[2][name])
+
+
+@pytest.mark.parametrize("accuracy", [None, 1e-5])
+def test_steps_that_are_held_more_closely_stay_on_compiled_code(accuracy):
+    """Look-ahead steps, a very short step and the substeps of a chosen accuracy: none is handed to Python."""
+    pytest.importorskip("llvmlite")
+    network = Network("Sled")
+    momentum, clock, command, shift = State(1000.0), State(0.0), State(0.0), State(0.0)
+    Sequence("Boost", network, target=command, inputs=[clock, command], function=Boost(0.3 - 1e-4 * DT), event=True)
+    body = Sled("Sled", network, momentum=momentum, clock=clock, command=command)
+    acceleration = (momentum + shift).derivative
+    Balance("Shift", network, variable=shift,
+            function=shift + 2.0e-4 * acceleration + 5.0e-5 * acceleration * acceleration)
+    network.track("acceleration", acceleration)
+    solver = Transient(network)
+    solver.initialize()
+    options = {} if accuracy is None else {"accuracy": accuracy}
+    solver.solve(dt=DT, t_final=0.5, history="tracked", **options)
+    special = solver._cache().__dict__["_plain_steps"][1].special
+    assert special is not None and special.leaves == {}
+    assert solver.step_solver.work_statistics["scipy_solves"] == 0
