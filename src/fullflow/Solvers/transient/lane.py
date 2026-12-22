@@ -26,6 +26,7 @@ from fullflow.Engine.newton import SINGLE_ITERATIONS
 from fullflow.System.State import State, is_state_like
 
 from .blocks import StepBlock, TrackedBlock, derived_states, record_sources, slot_value
+from .operations import rest_after
 
 
 # Runs of plain steps use the compiled buffers; False solves every step in the general way.
@@ -99,6 +100,9 @@ class Lane:
         self._checked_entries = None
         self._probe_entries = {}
         self.probe_reason = None
+        # Tries in a row that took no step, whether this call tried, and the steps Python then
+        # takes untried; see ``operations.TRIES``.
+        self.failed, self.tried, self.rest = 0, False, 0
         self.cache = cache
         self.compiled = compiled
         self.network = solver.network
@@ -509,6 +513,14 @@ class Lane:
         self.sensor_events = False
         if not ENABLED:
             return 0
+        if self.rest:
+            # The code took none of the last steps it was tried on; see ``operations.TRIES``.
+            self.rest -= 1
+            return 0
+        if self.step._rest:
+            # Its rows handed their points to Python at the last steps: Python takes this one.
+            return 0
+        self.tried = False
         context = self.rates
         saved = (context.trial, context.h) if context is not None else None
         if saved is not None and not saved[0] and saved[1] is not None:
@@ -540,6 +552,11 @@ class Lane:
         finally:
             if not taken and saved is not None:
                 context.trial, context.h = saved
+        if taken:
+            self.failed = 0
+        elif self.tried:
+            self.failed += 1
+            self.rest = rest_after(self.failed)
         return taken
 
     def _ready_special(self, nominal_dt, state_settings):
@@ -617,6 +634,7 @@ class Lane:
         t = float(network.time.value)
         if not compiled.load(nominal_dt, every=False) or compiled.layout.soft_failed:
             return 0
+        self.tried = True
         context = self.rates
         if context is not None and self.h_slot is not None:
             values[self.h_slot.offset] = context.h
@@ -809,6 +827,7 @@ class Lane:
         t = float(self.network.time.value)
         if not compiled.load(nominal_dt, every=False) or layout.soft_failed:
             return 0
+        self.tried = True
         # Components read the step size the loop takes, whatever the step before it was.
         values[self.dt_slots] = nominal_dt
         context = self.rates
@@ -1253,6 +1272,7 @@ class Lane:
         second solve on. A script that solves once would spend more on making
         that code than the search takes.
         """
+        self.failed = self.rest = 0
         if not self.events or self.instant is not None or self.instant_tried or history is self.first_history:
             return
         self.instant_tried = True

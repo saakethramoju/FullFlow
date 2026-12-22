@@ -8,13 +8,18 @@ and the difference between views and copies.
 
 from __future__ import annotations
 
+import array
 import ast
 import bisect
 import builtins
+import cmath
+import collections
 import ctypes
+import functools
 import math
 import numbers
 import operator
+import sys
 import types
 import warnings
 
@@ -22,8 +27,14 @@ import numpy as np
 from llvmlite import ir
 
 from .emit import D, DP, I1, I32, I64, Array, Scalar, Unsupported
-from .context import _same, one_of_many, pin, value_kind
-from .reader import OPAQUE, LocalDict, LocalList, Unbound, contains_runtime, runtime
+from .context import _same, followed, one_of_many, pin, value_kind
+from .reader import OPAQUE, LocalDict, LocalList, Unbound, _is_installed, change, contains_runtime, runtime
+from .reader import _regions
+
+
+def reader_region():
+    """The region of code that is being read; see ``reader._regions``."""
+    return _regions[-1]
 from . import outside
 
 
@@ -108,8 +119,99 @@ _COMPARE_SYMBOL = {operator.lt: "<", operator.le: "<=", operator.gt: ">", operat
 _SYMBOL_OPERATOR = {v: k for k, v in _COMPARE_SYMBOL.items()}
 _UNARY_NAMES = {ast.USub: "__neg__", ast.UAdd: "__pos__", ast.Invert: "__invert__"}
 
-# Functions that must not run while compiling.
-_IMPURE = {print, input, open, exec, eval, compile, breakpoint, globals, locals, vars, setattr, delattr}
+# A call of something that is not written in Python cannot be read: it is made while the code
+# is made, with the values known then, and its result becomes part of the code. That is right
+# only for a call that changes nothing and gives the same answer whenever it is made. These
+# are the calls known to be so; any other is not compiled, and is made by Python when it is due.
+
+# Functions of modules, beside those of ``math`` and NumPy, which ``known_result`` takes.
+_RUNS_NOW = frozenset(
+    [ord, chr, bin, hex, oct, ascii]
+    + [getattr(operator, name) for name in (
+        "add", "sub", "mul", "truediv", "floordiv", "mod", "pow", "neg", "pos", "abs", "eq", "ne", "lt", "le",
+        "gt", "ge", "not_", "truth", "and_", "or_", "xor", "invert", "lshift", "rshift", "index", "getitem",
+        "contains", "countOf", "indexOf", "concat", "is_", "is_not", "matmul")]
+    + [getattr(bisect, name) for name in ("bisect", "bisect_left", "bisect_right")]
+    + [function for function in vars(cmath).values() if isinstance(function, types.BuiltinFunctionType)])
+# Kinds of value that cannot change: every method of theirs only reads.
+_VALUE_KINDS = (str, bytes, int, float, complex, bool, tuple, frozenset, range, slice, type(None), np.generic, np.dtype)
+# Builtin kinds whose class methods make a new value from their arguments.
+_MAKES_VALUES = (dict, float, int, str, bytes, tuple, frozenset, complex)
+# Methods that read a container and leave it as it is.
+_SEQUENCE_READS = frozenset(("index", "count", "copy", "__getitem__", "__len__", "__contains__", "__iter__",
+                             "__reversed__"))
+_MAPPING_READS = frozenset(("get", "keys", "values", "items", "copy", "__getitem__", "__len__", "__contains__",
+                            "__iter__", "__reversed__"))
+_READS = (
+    (np.ndarray, frozenset((
+        "all", "any", "argmax", "argmin", "argsort", "astype", "clip", "compress", "conj", "conjugate", "copy",
+        "cumprod", "cumsum", "diagonal", "dot", "flatten", "item", "max", "mean", "min", "nonzero", "prod",
+        "ravel", "repeat", "reshape", "round", "searchsorted", "squeeze", "std", "sum", "swapaxes", "take",
+        "tobytes", "tolist", "trace", "transpose", "var", "view", "__getitem__", "__len__", "__contains__",
+        "__iter__", "__array__", "__float__", "__int__", "__bool__", "__index__"))),
+    (list, _SEQUENCE_READS),
+    (collections.deque, _SEQUENCE_READS),
+    (dict, _MAPPING_READS),
+    (types.MappingProxyType, _MAPPING_READS),
+    ((set, frozenset), frozenset(("copy", "union", "intersection", "difference", "symmetric_difference",
+                                  "issubset", "issuperset", "isdisjoint", "__contains__", "__len__", "__iter__"))),
+    (array.array, frozenset(("index", "count", "tolist", "tobytes", "__getitem__", "__len__", "__contains__",
+                             "__iter__"))),
+    (bytearray, frozenset(("index", "count", "find", "rfind", "startswith", "endswith", "decode", "hex", "copy",
+                           "__getitem__", "__len__", "__contains__", "__iter__"))),
+)
+# Functions of NumPy that write into an argument, change how NumPy works from then on, or
+# read and write files: not for a call made while the code is made.
+_NUMPY_NOT_NOW = frozenset((
+    "copyto", "put", "place", "putmask", "fill_diagonal", "put_along_axis", "seterr", "geterr", "seterrcall",
+    "geterrcall", "setbufsize", "getbufsize", "set_printoptions", "get_printoptions", "printoptions",
+    "save", "savez", "savez_compressed", "savetxt", "load", "loadtxt", "genfromtxt", "fromfile", "fromregex",
+    "memmap", "shuffle", "seed", "show_config", "info", "lookfor", "source", "empty", "empty_like"))
+
+
+def _own_equality(value):
+    """Whether the class of ``value`` says in Python when two of its objects are equal, or where one is filed."""
+    return python_method(value, "__eq__") is not None or python_method(value, "__hash__") is not None
+
+
+def runs_now(function):
+    """Why a call of ``function``, which is not written in Python, is not made while the code is made; None where it is."""
+    name = getattr(function, "__name__", "") or type(function).__name__
+    owner = getattr(function, "__self__", None)
+    if isinstance(function, functools._lru_cache_wrapper):
+        wrapped = getattr(function, "__wrapped__", None)
+        code = getattr(wrapped, "__code__", None)
+        if code is not None and _is_installed(code.co_filename):
+            # A helper of FullFlow or of an installed package that keeps its answers.
+            return None
+        return f"{name}, a function that keeps its answers: what it gives depends on what it was asked before"
+    if owner is None or isinstance(owner, types.ModuleType):
+        try:
+            known = function in _RUNS_NOW
+        except TypeError:
+            known = False
+        if known or isinstance(function, (np.ufunc, operator.itemgetter)):
+            return None
+        return f"call of {name}, which is not written in Python and not known to change nothing"
+    if isinstance(owner, type):
+        if owner in _MAKES_VALUES:
+            return None
+        return f"call of {owner.__name__}.{name}, which is not written in Python"
+    if isinstance(owner, np.ufunc):
+        return None if name in ("reduce", "accumulate", "outer", "reduceat") else f"{name} of a NumPy function"
+    if isinstance(owner, _VALUE_KINDS):
+        if isinstance(owner, (tuple, frozenset)) and name in _LOOKS_AT_VALUES and not plain(owner):
+            return f"{name} of a {type(owner).__name__} of objects, which compares them by their own code"
+        return None
+    for kinds, names in _READS:
+        if isinstance(owner, kinds):
+            if name not in names:
+                return f"{name} of a {type(owner).__name__}, which changes it or is not known to leave it as it is"
+            if name in _LOOKS_AT_VALUES and not isinstance(owner, np.ndarray) and not plain(
+                    list(owner) if not isinstance(owner, (dict, types.MappingProxyType)) else list(owner.keys())):
+                return f"{name} of a {type(owner).__name__} of objects, which compares them by their own code"
+            return None
+    return f"{name} of a {type(owner).__name__}, which is not written in Python"
 
 # Methods that only lay out what a list or a dictionary holds, whatever that is.
 _LAYS_OUT = frozenset(("keys", "values", "items", "copy", "__len__", "__iter__", "__reversed__"))
@@ -155,6 +257,7 @@ class Library:
         self.accepted_rates = False     # derivatives read what an accepted step stored
         self.fresh = {}                 # id -> fixed arrays the code made itself, which nothing else holds
         self._ufunc_kinds = {}          # (ufunc, kinds of its operands) -> the kind NumPy gives, None for another
+        self._iterators = {}            # id -> (an iterator the code made with ``iter``, the region it was made in)
         self._register()
 
     def mark_fresh(self, result, *sources):
@@ -203,7 +306,7 @@ class Library:
         except TypeError:
             # An object that is called and cannot be looked up, such as a polynomial of NumPy.
             return NotImplemented
-        if changes or "out" in kwargs:
+        if changes or "out" in kwargs or getattr(function, "__name__", "") in _NUMPY_NOT_NOW:
             return NotImplemented
         if not (plain(list(args)) and plain(kwargs)):
             return NotImplemented
@@ -354,7 +457,7 @@ class Library:
         h[repr] = lambda r, a, k: OPAQUE if contains_runtime(a[0]) else repr(a[0])
         h[str] = lambda r, a, k: OPAQUE if a and contains_runtime(a[0]) else str(*a)
         h[format] = lambda r, a, k: OPAQUE if contains_runtime(a) else format(*a)
-        h[iter] = lambda r, a, k: iter(r.iterate(a[0]))
+        h[iter] = self.builtin_iter
         h[next] = self.builtin_next
         h[map] = self.builtin_map
         h[filter] = self.builtin_filter
@@ -1067,6 +1170,12 @@ class Library:
                 continue
             method = python_method(owner, name)
             if method is None:
+                if function is operator.ne and python_method(owner, "__eq__") is not None:
+                    # A class that says when two of its objects are equal and leaves ``!=`` to
+                    # Python: Python answers with what ``==`` says, the other way round.
+                    result = reader.inline(python_method(owner, "__eq__"), [owner, other], {})
+                    if result is not NotImplemented:
+                        return reader.logical_not(result)
                 continue
             result = reader.inline(method, [owner, other], {})
             if result is not NotImplemented:
@@ -1075,22 +1184,76 @@ class Library:
             if plain(left) and plain(right):
                 return function(left, right)
             if function in (operator.eq, operator.ne):
-                if type(left) is type(right) and type(left) in (list, tuple) and len(left) == len(right):
-                    # Item by item, as Python compares two lists.
-                    equal = True
-                    for x, y in zip(left, right):
-                        same = x is y or self.compare_values(reader, operator.eq, x, y)
-                        if runtime(same) or type(same) is not bool:
-                            raise Unsupported("comparing lists that hold values of the solve")
-                        if not same:
-                            equal = False
-                            break
-                    return function(equal, True)
-                # Objects without a comparison of their own are equal when they are one object.
-                self.told_apart(left, right)
-                return function(left is right, True)
+                return function(self._equal(reader, left, right), True)
             raise Unsupported(f"comparison of {type(left).__name__}")
         return self.compare(reader, _COMPARE_SYMBOL[function], left, right)
+
+    def _equal(self, reader, left, right):
+        """``left == right`` for two known values of which one is not a plain number, name or list.
+
+        Python asks the two kinds. A kind without a comparison of its own takes two values
+        for equal when they are one object. Lists, tuples, dictionaries, sets, deques and
+        simple namespaces, and the kinds made from them, compare what they hold; a date,
+        a decimal number and other values that cannot change say it themselves. The answer
+        has to be known while the code is made: True or False.
+        """
+        if left is right:
+            return True
+        if type(left).__eq__ is object.__eq__ and type(right).__eq__ is object.__eq__:
+            # Objects without a comparison of their own are equal when they are one object.
+            self.told_apart(left, right)
+            return False
+        for base in (list, tuple, collections.deque):
+            if isinstance(left, base) or isinstance(right, base):
+                if not (isinstance(left, base) and isinstance(right, base)) or len(left) != len(right):
+                    return False
+                # Item by item, as Python compares two lists.
+                return all(self._known_equal(reader, x, y) for x, y in zip(left, right))
+        if isinstance(left, (dict, types.MappingProxyType)) or isinstance(right, (dict, types.MappingProxyType)):
+            if not (isinstance(left, (dict, types.MappingProxyType)) and isinstance(right, (dict, types.MappingProxyType))):
+                return False
+            if not plain(list(left)) or not plain(list(right)):
+                raise Unsupported("comparing dictionaries whose keys are objects")
+            if len(left) != len(right) or any(key not in right for key in left):
+                return False
+            if isinstance(left, collections.OrderedDict) and isinstance(right, collections.OrderedDict) \
+                    and list(left) != list(right):
+                # Two ordered dictionaries are equal only in the same order.
+                return False
+            return all(self._known_equal(reader, value, right[key]) for key, value in left.items())
+        if isinstance(left, (set, frozenset)) or isinstance(right, (set, frozenset)):
+            if not (isinstance(left, (set, frozenset)) and isinstance(right, (set, frozenset))):
+                return False
+            if not plain(list(left)) or not plain(list(right)):
+                raise Unsupported("comparing sets of objects")
+            return set(left) == set(right)
+        if isinstance(left, types.SimpleNamespace) or isinstance(right, types.SimpleNamespace):
+            if not (isinstance(left, types.SimpleNamespace) and isinstance(right, types.SimpleNamespace)):
+                return False
+            names = list(vars(left))
+            if set(names) != set(vars(right)):
+                return False
+            # Each attribute is read as the code reads one, so that a change of it is seen.
+            return all(self._known_equal(reader, reader.attribute(left, name), reader.attribute(right, name))
+                       for name in names)
+        # What is left is of kinds that are not written in Python and that hold nothing the code
+        # reads apart from them: a name, a date, a decimal number, an object without a comparison
+        # of its own against one of these. The two kinds answer as Python asks them.
+        try:
+            same = left == right
+        except Exception:
+            raise Unsupported(f"comparison of a {type(left).__name__} with a {type(right).__name__}") from None
+        if type(same) not in (bool, np.bool_):
+            raise Unsupported(f"comparison of a {type(left).__name__} with a {type(right).__name__}")
+        return bool(same)
+
+    def _known_equal(self, reader, x, y):
+        if x is y:
+            return True
+        same = self.compare_values(reader, operator.eq, x, y)
+        if runtime(same) or type(same) not in (bool, np.bool_):
+            raise Unsupported("comparing lists that hold values of the solve")
+        return bool(same)
 
     def compare(self, reader, symbol, left, right):
         code = reader.code
@@ -1144,9 +1307,17 @@ class Library:
             for candidate in container:
                 if not runtime(candidate) and not plain(candidate) and contains_runtime(candidate):
                     raise Unsupported("looking among things that hold values of the solve")
+            if isinstance(container, (set, frozenset)) and not runtime(item) and _own_equality(item):
+                raise Unsupported("looking in a set for an object that says itself what it is equal to")
             for candidate in container:
-                equal = self.compare(reader, "==", item, candidate) if (runtime(item) or runtime(candidate)) \
-                    else (item == candidate)
+                if runtime(item) or runtime(candidate):
+                    equal = self.compare(reader, "==", item, candidate)
+                else:
+                    # As Python looks: the same object, or an equal one by the comparison the two have,
+                    # which is read where it is written in Python.
+                    equal = item is candidate or self.compare_values(reader, operator.eq, item, candidate)
+                    if not runtime(equal):
+                        equal = bool(equal)
                 if not runtime(equal) and equal:
                     result = True
                     break
@@ -1158,6 +1329,8 @@ class Library:
             if contains_runtime(item) or item is OPAQUE or contains_runtime(list(container)):
                 raise Unsupported("looking in a dictionary for a value of the solve")
             if not plain(item):
+                if _own_equality(item) or any(_own_equality(key) for key in container if not plain(key)):
+                    raise Unsupported("looking in a dictionary for an object that says itself what it is equal to")
                 self.told_apart(item, *(key for key in container if not plain(key)))
             return (item not in container) if negate else (item in container)
         function = python_method(container, "__contains__")
@@ -1168,17 +1341,11 @@ class Library:
 
     # ---- Calls of known functions ------------------------------------------------
     def known_call(self, reader, function, args, kwargs):
-        try:
-            impure = function in _IMPURE
-        except TypeError:
-            impure = False
-        if impure:
-            raise Unsupported(f"call of {getattr(function, '__name__', function)}")
-        module = getattr(function, "__module__", "") or ""
-        if module.startswith(("random", "numpy.random", "time", "os", "sys", "io", "logging")):
-            raise Unsupported(f"call of {module}.{getattr(function, '__name__', '')}")
         if not plain(list(args)) or not plain(dict(kwargs)):
             raise Unsupported(f"call of {getattr(function, '__name__', function)!r} with objects")
+        why = runs_now(function)
+        if why is not None or "out" in kwargs:
+            raise Unsupported(why or "a call that writes into one of its arguments")
         bound = getattr(function, "__self__", None)
         if isinstance(bound, (list, tuple, dict, set, frozenset)):
             # A method of a list or a dictionary that holds values of the solve may only lay them
@@ -1204,22 +1371,29 @@ class Library:
             return OPAQUE
         if not contains_runtime(list(args)) and not contains_runtime(dict(kwargs)) \
                 and plain(list(args)) and plain(dict(kwargs)):
-            if cls.__init__ is object.__init__ or not isinstance(cls.__init__, types.FunctionType):
+            # Made now where no code of the model's own runs to make it.
+            if (cls.__init__ is object.__init__ or not isinstance(cls.__init__, types.FunctionType)) \
+                    and not isinstance(cls.__new__, types.FunctionType) and cls is not np.ndarray:
                 return cls(*args, **kwargs)
         raise Unsupported(f"creating a {cls.__name__} while evaluating")
 
     def known_method(self, reader, owner, name, args, kwargs):
         if isinstance(owner, LocalList):
             if name == "append":
+                change(owner)
                 owner.append(args[0])
                 return None
             if name == "extend":
-                owner.extend(reader.iterate(args[0]))
+                items = reader.iterate(args[0])
+                change(owner)
+                owner.extend(items)
                 return None
             if name == "insert":
+                change(owner)
                 owner.insert(args[0], args[1])
                 return None
             if name == "pop":
+                change(owner)
                 return owner.pop(*args)
             if name == "copy":
                 return LocalList(owner)
@@ -1231,8 +1405,13 @@ class Library:
                                                                       if isinstance(owner, dict) else list(owner)))):
             # Python would look for the value itself, which is known only when the code runs.
             raise Unsupported(f"{name} of a {type(owner).__name__} with a value of the solve")
+        if isinstance(owner, (dict, set, frozenset)) and name in _LOOKS_AT_VALUES and any(
+                not plain(a) and not runtime(a) and _own_equality(a) for a in args):
+            raise Unsupported(f"{name} of a {type(owner).__name__} with an object that says itself what it is equal to")
         if isinstance(owner, LocalDict):
             if name in ("get", "keys", "values", "items", "setdefault", "pop", "update", "copy"):
+                if name in ("update", "setdefault", "pop"):
+                    change(owner)
                 if name == "update":
                     owner.update(*args, **kwargs)
                     return None
@@ -1247,7 +1426,7 @@ class Library:
                 "discard", "sort", "reverse"):
             if not contains_runtime(args):
                 return self.context.mutate_known(reader, owner, name, args, kwargs)
-            raise Unsupported(f"changing a {type(owner).__name__} with runtime values")
+            self.context.refuse(owner, f"changing a {type(owner).__name__} with runtime values")
         if isinstance(owner, np.ndarray) and contains_runtime((args, kwargs)):
             return self.runtime_method(reader, self.constant_array(reader, owner), name, args, kwargs)
         if isinstance(owner, str) and name == "format" and contains_runtime((args, kwargs)):
@@ -1373,6 +1552,9 @@ class Library:
                 if isinstance(index, types.FunctionType) and isinstance(owner, dict):
                     # A function as a key is found by which function it is.
                     self.told_apart(index, *(key for key in owner if isinstance(key, types.FunctionType)))
+                if isinstance(owner, dict) and not plain(index) and (
+                        _own_equality(index) or any(_own_equality(key) for key in owner if not plain(key))):
+                    raise Unsupported("looking in a dictionary for an object that says itself what it is equal to")
                 return owner[index]
             if isinstance(owner, np.ndarray) and owner.dtype.hasobject:
                 if not contains_runtime(index) and plain(index):
@@ -1563,6 +1745,7 @@ class Library:
     def setitem(self, reader, owner, index, value):
         code = reader.code
         if isinstance(owner, (LocalList, LocalDict)) and not contains_runtime(index):
+            change(owner)
             owner[index] = value
             return
         if not runtime(owner):
@@ -1574,7 +1757,7 @@ class Library:
             if not contains_runtime(index) and not contains_runtime(value) and plain(value):
                 self.context.mutate_known(reader, owner, "__setitem__", (index, value), {})
                 return
-            raise Unsupported(f"assigning into a {type(owner).__name__}")
+            self.context.refuse(owner, f"assigning into a {type(owner).__name__}")
         if isinstance(owner, Scalar):
             raise TypeError("a number does not support item assignment")
         array = owner
@@ -1653,6 +1836,10 @@ class Library:
                 raise Unsupported("iteration through a generator")
             return list(iterator)
         if hasattr(type(value), "__iter__"):
+            if not followed(value) and not isinstance(value, np.flatiter):
+                # An iterator would be used up, and a container of a kind that is not followed
+                # could change without the code being made again.
+                raise Unsupported(f"going through a {type(value).__name__}, whose changes are not followed")
             return list(value)
         function = python_method(value, "__getitem__")
         if function is not None:
@@ -1862,6 +2049,8 @@ class Library:
         function = python_method(value, "__len__")
         if function is not None:
             return reader.inline(function, [value], {})
+        if not followed(value):
+            raise Unsupported(f"the length of a {type(value).__name__}, whose changes are not followed")
         return len(value)
 
     def builtin_range(self, reader, args, kwargs):
@@ -1917,9 +2106,84 @@ class Library:
                 running, 0, code.add(code.load(running, 0), code.load(array, _add(b, i, 1)))))
             return code.load(running, 0)
         items = reader.iterate(args[0])
+        if sys.version_info < (3, 12):
+            for item in items:
+                total = reader.binary(ast.Add, total, item)
+            return total
+        # From version 3.12 on Python adds its own floats with a running correction of the
+        # rounding. It starts on its whole numbers and goes over to that at the first float;
+        # anything else, as one of NumPy's numbers, ends it for the rest of the items.
+        # A whole number among the floats is added as it is up to version 3.13.
+        way = "whole" if self._python_number(total, (int,), exact=True) else None
+        if way is None:
+            way = "floats" if self._python_number(total, (float,), exact=True) else "others"
+        error = 0.0
         for item in items:
+            item = self.value_of(reader, item)
+            if way == "floats":
+                if self._python_number(item, (float,), exact=True):
+                    total, error = self._corrected(reader, total, error, item)
+                    continue
+                if self._python_number(item, (int,)):
+                    if sys.version_info >= (3, 14):
+                        # A whole number among them is added as a float, with the correction.
+                        total, error = self._corrected(reader, total, error, self.builtin_float(reader, [item], {}))
+                    else:
+                        total = reader.binary(ast.Add, total, item)
+                    continue
+                total, way = self._with_correction(reader, total, error), "others"
+            elif way == "whole" and not (self._python_number(item, (int,), exact=True)
+                                         or self._python_number(item, (bool,))):
+                total = reader.binary(ast.Add, total, item)
+                way = "floats" if self._python_number(total, (float,), exact=True) else "others"
+                continue
             total = reader.binary(ast.Add, total, item)
+        if way == "floats":
+            total = self._with_correction(reader, total, error)
         return total
+
+    @staticmethod
+    def _python_number(value, kinds, exact=False):
+        """Whether ``value`` is one of Python's own numbers of ``kinds``: of exactly that kind with ``exact``."""
+        if isinstance(value, Scalar):
+            letters = "".join({int: "i", float: "f", bool: "b"}[kind] for kind in kinds)
+            if not exact and int in kinds:
+                # A truth value of Python is one of its whole numbers.
+                letters += "b"
+            if value.kind not in letters:
+                return False
+            if value.numpy is None:
+                raise Unsupported("sum of a number that is NumPy's on one way and Python's on another")
+            return not value.numpy
+        if runtime(value):
+            return False
+        return type(value) in kinds if exact else isinstance(value, kinds) and not isinstance(value, np.generic)
+
+    def _corrected(self, reader, total, error, item):
+        """One step of the sum Python makes of its floats: (the sum, what its additions have rounded away)."""
+        moved = reader.binary(ast.Add, total, item)
+        larger = reader.compare(ast.GtE, self.builtin_abs(reader, [total], {}), self.builtin_abs(reader, [item], {}))
+        lost = self._either(reader, larger,
+                            reader.binary(ast.Add, reader.binary(ast.Sub, total, moved), item),
+                            reader.binary(ast.Add, reader.binary(ast.Sub, item, moved), total))
+        return moved, reader.binary(ast.Add, error, lost)
+
+    def _with_correction(self, reader, total, error):
+        """The sum with what its additions rounded away, as Python adds it at the end."""
+        if not runtime(error):
+            # Adding zero would lose the sign of a negative zero, and a correction that is not a number would spoil an infinite sum.
+            return reader.binary(ast.Add, total, error) if error and math.isfinite(error) else total
+        code = reader.code
+        counts = reader.binary(ast.BitAnd, reader.compare(ast.NotEq, error, 0.0), code.isfinite(error))
+        return self._either(reader, counts, reader.binary(ast.Add, total, error), total)
+
+    def _either(self, reader, test, one, other):
+        """``one if test else other`` for numbers that may be known or of the solve."""
+        if not runtime(test):
+            return one if test else other
+        one = one if runtime(one) else self.scalar_constant(reader, one)
+        other = other if runtime(other) else self.scalar_constant(reader, other)
+        return reader.code.select(reader.truth(test), one, other)
 
     def builtin_round(self, reader, args, kwargs):
         value = self.value_of(reader, args[0])
@@ -2322,10 +2586,25 @@ class Library:
             raise Unsupported("sorting runtime values")
         return LocalList(sorted(items, **kwargs))
 
+    def builtin_iter(self, reader, args, kwargs):
+        found = iter(reader.iterate(args[0]))
+        if len(self._iterators) > 4096:
+            self._iterators.clear()
+        # Kept with the region it was made in; see ``reader._regions``.
+        self._iterators[id(found)] = (found, reader_region())
+        return found
+
     def builtin_next(self, reader, args, kwargs):
         iterator = args[0]
         if contains_runtime(iterator):
             raise Unsupported("next of a runtime value")
+        made = self._iterators.get(id(iterator))
+        if made is None or made[0] is not iterator:
+            # One that the model holds would be used up while the code is made.
+            raise Unsupported("next of an iterator that the function did not make itself")
+        if made[1] != reader_region():
+            raise Unsupported("next of an iterator on one side of a test on a value of the solve, or in a loop, "
+                              "that was made before it")
         try:
             return next(iterator)
         except StopIteration:

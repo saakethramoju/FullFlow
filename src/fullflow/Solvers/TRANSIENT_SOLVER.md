@@ -184,6 +184,7 @@ Nothing has to be switched on, and there is no setting. What the compiler cannot
 
 - A `Lookup` whose function builds an object or comes from another package is called in Python, once for each new set of inputs. Everything that uses its outputs stays compiled.
 - A component that prints, draws random numbers, or changes a list or another object is run in Python at every evaluation.
+- Where only one side of a test does such a thing, as in `if self.pressure.value > self.limit.value: self.exceeded.append(self.time.value)`, the component stays compiled, and Python takes the steps at which the model goes that way. A model that goes that way step after step has its compiled code tried less and less often, after 1, 2, 4 and up to 64 steps, so that such a stretch takes about as long as it does in Python. The code takes over again once the model has left that side.
 - A component that gives another one a name, a dictionary or another object through a State at every evaluation is run in Python, and so is the component that reads it. A number, an array of numbers or a truth value passed the same way keeps both compiled.
 - A network whose components cannot be put in one fixed order, or that has a `Lookup` with input priorities, is solved by the general solver below.
 - A model in which every component has to run in Python gets no compiled code at all: Python solves it as before.
@@ -202,7 +203,11 @@ An equal copy stands for the object the code was made with, since a restore puts
 
 The text of a component is read from its source file. A file that was edited and loaded again is read as it is now. A file that was edited and not loaded again no longer says what the program runs: its functions are then evaluated in Python. A function that a tool gives new code in place, as a notebook's autoreload does, is compiled again.
 
-Arithmetic gives the numbers Python and NumPy give, to the last bit: a floor division and a remainder, a comparison with a NaN or an infinite number, the sum of an array, and the "or" that NumPy takes for two truth values that are added. Where compiled code cannot give Python's answer it stops, and Python works that evaluation out: for a whole number that 64 bits do not hold, a whole number in an array beyond 2**53, or a division that Python refuses and NumPy does not. A NumPy function of truth values alone, which NumPy works out in half precision, is evaluated in Python.
+Arithmetic gives the numbers Python and NumPy give, to the last bit: a floor division and a remainder, a comparison with a NaN or an infinite number, the sum of an array, Python's own `sum` of floats, which corrects its rounding from version 3.12 on, and the "or" that NumPy takes for two truth values that are added. Where compiled code cannot give Python's answer it stops, and Python works that evaluation out: for a whole number that 64 bits do not hold, a whole number in an array beyond 2**53, or a division that Python refuses and NumPy does not. A NumPy function of truth values alone, which NumPy works out in half precision, is evaluated in Python.
+
+A `try` is compiled as Python runs it. A statement of its block that fails while the code is read, such as the lookup of a key that a dictionary of the component does not have, fails at every evaluation in Python too: the code keeps what the block did before it and goes on with the handler. Where Python would fail only on some of the ways through the code, on one side of a test or after a loop was left, that way is left to Python. An error that depends on the numbers of the solve, such as a division by zero, ends the evaluation on compiled code, and Python evaluates that point with its own `try`.
+
+A list or a dictionary that a function makes may be changed where it was made. Changed on one side of a test on a value of the solve, or inside a loop that is kept as a loop, it would be changed on every way through the code, so that side is left to Python.
 
 Two things compiled code does not do as Python does:
 

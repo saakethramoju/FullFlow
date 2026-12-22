@@ -392,3 +392,47 @@ def test_a_step_newton_cannot_finish_is_evaluated_by_compiled_code_with_the_same
     expected, python_work = run()
     assert all(np.array_equal(found[name], expected[name]) for name in expected)
     assert work["residual_calls"] == python_work["residual_calls"]
+
+
+class Twice(Component):
+    """Gives two of its States for the record once more, under names it already holds."""
+
+    def __init__(self, name, network, level, gain, level_dot=None, shown=None):
+        self.setup()
+
+    def evaluate_states(self):
+        self.level_dot.value = self.gain.value * (1.0 - self.level.value)
+        self.shown.value = 2.0 * self.level.value
+
+    @property
+    def dynamics(self):
+        return [(self.level, self.level_dot)]
+
+    @property
+    def export_attributes(self):
+        return {"level": self.level, "shown": self.level_dot}
+
+
+def test_two_rows_under_one_name_are_recorded_step_by_step():
+    """A full history holds both values of every step after each other, as Python records them."""
+    from fullflow.Engine import runtime
+
+    results = {}
+    for compiled in (False, True):
+        saved = runtime.COMPILED
+        runtime.COMPILED = compiled
+        try:
+            network = Network("Twice")
+            Twice("Tank", network, level=State(0.0), gain=State(1.0))
+            solver = Transient(network)
+            results[compiled] = solver.solve(dt=0.1, t_final=2.0, history="full")["components"]["Tank"]
+        finally:
+            runtime.COMPILED = saved
+    assert solver._cache()._plain_steps[1] is not None
+    for name in ("level", "shown", "level_dot", "gain"):
+        python, compiled = results[False][name], results[True][name]
+        assert len(python["time"]) == (42 if name in ("level", "shown") else 21)
+        assert np.array_equal(python["time"], compiled["time"]), name
+        assert np.allclose(python["values"], compiled["values"], rtol=1e-9, atol=1e-12), name
+        for field in ("initial", "final", "min", "max", "time_min", "time_max"):
+            assert compiled[field] == pytest.approx(python[field], rel=1e-9, abs=1e-12), (name, field)

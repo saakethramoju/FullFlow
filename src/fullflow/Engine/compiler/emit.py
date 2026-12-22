@@ -496,9 +496,12 @@ class Emitter:
             return a
         if a.kind == "b":
             return Scalar("i", b.zext(a.value, I64))
-        # int(x) truncates; it raises for NaN or infinity.
-        bad = b.fcmp_unordered("uno", a.value, a.value)
-        self.fail(b.or_(bad, b.fcmp_ordered("oge", self.call_math("fabs", a.value), D(9.2e18))), "ValueError")
+        # int(x) truncates; it raises for NaN or infinity. A whole number that 64 bits do not
+        # hold is one Python can still work with.
+        size = self.call_math("fabs", a.value)
+        self.fail(b.or_(b.fcmp_unordered("uno", a.value, a.value), b.fcmp_ordered("oeq", size, D(math.inf))),
+                  "ValueError")
+        self.fail(b.fcmp_ordered("oge", size, D(9.2e18)), "python")
         return Scalar("i", b.fptosi(a.value, I64))
 
     def truth(self, a):
@@ -563,17 +566,17 @@ class Emitter:
             exact = known + other if name == "add" else known - other if name == "sub" else known * other
             if -2**63 <= exact < 2**63:
                 return I64(exact)
-            self.fail_now("OverflowError")
+            self.fail_now("python")
             return I64(0)
         found = getattr(b, f"s{name}_with_overflow")(x, y)
-        self.fail(b.extract_value(found, 1), "OverflowError")
+        self.fail(b.extract_value(found, 1), "python")
         return b.extract_value(found, 0)
 
     def _least(self, x, y=None):
         """Leave where ``x`` is the least whole number of 64 bits (and ``y`` is -1): its negative does not fit."""
         b = self.builder
         least = b.icmp_signed("==", x, I64(-2**63))
-        self.fail(least if y is None else b.and_(least, b.icmp_signed("==", y, I64(-1))), "OverflowError")
+        self.fail(least if y is None else b.and_(least, b.icmp_signed("==", y, I64(-1))), "python")
 
     def add(self, a, c):
         b = self.builder
@@ -1017,7 +1020,7 @@ class Emitter:
             whole = self.as_int(scalar).value
             # Arrays hold their whole numbers as floats, which are exact up to 2**53. Beyond
             # that the code leaves, and Python works the evaluation out.
-            self.fail(b.icmp_unsigned(">", b.add(whole, I64(2**53)), I64(2**54)), "OverflowError")
+            self.fail(b.icmp_unsigned(">", b.add(whole, I64(2**53)), I64(2**54)), "python")
             value = b.sitofp(whole, D)
         else:
             value = b.uitofp(self.truth(scalar), D)

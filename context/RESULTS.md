@@ -248,6 +248,31 @@ What it found beside the review's cases, all fixed:
 
 The private vehicle model's flights are the same to the last digit with all of it, in the same time.
 
+### Code that a value of the solve may or may not run
+
+Where a test on a value of the solve decides which way a component goes, both ways are read and compiled. Looking for what the seventh review's cases had in common found three kinds of fault there, each with wrong numbers on the code before and none of them reported by anything. The cases are the 24 of `tests/test_branches.py`, each compared with Python to the last digit; 18 fail on the code before.
+
+| What the component does | Before | Now |
+| --- | --- | --- |
+| Appends to a list it made, or takes the next item of an iterator it made, on one side of a test | the change showed on both sides: 5 for 3 in one case; in two others no code for the whole model (an error of the compiler's own) | that side is left to Python, the other is compiled |
+| Appends to a list it made inside a loop that is kept as a loop | one item whatever the number of turns: 5 for 8 | the component runs in Python |
+| `try:` with a store, a name given, a `break` or a change of a list before the statement that fails | what came before the failure was dropped: 0 for 5.9, 1 for 2 | kept, and the handler follows it |
+| `try:` whose failing statement lies on one side of a test, in the arm of `a if c else b`, after `and`, after a `return` on a test, or in a loop | the handler was taken on every way: 2 for 1, 100 for 0 | that way is left to Python |
+| A `return` or a `break` on a side that then cannot be compiled | no code for the whole model | the side is left to Python |
+| A side that fails as it is read, with no `try` | the whole component in Python | the side is left to Python |
+
+- A list, a dictionary or an iterator that a function makes belongs to the stretch of code it was made in (`reader._regions`): the side of a test, the body of a loop that is kept as a loop, or the code after a way has left. It may be changed there and nowhere else.
+- What a `try` catches while the code is read is what Python raises at every evaluation, so the code up to it stays and the handler follows (`Reader.s_Try`). An error read on a way that Python may not take is no error of the code: that way is left to Python (`reader.conditional`).
+- What a side that goes to Python would change is no longer an assumption of the code that is kept (`Context.refuse`, `Context.reset`). A list that such a side appends to made the code out of date each time Python had taken it, and the model was compiled again.
+
+**A side that Python takes at every step.** The step is handed back to Python each time, and each try costs the work of handing it back. A 400-step solve of a small model whose code leaves at every step took 94 ms, where Python alone takes 35 ms. After three tries in a row that took no step, Python now takes the next step untried, then 2, 4 and up to 64 (`operations.TRIES`, `REST`; the compiled step loop and the rows of a general step each count their own). The same solve takes 38 ms with 14 tries. A model that leaves the side has its code back after 64 steps at most.
+
+Giving such a component to Python as a whole was built and taken out again. A model with one component in Python has no compiled step loop and is evaluated in Python once at every accepted step, so it ran 1.3 to 1.5 times as fast as Python alone, where leaving costs nothing outside the stretch that leaves. No rule for when to give a component up was right for a short stretch at the start of a long solve.
+
+**Python's `sum`.** From version 3.12 on, Python adds its own floats with a correction of the rounding, and from 3.14 on whole numbers among them too. Compiled code added them one after the other. 27 expressions with a `sum` of three or more numbers were added to the battery above: of 5,833 results, 661 differed in the last bit on Python 3.13 and 675 on 3.14. None differs now, on 3.11, 3.13 or 3.14.
+
+**Two rows under one name.** A component whose `export_attributes` name a State it also holds as an attribute, as a `Map` does when the model's author keeps its inputs on it, has two rows under one name in a full history. Python records them step by step. The compiled step loop recorded all of the first row and then all of the second, so `time` ran backwards in the result. One of the owner's other models has 14 such series. They are in step order now, and the saved file always was.
+
 ### The folder of kept code under faults
 
 Two scripts of the seventh review, and what they found beside the many faults that were harmless already (files cut short, emptied, filled at random or with flipped bits, a read-only folder, a file or a dangling link in the folder's place, the folder deleted between the solves of a study, runs killed while compiling, folders of three Python versions read by each other):

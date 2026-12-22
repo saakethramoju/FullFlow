@@ -25,6 +25,7 @@
 - Fixed: a formula written again over a different State that held the same number at that moment could be taken for the old formula, so that compiled code kept reading the old State.
 - `llvmlite` is a new dependency and is installed automatically. Where it is not available, such as Intel Macs on Python 3.14, FullFlow runs as before.
 - A `Lookup` whose function FullFlow cannot read, such as a fluid property package, is still called in Python, but only when its inputs change. With `verbose=True`, the summary lists what was evaluated in Python and why.
+- A component stays compiled when only one side of a test in it cannot be, such as `if self.pressure.value > self.limit.value: self.exceeded.append(self.time.value)`. Python takes the steps at which the model goes that way, and the compiled code takes the others.
 - A solve repeated after `Network.restore()` now gives exactly the first result. Four examples that failed or took different steps on the second solve now repeat.
 - After a rejected step, a `Lookup` could keep the result it had worked out for the rejected inputs. It is now brought back to the restored inputs. Models with a property package and steps that are rejected can give slightly different results.
 - `Transient.initialize()` is about four times faster, and a network restored to a snapshot taken before its first solve starts as quickly as any other.

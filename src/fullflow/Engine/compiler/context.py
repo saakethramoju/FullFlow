@@ -7,6 +7,7 @@ was; those assumptions are recorded as guards and checked before the code runs.
 
 from __future__ import annotations
 
+import array
 import collections
 import enum
 import functools
@@ -666,6 +667,36 @@ _CLASS_ASSUMED = {}
 _OBJECT = "attributes of"
 
 
+# Kinds of dictionary views: what one shows changes with its dictionary.
+_VIEWS = (type({}.keys()), type({}.values()), type({}.items()))
+# Containers of the standard library that count by what they hold, beside lists, tuples,
+# dictionaries, sets and arrays.
+_HOLDERS = (collections.deque, array.array, bytearray, types.MappingProxyType) + _VIEWS
+# Everything whose contents the code may read: a change of them is seen by the assumption
+# that is made when they are read.
+_FOLLOWED = (list, tuple, dict, set, frozenset, np.ndarray, np.generic, str, bytes, range) + _HOLDERS
+
+
+def followed(value):
+    """Whether a change of what ``value`` holds is seen where an attribute or a State gives it."""
+    return isinstance(value, _FOLLOWED)
+
+
+def _holder(value, depth, objects):
+    """``_shallow`` for the containers of ``_HOLDERS``."""
+    kind = type(value)
+    if isinstance(value, collections.deque):
+        return (kind, value.maxlen, tuple(_shallow(item, depth + 1, objects) for item in value))
+    if isinstance(value, array.array):
+        return (kind, value.typecode, value.tobytes())
+    if isinstance(value, bytearray):
+        return (kind, bytes(value))
+    if isinstance(value, types.MappingProxyType):
+        return (kind, tuple((_shallow(k, depth + 1, objects), _shallow(v, depth + 1, objects))
+                            for k, v in value.items()))
+    return (kind, tuple(_shallow(item, depth + 1, objects) for item in value))
+
+
 def _matches(value, digest, depth=0):
     """``_shallow(value, depth) == digest`` without building the key again."""
     kind = type(value)
@@ -704,6 +735,21 @@ def _matches(value, digest, depth=0):
             return _array_matches(value, digest)
         if isinstance(value, np.generic):
             return type(digest) is tuple and digest == (kind, value.tobytes())
+        if isinstance(value, _HOLDERS):
+            if type(digest) is not tuple or not digest or digest[0] is not kind:
+                return False
+            if isinstance(value, (array.array, bytearray)):
+                return digest == _holder(value, depth, None)
+            if isinstance(value, types.MappingProxyType):
+                items = digest[1]
+                return (type(items) is tuple and len(items) == len(value) and all(
+                    type(held) is tuple and len(held) == 2 and _matches(key, held[0], depth + 1)
+                    and _matches(item, held[1], depth + 1) for (key, item), held in zip(value.items(), items)))
+            if isinstance(value, collections.deque) and (len(digest) != 3 or digest[1] != value.maxlen):
+                return False
+            items = digest[-1]
+            return (type(items) is tuple and len(items) == len(value)
+                    and all(_matches(item, held, depth + 1) for item, held in zip(value, items)))
         if type(digest) is tuple and len(digest) == 4 and digest[0] is _OBJECT:
             # An object that a State holds counts by its attributes.
             if digest[1] is not kind or (_pinned and id(value) in _pinned) or _plain_part(value) != digest[3]:
@@ -927,6 +973,7 @@ class Context:
         self.layout = layout
         self.buffers = buffers          # name -> (pointer, tangent pointer or None)
         self.guards = {}
+        self.refused = []       # what the model holds and the code being read would change; see ``reset``
         self.no_runtime_errors = []
         self.node = None
         self.known_values = {}          # (id(owner), name) -> value written while compiling
@@ -990,11 +1037,22 @@ class Context:
 
     def mark(self):
         layout = self.layout
-        return dict(self.known_values), self.branch_depth, len(layout.slot_log), len(layout.written_log)
+        return (dict(self.known_values), self.branch_depth, len(layout.slot_log), len(layout.written_log),
+                len(self.guards), len(self.refused))
 
     def reset(self, mark):
-        known, depth, slots, written = mark
+        known, depth, slots, written, guards, refused = mark
         layout = self.layout
+        # What the discarded code would change, Python changes when it runs that code. What
+        # only the discarded code assumed of it is dropped: the code that is kept does not read
+        # it, and would be out of date after every such change.
+        changed = self.refused[refused:]
+        del self.refused[refused:]
+        if changed:
+            for key in list(self.guards)[guards:]:
+                if any(_holds_object(self.guards[key].value, item) for item in changed):
+                    del self.guards[key]
+            self._every = self._changing = None
         # Slots made by discarded code are forgotten; their space stays unused.
         for key in layout.slot_log[slots:]:
             layout.slots.pop(key, None)
@@ -1081,7 +1139,7 @@ class Context:
         objects = {} if isinstance(owner, State) else None
         if isinstance(value, np.ndarray):
             digest = _digest(value)
-        elif isinstance(value, (list, dict, set, frozenset)) and not isinstance(value, (LocalList, LocalDict)):
+        elif isinstance(value, (list, dict, set, frozenset) + _HOLDERS) and not isinstance(value, (LocalList, LocalDict)):
             digest = _shallow(value, 0, objects)
         elif isinstance(value, tuple) and _holds_containers(value):
             # A restored network holds equal copies of the lists and dictionaries inside.
@@ -1387,7 +1445,12 @@ class Context:
         raise Unsupported(f"setting attribute {name} of a {type(owner).__name__} while evaluating")
 
     def mutate_known(self, reader, owner, name, args, kwargs):
-        raise Unsupported(f"changing a {type(owner).__name__} while evaluating")
+        self.refuse(owner, f"changing a {type(owner).__name__} while evaluating")
+
+    def refuse(self, owner, why):
+        """Code that changes ``owner``, which the model holds, is left to Python; see ``reset``."""
+        self.refused.append(owner)
+        raise Unsupported(why)
 
     # ---- State slots --------------------------------------------------------------------
     def state_slot(self, reader, state, name):
@@ -1886,10 +1949,23 @@ def _plain_value(value):
 def _holds_containers(value, depth=0):
     """True for a tuple with a list, dictionary, set or array somewhere inside: it counts by its contents."""
     for item in value:
-        if isinstance(item, (list, dict, set, frozenset, np.ndarray)):
+        if isinstance(item, (list, dict, set, frozenset, np.ndarray) + _HOLDERS):
             return True
         if isinstance(item, tuple) and depth < _DEEP and _holds_containers(item, depth + 1):
             return True
+    return False
+
+
+def _holds_object(value, item, depth=0):
+    """Whether ``value`` is the object ``item`` or holds it as far down as ``_shallow`` looks."""
+    if value is item:
+        return True
+    if depth >= _DEEP:
+        return False
+    if isinstance(value, dict):
+        return any(_holds_object(inner, item, depth + 1) for inner in value.values())
+    if isinstance(value, (list, tuple, collections.deque)):
+        return any(_holds_object(inner, item, depth + 1) for inner in value)
     return False
 
 
@@ -1921,6 +1997,8 @@ def _shallow(value, depth=0, objects=None):
             return _digest(value)
         if isinstance(value, np.generic):
             return (kind, value.tobytes())
+        if isinstance(value, _HOLDERS):
+            return _holder(value, depth, objects)
         if objects is not None and not (_pinned and id(value) in _pinned):
             found = objects.get(id(value))
             if found is not None:

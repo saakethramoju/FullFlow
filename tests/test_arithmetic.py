@@ -131,6 +131,14 @@ def every_expression():
         "math.log(abs(a) + 1.0)", "math.exp(-abs(a))", "math.sqrt(abs(a))", "math.pow(a, 2.0)", "math.degrees(a)",
         "math.radians(a)", "math.log10(abs(a) + 1.0)", "math.log2(abs(a) + 1.0)", "math.erf(a)",
         "math.cosh(min(a, 5.0))", "math.asinh(a)"]
+    # Python adds its own floats with a correction of the rounding, from version 3.12 on.
+    found += [
+        "sum([a, b, a])", "sum([a, b, a, b, 0.1])", "sum((a, b, 0.1, 0.2, 0.3))", "sum([a, b, 1e16, -1e16])",
+        "sum([a, b, a], 0.5)", "sum([a, b, a], 1)", "sum([a, i, b, a])", "sum([i, j, a, b, a])",
+        "sum([a, b, x, a, b])", "sum([p, a, b, a])", "sum([a, b, a], x)", "sum([0.1, 0.2, 0.3, a, b])",
+        "sum([a, b, -a])", "sum([a, b, a], -0.0)", "sum([a * b, a / 3.0, b * 0.1, 0.001])", "sum([a, True, b, 0.1])",
+        "sum([i, True, j])", "sum([a, b, i, x, a])", "sum([x, y, x])", "sum([a, 1e300, b, -1e300])",
+        "sum([a, b, a, b, a, b, a])", "sum([1e16, a, -1e16, b])", "sum([a, b]) + sum([b, a, 0.3])"]
     return list(dict.fromkeys(found))
 
 
@@ -287,7 +295,8 @@ def test_a_tenth_of_the_expressions_at_a_sixth_of_the_values(tmp_path):
     once = ["m + p", "g + h", "p + g", "~m", "abs(p)", "i // g", "np.tanh(q)", "np.dot(w, w)", "pow(a, 0.5)",
             "m / a", "a // b", "u // 0.7" if "u // 0.7" in expressions else "u // a", "np.isclose(a, np.inf)",
             "math.isclose(a, math.inf)", "np.searchsorted(np.array([-1.0, 0.0, 0.5, 2.0]), a)", "bool(g)", "+q",
-            "math.hypot(x, 0.5)", "[a, b][i % 2]", "np.round(j)", "h ** i", "n - k", "i // j", "i % j", "-i // 2"]
+            "math.hypot(x, 0.5)", "[a, b][i % 2]", "np.round(j)", "h ** i", "n - k", "i // j", "i % j", "-i // 2",
+            "sum([a, b, a])", "sum([a, b, 1e16, -1e16])", "sum([a, i, b, a])", "sum([a, b, x, a, b])"]
     chosen = list(dict.fromkeys([e for e in once if e in expressions] + expressions[::10]))
     check(chosen, PAIRS[::6], tmp_path)
 

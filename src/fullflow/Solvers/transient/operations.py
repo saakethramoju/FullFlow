@@ -67,6 +67,16 @@ ORDINARY = 0.7
 FINE = True
 # The least a difference step is shortened to: a millionth, the shortest step of a run in ``dt``.
 SHORTEST_DIFFERENCE = 1.0e-6
+# A model can stay for many steps at a point its code leaves to Python, and every try costs
+# the work of handing the point over. After this many tries in a row that ended so, Python
+# takes the next step untried, then two, then four, up to the most.
+TRIES = 3
+REST = 64
+
+
+def rest_after(tries):
+    """The steps Python takes untried after ``tries`` in a row that the code handed back."""
+    return min(2 ** (tries - TRIES), REST) if tries >= TRIES else 0
 
 _READS_DT = {}
 
@@ -189,6 +199,9 @@ class TransientStepSolve:
         self._active_compiled = None
         self._compiled_stale = False
         self._compiled_last = False
+        # Steps in a row whose compiled rows handed a point to Python, and the steps Python
+        # then takes without them; see ``TRIES``.
+        self._handed, self._rest = 0, 0
         # True while a step is solved in the compiled buffers alone; see ``Lane._newton``.
         self._on_buffers = False
 
@@ -1510,6 +1523,7 @@ class TransientStepSolve:
         accepted_time = float(self.network.time.value)
         started = time.perf_counter()
         handed_over = False
+        tried, handed = False, 0
         try:
             self.network.time.value = t_new
             if hasattr(cache, "configure_sensor_balances"):
@@ -1521,8 +1535,15 @@ class TransientStepSolve:
             self._last_valid_residual = None
             x0 = cache.iteration_value_array()
             residual_count = len(cache.transient_items)
-            self._active_compiled = compiled_program(
-                cache, state_settings.max_passes, state_settings.tolerance, dt)
+            handed = self.engine_statistics["python_points"]
+            if self._rest:
+                # The rows handed their points to Python at the last steps; see ``TRIES``.
+                self._rest -= 1
+                self._active_compiled = None
+            else:
+                self._active_compiled = compiled_program(
+                    cache, state_settings.max_passes, state_settings.tolerance, dt)
+            tried = self._active_compiled is not None
             self._compiled_stale = False
             self._compiled_last = False
             guess = None
@@ -1635,6 +1656,9 @@ class TransientStepSolve:
         finally:
             if handed_over or commit or self._pending_trial is None:
                 cache.clear_sequence_command_pending()
+            if tried:
+                self._handed = self._handed + 1 if self.engine_statistics["python_points"] > handed else 0
+                self._rest = rest_after(self._handed)
             self._active_cache = None
             self._active_compiled = None
             self._active_equation_scaling = None

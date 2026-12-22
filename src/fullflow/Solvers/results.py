@@ -244,6 +244,10 @@ def organized_records(records, *, full: bool = False, steady: bool = False) -> d
 def _organize_block(block, grouped, series):
     """``_organize_rows`` for every row of a block, a column at a time."""
     times = block.times
+    # Two components of one name give two rows under one name. Single rows put their values
+    # after each other step by step, so their columns are joined that way: where the part
+    # of each such series lies, and the columns in it.
+    joined = {}
     for j, row in enumerate(block.rows):
         owner = row["component_name"]
         key = row["attribute"]
@@ -251,6 +255,8 @@ def _organize_block(block, grouped, series):
         bucket = "tracked" if kind == "TrackedState" else "balances" if kind == "Balance" else "components"
         parent = grouped[bucket] if bucket == "tracked" else grouped[bucket].setdefault(owner, {})
         column = block.column(j)
+        # A later column of one name: an extreme it shares with an earlier one counts where it comes first.
+        again = (bucket, owner, key) in joined
         if type(column) is np.ndarray and column.ndim > 1:
             # An array value at every step: each row is that step's array, as a list holds them.
             values = list(column)
@@ -266,9 +272,11 @@ def _organize_block(block, grouped, series):
             entry = parent[key]
             entry["final"] = float(column[-1])
             low, high = int(np.argmin(column)), int(np.argmax(column))
-            if "min" not in entry or column[low] < entry["min"]:
+            if "min" not in entry or column[low] < entry["min"] or (
+                    again and column[low] == entry["min"] and times[0] <= entry["time_min"] > times[low]):
                 entry["min"], entry["time_min"] = float(column[low]), float(times[low])
-            if "max" not in entry or column[high] > entry["max"]:
+            if "max" not in entry or column[high] > entry["max"] or (
+                    again and column[high] == entry["max"] and times[0] <= entry["time_max"] > times[high]):
                 entry["max"], entry["time_max"] = float(column[high]), float(times[high])
             values = column
         elif type(column) is list and column and block.sources[j][0] != "tracked" \
@@ -281,9 +289,11 @@ def _organize_block(block, grouped, series):
             entry = parent[key]
             entry["final"] = column[-1]
             low, high = int(np.argmin(numbers)), int(np.argmax(numbers))
-            if "min" not in entry or numbers[low] < entry["min"]:
+            if "min" not in entry or numbers[low] < entry["min"] or (
+                    again and numbers[low] == entry["min"] and times[0] <= entry["time_min"] > times[low]):
                 entry["min"], entry["time_min"] = float(numbers[low]), float(times[low])
-            if "max" not in entry or numbers[high] > entry["max"]:
+            if "max" not in entry or numbers[high] > entry["max"] or (
+                    again and numbers[high] == entry["max"] and times[0] <= entry["time_max"] > times[high]):
                 entry["max"], entry["time_max"] = float(numbers[high]), float(times[high])
             values = column
         elif type(column) is list and column and block.sources[j][0] != "tracked" \
@@ -330,8 +340,18 @@ def _organize_block(block, grouped, series):
         if found is None:
             found = series[(bucket, owner, key)] = ([], [])
         _as_parts(found)
-        found[0].append(times)
-        found[1].append(values)
+        if not again:
+            joined[(bucket, owner, key)] = (len(found[0]), [values])
+            found[0].append(times)
+            found[1].append(values)
+            continue
+        place, columns = joined[(bucket, owner, key)]
+        columns.append(values)
+        found[0][place] = np.repeat(times, len(columns))
+        if all(type(part) is np.ndarray and part.ndim == 1 for part in columns):
+            found[1][place] = np.stack(columns, axis=1).ravel()
+        else:
+            found[1][place] = [part[step] for step in range(len(times)) for part in columns]
 
 
 def _as_parts(found):

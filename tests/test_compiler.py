@@ -449,15 +449,15 @@ def test_dependency_in_an_untaken_branch_is_found():
 
 
 class Warned(Component):
-    """A tank that keeps a note, in a Python object, when its level runs high."""
+    """A tank that keeps a note, in a Python object, while its level is in a band."""
 
-    def __init__(self, name, network, level, level_dot=None):
+    def __init__(self, name, network, level, low, high, level_dot=None):
         self.notes = []
         self.setup()
 
     def evaluate_states(self):
-        if self.level.value > 0.75:
-            self.notes.append(f"high at {self.level.value:.3f}")
+        if self.low.value < self.level.value < self.high.value:
+            self.notes.append(f"in the band at {self.level.value:.3f}")
         self.level_dot.value = 1.0 - 0.5 * self.level.value
 
     @property
@@ -465,22 +465,38 @@ class Warned(Component):
         return [(self.level, self.level_dot)]
 
 
-def test_branch_that_cannot_compile_returns_to_python():
-    def run(compiled):
-        from fullflow.Engine import runtime
-        network = Network("Warned Tank")
-        tank = Warned("Tank", network, level=State(0.5))
-        saved = runtime.COMPILED
-        runtime.COMPILED = compiled
-        try:
-            solver = Transient(network)
-            result = solver.solve(dt=0.1, t_final=1.0)
-        finally:
-            runtime.COMPILED = saved
-        return result["components"]["Tank"]["level_dot"]["final"], tank, solver
+def warned(compiled, low, high, others=0):
+    from fullflow.Engine import runtime
+    network = Network("Warned Tank")
+    tank = Warned("Tank", network, level=State(0.5), low=State(low), high=State(high))
+    for index in range(others):
+        Warned(f"Other {index}", network, level=State(0.5), low=State(9.0), high=State(9.5))
+    saved = runtime.COMPILED
+    runtime.COMPILED = compiled
+    try:
+        solver = Transient(network)
+        result = solver.solve(dt=0.1, t_final=1.0)
+    finally:
+        runtime.COMPILED = saved
+    return result["components"]["Tank"]["level_dot"]["final"], tank, solver
 
-    python, _, _ = run(False)
-    value, tank, solver = run(True)
+
+def test_branch_that_cannot_compile_returns_to_python():
+    """The level is in the band for one step: Python takes that step, and the code stays."""
+    python, _, _ = warned(False, 0.75, 0.80)
+    value, tank, solver = warned(True, 0.75, 0.80)
+    entry = solver._cache().__dict__.get("_compiled_transient")
+    assert entry is not None and entry[1] is not None
+    assert entry[1].python_steps == {}
+    assert entry[1].python_branches
+    assert tank.notes
+    assert value == pytest.approx(python, rel=1e-12)
+
+
+def test_a_branch_for_python_that_is_taken_at_every_step_keeps_the_code():
+    """The level is in the band from the fourth step on: Python takes those steps, and the code stays for the others."""
+    python, _, _ = warned(False, 0.75, 9.0, others=2)
+    value, tank, solver = warned(True, 0.75, 9.0, others=2)
     entry = solver._cache().__dict__.get("_compiled_transient")
     assert entry is not None and entry[1] is not None
     assert entry[1].python_steps == {}

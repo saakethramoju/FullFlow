@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import __future__
 import ast
+import functools
 import itertools
 import builtins
 import inspect
@@ -57,12 +58,56 @@ def _broke(node):
     return f"broke {id(node)}"
 
 
+# The code of a function is read once, statement after statement, and where a value of the
+# solve decides which way it goes, both ways are read. A list that the function made is
+# one object while it is read: an item appended on one way would be there on the other way
+# too. So each stretch of code that may or may not run, or may run more than once, is a
+# region with a number of its own, and a list or a dictionary may be changed only in the
+# region it was made in.
+_regions = [0]
+_region_numbers = itertools.count(1)
+
+
+def enter_region():
+    """What is read from here may or may not run: the side of a test, or the body of a loop kept as a loop."""
+    _regions.append(next(_region_numbers))
+
+
+def leave_region():
+    _regions.pop()
+
+
+def fork_region():
+    """A way has left the code that is read from here and joins it again later, as after ``if ...: continue``."""
+    _regions[-1] = next(_region_numbers)
+
+
+def changeable(container):
+    """Whether a list or a dictionary the function made may be changed here; see ``_regions``."""
+    return getattr(container, "born", None) == _regions[-1]
+
+
+def change(container):
+    """Refuse a change of ``container`` in another region than the one it was made in."""
+    if not changeable(container):
+        raise Unsupported("changing a list or a dictionary on one side of a test on a value of the solve, "
+                          "or in a loop, that was made before it")
+
+
 class LocalList(list):
-    """A list created inside compiled code; it may be changed freely."""
+    """A list created inside compiled code; it may be changed in the region it was made in."""
+
+    def __init__(self, *items):
+        super().__init__(*items)
+        self.born = _regions[-1]
 
 
 class LocalDict(dict):
     """A dictionary created inside compiled code."""
+
+    def __init__(self, *items, **named):
+        super().__init__(*items, **named)
+        self.born = _regions[-1]
 
 
 class Unbound:
@@ -533,6 +578,22 @@ UNROLL_LOOPS = 8
 MAX_UNROLL = 512
 
 
+def conditional(error):
+    """What to raise for ``error``, which reading code raised that may or may not run.
+
+    Reading works with the values that are known, and what it raises is what Python
+    raises when it gets to that code. Python may never get there, so no ``try`` around
+    it may take the error as raised: the code is not compiled.
+    """
+    if isinstance(error, (Unsupported, Exit)):
+        return error
+    found = Unsupported(f"{type(error).__name__} in code that a value of the solve may leave out: {error}")
+    where = getattr(error, "where", None)
+    if where is not None:
+        found.where = where
+    return found
+
+
 def describe(error):
     """Where compiling stopped, for the solver statistics."""
     where = getattr(error, "where", None)
@@ -587,6 +648,13 @@ class Reader:
             raise Unsupported("descriptor call")
         if isinstance(function, type):
             return self.library.construct(self, function, args, kwargs)
+        if isinstance(function, functools.partial):
+            # Read through to the function it stands for, with the arguments it holds: each is
+            # read as an attribute, so that a change of it is seen.
+            named = dict(self.attribute(function, "keywords"))
+            named.update(kwargs)
+            return self.call(self.attribute(function, "func"), list(self.attribute(function, "args")) + list(args),
+                             named)
         call = getattr(type(function), "__call__", None)
         if isinstance(call, types.FunctionType):
             found = getattr(self.context, "found", None)
@@ -615,6 +683,7 @@ class Reader:
         frame = Frame(function, names, function.__globals__, closure)
         self.depth += 1
         self.frames.append(frame)
+        region = _regions[-1]
         # The statement that makes this call: what follows the call in it is read at its line again.
         calling = self.context.node
         try:
@@ -636,11 +705,16 @@ class Reader:
                     error.where = (function, getattr(node, "lineno", None))
                 except Exception:
                     pass
+            if _regions[-1] != region:
+                # A way left the function at a test on a value of the solve before this.
+                raise conditional(error) from None
             raise
         finally:
             self.frames.pop()
             self.depth -= 1
             self.context.node = calling
+            # Whatever left the function early has joined again where it returns.
+            _regions[-1] = region
 
     def bind(self, function, arguments, args, kwargs):
         names = {}
@@ -762,7 +836,9 @@ class Reader:
                 self.library.assign_into(self, current, result)
                 return
             if isinstance(current, LocalList) and op is ast.Add:
-                current.extend(self.iterate(self.expression(node.value, frame)))
+                items = self.iterate(self.expression(node.value, frame))
+                change(current)
+                current.extend(items)
                 return
             if isinstance(current, np.ndarray):
                 # NumPy changes the array in place: only an array no one else holds can be replaced.
@@ -912,25 +988,38 @@ class Reader:
     def s_ClassDef(self, node, frame):
         raise Unsupported("class definition")
 
+    @staticmethod
+    def _joins(frame):
+        """How many returns, and how many breaks and continues of each loop, were read so far."""
+        return len(frame.returns), [(len(loop.breaks), len(loop.continues)) for loop in frame.loops]
+
+    @staticmethod
+    def _drop_joins(frame, joins):
+        """Forget the returns, breaks and continues read since ``joins``: they lie in discarded code."""
+        returns, loops = joins
+        del frame.returns[returns:]
+        for loop, (breaks, continues) in zip(frame.loops, loops):
+            del loop.breaks[breaks:]
+            del loop.continues[continues:]
+
     def s_Try(self, node, frame):
         # Errors raised at runtime end the evaluation, and Python evaluates the
         # point again; only errors raised while compiling reach the handlers.
-        snapshot = dict(frame.names)
-        returns = len(frame.returns)
-        mark = self.code.mark()
-        context_mark = self.context.mark()
+        before = None
         try:
-            self.statements(node.body, frame)
+            for statement in node.body:
+                before = _regions[-1], len(_regions), self._joins(frame)
+                self.statement(statement, frame)
         except (Unsupported, Exit) as stop:
             if isinstance(stop, Exit) and node.finalbody:
                 raise Unsupported("leaving a try block that has finally") from None
             raise
         except Exception as error:
-            self.code.reset(mark)
-            self.context.reset(context_mark)
-            del frame.returns[returns:]
-            frame.names.clear()
-            frame.names.update(snapshot)
+            if before != (_regions[-1], len(_regions), self._joins(frame)):
+                # A way left the statement before it raised this: Python raises it on the others only.
+                raise conditional(error) from None
+            # Python raises this whenever it gets here, after everything that was read up to
+            # it: that code and its names stay, and the handler follows them.
             for handler in node.handlers:
                 kind = Exception if handler.type is None else self.expression(handler.type, frame)
                 if isinstance(error, kind):
@@ -955,6 +1044,7 @@ class Reader:
             return
         condition = self.truth(test)
         paths = []
+        left = False
         then_position, else_position = self.code.branch(condition)
         for position, body in ((then_position, node.body), (else_position, node.orelse)):
             self.code.goto(position)
@@ -962,26 +1052,38 @@ class Reader:
             branch = Frame(frame.function, names, frame.globals, frame.closure)
             branch.returns, branch.loops = frame.returns, frame.loops
             self.context.enter_branch(test)
+            enter_region()
             marks = None
             if self.python_branches is not None:
                 marks = self.code.mark(), self.context.mark()
+            joins = self._joins(frame)
             try:
                 self.statements(body, branch)
                 paths.append((self.code.position(), names))
             except Exit:
-                pass
-            except Unsupported as error:
+                # A side that returned, or went on with its loop, joins the code again later;
+                # one that raised an error does not.
+                left = left or joins != self._joins(frame)
+            except Exception as error:
+                # Code that cannot be compiled, or that raises as it is read: Python raises
+                # that only where it takes this side.
                 if marks is None or isinstance(error, NeedsUnroll):
-                    raise
+                    raise conditional(error) from None
                 self.code.reset(marks[0])
                 self.context.reset(marks[1])
+                # A return or a break that this side made before it stopped is not made by the code.
+                self._drop_joins(frame, joins)
                 self.code.fail_now("python")
                 # The reason in words: the error itself would keep everything read so far alive.
                 self.python_branches.append(describe(error))
             finally:
+                leave_region()
                 self.context.leave_branch()
         if not paths:
             raise Exit
+        if left:
+            # One side returned, or went on with its loop: it joins what is read from here later.
+            fork_region()
         frame.names.clear()
         frame.names.update(self.code.merge(paths, self))
 
@@ -1020,6 +1122,7 @@ class Reader:
         frame.loops.append(target)
         exits = []
         self.merging += 1
+        region, returned = _regions[-1], len(frame.returns)
         try:
             for item in items:
                 self.assign(node.target, item, frame)
@@ -1048,6 +1151,9 @@ class Reader:
             raise Exit
         frame.names.clear()
         frame.names.update(self.code.merge(exits, self))
+        if len(frame.returns) == returned:
+            # Every way that left a turn of the loop has joined again here.
+            _regions[-1] = region
 
     def runtime_for(self, node, frame, start, stop, step, element):
         """A loop over a runtime or long range: kept as a loop in the code."""
@@ -1180,11 +1286,17 @@ class Reader:
         loop_frame = Frame(frame.function, loop_names, frame.globals, frame.closure)
         loop_frame.returns = frame.returns
         loop_frame.loops = frame.loops + [target]
+        # The body is read once and runs as often as the loop turns.
+        enter_region()
         try:
             body(loop_names, loop_frame)
             back = [(self.code.position(), loop_names)]
         except Exit:
             back = []
+        except Exception as error:
+            raise conditional(error) from None
+        finally:
+            leave_region()
         back += target.continues
         if advance is not None and back:
             merged = self.code.merge(back, self) if len(back) > 1 else back[0][1]
@@ -1433,20 +1545,31 @@ class Reader:
         is_and = isinstance(node.op, ast.And)
         paths = []
         value = None
-        for index, item in enumerate(node.values):
-            value = self.expression(item, frame)
-            last = index == len(node.values) - 1
-            if last:
-                break
-            truth = self.boolean(value)
-            if not runtime(truth):
-                if truth != is_and:
+        try:
+            for index, item in enumerate(node.values):
+                value = self.expression(item, frame)
+                last = index == len(node.values) - 1
+                if last:
                     break
-                continue
-            condition = truth.value
-            stop, go = self.code.branch(condition) if not is_and else self.code.branch(condition)[::-1]
-            paths.append((stop, {"value": value}))
-            self.code.goto(go)
+                truth = self.boolean(value)
+                if not runtime(truth):
+                    if truth != is_and:
+                        break
+                    continue
+                condition = truth.value
+                stop, go = self.code.branch(condition) if not is_and else self.code.branch(condition)[::-1]
+                if not paths:
+                    # What follows is worked out only where this one does not settle it.
+                    enter_region()
+                paths.append((stop, {"value": value}))
+                self.code.goto(go)
+        except Exception as error:
+            if paths:
+                raise conditional(error) from None
+            raise
+        finally:
+            if paths:
+                leave_region()
         if not paths:
             return value
         paths.append((self.code.position(), {"value": value}))
@@ -1462,18 +1585,28 @@ class Reader:
         # a < b < c: each comparison runs only if the previous one held.
         paths = []
         result = None
-        for index, (op, item) in enumerate(zip(node.ops, node.comparators)):
-            right = self.expression(item, frame)
-            result = self.compare(type(op), left, right)
-            last = index == len(node.ops) - 1
-            if runtime(result):
-                if not last:
-                    go, stop = self.code.branch(self.truth(result))
-                    paths.append((stop, {"value": result}))
-                    self.code.goto(go)
-            elif not self.known_truth(result) and not last:
-                break
-            left = right
+        try:
+            for index, (op, item) in enumerate(zip(node.ops, node.comparators)):
+                right = self.expression(item, frame)
+                result = self.compare(type(op), left, right)
+                last = index == len(node.ops) - 1
+                if runtime(result):
+                    if not last:
+                        go, stop = self.code.branch(self.truth(result))
+                        if not paths:
+                            enter_region()
+                        paths.append((stop, {"value": result}))
+                        self.code.goto(go)
+                elif not self.known_truth(result) and not last:
+                    break
+                left = right
+        except Exception as error:
+            if paths:
+                raise conditional(error) from None
+            raise
+        finally:
+            if paths:
+                leave_region()
         if not paths:
             return result
         paths.append((self.code.position(), {"value": result}))
@@ -1512,9 +1645,13 @@ class Reader:
         for position, item in ((then_position, node.body), (else_position, node.orelse)):
             self.code.goto(position)
             self.context.enter_branch(test)
+            enter_region()
             try:
                 paths.append((self.code.position(), {"value": self.expression(item, frame)}))
+            except Exception as error:
+                raise conditional(error) from None
             finally:
+                leave_region()
                 self.context.leave_branch()
             paths[-1] = (self.code.position(), paths[-1][1])
         merged = self.code.merge(paths, self)["value"]
