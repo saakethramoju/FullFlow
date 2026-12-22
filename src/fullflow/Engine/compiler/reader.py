@@ -166,11 +166,10 @@ _OWN_NAMES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef,
               ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 
 
-def _assigned(loop):
-    """The names the statements of ``loop`` assign, without those of its ``else``."""
+def _names_of(node):
+    """The names ``node`` assigns anywhere within it, functions and classes written there aside."""
     names = set()
-    pending = list(loop.body)
-    pending.append(loop.target if isinstance(loop, ast.For) else loop.test)
+    pending = [node]
     while pending:
         node = pending.pop()
         if isinstance(node, ast.Name):
@@ -179,6 +178,54 @@ def _assigned(loop):
         elif not isinstance(node, _OWN_NAMES):
             pending.extend(ast.iter_child_nodes(node))
     return names
+
+
+def _assigned(loop):
+    """The names the statements of ``loop`` may have assigned when a pass comes round to the next one.
+
+    What is assigned only on the way out of the loop, ahead of a ``break``, a ``return``
+    or a ``raise``, is not carried from one pass to the next. Without the names of its ``else``.
+    """
+    round_again = set()
+
+    def walk(statements, assigned):
+        """The names assigned where ``statements`` are left at their end; None where they never are."""
+        assigned = set(assigned)
+        for statement in statements:
+            if isinstance(statement, (ast.Break, ast.Return, ast.Raise)):
+                return None
+            if isinstance(statement, ast.Continue):
+                round_again.update(assigned)
+                return None
+            if isinstance(statement, ast.If):
+                assigned |= _names_of(statement.test)
+                ends = [end for end in (walk(statement.body, assigned), walk(statement.orelse, assigned))
+                        if end is not None]
+                if not ends:
+                    return None
+                assigned = set().union(*ends)
+            elif isinstance(statement, (ast.With, ast.AsyncWith)):
+                for item in statement.items:
+                    assigned |= _names_of(item)
+                assigned = walk(statement.body, assigned)
+                if assigned is None:
+                    return None
+            elif isinstance(statement, (ast.For, ast.AsyncFor, ast.While)):
+                # A ``break`` or a ``continue`` in there is the inner loop's own.
+                assigned |= _names_of(statement)
+            elif isinstance(statement, ast.stmt) and any(
+                    isinstance(node, (ast.Break, ast.Continue)) for node in ast.walk(statement)):
+                # A statement of another kind that can leave or go round: taken to do either.
+                assigned |= _names_of(statement)
+                round_again.update(assigned)
+            else:
+                assigned |= _names_of(statement)
+        return assigned
+
+    end = walk(loop.body, ())
+    if end is not None:
+        round_again.update(end)
+    return round_again | _names_of(loop.target if isinstance(loop, ast.For) else loop.test)
 
 
 def _known_int(value):

@@ -163,7 +163,7 @@ def _build(plan, x, jac, mask, use_scale, matrix, lu, piv, column, row, raw):
         sizes = drivers.zeros(m)
         valid = drivers.zeros(m)
         for i in drivers.passes(m):
-            size = 0.0
+            size = drivers.zero()
             for j in drivers.passes(n):
                 entry = abs(jac[i, j] * column[j])
                 # As np.max: a NaN entry gives a NaN size.
@@ -313,7 +313,7 @@ def _next_step(plan, lu, piv, column, scaled, x, lower, upper, fine, dx, trial):
     """Where the next Newton step leads, and how many times what ``fine`` allows it moves an unknown."""
     if not _step(plan, lu, piv, column, scaled, dx):
         return 0.0
-    moved = 0.0
+    moved = drivers.zero()
     for j in drivers.passes(plan.n):
         trial[j] = min(max(x[j] + dx[j], lower[j]), upper[j])
         moved = max(moved, abs(trial[j] - x[j]) / fine[j])
@@ -321,7 +321,7 @@ def _next_step(plan, lu, piv, column, scaled, x, lower, upper, fine, dx, trial):
 
 
 def _scaled_norm(plan, r, row, scaled):
-    norm = 0.0
+    norm = drivers.zero()
     for i in drivers.passes(plan.m):
         scaled[i] = r[i] / row[i]
         norm = max(norm, abs(scaled[i]))
@@ -565,7 +565,7 @@ def run(plan, work):
                             break
                         rebuild = True
                     moved = False
-                    trial_norm = 0.0
+                    trial_norm = drivers.zero()
                     if not rebuild:
                         alpha = 2.0
                         for _ in drivers.passes(len(_ALPHAS)):
@@ -979,7 +979,7 @@ def _solve(p, x, r, dt, t_new, rtol, first, check, fine, shorter, lower, upper, 
                     break
                 rebuild = True
             moved = False
-            trial_norm = 0.0
+            trial_norm = drivers.zero()
             if not rebuild:
                 alpha = 2.0
                 for _ in drivers.passes(len(_ALPHAS)):
@@ -1057,21 +1057,35 @@ def _solve(p, x, r, dt, t_new, rtol, first, check, fine, shorter, lower, upper, 
             failed = True
     if not failed and check != 0.0:
         # On from where the tolerance was met, while the next step moves an unknown by more
-        # than it may and by less than the step before.
-        following = drivers.zeros(n)
+        # than it may and by less than the step before, as ``newton_solve`` does.
         move = drivers.zeros(n)
+        kept_x = drivers.zeros(n)
+        kept_r = drivers.zeros(m)
         norm = _scaled_norm(p, r, row, scaled)
-        size = _next_step(p, lu, piv, column, scaled, x, lower, upper, fine, move, trial)
-        if size > 1.0 and last != 0.0:
-            # What the rows did over the step that led here goes into the matrix first, as
-            # after every other step.
-            if _broyden(p, dx, change, matrix, lu, piv, column):
-                model[AGE] += 1.0
+        trial_norm = drivers.zero()
+        pending = last
+        before = drivers.zero() - 1.0
+        further = 0.0
+        back = False
+        for turn in drivers.passes(2 * p.max_iterations + 2):
             size = _next_step(p, lu, piv, column, scaled, x, lower, upper, fine, move, trial)
-        trial_norm = 0.0
-        smaller = 0.0
-        for further in drivers.passes(p.max_iterations):
-            if not size > 1.0:
+            if pending != 0.0 and (size > 1.0 or before >= 0.0):
+                # What the rows did over the last step goes into the matrix before the next one
+                # is looked at: of the step that led to the tolerance once another is needed,
+                # of a step taken here at once.
+                pending = 0.0
+                if not p.held and _broyden(p, dx, change, matrix, lu, piv, column):
+                    model[AGE] += 1.0
+                    continue
+            if before >= 0.0 and not size < before:
+                # The step after the one taken last is no smaller: that one is taken back.
+                for j in drivers.passes(n):
+                    x[j] = kept_x[j]
+                for i in drivers.passes(m):
+                    r[i] = kept_r[i]
+                back = True
+                break
+            if not size > 1.0 or further >= p.max_iterations:
                 break
             good = _rows(p, trial, r_trial, base)
             tally[0] += 1.0
@@ -1081,33 +1095,28 @@ def _solve(p, x, r, dt, t_new, rtol, first, check, fine, shorter, lower, upper, 
                 trial_norm = _scaled_norm(p, r_trial, row, trial_scaled)
                 if not trial_norm <= max(norm, rtol):
                     good = False
-            if good:
-                if not p.held:
-                    for j in drivers.passes(n):
-                        dx[j] = trial[j] - x[j]
-                    for i in drivers.passes(m):
-                        change[i] = trial_scaled[i] - scaled[i]
-                    if _broyden(p, dx, change, matrix, lu, piv, column):
-                        model[AGE] += 1.0
-                smaller = _next_step(p, lu, piv, column, trial_scaled, trial, lower, upper, fine, move,
-                                     following)
-                if not smaller < size:
-                    good = False
             if not good:
-                # The buffers end at the answer.
-                failed = not _rows(p, x, r, base)
-                tally[0] += 1.0
-                if failed:
-                    why = NEEDS_PYTHON
+                back = True
                 break
+            further += 1.0
             for j in drivers.passes(n):
+                kept_x[j] = x[j]
+                dx[j] = trial[j] - x[j]
                 x[j] = trial[j]
-                trial[j] = following[j]
             for i in drivers.passes(m):
+                kept_r[i] = r[i]
+                change[i] = trial_scaled[i] - scaled[i]
                 r[i] = r_trial[i]
                 scaled[i] = trial_scaled[i]
             norm = trial_norm
-            size = smaller
+            before = size
+            pending = 1.0
+        if back:
+            # The buffers end at the answer.
+            failed = not _rows(p, x, r, base)
+            tally[0] += 1.0
+            if failed:
+                why = NEEDS_PYTHON
     tally[2] = iterations
     tally[3] = why
     return not failed
@@ -1227,9 +1236,13 @@ def attempt(plan, work):
             solved = False
             tally[3] = BAD_STEP
         if solved:
-            solved = _solve(plan.single, x, r, dt, t_new, rtol, first, check, fine, shorter, lower, upper, mask,
-                            previous, base, model, matrix, lu, piv, column, row, raw, tally)
-            if not solved and tally[4] != 0.0 and tally[3] != NEEDS_PYTHON:
+            taken = drivers.zero()
+            for again in drivers.passes(2):
+                solved = _solve(plan.single, x, r, dt, t_new, rtol, first, check, fine, shorter, lower, upper, mask,
+                                previous, base, model, matrix, lu, piv, column, row, raw, tally)
+                tally[2] += taken
+                if solved or again == 1 or tally[4] == 0.0 or tally[3] == NEEDS_PYTHON:
+                    break
                 # The matrix this solve began with was made elsewhere and led it away from the
                 # solution: it begins again at its start with a matrix made there, as
                 # ``_engine_run_once`` does.
@@ -1238,13 +1251,10 @@ def attempt(plan, work):
                     x[j] = start[j]
                 solved = _residual(plan, x, r)
                 tally[0] += 1.0
-                if solved and _finite(plan, r):
-                    model[HAS] = 0.0
-                    solved = _solve(plan.single, x, r, dt, t_new, rtol, first, check, fine, shorter, lower, upper,
-                                    mask, previous, base, model, matrix, lu, piv, column, row, raw, tally)
-                    tally[2] += taken
-                else:
+                if not solved or not _finite(plan, r):
                     solved = False
+                    break
+                model[HAS] = 0.0
         if not solved:
             status = NEWTON_FAILED
 
@@ -1308,7 +1318,7 @@ def settle(plan, work):
             row[i] = 1.0
     status = SOLVED
     iterated = 0.0
-    worst = 0.0
+    worst = drivers.zero()
     solved = _held(p, x, r, base)
     tally[0] += 1.0
     if solved and not _finite(p, r):
@@ -1325,7 +1335,7 @@ def settle(plan, work):
                 # Leave the buffers at the solution, not at the last trial point.
                 solved = _held(p, x, r, base)
                 tally[0] += 1.0
-                worst = 0.0
+                worst = drivers.zero()
                 for i in drivers.passes(m):
                     worst = max(worst, abs(r[i] / row[i]))
     if not solved:

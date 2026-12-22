@@ -252,16 +252,26 @@ def newton_solve(fun, x_start, *, model_getter, rtol, lower, upper, max_iteratio
         return trial, float(np.max(np.abs(trial - x) / fine, initial=0.0))
 
     def finish(x, r, scaled, norm, iterations, last=None):
+        """The answer from ``x``, where the rows are within tolerance; ``last`` is the step that led there."""
         if fine is None:
             return x, r, iterations, builds
-        trial, size = next_step(x, scaled)
-        if size > 1.0 and last is not None:
-            # What the rows did over the step that led here goes into the matrix first, as
-            # after every other step.
-            model.broyden(*last)
+        before, kept, back, further = None, None, False, 0
+        for _ in range(2 * max_iterations + 2):
             trial, size = next_step(x, scaled)
-        for _ in range(max_iterations):
-            if not size > 1.0:
+            if last is not None and (size > 1.0 or before is not None):
+                # What the rows did over the last step goes into the matrix before the next one
+                # is looked at: of the step that led to the tolerance once another is needed,
+                # of a step taken here at once.
+                updated = model.broyden(*last)
+                last = None
+                if updated:
+                    continue
+            if before is not None and not size < before:
+                # The step after the one taken last is no smaller: that one is taken back.
+                x, r = kept
+                back = True
+                break
+            if not size > 1.0 or further >= max_iterations:
                 break
             r_trial = fun(trial)
             good = r_trial is not None and np.all(np.isfinite(r_trial))
@@ -269,15 +279,15 @@ def newton_solve(fun, x_start, *, model_getter, rtol, lower, upper, max_iteratio
                 trial_scaled = r_trial / model.row_scale
                 trial_norm = float(np.max(np.abs(trial_scaled))) if len(trial_scaled) else 0.0
                 good = trial_norm <= max(norm, rtol)
-            if good:
-                model.broyden(trial - x, trial_scaled - scaled)
-                following, smaller = next_step(trial, trial_scaled)
-                good = smaller < size
             if not good:
-                # The network holds the evaluation of the answer on return.
-                r = fun(x)
+                back = True
                 break
-            x, r, scaled, norm, trial, size = trial, r_trial, trial_scaled, trial_norm, following, smaller
+            further += 1
+            kept, last = (x, r), (trial - x, trial_scaled - scaled)
+            x, r, scaled, norm, before = trial, r_trial, trial_scaled, trial_norm, size
+        if back:
+            # The network holds the evaluation of the answer on return.
+            r = fun(x)
         return x, r, iterations, builds
 
     if norm <= (rtol if start_rtol is None else start_rtol):

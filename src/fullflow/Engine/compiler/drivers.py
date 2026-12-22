@@ -539,3 +539,12 @@ def lu_solve(factors, pivots, rhs):
 def zeros(shape):
     """New storage of zeros that the code fills in."""
     raise NotImplementedError("read by the compiler only")
+
+
+def zero():
+    """0.0 as a number read from an array is.
+
+    For a name that a loop goes on to give numbers of arrays: the loop then carries the
+    name as it comes in, and is read once.
+    """
+    raise NotImplementedError("read by the compiler only")

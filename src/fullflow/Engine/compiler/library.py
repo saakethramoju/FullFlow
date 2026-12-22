@@ -380,6 +380,7 @@ class Library:
         h[drivers.lu_factor] = self.lu_factor
         h[drivers.lu_solve] = self.lu_solve
         h[drivers.zeros] = self.new_zeros
+        h[drivers.zero] = lambda r, a, k: Scalar("f", D(0.0), numpy=True)
         h[drivers.passes] = lambda r, a, k: _RuntimeRange(0, self._loop_bound(r, a[0]), 1)
         h[drivers.span] = lambda r, a, k: _RuntimeRange(self._loop_bound(r, a[0]), self._loop_bound(r, a[1]), 1)
 

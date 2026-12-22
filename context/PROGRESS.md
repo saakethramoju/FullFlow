@@ -37,6 +37,8 @@ Since `NEXT_STEPS.md`:
 
   - After a step taken in Python the compiled loop kept that step's size in what components read as `self.dt`; it is set when the loop starts (`Lane._compiled_steps`).
 
+- **The step code is read faster.** Going on past the tolerance had made the code of a step that is not plain half as large again, and a first solve on a first run ever a tenth longer. Its Newton iteration is in that code once now, and every loop of the three step programs is read once (`reader._assigned` leaves out names assigned only on the way out of a loop; `drivers.zero`). A first solve on a first run ever is shorter than before the work on short steps; see change 9 under "What a build costs" in `RESULTS.md`. `tests/test_loops.py` (5).
+
 ## Being done
 
 - Section 1 of `NEXT_STEPS.md` (correctness and reliability). The study above was its first part.
@@ -47,6 +49,7 @@ The owner asked that `.derivative` be made sure of in general. Open from the sev
 
 - A matrix in two parts, one that goes with the step size and one that does not, is still the first idea of section 3: one matrix would serve every step size of a model that reads rates, where it is now made anew for each. The part through the rates would come from moving the rates themselves, which also makes the shortened difference step unnecessary.
 - The feedback time is measured where the estimate of the rates closes in, with whatever the tolerances of that leave in it: two of 106 measurements of one flight of the private model are 4.7 times the flight's median. A measurement from more than two changes of the rates, where there are more, would be steadier.
+- The first solve of `context/benchmarks/vehicle.py` on a first run ever takes 0.63 s or 0.90 s, on every revision looked at: whether its code is made after two steps in Python or after eight is decided by how long those steps took, and its forecast sits at that line. For section 2.
 - The Python around a look-ahead and a short step grew with the last three changes (what an unknown may move by, the sizes for the feedback): a few percent of a flight with located switches, to be won back in section 3.
 - `history="minimal"` grows in memory with the number of steps; a note in the cache folder with a value that is not a number stops a solve; compiled files under each other's names crash.
 - What the compiler reads (sixteen cases): calls that change the model's own objects are run while code is made, even in a branch never taken; containers changed in place that are not seen; reads of helpers that run natively; arithmetic and comparisons that differ from Python's at the edges (floor division, `~` on a boolean array, `range` with a negative step, `==` between objects with their own `__eq__`, whole numbers beyond 64 bits); code made again at every solve in three patterns; the steady check with very steep rows; restore of some container kinds.
