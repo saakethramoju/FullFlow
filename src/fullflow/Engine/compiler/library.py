@@ -16,6 +16,7 @@ import math
 import numbers
 import operator
 import types
+import warnings
 
 import numpy as np
 from llvmlite import ir
@@ -60,6 +61,16 @@ def python_method(value, name):
                 return attribute
             return None
     return None
+
+
+def seen_type(value):
+    """``type(value)`` as the model's code sees it: a list or a dictionary it made is one of the reader's own classes."""
+    kind = type(value)
+    if kind is LocalList:
+        return list
+    if kind is LocalDict:
+        return dict
+    return kind
 
 
 def representative(value):
@@ -130,6 +141,9 @@ if hasattr(math, "cbrt"):
     _MATH1[math.cbrt] = "cbrt"
 
 
+_NUMPY_KINDS = {np.dtype(np.float64): "f", np.dtype(np.int64): "i", np.dtype(np.bool_): "b"}
+
+
 class Library:
     """Handlers for functions, operators, indexing and iteration."""
 
@@ -140,6 +154,7 @@ class Library:
         self._saved_tangents = {}       # (id(code), id(block)) -> derivatives after the last pass
         self.accepted_rates = False     # derivatives read what an accepted step stored
         self.fresh = {}                 # id -> fixed arrays the code made itself, which nothing else holds
+        self._ufunc_kinds = {}          # (ufunc, kinds of its operands) -> the kind NumPy gives, None for another
         self._register()
 
     def mark_fresh(self, result, *sources):
@@ -239,6 +254,9 @@ class Library:
             Scalar("b", c.builder.and_(c.truth(x), c.truth(y)))))
         h[np.logical_or] = self._ufunc2(lambda c, x, y: self._numpy_bool(
             Scalar("b", c.builder.or_(c.truth(x), c.truth(y)))))
+        for function, handler in h.items():
+            if isinstance(function, np.ufunc) and hasattr(handler, "ufunc"):
+                handler.ufunc = function
         h[np.clip] = self.np_clip
         h[np.where] = self.np_where
         h[np.array] = lambda r, a, k: self.np_array(r, a, k, copy=k.pop("copy", True))
@@ -690,6 +708,7 @@ class Library:
             return x
         b = code.builder
         value = code.as_int(x).value
+        code._least(value)
         return Scalar("i", b.select(b.icmp_signed("<", value, I64(0)), b.neg(value), value), numpy=True)
 
     def _numpy_pow(self, code, x, y):
@@ -739,6 +758,7 @@ class Library:
     def math_hypot(self, reader, args, kwargs):
         code = reader.code
         values = [self.number(reader, a) for a in args]
+        values = [Scalar(*self._parts(value)) for value in values]
         if len(values) == 2:
             return code.hypot(values[0], values[1])
         total = code.constant(0.0)
@@ -758,12 +778,18 @@ class Library:
         a, c = self.number(reader, args[0]), self.number(reader, args[1])
         rel = self.number(reader, kwargs.get("rel_tol", 1e-9))
         absolute = self.number(reader, kwargs.get("abs_tol", 0.0))
-        difference = code.unary("fabs", code.sub(a, c))
+        b = code.builder
+        # Python refuses a tolerance below zero.
+        code.fail(b.or_(code.compare("<", rel, code.constant(0.0)).value,
+                        code.compare("<", absolute, code.constant(0.0)).value), "ValueError")
+        a, c = code.as_float(a), code.as_float(c)
+        difference = code.unary("fabs", code.sub(c, a))
         scale = code.python_max(code.unary("fabs", a), code.unary("fabs", c))
         limit = code.python_max(code.mul(rel, scale), absolute)
-        b = code.builder
         equal = code.compare("==", a, c).value
-        close = code.compare("<=", difference, limit).value
+        # An infinite number is close to itself alone, whatever the tolerances.
+        finite = b.and_(code._finite(a.value), code._finite(c.value))
+        close = b.and_(finite, code.compare("<=", difference, limit).value)
         return Scalar("b", b.or_(equal, close))
 
     def scalar2(self, reader, args, kwargs, function):
@@ -771,23 +797,68 @@ class Library:
         return function(reader.code, Scalar(*self._parts(x)), Scalar(*self._parts(y)))
 
     def _ufunc1(self, name):
+        def one(code, x):
+            if x.kind != "f" and name in ("floor", "ceil", "trunc", "roundeven"):
+                # A whole number is its own floor; NumPy says what kind of number it comes back as.
+                return x
+            return code.unary(name, x, numpy=True)
+
         def handler(reader, args, kwargs):
             self._no_out(kwargs)
-            return self.elementwise(reader, lambda code, x: code.unary(name, x, numpy=True), [args[0]],
-                                    dtype=None)
+            return self.elementwise(reader, self._as_numpy_types(handler, one), [args[0]], dtype=None)
+        handler.ufunc = None
         return handler
 
     def _ufunc1_function(self, function):
         def handler(reader, args, kwargs):
             self._no_out(kwargs)
-            return self.elementwise(reader, function, [args[0]])
+            return self.elementwise(reader, self._as_numpy_types(handler, function), [args[0]])
+        handler.ufunc = None
         return handler
 
     def _ufunc2(self, function):
         def handler(reader, args, kwargs):
             self._no_out(kwargs)
-            return self.elementwise(reader, function, [args[0], args[1]])
+            return self.elementwise(reader, self._as_numpy_types(handler, function), [args[0], args[1]])
+        handler.ufunc = None
         return handler
+
+    def _as_numpy_types(self, handler, function):
+        """``function`` with its result made the kind of number NumPy gives for operands of those kinds.
+
+        NumPy decides the type of a result from the types that go in, not the same way
+        in every version: the floor of a whole number is a whole number in one and a float
+        in another, and a function of truth values is worked out in half precision. NumPy
+        itself is asked, once for each combination of kinds. Where its answer is none of
+        the three kinds of number the code has, the call is not compiled.
+        """
+        ufunc = handler.ufunc
+        if ufunc is None:
+            return function
+
+        def typed(code, *operands):
+            result = function(code, *operands)
+            key = (ufunc, tuple((x.kind, bool(x.numpy)) for x in operands))
+            if key not in self._ufunc_kinds:
+                try:
+                    with np.errstate(all="ignore"), warnings.catch_warnings():
+                        warnings.simplefilter("ignore")
+                        found = np.asarray(ufunc(*[representative(x) for x in operands])).dtype
+                    self._ufunc_kinds[key] = _NUMPY_KINDS.get(found)
+                except Exception:
+                    self._ufunc_kinds[key] = None
+            kind = self._ufunc_kinds[key]
+            if kind is None:
+                raise Unsupported(f"{ufunc.__name__} of numbers that NumPy does not work out as 64-bit numbers")
+            if result.kind == kind:
+                return self._np(result)
+            if kind == "f":
+                return self._np(code.as_float(result))
+            if kind == "i":
+                return self._np(code.as_int(result))
+            return Scalar("b", code.truth(result), numpy=True)
+
+        return typed
 
     @staticmethod
     def _no_out(kwargs):
@@ -847,6 +918,15 @@ class Library:
         return self.scalar_binary(code, op, x, y, exponent=right if isinstance(right, (int, float)) else None)
 
     def scalar_binary(self, code, op, x, y, exponent=None):
+        if x.kind == "b" and y.kind == "b" and op in (ast.Add, ast.Mult, ast.Sub) \
+                and not (x.numpy or y.numpy) and (x.numpy is None or y.numpy is None):
+            raise Unsupported("arithmetic of truth values that are NumPy's on one path and Python's on another")
+        if x.kind == "b" and y.kind == "b" and (x.numpy or y.numpy) and op in (ast.Add, ast.Mult, ast.Sub):
+            # Between truth values of which one is NumPy's, + is "or" and * is "and".
+            if op is ast.Sub:
+                raise TypeError("numpy boolean subtract, the `-` operator, is not supported")
+            b = code.builder
+            return Scalar("b", (b.or_ if op is ast.Add else b.and_)(x.value, y.value), numpy=True)
         if op is ast.Add:
             return code.add(x, y)
         if op is ast.Sub:
@@ -892,11 +972,25 @@ class Library:
     def unary(self, reader, op, operand):
         code = reader.code
         if op is ast.UAdd:
+            if isinstance(operand, Scalar) and operand.kind == "b":
+                if operand.numpy is not False:
+                    raise Unsupported("+ of one of NumPy's truth values")
+                # Of a Python truth value it is the whole number 0 or 1.
+                return code.as_int(operand)
+            if isinstance(operand, Array) and operand.dtype == "b":
+                raise Unsupported("+ of an array of truth values")
             return operand
         if op is ast.USub:
             if isinstance(operand, Array):
+                if operand.dtype == "b":
+                    raise TypeError("The numpy boolean negative, the `-` operator, is not supported")
                 return self.elementwise(reader, lambda c, x: c.neg(x), [operand])
-            return code.neg(self.number(reader, operand))
+            number = self.number(reader, operand)
+            if number.kind == "b" and number.numpy:
+                raise TypeError("The numpy boolean negative, the `-` operator, is not supported")
+            if number.kind == "b" and number.numpy is None:
+                raise Unsupported("the negative of a truth value that is NumPy's on one path and Python's on another")
+            return code.neg(number)
         if op is ast.Invert:
             if isinstance(operand, Array):
                 return self.elementwise(reader, lambda c, x: self._invert(c, x), [operand])
@@ -906,6 +1000,8 @@ class Library:
     @staticmethod
     def _invert(code, x):
         if x.kind == "b":
+            if x.numpy is None:
+                raise Unsupported("~ of a truth value that is NumPy's on one path and Python's on another")
             if x.numpy:
                 return Scalar("b", code.builder.not_(x.value), numpy=True)
             return Scalar("i", code.builder.sub(I64(-1), code.builder.zext(x.value, I64)))
@@ -1256,8 +1352,9 @@ class Library:
             return Library._np(code.as_float(x))
         if dtype == "i":
             if x.kind == "f":
-                # astype(int) truncates toward zero.
-                return Scalar("i", code.builder.fptosi(x.value, I64), numpy=True)
+                # astype(int) truncates toward zero. Where the number is not one that 64 bits
+                # hold, NumPy gives what the processor leaves: Python works that out.
+                return Library._np(code.as_int(x))
             return Library._np(code.as_int(x))
         return Scalar("b", code.truth(x), numpy=True)
 
@@ -1294,7 +1391,14 @@ class Library:
                 if isinstance(index, Scalar):
                     items = [self.value_of(reader, item) for item in owner]
                     if all(isinstance(item, (Scalar, bool, int, float, np.number)) for item in items):
-                        return self.getitem(reader, self.array_from_nested(reader, items), index)
+                        found = self.getitem(reader, self.array_from_nested(reader, items), index)
+                        if isinstance(found, Scalar):
+                            # One of NumPy's numbers only where every item is; see ``merge_plan``.
+                            kinds = {bool(item.numpy) if isinstance(item, Scalar) else isinstance(item, np.generic)
+                                     for item in items}
+                            numpy = kinds.pop() if len(kinds) == 1 else (None if found.kind == "b" else False)
+                            found = Scalar(found.kind, found.value, found.tangent, numpy)
+                        return found
                     return self.select_item(reader, owner, index)
                 raise Unsupported("index into a list")
             if isinstance(owner, dict):
@@ -1634,7 +1738,15 @@ class Library:
             if inner is None:
                 return None
             start, stop, step, element = inner
-            return start, stop, step, lambda reader, i: (i, element(reader, i))
+            if not runtime(start) and not runtime(step) and start == 0 and step == 1:
+                return start, stop, step, lambda reader, i: (i, element(reader, i))
+
+            def numbered(reader, i):
+                # The place of ``i`` in the range, which need not start at zero or go up by one.
+                place = reader.binary(ast.FloorDiv, reader.binary(ast.Sub, i, start), step)
+                return place, element(reader, i)
+
+            return start, stop, step, numbered
         return None
 
     def harmless_context(self, manager):
@@ -1654,8 +1766,12 @@ class Library:
             return reader.inline(function, [value], {})
         if value.kind == "f":
             return reader.code.unary("fabs", value)
-        return self._numpy_abs(reader.code, value) if value.numpy else \
-            Scalar("i", self._numpy_abs(reader.code, value).value)
+        if value.numpy:
+            return self._numpy_abs(reader.code, value)
+        if value.kind == "b" and value.numpy is None:
+            raise Unsupported("abs of a truth value that is NumPy's on one path and Python's on another")
+        # Of a Python truth value it is the whole number 0 or 1.
+        return Scalar("i", self._numpy_abs(reader.code, reader.code.as_int(value)).value)
 
     def _builtin_extreme(self, which):
         def handler(reader, args, kwargs):
@@ -1729,7 +1845,9 @@ class Library:
     def builtin_bool(self, reader, args, kwargs):
         if not args:
             return False
-        return reader.boolean(args[0])
+        truth = reader.boolean(args[0])
+        # Python's own truth value, also of one of NumPy's.
+        return Scalar("b", truth.value) if isinstance(truth, Scalar) and truth.numpy else truth
 
     def builtin_len(self, reader, args, kwargs):
         value = args[0]
@@ -1756,7 +1874,10 @@ class Library:
             return _RuntimeRange(values[0], values[1], 1)
         if runtime(args[2]):
             raise Unsupported("range with a runtime step")
-        return _RuntimeRange(values[0], values[1], args[2])
+        step = operator.index(args[2])
+        if step == 0:
+            raise ValueError("range() arg 3 must not be zero")
+        return _RuntimeRange(values[0], values[1], step)
 
     def _loop_bound(self, reader, value):
         """An integer loop bound as a runtime value, so the loop is kept."""
@@ -1830,7 +1951,7 @@ class Library:
             raise Unsupported("type() with three arguments")
         if runtime(args[0]):
             return type(representative(args[0]))
-        return type(args[0])
+        return seen_type(args[0])
 
     def builtin_getattr(self, reader, args, kwargs):
         owner, name = args[0], args[1]
@@ -2652,6 +2773,8 @@ class Library:
             else:
                 total = self._pairwise_sum(code, items) if items else self.scalar_constant(
                     reader, np.float64(0.0) if array.dtype == "f" else np.int64(0))
+            if array.dtype == "f":
+                total = self._from_zero(code, total)
             if name == "mean":
                 total = code.div(self._np(code.as_float(total)), code.constant(float(len(items)), numpy=True))
             return self._np(total)
@@ -2686,6 +2809,11 @@ class Library:
                 index = b.select(better, I64(k), index)
             return Scalar("i", index, numpy=True)
         raise Unsupported(f"reduction {name}")
+
+    @staticmethod
+    def _from_zero(code, total):
+        """A sum as NumPy starts it, from zero: a sum of nothing but negative zeros is then zero."""
+        return Scalar("f", code.builder.fadd(D(0.0), total.value), total.tangent, numpy=True)
 
     def _long_pairwise_sum(self, code, array, start, count):
         """NumPy's pairwise sum of a long run, as loops driven by tables of blocks and joins."""
@@ -2783,6 +2911,7 @@ class Library:
                 total = self._np(self._pairwise_sum(code, items))
             else:
                 total = self._long_pairwise_sum(code, array, start, count)
+            total = self._from_zero(code, total)
             if name == "mean":
                 total = code.div(total, code.constant(float(count), numpy=True))
             return total
@@ -2887,6 +3016,9 @@ class Library:
         a, c = self.operand(reader, left), self.operand(reader, right)
         if not isinstance(a, Array) or not isinstance(c, Array):
             return self.binary(reader, ast.Mult, a, c)
+        if a.dtype == "b" and c.dtype == "b":
+            # NumPy answers with one truth value, "or" of the "and"s, not with a count.
+            raise Unsupported("a product of two arrays of truth values")
         if a.ndim == 1 and c.ndim == 1:
             if a.size != c.size:
                 raise ValueError("shapes not aligned")
@@ -2925,6 +3057,8 @@ class Library:
         a, c = self.as_array(reader, left), self.as_array(reader, right)
         if a.ndim == 0 or c.ndim == 0:
             raise ValueError("matmul: Input operand does not have enough dimensions")
+        if a.dtype == "b" and c.dtype == "b":
+            raise Unsupported("a product of two arrays of truth values")
         if a.ndim > 2 or c.ndim > 2:
             raise Unsupported("matmul of stacks")
         a_shape = a.shape if a.ndim == 2 else (1,) + a.shape
@@ -3217,14 +3351,24 @@ class Library:
     def np_isclose(self, reader, args, kwargs):
         rtol = kwargs.get("rtol", args[2] if len(args) > 2 else 1e-5)
         atol = kwargs.get("atol", args[3] if len(args) > 3 else 1e-8)
+        equal_nan = kwargs.get("equal_nan", args[4] if len(args) > 4 else False)
+        if runtime(equal_nan):
+            raise Unsupported("isclose with equal_nan known only as the code runs")
 
         def close(code, x, y, r, t):
             b = code.builder
+            x, y = code.as_float(x), code.as_float(y)
             difference = code.unary("fabs", code.sub(x, y), numpy=True)
             limit = code.add(t, code.mul(r, code.unary("fabs", y, numpy=True)))
-            inside = code.compare("<=", difference, limit).value
+            # Within the tolerance of a finite second number, or the same number: an infinite
+            # one is close to itself alone.
+            inside = b.and_(code.compare("<=", difference, limit).value, code._finite(y.value))
             same = code.compare("==", x, y).value
-            return Scalar("b", b.or_(inside, same), numpy=True)
+            found = b.or_(inside, same)
+            if equal_nan:
+                found = b.or_(found, b.and_(b.fcmp_unordered("uno", x.value, x.value),
+                                            b.fcmp_unordered("uno", y.value, y.value)))
+            return Scalar("b", found, numpy=True)
 
         return self.elementwise(reader, close, [args[0], args[1], rtol, atol], dtype="b")
 
@@ -3239,8 +3383,9 @@ class Library:
         decimals = args[1] if len(args) > 1 else kwargs.get("decimals", 0)
         if decimals != 0:
             raise Unsupported("rounding to decimals at runtime")
-        return self.elementwise(reader, lambda c, x: c.unary("roundeven", x, numpy=True) if x.kind == "f" else x,
-                                [args[0]])
+        # NumPy's own number comes back, also for a whole number of Python's.
+        return self.elementwise(reader, lambda c, x: c.unary("roundeven", x, numpy=True) if x.kind == "f"
+                                else self._np(x), [args[0]])
 
     def np_polyval(self, reader, args, kwargs):
         """A polynomial at a number or an array, coefficient by coefficient as NumPy works it out."""
@@ -3325,9 +3470,15 @@ class Library:
         x = code.as_float(x)
         if n <= 8:
             count = I64(0)
+            missing = b.fcmp_unordered("uno", x.value, x.value)
             for i in range(n):
                 element = code.as_float(code.load(array, i))
                 before = code.compare("<" if side == "left" else "<=", element, x).value
+                # NaN sorts last: a NaN value is inserted after every number.
+                if side == "left":
+                    before = b.or_(before, b.and_(missing, b.fcmp_ordered("ord", element.value, element.value)))
+                else:
+                    before = b.or_(before, missing)
                 count = b.add(count, b.zext(before, I64))
             return Scalar("i", count, numpy=True)
         low = code.alloca(I64)

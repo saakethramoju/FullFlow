@@ -359,7 +359,7 @@ def run(plan, work):
     given = drivers.numbers(work, "flags")
     for index in drivers.passes(8):
         flags[index] = given[index]
-    recovery = flags[RECOVERY]
+    recovery = float(flags[RECOVERY])
     stops = drivers.numbers(work, "stops")
     starts = drivers.numbers(work, "starts")
     lower = drivers.numbers(work, "lower")
@@ -715,7 +715,7 @@ def run(plan, work):
             last_x[j] = x[j]
         for i in drivers.passes(m):
             last_row[i] = row[i]
-        consistent = flags[HAS_PRIOR] != 0.0 and flags[HAS_LAST] != 0.0 and flags[HAS_LAST_DT] != 0.0
+        consistent = bool(flags[HAS_PRIOR] != 0.0 and flags[HAS_LAST] != 0.0 and flags[HAS_LAST_DT] != 0.0)
         if consistent:
             for j in drivers.passes(n):
                 if last[j] != x0[j]:
@@ -950,7 +950,7 @@ def _solve(p, x, r, dt, t_new, rtol, first, check, fine, shorter, lower, upper, 
     converged = False
     failed = not _model(p, x, r, dt, t_new, False, shorter, lower, upper, mask, previous, base, model, matrix,
                         lu, piv, column, row, raw, jac, probe, r_probe, tally, built)
-    here = built[0] != 0.0
+    here = bool(built[0] != 0.0)
     tally[4] = 0.0
     if not failed and not here:
         tally[4] = 1.0
@@ -1064,7 +1064,7 @@ def _solve(p, x, r, dt, t_new, rtol, first, check, fine, shorter, lower, upper, 
         norm = _scaled_norm(p, r, row, scaled)
         trial_norm = drivers.zero()
         pending = last
-        before = drivers.zero() - 1.0
+        before = -1.0
         further = 0.0
         back = False
         for turn in drivers.passes(2 * p.max_iterations + 2):

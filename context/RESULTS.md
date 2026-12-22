@@ -221,6 +221,33 @@ Of the 39 transient solves in the table, none is more than 10% or 0.2 s slower t
 - A file of runs: 14.7 kB and 2.0 ms a run for ten single values, where the tables of a run's solver numbers alone took 6 kB more. Four processes saved 600 runs to one file at once and all arrived whole; without taking turns the same run stops on HDF5's own lock.
 - A solve that fails writes what it reached, with `success` false and the error as its stop reason.
 
+### Arithmetic against Python
+
+The seventh review found six places where compiled code gave another number than Python for ordinary arithmetic, with nothing changed between solves: a floor division of floats one too small for one pair of decimal numbers in twenty (`2.1 // 0.7` gave 2.0), `~mask` true everywhere, whole numbers that wrap at 64 bits (`exp(5)` by its series 113.5 for 148.4), a countdown loop over a range known only as the code runs that never turned or never ended, `math.isclose` and `np.isclose` true against an infinite number, and `type(values) == list` false for a list the function made. All are fixed, and their scripts pass.
+
+To find what the review did not, every operator and the functions of numbers were written out as 2,967 one-line expressions over Python's floats, whole numbers and truth values, NumPy's floats and truth values, and arrays of floats, truth values and whole numbers. Each is a component in a network of its own, solved at 228 pairs of values that include zeros of both signs, infinite numbers, NaN, 1e300 and 5e-324, and compared with what Python gives: the number to the last bit and the sign of a zero, and the kind of number (`tests/test_arithmetic.py`).
+
+| | Now |
+| --- | --- |
+| Expressions on compiled code | 2,867 of 2,967 |
+| Results compared with Python's | 548,413 |
+| Results with another number | 0 |
+| Results with another kind of number | 0 |
+
+On the code before, the quick part of the test alone (a tenth of the expressions and those that were wrong once, at a sixth of the values) finds 361 results with another number.
+
+What it found beside the review's cases, all fixed:
+
+- Two truth values of which one is NumPy's add as "or" and multiply as "and" (`(u > 0) + (v > 0)`); compiled code counted them. A product of two arrays of truth values (`np.dot(mask, mask)`) is one truth value in NumPy, and is evaluated in Python.
+- `abs(flag)` of a Python truth value gave -1.
+- A whole number of an array divided by -1 at the least 64-bit number, as `np.floor(inf).astype(int) // -1` gives it, ended the process with a floating point exception. Whole-number arithmetic now leaves for Python where 64 bits do not hold the result, and an array takes no whole number beyond 2**53, which it could not hold exactly.
+- A NumPy function of truth values (`np.tanh(flag)`) is worked out in half precision by NumPy: 0.7617 for 0.76159. NumPy itself is now asked, once for each function and kinds of operand, what kind of number it gives; where that is none of a 64-bit float, a 64-bit whole number or a truth value, the call is evaluated in Python. The same question settles what differs between NumPy versions, such as the floor of a whole number.
+- The sum of an array of nothing but negative zeros is zero in NumPy, and `(-0.0) ** 0.5` is zero in Python; compiled code gave negative zeros.
+- `math.hypot` of one of NumPy's numbers, `bool(...)` of one of NumPy's truth values and an item of a list of Python's numbers came back as NumPy's, which divide by zero without an error.
+- A number that is NumPy's on one path of the code and Python's on another is taken as Python's, whose errors send the evaluation to Python, where it is whichever it is. A truth value of that kind is not compiled into arithmetic that differs between the two.
+
+The private vehicle model's flights are the same to the last digit with all of it, in the same time.
+
 ### The folder of kept code under faults
 
 Two scripts of the seventh review, and what they found beside the many faults that were harmless already (files cut short, emptied, filled at random or with flipped bits, a read-only folder, a file or a dangling link in the folder's place, the folder deleted between the solves of a study, runs killed while compiling, folders of three Python versions read by each other):

@@ -202,6 +202,8 @@ An equal copy stands for the object the code was made with, since a restore puts
 
 The text of a component is read from its source file. A file that was edited and loaded again is read as it is now. A file that was edited and not loaded again no longer says what the program runs: its functions are then evaluated in Python. A function that a tool gives new code in place, as a notebook's autoreload does, is compiled again.
 
+Arithmetic gives the numbers Python and NumPy give, to the last bit: a floor division and a remainder, a comparison with a NaN or an infinite number, the sum of an array, and the "or" that NumPy takes for two truth values that are added. Where compiled code cannot give Python's answer it stops, and Python works that evaluation out: for a whole number that 64 bits do not hold, a whole number in an array beyond 2**53, or a division that Python refuses and NumPy does not. A NumPy function of truth values alone, which NumPy works out in half precision, is evaluated in Python.
+
 Two things compiled code does not do as Python does:
 
 - A function given to a `Sequence` is taken to return a command and nothing else. If it also changes a plain attribute of a component, compiled code does not see the change. The same holds for a function given to a `Lookup` and for a component that is run in Python.

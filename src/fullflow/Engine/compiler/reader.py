@@ -1062,9 +1062,12 @@ class Reader:
 
         # Each loop has its own counter, so a loop inside it keeps the outer one.
         counter = f"\0i{id(node)}"
+        if runtime(step):
+            raise Unsupported("range with a runtime step")
+
         def condition(names):
-            return self.code.compare("<" if (known and step > 0) or not known else ">",
-                                     names[counter], self.as_scalar(stop))
+            # Counting down ends below the stop, counting up above it.
+            return self.code.compare("<" if step > 0 else ">", names[counter], self.as_scalar(stop))
 
         # Counting up by one between two known numbers, the counter stays between them in the
         # body: an array it indexes there needs no check of its range.
@@ -1340,6 +1343,9 @@ class Reader:
             raise Unsupported(f"name {owner.name} is {owner.reason}")
         if runtime(owner):
             return self.library.runtime_attribute(self, owner, name)
+        if name == "__class__" and type(owner) in (LocalList, LocalDict):
+            # A list or a dictionary the function made, not the reader's class for it.
+            return list if type(owner) is LocalList else dict
         return self.context.get_attribute(self, owner, name)
 
     def set_attribute(self, owner, name, value):

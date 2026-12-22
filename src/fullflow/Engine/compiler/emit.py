@@ -41,6 +41,11 @@ class Unsupported(Exception):
 class Scalar:
     """A runtime number: kind 'f' (float), 'i' (int) or 'b' (bool).
 
+    ``numpy`` says whether it is one of NumPy's numbers, which divide by zero without an
+    error and whose truth values add as "or". It is None for a truth value that is NumPy's
+    on one path of the code and Python's on another: arithmetic that differs between the
+    two is not compiled for it.
+
     ``within`` is (low, high) for an integer known to stay in ``low <= value < high``,
     as the counter of a loop does inside its body; None when nothing is known.
     """
@@ -546,11 +551,35 @@ class Emitter:
         return a, c, numpy
 
     # ---- Arithmetic -----------------------------------------------------------
+    def _checked(self, name, x, y):
+        """``x + y``, ``x - y`` or ``x * y`` of whole numbers, as long as 64 bits hold the result.
+
+        Python's whole numbers have no largest one. Where the result does not fit, the code
+        leaves with an error, and Python works the evaluation out.
+        """
+        b = self.builder
+        known, other = _whole(x), _whole(y)
+        if known is not None and other is not None:
+            exact = known + other if name == "add" else known - other if name == "sub" else known * other
+            if -2**63 <= exact < 2**63:
+                return I64(exact)
+            self.fail_now("OverflowError")
+            return I64(0)
+        found = getattr(b, f"s{name}_with_overflow")(x, y)
+        self.fail(b.extract_value(found, 1), "OverflowError")
+        return b.extract_value(found, 0)
+
+    def _least(self, x, y=None):
+        """Leave where ``x`` is the least whole number of 64 bits (and ``y`` is -1): its negative does not fit."""
+        b = self.builder
+        least = b.icmp_signed("==", x, I64(-2**63))
+        self.fail(least if y is None else b.and_(least, b.icmp_signed("==", y, I64(-1))), "OverflowError")
+
     def add(self, a, c):
         b = self.builder
         if a.kind != "f" and c.kind != "f":
             x, y = self.as_int(a), self.as_int(c)
-            return Scalar("i", b.add(x.value, y.value), numpy=a.numpy or c.numpy)
+            return Scalar("i", self._checked("add", x.value, y.value), numpy=a.numpy or c.numpy)
         a, c, numpy = self.floats(a, c)
         return Scalar("f", b.fadd(a.value, c.value), self._add_t(self.tangent(a), self.tangent(c)), numpy)
 
@@ -558,7 +587,7 @@ class Emitter:
         b = self.builder
         if a.kind != "f" and c.kind != "f":
             x, y = self.as_int(a), self.as_int(c)
-            return Scalar("i", b.sub(x.value, y.value), numpy=a.numpy or c.numpy)
+            return Scalar("i", self._checked("sub", x.value, y.value), numpy=a.numpy or c.numpy)
         a, c, numpy = self.floats(a, c)
         return Scalar("f", b.fsub(a.value, c.value), self._sub_t(self.tangent(a), self.tangent(c)), numpy)
 
@@ -566,7 +595,7 @@ class Emitter:
         b = self.builder
         if a.kind != "f" and c.kind != "f":
             x, y = self.as_int(a), self.as_int(c)
-            return Scalar("i", b.mul(x.value, y.value), numpy=a.numpy or c.numpy)
+            return Scalar("i", self._checked("mul", x.value, y.value), numpy=a.numpy or c.numpy)
         a, c, numpy = self.floats(a, c)
         t = self._add_t(self._scale(self.tangent(a), c.value), self._scale(self.tangent(c), a.value))
         return Scalar("f", b.fmul(a.value, c.value), t, numpy)
@@ -587,26 +616,44 @@ class Emitter:
         if a.kind != "f" and c.kind != "f":
             x, y = self.as_int(a).value, self.as_int(c).value
             self.fail(b.icmp_signed("==", y, I64(0)), "ZeroDivisionError")
+            self._least(x, y)
             q = b.sdiv(x, y)
             r = b.srem(x, y)
             adjust = b.and_(b.icmp_signed("!=", r, I64(0)),
                             b.icmp_signed("!=", b.icmp_signed("<", r, I64(0)), b.icmp_signed("<", y, I64(0))))
-            return Scalar("i", b.select(adjust, b.sub(q, I64(1)), q))
+            return Scalar("i", b.select(adjust, b.sub(q, I64(1)), q), numpy=a.numpy or c.numpy)
         a, c, numpy = self.floats(a, c)
         if not numpy:
             self.fail(b.fcmp_ordered("oeq", c.value, D(0.0)), "ZeroDivisionError")
-        mod = self.mod(a, c).value
-        return Scalar("f", self.call_math("floor", b.fdiv(b.fsub(a.value, mod), c.value)), None, numpy)
+        # As Python's and NumPy's own code has it, step for step: the quotient of what is left
+        # when the remainder is taken away, one less where the remainder changes sign, and
+        # then the whole number next to it, since that quotient can fall just short of one.
+        x, y = a.value, c.value
+        remainder = b.frem(x, y)
+        quotient = b.fdiv(b.fsub(x, remainder), y)
+        adjust = b.and_(b.fcmp_unordered("une", remainder, D(0.0)),
+                        b.xor(b.fcmp_ordered("olt", y, D(0.0)), b.fcmp_ordered("olt", remainder, D(0.0))))
+        quotient = b.select(adjust, b.fsub(quotient, D(1.0)), quotient)
+        whole = self.call_math("floor", quotient)
+        whole = b.select(b.fcmp_ordered("ogt", b.fsub(quotient, whole), D(0.5)), b.fadd(whole, D(1.0)), whole)
+        # A quotient of zero has the sign of the true quotient.
+        value = b.select(b.fcmp_unordered("une", quotient, D(0.0)), whole,
+                         self.call_math("copysign", D(0.0), b.fdiv(x, y)))
+        if numpy:
+            # NumPy gives the plain quotient where the divisor is zero: infinite, or not a number.
+            value = b.select(b.fcmp_ordered("oeq", y, D(0.0)), b.fdiv(x, y), value)
+        return Scalar("f", value, None, numpy)
 
     def mod(self, a, c):
         b = self.builder
         if a.kind != "f" and c.kind != "f":
             x, y = self.as_int(a).value, self.as_int(c).value
             self.fail(b.icmp_signed("==", y, I64(0)), "ZeroDivisionError")
+            self._least(x, y)
             r = b.srem(x, y)
             adjust = b.and_(b.icmp_signed("!=", r, I64(0)),
                             b.icmp_signed("!=", b.icmp_signed("<", r, I64(0)), b.icmp_signed("<", y, I64(0))))
-            return Scalar("i", b.select(adjust, b.add(r, y), r))
+            return Scalar("i", b.select(adjust, b.add(r, y), r), numpy=a.numpy or c.numpy)
         a, c, numpy = self.floats(a, c)
         if not numpy:
             self.fail(b.fcmp_ordered("oeq", c.value, D(0.0)), "ZeroDivisionError")
@@ -622,7 +669,9 @@ class Emitter:
     def neg(self, a):
         b = self.builder
         if a.kind != "f":
-            return Scalar("i", b.neg(self.as_int(a).value), numpy=a.numpy)
+            x = self.as_int(a).value
+            self._least(x)
+            return Scalar("i", b.neg(x), numpy=a.numpy)
         t = self.tangent(a)
         return Scalar("f", b.fneg(a.value), None if t is None else b.fneg(t), a.numpy)
 
@@ -634,7 +683,7 @@ class Emitter:
             base = self.as_int(a)
             for _ in range(int(constant_exponent)):
                 result = self.mul(result, base)
-            return result
+            return Scalar("i", result.value, numpy=bool(a.numpy or c.numpy))
         a, c, numpy = self.floats(a, c)
         x, y = a.value, c.value
         if constant_exponent is None:
@@ -645,7 +694,8 @@ class Emitter:
         elif constant_exponent == 1:
             value = x
         elif constant_exponent == 0.5 and not numpy:
-            value = self.call_math("sqrt", x)
+            # The root, and zero for a negative zero, as the power gives it.
+            value = b.fadd(self.call_math("sqrt", x), D(0.0))
             self.fail(b.fcmp_ordered("olt", x, D(0.0)), "ValueError")
         else:
             value = self.call_math("pow", x, y)
@@ -693,9 +743,14 @@ class Emitter:
     def select(self, condition, a, c):
         """``a if condition else c`` for two numbers of any kind."""
         b = self.builder
+        # One of NumPy's numbers only where both are: see ``merge_plan``.
+        if a.numpy == c.numpy:
+            numpy = a.numpy
+        else:
+            numpy = None if a.kind == "b" and c.kind == "b" else False
         if a.kind == c.kind and a.kind != "f":
-            return Scalar(a.kind, b.select(condition, a.value, c.value), numpy=a.numpy or c.numpy)
-        a, c, numpy = self.floats(a, c)
+            return Scalar(a.kind, b.select(condition, a.value, c.value), numpy=numpy)
+        a, c, _ = self.floats(a, c)
         ta, tc = self.tangent(a), self.tangent(c)
         t = None
         if ta is not None or tc is not None:
@@ -940,7 +995,7 @@ class Emitter:
             return Scalar("f", value, t, numpy=True)
         if array.dtype == "i":
             return Scalar("i", b.fptosi(value, I64), numpy=True)
-        return Scalar("b", b.fcmp_unordered("une", value, D(0.0)))
+        return Scalar("b", b.fcmp_unordered("une", value, D(0.0)), numpy=True)
 
     def load_tangent(self, pointer, index):
         b = self.builder
@@ -959,7 +1014,11 @@ class Emitter:
         if array.dtype == "f":
             value = self.as_float(scalar).value
         elif array.dtype == "i":
-            value = b.sitofp(self.as_int(scalar).value, D)
+            whole = self.as_int(scalar).value
+            # Arrays hold their whole numbers as floats, which are exact up to 2**53. Beyond
+            # that the code leaves, and Python works the evaluation out.
+            self.fail(b.icmp_unsigned(">", b.add(whole, I64(2**53)), I64(2**54)), "OverflowError")
+            value = b.sitofp(whole, D)
         else:
             value = b.uitofp(self.truth(scalar), D)
         b.store(value, self.element_pointer(array.pointer, index))
@@ -1505,12 +1564,19 @@ def merge_plan(values, name=""):
     if all(k == "scalar" for k in kinds):
         order = "bif"
         kind = "b"
-        numpy = False
+        found = set()
         for v in resolved:
             k = v.scalar_kind if isinstance(v, Plan) else _scalar_kind(v)
-            numpy = numpy or (v.numpy if isinstance(v, (Plan, Scalar)) else isinstance(v, (np.floating, np.integer)))
+            found.add(v.numpy if isinstance(v, (Plan, Scalar)) else isinstance(v, np.generic))
             if order.index(k) > order.index(kind):
                 kind = k
+        if len(found) == 1:
+            numpy = found.pop()
+        else:
+            # NumPy's on one path and Python's on another. A number is then taken as Python's,
+            # whose errors send the evaluation to Python, where it is whichever it is. A truth
+            # value is marked: what differs between the two kinds is not compiled for it.
+            numpy = None if kind == "b" else False
         return Plan("scalar", scalar_kind=kind, numpy=numpy)
     if all(k == "array" for k in kinds):
         shapes = {tuple(v.shape) for v in resolved}
