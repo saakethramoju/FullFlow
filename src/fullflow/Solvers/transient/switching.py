@@ -64,6 +64,8 @@ class Switching:
         # Rates: which derivatives a probe gives, and where compiled code reads them.
         self.chains = []
         self.bases = []
+        self.rate_places = None
+        self.asking = {}
         # (history, stored rate) of each derivative that compiled code takes as a difference.
         self.histories = []
         if context is not None:
@@ -197,6 +199,9 @@ class Switching:
         # Iteration matrices kept for each set of commands, to be used again when it returns.
         self.mode_models = {}
         self.settle_ready = False
+        # The value each unknown with an equation of its own keeps in the consistency solves of
+        # the instant at hand, NaN where it moves; see ``carried``.
+        self.kept = np.zeros(0)
         self.settled = self.changed = self.sensor_events = False
         # ``accurate.Control`` of a run that takes steps of a chosen accuracy, and that accuracy.
         # None takes plain backward Euler steps.
@@ -433,8 +438,71 @@ class Switching:
         values = self.lane.compiled.buffers["values"]
         return [None if slot is None else float(values[slot.offset]) for slot in self.reference_slots]
 
-    def _settle(self, t, rtol, references):
-        """``ConsistencySolver.solve`` at the buffers' point; the right limit replaces the accepted point."""
+    def _asked(self, found):
+        """``ConsistencySolver._asked`` on the buffers: the value each unknown of ``found`` keeps here."""
+        from . import carried
+
+        lane = self.lane
+        context = lane.rates
+        kept = np.full(len(found), np.nan)
+        if not len(found) or not self.chains or context is None or not context.nominal_dt:
+            return kept
+        compiled, consistency = lane.compiled, lane.switches.consistency
+        values = compiled.buffers["values"]
+        columns = lane.plan.settle.columns
+        base = values[lane.unknown_slots].copy()
+        saved = self._save()
+
+        def evaluate(x):
+            point = base.copy()
+            point[columns] = x
+            consistency.reconciliation_residual_calls += 1
+            return compiled.held_residual(point)
+
+        x = base[columns]
+        if self.rate_places is None:
+            # Where the stored rates lie, where the quantities they are the rates of lie, and
+            # which number of the quantities each number of the rates belongs to.
+            starts = np.concatenate(([0], np.cumsum([slot.size for slot in self.probe_slots]))).astype(np.intp)
+            self.rate_places = (
+                np.concatenate([np.arange(slot.offset, slot.offset + slot.size) for _, _, slot in self.chains]
+                               ).astype(np.intp),
+                np.concatenate([np.arange(slot.offset, slot.offset + slot.size) for slot in self.probe_slots]
+                               ).astype(np.intp),
+                np.concatenate([np.arange(starts[index], starts[index] + slot.size)
+                                for _, index, slot in self.chains]).astype(np.intp))
+        rates_at, bases_at, base_of = self.rate_places
+        known = values[rates_at]
+        # The look-ahead step of ``_probe``.
+        span = context.nominal_dt * self.probe_fraction
+
+        def bases():
+            if self.probe_entry is not None and not compiled.call_entry(self.probe_entry):
+                raise Leave("probe quantities need Python")
+            return values[bases_at]
+
+        def shift(changes):
+            if changes is None:
+                values[rates_at] = known
+            elif changes is True:
+                values[rates_at] = known + carried.BUMP * (np.abs(known) + 1.0)
+            else:
+                values[rates_at] = known + changes[base_of] / span
+
+        try:
+            rows = evaluate(x)
+            if rows is not None and np.all(np.isfinite(rows)):
+                upper = np.asarray([float(state.upper_bound) for state in lane.settle_variables])
+                kept = carried.kept_values(found, x, rows, evaluate, bases, shift, upper, self.asking)
+        finally:
+            self._restore(saved)
+        return kept
+
+    def _settle(self, t, rtol, references, again=False):
+        """``ConsistencySolver.solve`` at the buffers' point; the right limit replaces the accepted point.
+
+        ``again`` when this instant was solved just before: the same unknowns keep their values.
+        """
         lane = self.lane
         compiled, consistency = lane.compiled, lane.switches.consistency
         buffers = compiled.buffers
@@ -462,33 +530,20 @@ class Switching:
             if not math.isfinite(error) or error > rtol:
                 raise Leave("consistency equations did not converge")
         else:
-            lane.put("base", values[lane.unknown_slots])
-            if not self.settle_ready:
-                # Bounds and mask stay as they are for the whole run.
-                lane.put("settle_lower", [float(state.lower_bound) for state in lane.settle_variables])
-                lane.put("settle_upper", [float(state.upper_bound) for state in lane.settle_variables])
-                lane.put("settle_mask", lane.settle_mask)
-                self.settle_ready = True
-            numbers = np.zeros(7)
-            numbers[stepping.S_RTOL] = rtol
-            lane.put("settle", numbers)
-            # The matrix of the last consistency solve under the same commands starts this one.
-            mode = (self._mode(), "settle")
-            kept = self.mode_models.get(mode)
-            if kept is not None:
-                self._restore_arrays(kept)
-            else:
-                lane.put("settle_model", np.zeros(4))
-            if not compiled.call_entry(lane.settler):
-                raise Leave("a consistency solve stopped with an error")
-            numbers = lane.get("settle")
-            if numbers[stepping.S_STATUS] == stepping.SOLVED and numbers[stepping.S_ITERATED]:
-                self.mode_models[mode] = self._save_arrays(self._SETTLE)
-            consistency.reconciliation_residual_calls += int(numbers[stepping.S_CALLS])
-            error = float(numbers[stepping.S_ERROR])
-            if numbers[stepping.S_STATUS] != stepping.SOLVED or not math.isfinite(error) or error > rtol:
-                raise Leave("consistency equations did not converge")
-            worst = float(np.max(np.abs(lane.get("settle_residual")), initial=0.0))
+            found = lane.settle_pairs
+            if not again or len(self.kept) != len(found):
+                self.kept = self._asked(found)
+            entry = self._save() if np.any(np.isfinite(self.kept)) else None
+            try:
+                error, worst = self._settle_rows(rtol)
+            except Leave:
+                if entry is None:
+                    raise
+                # The equations cannot be met with those unknowns kept where they were: they
+                # move, as every unknown did before.
+                self._restore(entry)
+                self.kept = np.full(len(found), np.nan)
+                error, worst = self._settle_rows(rtol)
         fixed = {index for index, _ in self.fixed}
         for index, reference in enumerate(references):
             if reference is None:
@@ -509,6 +564,40 @@ class Switching:
             raise Leave("derivative histories need Python")
         self._forget()
         self.settled = True
+
+    def _settle_rows(self, rtol):
+        """The compiled consistency solve from the buffers' point: (largest scaled row, largest row)."""
+        lane = self.lane
+        compiled, consistency = lane.compiled, lane.switches.consistency
+        values = compiled.buffers["values"]
+        lane.put("base", np.concatenate((values[lane.unknown_slots], self.kept)))
+        if not self.settle_ready:
+            # Bounds and mask stay as they are for the whole run.
+            lane.put("settle_lower", [float(state.lower_bound) for state in lane.settle_variables])
+            lane.put("settle_upper", [float(state.upper_bound) for state in lane.settle_variables])
+            lane.put("settle_mask", lane.settle_mask)
+            self.settle_ready = True
+        numbers = np.zeros(7)
+        numbers[stepping.S_RTOL] = rtol
+        lane.put("settle", numbers)
+        # The matrix of the last consistency solve under the same commands, with the same
+        # unknowns kept, starts this one.
+        mode = (self._mode(), "settle", tuple(np.flatnonzero(np.isfinite(self.kept))))
+        kept = self.mode_models.get(mode)
+        if kept is not None:
+            self._restore_arrays(kept)
+        else:
+            lane.put("settle_model", np.zeros(4))
+        if not compiled.call_entry(lane.settler):
+            raise Leave("a consistency solve stopped with an error")
+        numbers = lane.get("settle")
+        if numbers[stepping.S_STATUS] == stepping.SOLVED and numbers[stepping.S_ITERATED]:
+            self.mode_models[mode] = self._save_arrays(self._SETTLE)
+        consistency.reconciliation_residual_calls += int(numbers[stepping.S_CALLS])
+        error = float(numbers[stepping.S_ERROR])
+        if numbers[stepping.S_STATUS] != stepping.SOLVED or not math.isfinite(error) or error > rtol:
+            raise Leave("consistency equations did not converge")
+        return error, float(np.max(np.abs(lane.get("settle_residual")), initial=0.0))
 
     def _bases(self):
         lane = self.lane
@@ -603,7 +692,7 @@ class Switching:
         for _ in range(module._PROBE_ITERATIONS):
             self._set_known(unflatten(r))
             point = values[lane.unknown_slots].copy()
-            self._settle(t, rtol, references)
+            self._settle(t, rtol, references, again=True)
             # The probe is deterministic: an unchanged point gives the last probe's rates.
             if np.array_equal(point, values[lane.unknown_slots]):
                 self._set_known(unflatten(image))
@@ -625,7 +714,7 @@ class Switching:
             if norm <= module._RATE_NOISE and norm > 0.5 * previous_norm:
                 # Stalled at the probe's noise level: solve the point once more with the probed rates.
                 self._set_known(unflatten(g))
-                self._settle(t, rtol, references)
+                self._settle(t, rtol, references, again=True)
                 self._set_known(unflatten(g))
                 return
             previous_norm = norm
@@ -795,7 +884,7 @@ class Switching:
 
             def resolve():
                 # The same point with these rates: its history starts again there.
-                self._settle(t, rtol, self._references())
+                self._settle(t, rtol, self._references(), again=True)
                 self._first_history()
 
             # As ``rates.initialize``; an equation that reads no rate leaves the point where it is.

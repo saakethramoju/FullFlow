@@ -27,6 +27,8 @@ Since `NEXT_STEPS.md`:
 - **The owner's four other models as baselines** (two transient models with switches, one with a custom component, one steady): each on 5.0.1 and on this code. They showed one fault of this code, fixed (a run stopped by an abort after compiled steps could not be saved afterwards), and that 5.0.1 starts two of them from Lookup results of a trial point; see "Four more private models" in `RESULTS.md`. Their scripts and results are kept outside the repository.
 - Four passes over the examples after the step-time change: every saved value is the same as in the same pass before it.
 
+  - An unknown whose own rate is in its Balance keeps its value at a switch and in `initialize()` (`Solvers/transient/carried.py`; the question is asked of each such equation at each instant, in Python on both routes). A Sequence or a Sensor that reads a rate reads the rate of the start (`Transient._read_again`). A group Balance that reads the rate of its group no longer stops at the start (`rates.listing`). `tests/test_rate_equations.py` (35, 25 of them fail without it).
+
 ## Being done
 
 - Section 1 of `NEXT_STEPS.md` (correctness and reliability). The study above was its first part.
@@ -35,13 +37,12 @@ Since `NEXT_STEPS.md`:
 
 The owner asked that `.derivative` be made sure of in general. Open from the seventh review, rates and steps first:
 
-- An unknown whose own rate is in its Balance (`Balance(variable=q, function=head - R * q - L * q.derivative)`) jumps to its steady value at a switch and in `initialize()`, in 5.0.1 as well: the consistency solve holds the rate and moves the unknown. Thought through, not built: such an unknown keeps its value there when its equation is mostly a rate equation at the look-ahead step (the part of the row that comes through the rate is larger than the direct part), its row is replaced by "keep the value" in all four consistency routes, and the look-ahead steps then give its rate. A model whose rate only feeds back weakly, as the private model's does, must stay as it is.
-- A Sequence or a Sensor that reads a rate takes its first reading as 0, before any rate is known.
 - A kept iteration matrix that is moved to another step size keeps entries of rates and rebuilds the row scales from them, which loosens what a step accepts by orders of magnitude after one very short step.
 - The feedback time is not measured where rates are below 1 in size, or before the first switch of a run without `initialize()`; `accuracy=...` with rates that feed back gives wild values without a warning; the rates at a switch differ a little between the routes and between a first solve and its repeats.
 - `history="minimal"` grows in memory with the number of steps; a note in the cache folder with a value that is not a number stops a solve; compiled files under each other's names crash.
 - What the compiler reads (sixteen cases): calls that change the model's own objects are run while code is made, even in a branch never taken; containers changed in place that are not seen; reads of helpers that run natively; arithmetic and comparisons that differ from Python's at the edges (floor division, `~` on a boolean array, `range` with a negative step, `==` between objects with their own `__eq__`, whole numbers beyond 64 bits); code made again at every solve in three patterns; the steady check with very steep rows; restore of some container kinds.
 - A check of compiled code against Python where a solve starts, as the structural answer to that whole kind.
+- The question "which unknowns keep their values" is asked in Python at each switch: six evaluations and as much again of Python, 3 to 8 % of a flight of the private model with switches. Asked inside the compiled consistency solve it would cost about half. For section 3.
 - A transient solve has no such check of its step rows against Python (the consistency rows are compared once, the step rows never). One comparison at the first step of each newly made program would catch code that is wrong from the start.
 - A step of a chosen accuracy (`accuracy=...`) takes no rates over a probe step. Not yet tried on a model whose rates feed back.
 - No test makes the compiled attempt start again with a new matrix; the general step has one, and the private model's study exercises both.

@@ -336,10 +336,13 @@ class TransientRuntimeCache(RuntimeMetadata):
 
     def _rebuild_iteration_metadata(self) -> None:
         """Rebuild algebraic and iteration lists after sensor activation changes."""
-        self.algebraic_component_items = tuple(
-            self._collect_algebraic_component_items()
-        )
-        self.balance_items = tuple(self._collect_balance_items())
+        from fullflow.Solvers.rates import listing
+
+        with listing(self.network):
+            self.algebraic_component_items = tuple(
+                self._collect_algebraic_component_items()
+            )
+            self.balance_items = tuple(self._collect_balance_items())
 
         self._validate_no_transient_state_overlap()
 

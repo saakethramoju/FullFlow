@@ -6,6 +6,7 @@ import math
 import time
 
 import numpy as np
+from scipy import sparse
 from scipy.optimize import least_squares
 
 from fullflow.Engine.runtime import checked_this_solve, engine_enabled, resume, suspend
@@ -13,6 +14,7 @@ from fullflow.Exceptions import FullFlowError, SensorDataStop, TransientStepErro
 from fullflow.Solvers.equation_scaling import EquationScaling
 from fullflow.Solvers.jacobian import JacobianStructure
 from fullflow.Solvers.nonlinear import HAS_LEAST_SQUARES_CALLBACK, NumericalJacobian, residual_converged
+from . import carried
 
 
 class _Formulas:
@@ -37,19 +39,54 @@ class ConsistencySolver:
         self._held_point = None
         self.compiled_rows = 0
         self._formula_values = None
+        # The balance equations with an unknown of their own at the last solve, and for each the
+        # value that unknown keeps there (NaN where it moves); see ``carried``.
+        self._found = ()
+        self._kept = np.zeros(0)
+        self._entry = None
+        self._asking = {}
 
     @staticmethod
     def references(cache):
         return tuple(None if item.force_steady else float(item.state.value)
                      for item in cache.transient_items)
 
-    def solve(self, cache, t, settings, state_settings, references):
+    def solve(self, cache, t, settings, state_settings, references, again=False):
+        """Make the network consistent at ``t``; ``again`` when this instant was solved just before.
+
+        A solve of an instant asks which unknowns keep their values there; the solves that
+        follow at the same instant, with other rates, keep the same ones.
+        """
         started = time.perf_counter()
         try:
-            self._solve_at_time(cache, t, settings, state_settings, references)
+            try:
+                self._solve_at_time(cache, t, settings, state_settings, references, again)
+            except TransientStepError:
+                entry = self._entry
+                if entry is None:
+                    raise
+                # The equations cannot be met with those unknowns kept where they were: they
+                # move, as every unknown did before.
+                resume(cache)
+                for state, value in entry:
+                    state.value = value
+                self._kept = np.full(len(self._found), np.nan)
+                self._solve_at_time(cache, t, settings, state_settings, references, True)
         finally:
             resume(cache)
             self.reconciliation_seconds += time.perf_counter() - started
+
+    def _keeps(self):
+        return bool(len(self._kept)) and bool(np.any(self._kept == self._kept))
+
+    def _keep_matrix(self, matrix):
+        """The derivatives of the rows that say an unknown keeps its value."""
+        if not self._keeps():
+            return matrix
+        if sparse.issparse(matrix):
+            matrix = matrix.tolil()
+            return carried.keep_matrix(matrix, self._found, self._kept).tocsc()
+        return carried.keep_matrix(matrix, self._found, self._kept)
 
     def _engine_solve(self, cache, residual, current, remaining, mask, indices, variables,
                       settings, state_settings, references):
@@ -93,7 +130,7 @@ class ConsistencySolver:
                 last = [None]
 
                 def model_getter(x, r, force):
-                    matrix = colored.build(traced, x, r, lower, upper)
+                    matrix = self._keep_matrix(colored.build(traced, x, r, lower, upper))
                     # Row scales are fitted once so the merit function stays fixed.
                     row_scale = None if last[0] is None else last[0].row_scale
                     model = JacobianModel.from_jacobian(matrix, x, mask, 0.0, None, row_scale)
@@ -198,6 +235,7 @@ class ConsistencySolver:
             found = compiled.held_residual(x)
             if found is None:
                 raise NewtonFailure("a point needs Python")
+            carried.keep(found, values, self._found, self._kept)
             self.reconciliation_residual_calls += 1
             if self.progress is not None:
                 self.progress(self.reconciliation_residual_calls, t, found)
@@ -217,7 +255,7 @@ class ConsistencySolver:
                 last = [None]
 
                 def model_getter(x, r, force):
-                    matrix = colored.build(held, x, r, lower, upper)
+                    matrix = self._keep_matrix(colored.build(held, x, r, lower, upper))
                     row_scale = None if last[0] is None else last[0].row_scale
                     model = JacobianModel.from_jacobian(matrix, x, mask, 0.0, None, row_scale)
                     last[0] = model
@@ -348,6 +386,7 @@ class ConsistencySolver:
             rows = compiled.held_residual(x)
             if rows is not None:
                 self._held_point = x
+                carried.keep(rows, values, self._found, self._kept)
             return rows
 
         rows = held(current)
@@ -361,7 +400,73 @@ class ConsistencySolver:
         self.compiled_rows += 1
         return held
 
-    def _solve_at_time(self, cache, t, settings, state_settings, references):
+    def _asked(self, found, variables, residual, valid):
+        """For each equation of ``found`` the value its unknown keeps at the point the network holds.
+
+        NaN where the unknown moves; see ``carried``. The network is left at the point.
+        """
+        kept = np.full(len(found), np.nan)
+        if not len(found):
+            return kept
+        from fullflow.Solvers import rates
+
+        context = rates.context_for(self.solver.network)
+        if context is None or not context.nominal_dt or not (context.nodes or rates._nodes):
+            return kept
+        current = np.asarray([float(state.value) for state in variables])
+        # The equations bind the derivatives they read.
+        rows = residual(current)
+        chains = [(id(node), chain[0], chain[1]) for node in context.nodes
+                  for chain in (context._chain(node),) if chain is not None]
+        if not chains or not np.all(np.isfinite(rows)):
+            return kept
+        saved = context.known
+        # The look-ahead steps of ``RateContext._probe_order``.
+        spans = [(context.nominal_dt * (rates.PROBE_FRACTION if order == 1 else 1.0)) ** order
+                 for _, _, order in chains]
+
+        def evaluate(x):
+            found_rows = residual(x)
+            # A point the network cannot be evaluated at gives rows that say nothing.
+            return found_rows if valid[0] is not None and np.array_equal(valid[0], x) else None
+
+        def bases():
+            return np.concatenate([np.ravel(np.asarray(rates._numeric(rates._current(base)), dtype=float))
+                                   for _, base, _ in chains])
+
+        def shift(changes):
+            if changes is None:
+                context.known = saved
+                return
+            known = dict(saved)
+            place = 0
+            for index, (key, base, _) in enumerate(chains):
+                rate = saved.get(key)
+                if rate is None:
+                    rate = rates._zero_like(rates._current(base))
+                size = int(np.size(rate))
+                if changes is True:
+                    known[key] = rate + carried.BUMP * (np.abs(rate) + 1.0)
+                elif np.ndim(rate):
+                    known[key] = rate + changes[place:place + size].reshape(np.shape(rate)) / spans[index]
+                else:
+                    known[key] = rate + float(changes[place]) / spans[index]
+                place += size
+            context.known = known
+
+        upper = np.asarray([float(state.upper_bound) for state in variables])
+        try:
+            kept = carried.kept_values(found, current, rows, evaluate, bases, shift, upper, self._asking)
+        except SensorDataStop:
+            raise
+        except Exception:
+            kept = np.full(len(found), np.nan)
+        finally:
+            context.known = saved
+        residual(current)
+        return kept
+
+    def _solve_at_time(self, cache, t, settings, state_settings, references, again=False):
         """Resolve a mode change while preserving integrated quantities."""
         if not cache.is_current():
             raise TransientStepError('Consistency solve changed the network equation structure.')
@@ -414,6 +519,22 @@ class ConsistencySolver:
                 self.progress(self.reconciliation_residual_calls, t, r)
             return r
 
+        # Unknowns that keep their values here, and the rows that say so; see ``carried``.
+        found, count = carried.pairs(cache, variables, indices) if variables else ((), 0)
+        if count != len(labels):
+            found = ()
+        if again and found == self._found and len(self._kept) == len(found):
+            kept = self._kept
+        else:
+            kept = self._asked(found, variables, residual, valid)
+        self._found, self._kept, self._entry = found, kept, None
+        if self._keeps():
+            self._entry = tuple((state, float(state.value)) for state in variables)
+            plain = residual
+
+            def residual(values):
+                return carried.keep(plain(values), values, found, kept)
+
         solved = None
         if engine_enabled():
             solved = self._buffer_solve(cache, t, settings, state_settings, references, fixed_values,
@@ -444,7 +565,7 @@ class ConsistencySolver:
             self.reconciliation_scale_jacobian_builds += 1
             # Learned sparsity is reusable only for the same equation layout.
             key = (cache.version, tuple(id(state) for state in variables),
-                   tuple(labels), settings.jacobian_method)
+                   tuple(labels), settings.jacobian_method, tuple(np.flatnonzero(kept == kept)))
             saved = self.solver._consistency_structure
             if saved is None or saved[0] != key:
                 saved = self.solver._consistency_structure = (key, JacobianStructure())

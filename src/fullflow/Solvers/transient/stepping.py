@@ -780,6 +780,12 @@ def _held(p, x, r, base):
     out = drivers.buffer("held_out", p.m)
     for i in drivers.passes(p.m):
         r[i] = out[i]
+    # An unknown that keeps its value in this solve: its row says so; see ``carried``. The
+    # values lie behind the unknowns in ``base``, NaN for an unknown that moves.
+    for q in drivers.passes(p.pair_count):
+        value = base[p.full + q]
+        if math.isfinite(value):
+            r[p.pair_rows[q]] = (x[p.pair_columns[q]] - value) / max(abs(value), 1.0)
     return status == 0
 
 
@@ -815,6 +821,14 @@ def _difference(p, x, r0, lower, upper, base, jac, trial, r_trial):
             for i in drivers.passes(m):
                 if p.pattern[i, j] != 0.0:
                     jac[i, j] = (r_trial[i] - r0[i]) / h
+    # The rows of unknowns that keep their values, whatever the pattern holds for them.
+    for q in drivers.passes(p.pair_count):
+        value = base[p.full + q]
+        if math.isfinite(value):
+            i = p.pair_rows[q]
+            for j in drivers.passes(n):
+                jac[i, j] = 0.0
+            jac[i, p.pair_columns[q]] = 1.0 / max(abs(value), 1.0)
     return True
 
 

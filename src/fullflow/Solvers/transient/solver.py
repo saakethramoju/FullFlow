@@ -23,7 +23,7 @@ from fullflow.Engine.worth import worth_of
 from .results import TransientHistory, DiagnosticSummary
 from .runtime import TransientRuntimeCache
 from .settings import TransientSettings
-from .events import SequenceSwitches, shortest_step
+from .events import SequenceSwitches, rate_readers, shortest_step
 
 
 class _StartingPoint:
@@ -300,6 +300,7 @@ class Transient:
             check_compiled_again(self._runtime_cache)
         # Initial rates use the last solve's step, or a default when there is none.
         context = rates.prepare(self.network, self._runtime_cache, self._rate_dt)
+        self._given = rate_readers(self.network)
         try:
             switches, reused = self._initialize_consistent(
                 settings, state_settings, ignore_balances, statistics=statistics,
@@ -309,6 +310,7 @@ class Transient:
             context.adopt()
             if context.nodes:
                 self._initialize_rates(context, self._cache(), switches, settings, state_settings)
+                self._read_again(context, self._cache(), switches, settings, state_settings)
         finally:
             from fullflow.Engine.runtime import forget_sources, stop_sharing
 
@@ -451,7 +453,7 @@ class Transient:
             if consistent:
                 references = switches.consistency.references(cache)
                 known, hold = context.known, context.hold
-                switches.consistency.solve(cache, t, settings, state_settings, references)
+                switches.consistency.solve(cache, t, settings, state_settings, references, again=True)
                 # Same point: the rates being resolved still apply to its history.
                 context.known, context.hold = known, hold
                 cache.clear_previous_values()
@@ -462,6 +464,47 @@ class Transient:
                 cache.replace_previous_values()
 
         rates.initialize(context, self, settings, state_settings, resolve)
+
+    def _read_again(self, context, cache, switches, settings, state_settings):
+        """Sequences and Sensors read the start again, now that its rates are known.
+
+        They read it first before any rate was known, and a rate read as zero then.
+        """
+        t = float(self.network.time.value)
+        consistent = self._consistent_initialization and self._force_steady is None
+        for _ in range(32):
+            if not switches.read_again(cache, t):
+                break
+            # Other commands: the start is found again with them, and its rates. What was
+            # recorded of a start that was read without its rates is not kept.
+            del switches.records[:]
+            switches._right_limits.clear()
+            # Until they are found again the rates read as they did at the first start.
+            context.allow_unknown = True
+            cache.set_transient_context(dt=0.0)
+            if consistent:
+                references = switches.consistency.references(cache)
+                switches.consistency.solve(cache, t, settings, state_settings, references)
+            else:
+                cache.apply_sequence_commands(t)
+                self.evaluator.run(max_passes=state_settings.max_passes,
+                                   tolerance=state_settings.tolerance, cache=cache)
+            cache.clear_previous_values()
+            cache.store_previous_values()
+            self._initialize_rates(context, cache, switches, settings, state_settings)
+            if consistent:
+                for _ in range(32):
+                    pending = switches._requests(t)
+                    if not pending:
+                        break
+                    switches._accept_switches(pending, t, t, settings, state_settings)
+                else:
+                    raise TransientStepError("Initial discrete commands did not settle.")
+                cache.clear_previous_values()
+                cache.store_previous_values()
+        else:
+            raise TransientStepError("Initial discrete commands did not settle.")
+        self.network.initialize_sensor_conditions(t)
 
     def save(self, filename: str, group: str | None = None) -> None:
         """Save the latest completed solve without advancing the Network."""
@@ -811,6 +854,7 @@ class Transient:
         initialization_started = time.perf_counter()
         self._rate_dt = float(dt)
         rate_context = rates.prepare(self.network, prior_cache, dt)
+        self._given = rate_readers(self.network)
         self.history = TransientHistory(history, kept)
         self.step_diagnostics = DeferredList()
         summary_stats = DiagnosticSummary()
@@ -843,6 +887,7 @@ class Transient:
         rate_context.adopt()
         if rate_context.nodes:
             self._initialize_rates(rate_context, cache, switches, least_squares_settings, state_settings)
+            self._read_again(rate_context, cache, switches, least_squares_settings, state_settings)
         run_metadata = dict(metadata or {})
         run_metadata.update(cache.dynamic_mode_summary())
         run_metadata["history"] = history

@@ -24,6 +24,38 @@ def shortest_step(nominal, rtol):
     return max(_SHORTEST * nominal, _ROUNDING / rtol)
 
 
+def _from_a_rate(state, seen=None):
+    """Whether ``state`` is a rate of change, or a formula of one."""
+    from fullflow.Engine.expressions import BinaryExpression, ValueReference
+    from fullflow.Solvers.rates import DerivativeNode
+
+    seen = set() if seen is None else seen
+    if id(state) in seen:
+        return False
+    seen.add(id(state))
+    expression = getattr(state, "_expr", None)
+    if type(expression) is DerivativeNode:
+        return True
+    if isinstance(expression, ValueReference):
+        return _from_a_rate(expression.source, seen)
+    if isinstance(expression, BinaryExpression):
+        return _from_a_rate(expression.left, seen) or _from_a_rate(expression.right, seen)
+    return False
+
+
+def rate_readers(network):
+    """(Sequence, the target it was given) for each Sequence whose function acts on a rate of change.
+
+    Asked before anything is evaluated: a Sequence gives its first command at the first
+    evaluation, when no rate is known yet, and takes it again once one is.
+    """
+    return tuple(
+        (component, component.target.value) for component in network.component_list
+        if getattr(component, "_function_sequence", False) and component._has_primary_sequence
+        and not component._sample_enabled and not component._continuous_feedback
+        and any(_from_a_rate(item) for item in component._input_list))
+
+
 class SequenceSwitches:
     """Probe discontinuous controllers outside the implicit residual evaluation."""
 
@@ -41,6 +73,7 @@ class SequenceSwitches:
         self._right_limits = {}
         self.probes = 0
         self._guard_history = None
+        self._readers = ()
         # The shortest step the run chooses to take; see ``shortest_step``.
         self.shortest = 0.0
         self.consistency = ConsistencySolver(solver)
@@ -48,8 +81,33 @@ class SequenceSwitches:
         self.accurate = None
 
     def initialize(self):
+        self._readers = getattr(self.solver, "_given", ())
         for sequence in self.sequences:
             sequence.initialize_event()
+
+    def read_again(self, cache, t):
+        """The first commands of the Sequences that act on a rate, taken with the rates at the start.
+
+        True when one of them is another command than it was.
+        """
+        if not self._readers:
+            return False
+        before = [float(sequence.target.value) for sequence, _ in self._readers]
+        for sequence, given in self._readers:
+            sequence.target.value = given
+            if sequence._event_enabled:
+                sequence._event_command = None
+        # A Sequence acts on what the network holds at its start: its target as it was given,
+        # and the rates as they were found.
+        cache.clear_previous_values()
+        cache.store_previous_values()
+        for sequence, _ in self._readers:
+            if sequence._event_enabled:
+                sequence.initialize_event()
+            else:
+                sequence.apply_commands(t)
+        return any(self._changed(old, float(sequence.target.value))
+                   for old, (sequence, _) in zip(before, self._readers))
 
     @staticmethod
     def _changed(a, b):
@@ -256,7 +314,7 @@ class SequenceSwitches:
         cache = self.solver._cache()
         rates.initialize(
             context, self.solver, settings, state_settings,
-            lambda: self.consistency.solve(cache, t, settings, state_settings, references),
+            lambda: self.consistency.solve(cache, t, settings, state_settings, references, again=True),
             always=True,
         )
 

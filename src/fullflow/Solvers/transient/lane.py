@@ -325,7 +325,9 @@ class Lane:
         settle = self._settle_plan(stepping)
         if settle is not None:
             arrays.update({
-                "settle": np.zeros(7), "base": np.zeros(n), "settle_lower": np.zeros(settle.n),
+                # ``base``: every unknown, then the value each unknown with an equation of its own keeps.
+                "settle": np.zeros(7), "base": np.zeros(n + settle.pair_count),
+                "settle_lower": np.zeros(settle.n),
                 "settle_upper": np.zeros(settle.n), "settle_mask": np.zeros(settle.m),
                 "settle_row": np.zeros(settle.m), "settle_residual": np.zeros(settle.m),
                 # The matrix of the last consistency solve, used again while it still works.
@@ -464,6 +466,14 @@ class Lane:
         settle.rebuild_cost = float(len(colored.colors))
         settle.max_iterations = 20
         settle.integrated_count = -1
+        # Balance equations with an unknown of their own, which may keep its value in a solve; see ``carried``.
+        from . import carried
+
+        found, count = carried.pairs(cache, variables, indices)
+        self.settle_pairs = found if count == rows else ()
+        settle.pair_count = len(self.settle_pairs)
+        settle.pair_rows = np.array([row for row, _ in self.settle_pairs], dtype=np.int64)
+        settle.pair_columns = np.array([column for _, column in self.settle_pairs], dtype=np.int64)
         self.settle_fixed = tuple(item.state for item in items
                                   if not item.force_steady and item.variable is item.state)
         self.settle_mask = np.array([items[i].force_steady for i in indices] + [True] * (rows - len(indices)),

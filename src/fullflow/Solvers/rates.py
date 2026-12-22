@@ -685,6 +685,25 @@ def linearizing(network, rates, moved=None, supplied=None):
         context.linear, context.moved, context.fixed, context.supplied = saved
 
 
+@contextmanager
+def listing(network):
+    """While equations are only listed, a rate that is not known yet reads as zero.
+
+    The equations of a group are worked out where they are listed, also where only their
+    unknowns are asked for; nothing is noted of what is read there.
+    """
+    context = context_for(network)
+    if context is None:
+        yield
+        return
+    saved = context.allow_unknown, context.used_unknown
+    context.allow_unknown = True
+    try:
+        yield
+    finally:
+        context.allow_unknown, context.used_unknown = saved
+
+
 def prepare(network, cache, nominal_dt):
     """Begin a transient run; derivatives may also be created by its first evaluations."""
     context = context_for(network, create=True)

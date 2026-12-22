@@ -503,6 +503,16 @@ head = State()
 head <<= density * g * height + density * length * flow.derivative / area
 ```
 
+A `Balance` can be written with the rate of its own unknown. It is then the rate
+equation of that unknown, which keeps its value through a Sequence switch and
+through `Transient.initialize()` while its rate changes there, as a State that is
+integrated in `dynamics` does:
+
+```python
+# R * flow + L * d(flow)/dt = head: the flow follows the head with the time L / R
+Balance("Momentum", network, variable=flow, function=head - R * flow - L * flow.derivative)
+```
+
 What the rate means:
 
 - **Transient runs.** The rate matches the way FullFlow steps through time.
@@ -516,6 +526,8 @@ What the rate means:
   time breakpoint. FullFlow then estimates the rate from a few small look-ahead
   steps that it throws away afterwards. A sudden jump in a value never shows up
   as a huge spike in its rate.
+  A Sequence function or a Sensor line that reads a rate reads this estimate at
+  `t0`.
 - **Steady state.** In a plain `SteadyState.solve()` or `static_evaluate()` every
   rate is 0, and `network.time.derivative` is 1. In a steady-state time sweep (`dt=` and
   `t_final=`), quantities report how fast they change between sweep points.
