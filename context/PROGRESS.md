@@ -50,6 +50,7 @@ The owner asked that `.derivative` be made sure of in general. Open from the sev
 - A matrix in two parts, one that goes with the step size and one that does not, is still the first idea of section 3: one matrix would serve every step size of a model that reads rates, where it is now made anew for each. The part through the rates would come from moving the rates themselves, which also makes the shortened difference step unnecessary.
 - The feedback time is measured where the estimate of the rates closes in, with whatever the tolerances of that leave in it: two of 106 measurements of one flight of the private model are 4.7 times the flight's median. A measurement from more than two changes of the rates, where there are more, would be steadier.
 - The first solve of `context/benchmarks/vehicle.py` on a first run ever takes 0.63 s or 0.90 s, on every revision looked at: whether its code is made after two steps in Python or after eight is decided by how long those steps took, and its forecast sits at that line. For section 2.
+- Whether a solve of a script's first runs is taken in Python or on compiled code is decided by times that were measured, so the same script on the same code can take either way, and the two agree to rounding, not to the last digit: `vehicle.py` came out 7e-8 apart in two first runs ever, `28reaction_control` 1.6e-8 apart in two second runs. A rule that goes by counts of work in place of seconds would give one answer at every run. For section 2.
 - The Python around a look-ahead and a short step grew with the last three changes (what an unknown may move by, the sizes for the feedback): a few percent of a flight with located switches, to be won back in section 3.
 - `history="minimal"` grows in memory with the number of steps; a note in the cache folder with a value that is not a number stops a solve; compiled files under each other's names crash.
 - What the compiler reads (sixteen cases): calls that change the model's own objects are run while code is made, even in a branch never taken; containers changed in place that are not seen; reads of helpers that run natively; arithmetic and comparisons that differ from Python's at the edges (floor division, `~` on a boolean array, `range` with a negative step, `==` between objects with their own `__eq__`, whole numbers beyond 64 bits); code made again at every solve in three patterns; the steady check with very steep rows; restore of some container kinds.
@@ -72,7 +73,7 @@ The owner asked that `.derivative` be made sure of in general. Open from the sev
 
 ## Next
 
-1. Four passes over the examples on this code, each against the same pass before the sixth round, and the slow tests.
+1. The slow tests on this code.
 2. The open cases of the seventh review, in the order above; then an eighth review, repeated until a round finds nothing.
 3. The owner's four other models as baselines next to the examples and the private vehicle model: each on 5.0.1 and on this code, first solve and repeats, with and without compilation.
 4. The rest of section 1: the test failures on record, every example with and without compilation, the cache under faults, networks of 100, 1,000 and 5,000 unknowns.
