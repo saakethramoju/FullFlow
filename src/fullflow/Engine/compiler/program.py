@@ -1426,8 +1426,9 @@ class CompiledTransient:
                 before = guard.value
                 try:
                     now = getattr(guard.owner, guard.name)
-                    if now is before or check(guard):
-                        # Still as it was: nothing to look into.
+                    if check(guard):
+                        # Still as it was: nothing to look into. An array or a list that is the object
+                        # it was may hold other numbers now.
                         continue
                 except Exception:
                     # Gone, or worked out by code of the model's own that failed.

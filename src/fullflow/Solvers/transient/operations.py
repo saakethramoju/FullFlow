@@ -13,7 +13,7 @@ from scipy import sparse
 from scipy.optimize import Bounds, OptimizeResult, least_squares
 
 from fullflow.Solvers.steady_state.settings import LeastSquaresSettings, StateEvaluationSettings
-from fullflow.System.State import State
+from fullflow.Solvers.linearization.checkpoints import captured, give_back, held_objects, put_back
 from fullflow.Exceptions import SensorDataStop, SolverSetupError, TransientStepError
 from .newton import JacobianStructure, ModifiedNewtonFailure, solve_modified_newton
 from fullflow.Solvers.equation_scaling import EquationScaling
@@ -97,21 +97,6 @@ def _commands_back(snapshot) -> None:
         state = entry[1]
         if state._value is not entry[2]:
             state._value = entry[2]
-
-
-def _put_back(held) -> None:
-    """Give each State in ``held`` the very objects it held; ``held`` lists (the State, its value, the values before).
-
-    A restore puts copies into the States. For a State that no evaluation gives a value,
-    the copy is of what it held anyway, and the model may ask which object that is.
-    """
-    for state, value, previous, second in held:
-        if state._value is not value:
-            state._value = value
-        if state._previous is not previous:
-            state._previous = previous
-        if state._second_previous is not second:
-            state._second_previous = second
 
 
 def compared(compiled) -> bool:
@@ -1574,7 +1559,7 @@ class TransientStepSolve:
             "_last_valid_x", "_last_valid_residual")}
         proven = cache.__dict__.get("_schedule_proven")
         now = float(self.network.time.value)
-        snapshot, held, compiled = None, (), None
+        snapshot, held, compiled, attributes = None, (), None, None
         try:
             if rates is not None:
                 rates.over = None
@@ -1583,14 +1568,13 @@ class TransientStepSolve:
             if compiled is None or compared(compiled):
                 return None
             snapshot = cache.snapshot_mutable_states()
+            # What the components keep in plain attributes, as the values they last worked out and
+            # what they remember from one evaluation to the next: Python changes it as it evaluates.
+            attributes = captured(self.network, lookups=False)
             self._active_time, self._active_dt = now, float(dt)
             self._active_state_settings, self._active_cache = state_settings, cache
             # The States that no evaluation gives a value keep the objects they hold.
-            given = {id(state) for state in cache.iteration_variables}
-            given.update(id(state) for state in compiled.program.written)
-            given.update(key[0] for key in compiled.layout.written if key[1] == "_value")
-            held = [(state, state._value, state._previous, state._second_previous)
-                    for state in cache.all_state_refs if type(state) is State and id(state) not in given]
+            held = held_objects(cache, compiled)
             compiled.asked = compiled.__dict__.get("asked", 0) + 1
             verdict = self._rows_agree(cache, compiled, cache.iteration_value_array())
             if verdict is not None:
@@ -1600,7 +1584,9 @@ class TransientStepSolve:
             if snapshot is not None:
                 cache.clear_sequence_command_pending()
                 restore_states(cache, snapshot)
-                _put_back(held)
+                give_back(held)
+            if attributes is not None:
+                put_back(attributes)
             self.network.time.value = now
             for component, size in told:
                 if size is not None:
@@ -1624,10 +1610,12 @@ class TransientStepSolve:
         points, each unknown moved by another amount so that the terms do not cancel in it.
         Each of the two takes the point a little way off first, so that neither meets what
         an evaluation before the step left behind, as the result that a ``Lookup`` keeps
-        for inputs it has seen. Python is asked for its rows there once more at the end. A
-        model whose rows are not the same the second time keeps something from one
-        evaluation to the next, and its code is not held to rows that Python does not
-        repeat itself.
+        for inputs it has seen. Python is asked for its rows at both points once more at
+        the end. A model whose rows are not the same the second time keeps something from
+        one evaluation to the next, and its code is not held to rows that Python does not
+        repeat itself. The last evaluation is at ``x0``: what a component keeps for the
+        point it evaluated last, as an object of a package that it updates, is for the
+        point the network holds.
         """
         lower, upper = cache.lower_bound_array(), cache.upper_bound_array()
         x0 = np.array(x0, dtype=float)
@@ -1642,7 +1630,7 @@ class TransientStepSolve:
             code = [compiled.residual(x) for x in (x1, x0)]
             if code[0] is None or code[1] is None:
                 return None
-            python = [np.asarray(self.residual(x), dtype=float) for x in (x1, x0, x1)]
+            python = [np.asarray(self.residual(x), dtype=float) for x in (x1, x0, x1, x0)]
             if self._last_debug_error is not None:
                 return None
         except Exception:
@@ -1660,7 +1648,7 @@ class TransientStepSolve:
             return False
         size = np.abs(python[1] - python[0]) / MOVED + np.maximum(np.abs(python[0]), np.abs(python[1]))
         allowed = AGREE * np.maximum(size, np.finfo(float).tiny)
-        if np.any(np.abs(python[2] - python[0]) > allowed):
+        if np.any(np.abs(python[2] - python[0]) > allowed) or np.any(np.abs(python[3] - python[1]) > allowed):
             return None
         return bool(np.all(np.abs(code[0] - python[0]) <= allowed) and np.all(np.abs(code[1] - python[1]) <= allowed))
 

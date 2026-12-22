@@ -153,6 +153,44 @@ def test_a_table_changed_in_place_is_the_table_that_is_solved_with(early):
     assert not np.array_equal(solve(network, compiled=False), expected)
 
 
+class Relief(Component):
+    """Two restrictions in a row with a relief path between them that opens for good above a limit."""
+
+    def __init__(self, name, network, inlet, outlet, middle, k1, k2, limit, flow=None, out=None, relief=None):
+        self.open = 0.0
+        self.setup()
+
+    def evaluate_states(self):
+        d1 = self.inlet.value - self.middle.value
+        d2 = self.middle.value - self.outlet.value
+        self.flow.value = self.k1.value * math.copysign(math.sqrt(abs(d1) + 1e-30), d1)
+        self.out.value = self.k2.value * math.copysign(math.sqrt(abs(d2) + 1e-30), d2)
+        if self.middle.value > self.limit.value:
+            self.open = 1.0
+        self.relief.value = self.open * 1.0e-4 * math.sqrt(max(self.middle.value, 0.0))
+
+    @property
+    def balances(self):
+        return [(self.middle, self.flow.value - self.out.value - self.relief.value)]
+
+
+def test_the_check_of_new_rows_leaves_what_the_components_keep(early):
+    """Python is asked for its rows a little way off the solution: a latch that the solution does not reach stays shut."""
+    network = Network("Relief")
+    inlet = State(8.0e5)
+    pipe = Relief("Pipe", network, inlet=inlet, outlet=State(1.0e5), middle=State(2.0e5), k1=1.0e-3, k2=2.0e-3,
+                  limit=State(2.6e5))
+    solver = SteadyState(network)
+    for value in (8.0e5, 8.2e5, 8.4e5, 8.99e5, 8.99e5, 8.99e5):
+        inlet.value = value
+        solver.solve(verbose=False)
+        # (k1^2 inlet + k2^2 outlet) / (k1^2 + k2^2) with the relief path shut.
+        assert float(pipe.middle.value) == pytest.approx(0.2 * value + 8.0e4, rel=1e-6)
+        assert pipe.open == 0.0
+    rows = steady.rows_for(network)
+    assert rows.compiled is not None and rows.choice is True
+
+
 def test_another_balance_is_another_model(early):
     network, parts, component = orifices()
     start = network.snapshot()

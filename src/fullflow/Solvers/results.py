@@ -127,6 +127,8 @@ class SolutionRecords(DeferredList):
     def __init__(self, records=()):
         super().__init__()
         self.operating_points = OperatingPoints()
+        kept = {}
+        self._once = (kept, kept)
         self.add_records(records)
 
     def add_block(self, block):
@@ -134,20 +136,24 @@ class SolutionRecords(DeferredList):
         self.operating_points.add_block(block)
 
     def add_records(self, records, time_value=None):
-        from .linearization.checkpoints import _copy
+        from .linearization.checkpoints import _KEPT_ONCE, _copy
 
         rows = []
         append = rows.append
+        once = self._once
         if time_value is None:
             for record in records:
                 row = dict(record)
-                row["value"] = _copy(record["value"])
+                value = record["value"]
+                # A deque or an array.array stands once for the steps it does not change in.
+                row["value"] = _copy(value, once) if isinstance(value, _KEPT_ONCE) else _copy(value)
                 append(row)
         else:
             time_float = None
             for record in records:
                 row = dict(record)
-                row["value"] = _copy(record["value"])
+                value = record["value"]
+                row["value"] = _copy(value, once) if isinstance(value, _KEPT_ONCE) else _copy(value)
                 if time_float is None:
                     time_float = float(time_value)
                 row["time"] = time_float

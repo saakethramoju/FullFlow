@@ -151,6 +151,26 @@ def another_table(scale):
     return change
 
 
+def test_a_table_changed_where_it_lies_makes_code_once_more_without_a_restore(builds):
+    """A study that fills the table a component holds before each solve, and puts nothing back in between."""
+    network, part = reads()
+    solver = Transient(network)
+    found = []
+    for k in range(8):
+        if k == 2:
+            del builds[:]
+        part.x.value = 0.0
+        network.time.value = 0.0
+        table = part._table
+        part._table[:] = (1.0 + 0.1 * k) * np.sin(np.linspace(0.0, 3.0, part._table.size))
+        found.append(last(solver))
+        assert part._table is table
+    assert builds == []
+    expected = [(1.0 + 0.1 * k) * found[0] for k in range(8)]
+    assert found == pytest.approx(expected, rel=1e-12)
+    assert any(name == "_table" for _, name in solver._cache().__dict__["_varying_attributes"])
+
+
 @pytest.mark.parametrize("changes", [
     [nothing] + [gain(1.0 + 0.1 * k) for k in range(1, 8)],
     [nothing] + [flipped(k % 2 == 0) for k in range(1, 8)],

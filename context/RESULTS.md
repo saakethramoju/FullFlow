@@ -310,6 +310,32 @@ Every fault of the reviews that gave wrong numbers was code that did not do what
 - Code that is made in the middle of a step is compared where that step starts, and the step is then set up again. Having Python take that one step in its place gave another answer in a model that asks which object it holds, as Python's first Jacobian puts copies into the States.
 - `tests/test_agree.py` (4): code that agrees is asked once and kept, the comparison is no part of the work that is counted, code with other rows is given up with Python's numbers as the result, and a model that does not repeat its own rows keeps its code.
 
+### The comparison leaves no trace, and a restore keeps the objects a model holds
+
+The eighth review found that the comparison above left the model a thousandth off where it had looked: the first kept point of every plain attribute a component writes, on every run of a script after its first, and what a component remembers from one evaluation to the next. A disk that opens for good above a limit was open from the start of a run that never reached the limit. The steady check did the same.
+
+| | Before | Now |
+| --- | --- | --- |
+| First kept point of a rate a tank at rest keeps as a plain attribute | -6.7e-4 | 0.0, as in Python and 5.0.1 |
+| Examples whose second, third and fourth runs give the numbers of the same runs before the comparison existed | 20 of 41 gave others in their first solve | 62 of 62, except one whose first solve changes sides between Python and compiled code with the time it takes (1.6e-8 of a track's largest value apart) |
+| A burst disk 0.05 % below its limit at the start, drained from there | burst at t = 0, pressure 5.99 at t = 1 | shut, 9.895 |
+| A steady sweep with a latch 0.08 % above the solution | latch open, another solution, code given up | shut, 259800.0, code kept |
+| A long `deque` of 100 000 numbers that a component holds, 1200 steps with the default history | 5.8 s, 1130 MB | within 0.1 s and 20 MB of the same solve without it |
+| Two components that share a `deque`, after a restore or a rejected step | each holds a copy of its own | they share it |
+| A tree whose nodes know their parent, solved with the default history | `RecursionError` | solved |
+| An `array.array` with a NaN in it | `save()` and `linearize()` stop: "changed since the successful solve" | saved and linearized |
+| An `OrderedDict` put in another order | restored with the order it was changed to | restored in its order |
+| A `defaultdict` or `deque` class whose constructor takes arguments of its own | a plain dictionary; the deque not restored | the class, with what else it holds |
+| A table filled where it lies before each solve, without a restore in between | code made again at every solve | once more, then never |
+
+- What the components hold in plain attributes is kept before the comparison and put back after it (`checkpoints.captured`, `put_back`), in the transient check and in the steady one. A `Lookup` is left out: what it keeps says which inputs its result is for, and goes with the result. Python's last evaluation is at the point the network holds, so an object of a package that a component updates is left for that point.
+- `put_back` leaves alone what holds what it held, fills a list, a dictionary, a set, a deque or an array where it lies, and puts a copy only where neither can be done. Every restore of an operating point goes through it: `Network.restore()`, a rejected step, a located switch and `accuracy`.
+- A copy keeps a memo of the lists, dictionaries and deques it has copied (`checkpoints._copy`), so one that is held twice in a value is copied once and one that holds itself is copied as it is. The comparison of two values meets each pair once.
+- A class made from a dictionary, a list, a set or a deque is copied by its own way of copying where it has one that works, and else made without its constructor (`state_copy.empty_like`); what it holds beside its items is copied with it.
+- `program.changed_attributes` took an attribute that still was the object it had been as unchanged. An array or a list filled where it lies is another table in the same object: it is now compared.
+- The last four rows of the table were not regressions; 5.0.1 has them too.
+- Regression: 819 quick tests on Python 3.13, 3.14 and 3.11 and 265 without llvmlite; the eight scripts of the review on these points; flights of the private vehicle model the same in every number, 102 and 171 times 5.0.1 on a repeat; 301 campaign flights the same in every number; four passes over the examples; the four other private models the same in every series. 27 new tests, 22 of which fail on the code before.
+
 ### The folder of kept code under faults
 
 Two scripts of the seventh review, and what they found beside the many faults that were harmless already (files cut short, emptied, filled at random or with flipped bits, a read-only folder, a file or a dangling link in the folder's place, the folder deleted between the solves of a study, runs killed while compiling, folders of three Python versions read by each other):

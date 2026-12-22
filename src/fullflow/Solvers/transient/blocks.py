@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from fullflow.Solvers.linearization.checkpoints import _copy
+from fullflow.Solvers.linearization.checkpoints import _KEPT_ONCE, _copy
 from fullflow.System.Component import Component
 from fullflow.System.State import State, is_state_like
 
@@ -214,8 +214,9 @@ def fixed_column(value, count):
     if type(value) is np.ndarray and value.dtype.kind in "fiub" and value.ndim:
         return list(np.repeat(value[None], count, axis=0))
     first = _copy(value)
-    if first is value:
-        return [value] * count
+    if first is value or isinstance(value, _KEPT_ONCE):
+        # A deque or an array.array stands once for the steps it does not change in.
+        return [first] * count
     return [first] + [_copy(value) for _ in range(count - 1)]
 
 

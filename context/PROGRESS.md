@@ -45,12 +45,19 @@ Since `NEXT_STEPS.md`:
 - **Seventh review, what code reads.** All sixteen cases pass. A to G, K, M and O: objects that say themselves what they are equal to, calls that would change the model while code is made, containers changed in place, helpers whose reads were not followed. H to J, L, N and P: numbers on shared objects, functions in Python that return a number, code made at every solve or step, the steady check, and what a restore brings back; see "The last five cases of the seventh review" in `RESULTS.md`.
 - **Python's `sum` of floats**, with its correction of the rounding, and **two rows under one name** in a full history, which ran backwards in time on compiled steps.
 - **The code is compared with Python before its first step** in a process, at five evaluations once; see the section of that name in `RESULTS.md`. The steady check, which was there, sizes its rows by Python's own.
+- **Eighth review, the comparison and restores.** The comparison with Python left the model a thousandth off where it had looked, in what the components keep as plain attributes: the first kept point of every later run of a script, and latches and peaks that a component remembers. It now puts back what it found, in transient and steady solves. A restore fills what was changed where it lies, so that shared lists, deques and arrays stay shared; copies and comparisons follow a structure that holds itself; classes of the model's own keep what else they hold; a long deque is kept once for the steps it does not change in; a table filled where it lies between solves makes code once more and not at every solve. See "The comparison leaves no trace" in `RESULTS.md`. 27 new tests.
 
 ## Being done
 
 - Section 1 of `NEXT_STEPS.md` (correctness and reliability). The study above was its first part.
 
 ## Open
+
+Open from the eighth review, which two reviewers made on the code of the comparison with Python; the first group is done (see above):
+
+- Solver: a run whose first step is far shorter than `dt` with an equation that reads a rate stops with `AttributeError`; a steady sweep stops in the note of its order; an `event=True` Sequence with the time among its inputs takes one step more; the rest that follows a step handed to Python doubles at every pulse of a model that pulses; two repeats that differ in the last digits (9e-10 on the general step loop, 2.5e-12 with a sampled controller object); a component with memory of its own is slower than 5.0.1.
+- What code reads, sixteen cases, most with wrong numbers: `accuracy=` through a side left to Python; a name, None or a bool from a function in Python; `break` and `continue` in the `else` of a loop; `finally` on the ways out of a handler; `zip`, `enumerate`, `map`, `filter`, `reversed` and generators kept as iterators; `:=` inside a conditional expression; containers a function makes and changes while it goes through them; functions held by a module or a class under a name; `np.errstate`; code that runs while the model is read (`sorted(key=...)`, `__lt__`, f-strings); the kind of a number on two ways; `__iadd__` and `__float__`; code made again and again for a settings object or changed defaults; a `raise` caught by its own `try`; two components that write one State; an array given to a State and filled afterwards.
+- After these: a ninth review, and so on until a round finds nothing.
 
 The owner asked that `.derivative` be made sure of in general. Open from the seventh review, rates and steps first:
 
@@ -79,7 +86,7 @@ The owner asked that `.derivative` be made sure of in general. Open from the sev
 ## Next
 
 1. The slow tests on this code.
-2. The open cases of the seventh review, in the order above; then an eighth review, repeated until a round finds nothing.
+2. The open cases of the eighth review, in the order above; then a ninth review, repeated until a round finds nothing.
 3. The owner's four other models as baselines next to the examples and the private vehicle model: each on 5.0.1 and on this code, first solve and repeats, with and without compilation.
 4. The rest of section 1: the test failures on record, every example with and without compilation, the cache under faults, networks of 100, 1,000 and 5,000 unknowns.
 5. Sections 2 to 4: the second solve, the private vehicle model at its newest revision with fresh 5.0.1 baselines, and the steady Newton loop and linearization in compiled code.

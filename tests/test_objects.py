@@ -829,6 +829,276 @@ def test_a_path_that_a_component_holds_survives_a_restore(route):
     assert float(part.x.value) == 0.0
 
 
+def holding(held, parts=1):
+    """A network of ``parts`` components that all hold ``held`` as a plain attribute."""
+    network = Network("Holds")
+    found = []
+    for number in range(parts):
+        part = Chooses(f"Holds {number}", network, x=State(0.0))
+        part.held = held
+        found.append(part)
+    return network, found
+
+
+def test_an_ordered_dictionary_comes_back_in_its_order():
+    import collections
+
+    held = collections.OrderedDict(a=1.0, b=2.0, c=3.0)
+    network, (part,) = holding(held)
+    start = network.snapshot()
+    held.move_to_end("a")
+    network.restore(start)
+    assert part.held is held and list(held.items()) == [("a", 1.0), ("b", 2.0), ("c", 3.0)]
+    held["b"] = 5.0
+    held.move_to_end("c", last=False)
+    network.restore(start)
+    assert list(part.held.items()) == [("a", 1.0), ("b", 2.0), ("c", 3.0)]
+
+
+@pytest.mark.parametrize("kind", ["a deque", "a list", "a dictionary", "an array"])
+def test_what_two_components_share_they_share_after_a_restore(kind):
+    """What was changed is filled where it lies: it stays the one object both hold."""
+    import collections
+
+    held = {"a deque": collections.deque([1.0, 2.0], maxlen=4), "a list": [1.0, 2.0],
+            "a dictionary": {"a": 1.0, "rows": [1.0, 2.0]}, "an array": np.array([1.0, 2.0])}[kind]
+    inside = held["rows"] if kind == "a dictionary" else None
+    before = repr(held)
+    network, (first, second) = holding(held, parts=2)
+    start = network.snapshot()
+    for again in range(2):
+        if kind == "a deque":
+            held.append(3.0)
+        elif kind == "a list":
+            held.append(3.0)
+        elif kind == "a dictionary":
+            held["rows"].append(3.0)
+            held["b"] = 2.0
+        else:
+            held[0] = 9.0
+        network.restore(start)
+        assert first.held is held and second.held is held
+        assert repr(held) == before
+        if inside is not None:
+            # The list inside it is the list it was, too.
+            assert held["rows"] is inside
+
+
+class Enters(Component):
+    """Puts what enters a pipe at the end of a line, once for each new time."""
+
+    def __init__(self, name, network, entering, time):
+        self.line = None
+        self.last = -1.0
+        self.setup()
+
+    def evaluate_states(self):
+        now = self.time.value
+        if now > self.last:
+            self.last = now
+            self.line.append(self.entering.value)
+
+
+class Leaves(Component):
+    """Gives out what the line holds at its front: what entered a transit time ago."""
+
+    def __init__(self, name, network, leaving=None):
+        self.line = None
+        self.setup()
+
+    def evaluate_states(self):
+        self.leaving.value = self.line[0]
+
+
+class Collects(Component):
+    def __init__(self, name, network, level, inflow, level_dot=None):
+        self.setup()
+
+    def evaluate_states(self):
+        self.level_dot.value = self.inflow.value - 0.5 * self.level.value
+
+    @property
+    def dynamics(self):
+        return [(self.level, self.level_dot)]
+
+
+def pipe():
+    import collections
+
+    network = Network("Pipe")
+    inlet = Enters("Inlet", network, entering=State(2.0), time=network.time)
+    outlet = Leaves("Outlet", network)
+    line = collections.deque([0.0] * 10, maxlen=10)
+    inlet.line = outlet.line = line
+    tank = Collects("Tank", network, level=State(0.0), inflow=outlet.leaving)
+    network.track("leaving", outlet.leaving)
+    return network, inlet, outlet, tank, line
+
+
+def test_a_line_that_two_components_share_gives_the_same_after_a_restore(route):
+    network, inlet, outlet, tank, line = pipe()
+    expected = float(Transient(network).solve(dt=0.01, t_final=0.3, history="tracked")["tracked"]["leaving"]["values"][-1])
+    assert expected == 2.0
+    network, inlet, outlet, tank, line = pipe()
+    start = network.snapshot()
+    network.restore(start)
+    assert inlet.line is line and outlet.line is line
+    result = Transient(network).solve(dt=0.01, t_final=0.3, history="tracked")
+    assert float(result["tracked"]["leaving"]["values"][-1]) == expected
+
+
+def test_a_shared_line_stays_shared_through_a_solve_that_steps_back(route):
+    """A solve that finds a switch goes back to the step before it; nothing is put in place of what is held."""
+    from fullflow import Sequence
+
+    network, inlet, outlet, tank, line = pipe()
+    valve = State(1.0)
+    Sequence("Valve", network, target=valve, inputs=[tank.level, valve], event=True,
+             function=lambda t, level, v: 0.0 if level > 0.02 else v)
+    Transient(network).solve(dt=0.01, t_final=0.3, history="tracked")
+    assert float(valve.value) == 0.0
+    assert inlet.line is line and outlet.line is line
+
+
+@pytest.mark.parametrize("children", ["a deque", "a list"])
+def test_a_tree_whose_nodes_know_their_parent_is_kept_and_put_back(children, route):
+    """Something that holds itself is copied once, and compared without going round."""
+    import collections
+
+    from fullflow.Solvers.linearization.checkpoints import _copy, _same
+
+    make = collections.deque if children == "a deque" else list
+    root = {"name": "root", "parent": None, "children": make()}
+    leaf = {"name": "leaf", "parent": root, "children": make()}
+    root["children"].append(leaf)
+    copied = _copy(root)
+    assert copied is not root and copied["children"][0] is not leaf
+    assert copied["children"][0]["parent"] is copied
+    assert _same(root, copied) and _same(copied, root)
+
+    network, (part,) = holding(root)
+    start = network.snapshot()
+    leaf["name"] = "another"
+    root["children"].append({"name": "late", "parent": root, "children": make()})
+    network.restore(start)
+    assert part.held is root and len(root["children"]) == 1
+    assert root["children"][0] is leaf and leaf["name"] == "leaf" and leaf["parent"] is root
+    if children == "a deque":
+        # A list that holds itself cannot be written to a result; a deque is kept as it is.
+        result = Transient(network).solve(dt=0.1, t_final=0.3)
+        assert result["solver"]["success"]
+
+
+def test_an_array_of_the_array_module_with_a_nan_is_what_it_was(tmp_path):
+    """A NaN in it is the NaN that was kept: the model can be saved and linearized."""
+    import array
+
+    from fullflow.Solvers.linearization.checkpoints import _same
+
+    held = array.array("d", [1.0, float("nan")])
+    assert _same(held, held[:]) and not _same(held, array.array("d", [1.0, 2.0]))
+    network = Network("Collects")
+    inflow = State(1.0)
+    tank = Collects("Tank", network, level=State(0.0), inflow=inflow)
+    tank.samples = held
+    solver = Transient(network)
+    result = solver.solve(dt=0.1, t_final=0.3)
+    assert result["solver"]["success"]
+    solver.save(str(tmp_path / "saved"))
+    assert solver.linearize(inputs=[inflow], outputs=[tank.level]) is not None
+
+
+class Scaled(__import__("collections").defaultdict):
+    """A defaultdict whose constructor takes a number of its own."""
+
+    def __init__(self, scale):
+        super().__init__(float)
+        self.scale = scale
+
+
+class Labelled(__import__("collections").defaultdict):
+    """A defaultdict that is given a name after it is made."""
+
+
+class Lasting(__import__("collections").deque):
+    """A deque whose constructor takes its length."""
+
+    def __init__(self, length):
+        super().__init__(maxlen=length)
+        self.length = length
+
+
+class Sorted(dict):
+    """A dictionary that keeps its keys in a list of its own, as a sorted dictionary of a package does."""
+
+    def __init__(self, *arguments, **named):
+        super().__init__()
+        self.order = []
+        for key, value in dict(*arguments, **named).items():
+            self[key] = value
+
+    def __setitem__(self, key, value):
+        if key not in self:
+            self.order.append(key)
+            self.order.sort()
+        super().__setitem__(key, value)
+
+    def __copy__(self):
+        return Sorted(self)
+
+
+def _of_its_own():
+    labelled = Labelled(float, inlet=0.1)
+    labelled.unit = "Pa"
+    lasting = Lasting(3)
+    lasting.append(1.0)
+    return {
+        "a defaultdict with a constructor of its own": (
+            Scaled(2.0), lambda held: held.__setitem__("b", 2.0), lambda held: (held["outlet"], held.scale)),
+        "a defaultdict with a name given later": (
+            labelled, lambda held: (held.__setitem__("b", 2.0), setattr(held, "unit", "bar")),
+            lambda held: (held["outlet"], held.unit)),
+        "a deque with a constructor of its own": (
+            lasting, lambda held: held.append(9.0), lambda held: (held.length, held.maxlen)),
+        "a dictionary that keeps its keys in a list": (
+            Sorted(b=2.0, a=1.0), lambda held: held.__setitem__("c", 3.0), lambda held: tuple(held.order)),
+    }
+
+
+def _shown(held):
+    return repr((type(held).__name__, list(held.items()) if isinstance(held, dict) else list(held),
+                 sorted(getattr(held, "__dict__", {}).items())))
+
+
+@pytest.mark.parametrize("kind", list(_of_its_own()))
+def test_a_container_of_a_class_of_the_models_own_comes_back_with_all_it_holds(kind):
+    """Its constructor is not run again, and what it holds beside its items is kept."""
+    held, change, use = _of_its_own()[kind]
+    used = use(held)
+    before = _shown(held)
+    network, (part,) = holding(held)
+    start = network.snapshot()
+    for again in range(2):
+        change(part.held)
+        network.restore(start)
+        assert _shown(part.held) == before
+        assert use(part.held) == used
+        network.restore(start)
+
+
+def test_a_long_deque_that_does_not_change_is_kept_once_for_a_run(route):
+    """Each kept point of a result names it; a copy at every step would cost the time and the room of one."""
+    import collections
+
+    held = collections.deque(float(k) for k in range(2000))
+    network, (part,) = holding(held)
+    result = Transient(network).solve(dt=0.01, t_final=1.0)
+    values = result["components"]["Holds 0"]["held"]["values"]
+    assert len(values) == 101 and all(type(value) is collections.deque for value in values)
+    assert list(values[0]) == list(held) and values[0] is not held
+    assert len({id(value) for value in values}) <= 3
+
+
 # ---- Numbers in a list or a dictionary ----------------------------------------------------
 
 class Orifice(Component):

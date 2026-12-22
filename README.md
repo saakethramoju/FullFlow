@@ -1702,6 +1702,12 @@ can be changed freely between runs. Arbitrary external state, including module
 globals, external random generators, or open resource handles, is not
 necessarily rewound and must be managed by the application.
 
+What a Component holds in plain attributes comes back as it was: numbers,
+names, arrays, lists, dictionaries, sets, a `deque`, and classes of your own
+made from these. A list, a dictionary or an array that was changed is filled
+again where it lies and stays the same object, so two Components that share
+one, such as the two ends of a delay line, still share it after a restore.
+
 A State is the best place for an input that changes from run to run. A custom
 Component may also hold numbers and tables as plain attributes, such as
 `self.table = np.array(...)`, and a study may change them after `restore()`:

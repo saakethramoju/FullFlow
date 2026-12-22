@@ -1,6 +1,7 @@
 """Shared value-copy helpers for restorable solver state."""
 
 import weakref
+from collections import OrderedDict, defaultdict, deque
 from copy import copy, deepcopy
 from dataclasses import fields, is_dataclass
 from functools import lru_cache
@@ -267,6 +268,9 @@ def copy_state_value(value: Any) -> Any:
         copied = _copy_of_its_kind(value)
         if copied is not None:
             return copied
+        if isinstance(value, OrderedDict):
+            return OrderedDict((copy_state_value(key), copy_state_value(item))
+                               for key, item in OrderedDict.items(value))
         if isinstance(value, dict):
             return {copy_state_value(key): copy_state_value(item) for key, item in dict.items(value)}
         if isinstance(value, list):
@@ -281,6 +285,45 @@ def copy_state_value(value: Any) -> Any:
         return deepcopy(value)
     except Exception:
         return value
+
+
+def empty_like(value, base):
+    """An empty container of the class of ``value``, a class made from ``base``; None if it cannot be made.
+
+    ``base`` is dict, OrderedDict, list, set or deque. The class's own way of copying is
+    asked first. Where the class cannot be made that way, as one whose constructor
+    takes arguments of its own, it is made without its constructor and given what a
+    defaultdict or a deque holds beside its items. What else the object holds is for
+    the caller to copy: ``own_fields`` names it.
+    """
+    kind = type(value)
+    made = None
+    try:
+        made = copy(value)
+        base.clear(made)
+    except Exception:
+        made = None
+    if made is None or type(made) is not kind or made is value:
+        try:
+            made = base.__new__(kind)
+            if base is deque:
+                deque.__init__(made, (), value.maxlen)
+            elif isinstance(value, defaultdict):
+                made.default_factory = value.default_factory
+        except Exception:
+            return None
+        if type(made) is not kind:
+            return None
+    if base is deque and made.maxlen != value.maxlen:
+        return None
+    return made
+
+
+def own_fields(value, base) -> tuple:
+    """The names of what a container of a class made from ``base`` holds beside its items."""
+    if type(value) is base or type(value) in (defaultdict, deque, OrderedDict):
+        return ()
+    return field_names(value)
 
 
 def _copy_of_its_kind(value):
@@ -303,21 +346,34 @@ def _copy_of_its_kind(value):
             # The same class with what else it holds, such as the default of a defaultdict. Its
             # items are put in the way a plain dictionary, list or set takes them: a class may
             # do something else with what it is given, as a Counter counts it.
-            copied = copy(value)
             if isinstance(value, dict):
-                items = [(copy_state_value(key), copy_state_value(item)) for key, item in dict.items(value)]
-                dict.clear(copied)
+                # An ordered dictionary keeps its order beside its items: both go through its own methods.
+                base = OrderedDict if isinstance(value, OrderedDict) else dict
+                copied = empty_like(value, base)
+                if copied is None:
+                    return None
+                items = [(copy_state_value(key), copy_state_value(item)) for key, item in base.items(value)]
                 for key, item in items:
-                    dict.__setitem__(copied, key, item)
-                same = dict.__len__(copied) == dict.__len__(value)
+                    base.__setitem__(copied, key, item)
             elif isinstance(value, list):
-                list.__setitem__(copied, slice(None), [copy_state_value(item) for item in list.__iter__(value)])
-                same = list.__len__(copied) == list.__len__(value)
+                base = list
+                copied = empty_like(value, base)
+                if copied is None:
+                    return None
+                list.extend(copied, [copy_state_value(item) for item in list.__iter__(value)])
             else:
-                items = [copy_state_value(item) for item in set.__iter__(value)]
-                set.clear(copied)
-                set.update(copied, items)
-                same = set.__len__(copied) == set.__len__(value)
+                base = set
+                copied = empty_like(value, base)
+                if copied is None:
+                    return None
+                set.update(copied, [copy_state_value(item) for item in set.__iter__(value)])
+            for name in own_fields(value, base):
+                # What the object holds beside its items, where its own copy left it out or shares it.
+                item = getattr(value, name)
+                mine = getattr(copied, name, _UNSET)
+                if mine is _UNSET or mine is item:
+                    setattr(copied, name, copy_state_value(item))
+            same = base.__len__(copied) == base.__len__(value)
     except Exception:
         return None
     if type(copied) is not kind or copied is value or not same:

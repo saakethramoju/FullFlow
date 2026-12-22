@@ -18,6 +18,7 @@ from fullflow.Engine.steady import rows_for
 from fullflow.Exports.HDF5 import HDF5Target, run_group_path, safe_group_name, write_tables
 from fullflow.Exceptions import SolverConvergenceError, SolverSetupError
 from fullflow.Solvers.equation_scaling import EquationScaling
+from fullflow.Solvers.linearization.checkpoints import captured, give_back, held_objects, put_back
 from fullflow.Solvers.jacobian import JacobianStructure
 from fullflow.Solvers.nonlinear import NumericalJacobian
 
@@ -406,10 +407,21 @@ class NonlinearSolve:
                     # How large the terms of the rows are, asked of Python a little way off. The
                     # time that takes is no part of what the solve took on compiled rows.
                     asked = time.perf_counter()
+                    # The network is left as the solve left it: its States, and what its
+                    # components keep in plain attributes from one evaluation to the next.
+                    compiled_rows.to_python()
+                    held = held_objects(cache, compiled_rows.compiled)
+                    states, attributes = cache.snapshot_mutable_states(), captured(self.network, lookups=False)
                     try:
                         there = (fun(moved), in_python(moved))
                     except Exception:
                         there = None
+                    finally:
+                        compiled_rows.to_python()
+                        cache.restore_mutable_states(states)
+                        give_back(held)
+                        put_back(attributes)
+                        compiled_rows.touched()
                     if compiled_rows.began is not None:
                         compiled_rows.began += time.perf_counter() - asked
                 r = in_python(x)
