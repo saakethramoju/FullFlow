@@ -753,8 +753,8 @@ class Transient:
         if self._runtime_cache is not None:
             check_compiled_again(self._runtime_cache)
             compiled = self._compiled_code()
-            if compiled is not None:
-                compiled.begins(float(self.network.time.value))
+            if compiled is not None and compiled.quick:
+                compiled.starts()
         began = time.perf_counter()
         finished = False
         self._run = None
@@ -772,9 +772,6 @@ class Transient:
             accurate = self.__dict__.pop("_accurate", None)
             if accurate is not None:
                 accurate.end()
-            compiled = self._compiled_code()
-            if compiled is not None:
-                compiled.reached(float(self.network.time.value))
             stop_sharing(self._runtime_cache)
             rates.finish(self.network)
             forget_sources()

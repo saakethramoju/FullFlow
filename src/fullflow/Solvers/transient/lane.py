@@ -984,7 +984,8 @@ class Lane:
                 break
             plain = accuracy is None and self._plain_next(float(row[0]), nominal_dt, breakpoints)
         if compiled.quick:
-            compiled.ran()
+            # The run may be the last of the process: its time is counted, and no build is asked for.
+            compiled.ran(ending=True)
         if not rows:
             return 0
         elapsed = (time.perf_counter() - began) / sum(len(part) for part in rows)

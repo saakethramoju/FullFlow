@@ -110,6 +110,29 @@ def test_compiled_rows_give_the_numbers_python_gives(early):
     assert not rows.compiled.python_steps
 
 
+def test_a_steady_study_takes_up_its_faster_code(early, monkeypatch):
+    from fullflow.Engine.compiler import background, program
+
+    network, parts, _ = orifices()
+    start = network.snapshot()
+    expected = solve(network, compiled=False)
+    found = []
+    for _ in range(3):
+        network.restore(start)
+        found.append(solve(network))
+    rows = steady.rows_for(network)
+    assert rows.compiled is not None and rows.compiled.quick
+    # As if the rows had lost their thorough build's time: it is asked for where the next solve starts.
+    monkeypatch.setattr(program.Function, "cost", lambda self: 0.0)
+    for _ in range(3):
+        network.restore(start)
+        found.append(solve(network))
+        assert background.wait()
+    assert rows.compiled.plain.library.thorough
+    assert all(np.array_equal(found[0], other) for other in found[1:])
+    assert same(found[0], expected)
+
+
 def test_changed_inputs_are_solved_with_the_code_at_hand(early):
     network, parts, _ = orifices()
     start = network.snapshot()

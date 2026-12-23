@@ -15,6 +15,7 @@ import math
 import os
 import struct
 import tempfile
+import time
 import zlib
 from pathlib import Path
 
@@ -36,6 +37,10 @@ _NOTES = {
 _started = None
 # The most the folder may hold. Past it, the files used longest ago are removed.
 LIMIT = 256 * 1024 * 1024
+
+# How long a process's word that it is making some code holds. An older one was left by a
+# process that ended before it was done.
+_CLAIMED = 120.0
 
 _MARK = b"fullflow code 1\n"
 _DIGEST = 32
@@ -80,6 +85,60 @@ def _seal(key, code):
     return hashlib.sha256(key.encode() + b"\n" + code).digest()
 
 
+def _begin(where):
+    """Make the folder ``where``, with what it says about itself, if it is not there."""
+    if not where.is_dir():
+        where.mkdir(parents=True, exist_ok=True)
+        for name, words in _NOTES.items():
+            (where / name).write_text(words)
+
+
+def has(key):
+    """Whether code is saved as ``key``."""
+    where = folder()
+    return where is not None and (where / key[:2] / key).is_file()
+
+
+def claim(key):
+    """Say that this process is making the code ``key``. False when another said so not long ago.
+
+    Several processes of one study come to want the same code at the same time. One
+    of them makes it, and the others take it from the folder when it is there.
+    """
+    where = folder()
+    if where is None:
+        return True
+    path = where / "claims" / key
+    try:
+        _begin(where)
+        path.parent.mkdir(exist_ok=True)
+        os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+        return True
+    except FileExistsError:
+        try:
+            if time.time() - path.stat().st_mtime <= _CLAIMED:
+                return False
+            # Left by a process that ended: this one takes it over.
+            os.utime(path)
+        except OSError:
+            pass
+        return True
+    except OSError:
+        # Nothing can be written here, so nothing is to be gained by waiting for another.
+        return True
+
+
+def release(key):
+    """Take back what ``claim`` said."""
+    where = folder()
+    if where is None:
+        return
+    try:
+        (where / "claims" / key).unlink()
+    except OSError:
+        pass
+
+
 def load(key):
     """The code saved as ``key``, or None."""
     global loaded
@@ -117,10 +176,7 @@ def save(key, code):
     directory = where / key[:2]
     temporary = None
     try:
-        if not where.is_dir():
-            where.mkdir(parents=True, exist_ok=True)
-            for name, words in _NOTES.items():
-                (where / name).write_text(words)
+        _begin(where)
         directory.mkdir(exist_ok=True)
         handle, temporary = tempfile.mkstemp(dir=directory, prefix=".new-")
         with os.fdopen(handle, "wb") as file:
@@ -175,10 +231,7 @@ def keep_note(key, record):
     directory = where / "notes"
     temporary = None
     try:
-        if not where.is_dir():
-            where.mkdir(parents=True, exist_ok=True)
-            for name, words in _NOTES.items():
-                (where / name).write_text(words)
+        _begin(where)
         directory.mkdir(exist_ok=True)
         handle, temporary = tempfile.mkstemp(dir=directory, prefix=".new-")
         with os.fdopen(handle, "w") as file:

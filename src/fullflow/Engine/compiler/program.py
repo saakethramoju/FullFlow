@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import ctypes
 import itertools
+import math
+import os
 import sys
 import time
 
 import numpy as np
 
-from . import cache, jit
+from . import background, cache, jit
 from .context import Context, Layout, _Namespace
 from .emit import DP, I32, I64, Array, Emitter, Scalar, Unsupported, scrap
 from .library import Library
@@ -25,14 +27,28 @@ _STEP_TYPE = ctypes.CFUNCTYPE(ctypes.c_int32, ctypes.c_int64, ctypes.c_void_p)
 
 # Values of a State that are one number.
 _NUMBERS = (float, np.float64)
-# Quick code takes about this many times as long to run as thorough code,
-_SLOWER = 3.0
-# so this share of the time it runs is what a thorough build would save.
-_LOST = 1.0 - 1.0 / _SLOWER
-# A thorough build is made once quick code has lost the time the build takes. For a model
-# that is solved again, as a study solves it, more solves are likely to follow, and the
-# build is made once this share of its time has been lost.
-_STUDY = 0.2
+# A first build is replaced by its thorough build, which is made on a thread of its own
+# while the solves go on. It is asked for once the first build has lost this share of the
+# time the thorough build takes: in the middle of a solve,
+_WITHIN = 0.5
+# and where a solve starts, since code that is run again is likely to be run many times.
+_SOON = 0.1
+# Where no thread can make it, it is made between two calls of the code once the first
+# build has lost all of that time: it is then likely to run as long again, and the build
+# pays for itself. This is the share of the time it runs that a thorough build would save,
+# for a quick build and for a tidy one,
+_LOST = 0.67
+_LOST_TIDY = 0.2
+# and this is how many times as long as its first build the thorough build takes, for the
+# rows of a model, whose first build is tidy, for a step loop and for another entry,
+_THOROUGH = {"rows": 2.5, "loop": 20.0, "entry": 5.0}
+# for rows whose first build was a quick one,
+_THOROUGH_QUICK_ROWS = 8.0
+# or how many seconds it takes for each character of the program, where the first build
+# was loaded and not timed.
+_SECONDS_A_CHARACTER = {"rows": 0.45e-6, "loop": 1.3e-6, "entry": 0.35e-6}
+# Where in the ``scalars`` buffer the rows count their evaluations, and the rows with derivatives theirs.
+_EVALUATIONS = (2, 3)
 
 _BUFFERS = ("values", "values_t", "previous", "second", "x", "x_t", "out", "out_t", "scalars",
             "held_out", "keep_values", "keep_previous", "keep_second", "work")
@@ -133,9 +149,21 @@ class Function:
 
     _holds_no_states = True
 
-    def __init__(self, library, name, keep, links=None, python=False, tables=()):
+    def __init__(self, library, name, keep, links=None, python=False, tables=(), kind="entry"):
         self.library = library
         self.name = name
+        # "rows", "loop" or "entry": what a thorough build of it takes.
+        self.kind = kind
+        # While some code is a first build: the seconds inside calls of this function from
+        # Python since they were last counted, how many calls those were, the shortest call
+        # so far, and what its first build has lost to a thorough one.
+        self.seconds = 0.0
+        self.calls = 0
+        self.shortest = math.inf
+        self.lost = 0.0
+        # The process that asked for its thorough build to be made on a thread of its own;
+        # False where that cannot be done.
+        self.asked = None
         self.call = library.function(name, ctypes.c_int32, ctypes.c_void_p)
         self.keep = keep
         # What the code calls by name and where each is, and whether it calls back into Python:
@@ -146,6 +174,15 @@ class Function:
         # and where the numbers of each lay when the code was pointed at it.
         self.tables = [list(found) for found in tables]
         self.addresses = [found[3].ctypes.data for found in self.tables]
+
+    def cost(self):
+        """Seconds the thorough build of this first build is expected to take."""
+        library = self.library
+        if library.seconds is None:
+            return _SECONDS_A_CHARACTER[self.kind] * library.size
+        if self.kind == "rows" and not library.tidy:
+            return _THOROUGH_QUICK_ROWS * library.seconds
+        return _THOROUGH[self.kind] * library.seconds
 
     def point(self, place, array):
         """Read table ``place`` from ``array`` from now on."""
@@ -203,13 +240,12 @@ class CompiledTransient:
         self._orders = {}
         self._callback = _STEP_TYPE(self._run_python_step)
         self.functions = []         # every compiled function made here
-        self.quick = False          # whether any of them is a quick build
-        self.quick_seconds = 0.0    # how long quick code has run, without the Python it called
-        self.furthest = None        # the latest time a solve on this code has reached
-        self.repeated = False       # whether a solve started before that time, as in a study
+        self.quick = False          # whether any of them is a first build
         self._in_python = 0         # Python steps that compiled code is waiting for
-        self._python_seconds = 0.0  # time in those steps since quick code was last timed
-        self._entry_seconds = 0.0   # time in compiled entries since then
+        self._python_seconds = 0.0  # time in those steps since first builds were last timed
+        self._timed = False         # whether a call was timed since then
+        self._has_run = False       # whether the code ran,
+        self._again = False         # and whether a solve started after that: the code is run again
         # A steady solve has no steps in time: its cache keeps no storage equations.
         self.steady = not hasattr(cache, "transient_items")
         # Consistency rows: integrated States held at references, as ConsistencySolver solves them.
@@ -253,7 +289,7 @@ class CompiledTransient:
                 self._discard(read)
                 raise
         plain_context = read[2]
-        self.plain = self._finish(*read)
+        self.plain = self._finish(*read, kind="rows")
         self._local.clear()
         self._derivative = None
         self.tangent_ranges = ()
@@ -425,13 +461,13 @@ class CompiledTransient:
         code.context_hooks = (context.mark, context.reset)
         return module, function, code, context, library, reader, pointers
 
-    def _finish(self, module, code, context, kept=None):
+    def _finish(self, module, code, context, kept=None, kind="entry"):
         code.finish()
         text = str(module)
         python = "python_step" in module.globals
         _scrap(module)
         code.release()
-        library_code = jit.Library(text, quick=True)
+        library_code = jit.Library(text, quick=True, tidy=kind == "rows")
         self._link(library_code, context.constants, context.links, python, context.tables)
         # Code is kept under its name when it depends on nothing but what the name was made from
         # and on what modules and classes hold, which is program text like the code that was read.
@@ -444,7 +480,8 @@ class CompiledTransient:
         # The text's objects are many and refer to each other: nothing may hold on to them.
         context.release()
         self._pointers = None
-        function = self._made(Function(library_code, "run", context.constants, context.links, python, context.tables))
+        function = self._made(Function(library_code, "run", context.constants, context.links, python,
+                                       context.tables, kind))
         # Whatever checks the shape of a table points every function of this program that reads it.
         for place, (owner, name, index, _) in enumerate(context.tables):
             key = (id(owner), name, index)
@@ -466,53 +503,112 @@ class CompiledTransient:
         self.quick = self.quick or not function.library.thorough
         return function
 
-    def thorough_cost(self):
-        """Seconds the thorough build of the quick code at hand is expected to take."""
-        return sum(function.library.cost for function in self.functions if not function.library.thorough)
+    def starts(self, builds=True):
+        """A solve on this code starts: no compiled code is running, and code that is run again is likely to run many times.
 
-    def begins(self, now):
-        """A solve on this code starts at the time ``now``.
-
-        One that starts before where an earlier one ended is run again, as a study
-        runs a model, and more are likely to follow.
+        ``builds`` says that the solve may still make code of its own before it runs.
+        What is to be asked for is then asked for at the first ``ran``, so that the
+        solve's own builds wait for no other.
         """
-        if self.furthest is not None and now < self.furthest:
-            self.repeated = True
-            if self.quick:
-                self.ran()
+        self._again = self._has_run
+        self._look(None if builds or not self._again else _SOON)
 
-    def reached(self, now):
-        """A solve on this code ended at the time ``now``."""
-        if self.furthest is None or now > self.furthest:
-            self.furthest = now
+    def ran(self, ending=False):
+        """Compiled code ran and none is running now; ``ending`` where the solve ends, and the process may be about to."""
+        self._look(None if ending else _SOON if self._again else _WITHIN)
 
-    def ran(self):
-        """Count the time quick code ran since the last call, without the Python it called.
+    def _look(self, share):
+        """Count what the first builds lost since the last call, and take up their thorough builds.
 
-        Once the time lost to quick code is what its thorough build costs, the code
-        is likely to run as long again, and the build pays for itself. In a study it
-        is made sooner; see ``_STUDY``.
+        The thorough build of a function is asked for once the function has lost
+        ``share`` of the time that build takes; None asks for nothing. Each function
+        is counted for itself: the rows of a large model are where its time goes,
+        and the step loop is where the time of a small one goes.
         """
-        self.quick_seconds += max(self._entry_seconds - self._python_seconds, 0.0)
-        self._python_seconds = self._entry_seconds = 0.0
-        share = _STUDY if self.repeated else 1.0
-        if _LOST * self.quick_seconds >= share * self.thorough_cost():
-            self.build_thoroughly()
+        if self._timed:
+            self._count()
+        process = os.getpid()
+        made = {}
+        for function in self.functions:
+            library = function.library
+            if library.thorough:
+                continue
+            if function.asked == process:
+                built = background.taken(library)
+                if built is None:
+                    continue
+                if built is not False:
+                    made[function] = built
+                    continue
+                function.asked = False
+            if function.asked is not False and share is not None and function.lost >= share * function.cost():
+                if background.ask(library):
+                    function.asked = process
+                    continue
+                function.asked = False
+            if function.asked is False and function.lost >= function.cost():
+                made[function] = None
+        if made:
+            self.build_thoroughly(made)
 
-    def build_thoroughly(self):
-        """Replace quick code by its thorough build. The numbers it gives stay the same."""
+    def _count(self):
+        """Add to each first build what it lost in the calls since the last count."""
+        self._timed = False
+        self._has_run = True
+        timed = [function for function in self.functions if function.calls]
+        total = sum(function.seconds for function in timed)
+        python, self._python_seconds = self._python_seconds, 0.0
+        if total <= 0.0:
+            return
+        # The rows also run inside the step loops, which call them: as often as they counted
+        # beyond the calls from Python, each as long as their shortest call from Python.
+        counts = self.buffers["scalars"]
+        inside = {}
+        for function, place in zip((self.plain, self._derivative), _EVALUATIONS):
+            if function is None:
+                continue
+            more = counts[place] - function.calls
+            counts[place] = 0.0
+            if more > 0.0 and function.shortest < math.inf:
+                inside[id(function)] = more * function.shortest
+        callers = sum(function.seconds for function in timed if function.kind != "rows")
+        within = sum(inside.values())
+        if within > callers:
+            inside = {key: seconds * callers / within for key, seconds in inside.items()}
+            within = callers
+        # Time in steps that run in Python is no code's loss.
+        share = max(total - python, 0.0) / total
+        for function in self.functions:
+            if function.kind == "rows":
+                seconds = function.seconds + inside.get(id(function), 0.0)
+            else:
+                seconds = function.seconds * (1.0 - within / callers) if callers > 0.0 else 0.0
+            function.seconds, function.calls = 0.0, 0
+            library = function.library
+            if not library.thorough:
+                function.lost += (_LOST_TIDY if library.tidy else _LOST) * share * seconds
+
+    def build_thoroughly(self, functions=None):
+        """Replace first builds by their thorough builds. The numbers they give stay the same.
+
+        ``functions`` are the ones to replace, all without it; given as a dictionary,
+        each comes with its thorough build where that is made already.
+        """
         if self._in_python:
             # Compiled code is waiting for a Python step to return; it is replaced at a later call.
             return
         moved = {}
-        for function in self.functions:
+        made = functions if isinstance(functions, dict) else {}
+        for function in self.functions if functions is None else functions:
             if function.library.thorough:
                 continue
             before = ctypes.cast(function.call, ctypes.c_void_p).value
-            library_code = jit.Library(function.library.text)
+            library_code = made.get(function) or jit.Library(function.library.text)
             self._link(library_code, function.keep, function.links, function.python, function.tables)
             function.library = library_code
             function.call = library_code.function(function.name, ctypes.c_int32, ctypes.c_void_p)
+            # The new code is timed anew.
+            function.shortest, function.lost, function.asked = math.inf, 0.0, None
             moved[before] = ctypes.cast(function.call, ctypes.c_void_p).value
         # Code that calls a replaced function does so by its address.
         for function in self.functions:
@@ -520,7 +616,7 @@ class CompiledTransient:
                 if address in moved:
                     function.links[name] = moved[address]
                     function.library.set_pointer(name, moved[address])
-        self.quick = False
+        self.quick = not all(function.library.thorough for function in self.functions)
 
     def _link(self, library_code, constants, links, python, tables=()):
         """Point loaded code at the arrays it reads and the routines it calls."""
@@ -554,7 +650,7 @@ class CompiledTransient:
         try:
             library_code = jit.Library(text, quick=True)
             self._link(library_code, constants, addresses, False)
-            return self._made(Function(library_code, "run", constants, addresses))
+            return self._made(Function(library_code, "run", constants, addresses, kind="loop"))
         except (RuntimeError, KeyError, ValueError, LookupError):
             return None
 
@@ -591,7 +687,8 @@ class CompiledTransient:
                 reader.call(function, list(arguments))
                 # Code that made slots of its own depends on more than its name says.
                 compiled = self._finish(module, code, context,
-                                        kept if set(self.layout.slots) == before else None)
+                                        kept if set(self.layout.slots) == before else None,
+                                        "loop" if kept is not None else "entry")
             except Unsupported as error:
                 if runtime_numbers is not None:
                     runtime_numbers = None
@@ -618,13 +715,18 @@ class CompiledTransient:
             # Timed, to know when a thorough build would pay; see ``ran``.
             began = time.perf_counter()
             status = function.call(self.address)
-            self._entry_seconds += time.perf_counter() - began
+            seconds = time.perf_counter() - began
+            function.seconds += seconds
+            function.calls += 1
+            if seconds < function.shortest:
+                function.shortest = seconds
+            self._timed = True
             return status
         return function.call(self.address)
 
     def _build(self, width, tangent_slots=None):
         module, code, context = self._read(width, tangent_slots)
-        return self._finish(module, code, context), context
+        return self._finish(module, code, context, kind="rows"), context
 
     def _read(self, width, tangent_slots=None):
         """Read every step into a new module; (module, code, context), not yet machine code."""
@@ -633,8 +735,12 @@ class CompiledTransient:
         tangents = width > 0
         n = len(self.unknowns)
         x = Array("f", (n,), pointers["x"], pointers["x_t"] if tangents else None)
-        dt = code.load(Array("f", (1,), pointers["scalars"]), 0)
+        scalars = Array("f", (4,), pointers["scalars"])
+        dt = code.load(scalars, 0)
         dt.numpy = False
+        # The rows count their evaluations, for ``ran`` to know their share of a step loop's time.
+        place = _EVALUATIONS[1 if tangents else 0]
+        code.store(scalars, place, code.add(code.load(scalars, place), code.constant(1.0)))
         try:
             reader.call(drivers.assign, [self.unknowns, x])
             for index, (_, call, arguments) in enumerate(self.steps):

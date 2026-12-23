@@ -138,6 +138,8 @@ class SteadyRows:
         cache._engine_evaluation = (key, program)
         if self.compiled is not None:
             self._read_as_it_runs(cache)
+            if self.compiled.quick:
+                self.compiled.starts(builds=False)
         elif self.choice is None and self.python_seconds >= self.expected(program):
             self.due = True
 
@@ -176,9 +178,8 @@ class SteadyRows:
         runtime.forget_sources()
         compiled = self.compiled
         if compiled is not None and compiled.quick:
-            # A network that is solved again is likely to be solved many times.
-            compiled.repeated = True
-            compiled.ran()
+            # No compiled code is running here, so this is where it can be replaced.
+            compiled.ran(ending=True)
 
     # ---- Python's share --------------------------------------------------------------
     def python(self, seconds):
