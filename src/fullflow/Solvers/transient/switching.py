@@ -892,6 +892,8 @@ class Switching:
         lane = self.lane
         cache = lane.cache
         lane.compiled.layout.scatter(lane.compiled.buffers)
+        if lane.compiled.python_steps:
+            lane.compiled.refresh_caches(stepped=True)
         for state in self.loose:
             state.clear_previous()
             state.store_previous()
@@ -941,6 +943,8 @@ class Switching:
             else:
                 raise Leave("initial commands did not settle")
             self._first_history()
+            if not compiled.kept_fixed():
+                raise Leave("a component in Python changed what the code took as fixed")
         except Leave as reason:
             self.reason = str(reason)
             self.leaves[self.reason] = self.leaves.get(self.reason, 0) + 1
@@ -1040,6 +1044,8 @@ class Switching:
                     raise Leave("rates did not converge between consistency and probe")
                 final = {}
             self._set_known(final)
+            if not compiled.kept_fixed():
+                raise Leave("a component in Python changed what the code took as fixed")
         except Leave as reason:
             self.reason = str(reason)
             self.leaves[self.reason] = self.leaves.get(self.reason, 0) + 1

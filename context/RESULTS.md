@@ -388,6 +388,26 @@ Each case is a construct of Python that compiled code did otherwise than Python 
 - Nothing in the examples or the private models uses these constructs: every value of four passes over the examples is as before, the flights of the private vehicle model are the same in every number with no component in Python, and 301 campaign flights are the same in every number.
 - `tests/test_reads.py`: 154 cases, 131 of which fail on the code before. Quick tests: 995 on Python 3.13, 3.14 and 3.11, 272 without llvmlite.
 
+### One component in Python
+
+A model with one component that the compiler leaves to Python had no compiled step loop: Python took every step with the general solver and evaluated the whole model once more at each accepted step, to confirm the order of the components. The compiled step loop now takes such a model. The rows call the component where it comes in the order. Before each call the network's own objects are given the values it reads, from the buffers the steps are taken on; after it they get back what they held, since the buffers are ahead of the network until the steps are kept. The call is watched as a trace watches it: what it reads and writes of States and of the plain attributes of components must be what its trace showed. Where it goes beyond that, the step is handed to Python and the components are put in order again with what it showed. The numbers that compiled code leaves on objects of the model's own, which nothing can watch, are given to it and read back at every call, and where steps end, what the code took as fixed is checked in full before the steps are kept.
+
+The step loop does without the model, and says why in the table "Evaluated in Python", where the component reads what a State held before the step or a rate of change; gives a State what is not a number; changes, from call to call, a list, an array or an object it keeps (found when the first steps end, which are then not kept; a number it keeps is carried in the buffers); or reads what a `Sequence`, a `Sensor`, a `Lookup` or a `Map` keeps.
+
+Measured on the private vehicle model, a flight with located switches, with one line that code cannot read put into one of its aerodynamic components (Python 3.14):
+
+| | Against 5.0.1, first solve | Against 5.0.1, repeat |
+| --- | --- | --- |
+| Every component compiled | 34x | 134x |
+| One component in Python, before | 1.7x | 1.9x |
+| One component in Python, now | 11x | 25x |
+
+What is added is that component's own time in Python, at every evaluation of the rows: the repeat takes 5.4 times as long as with every component compiled. Its tracked values are within 1.2e-7 of the largest value of each track of the model with every component compiled, and within 5e-8 of the general solver's; a repeat gives the first solve's numbers.
+
+Tests: `tests/test_python_steps.py` (21): a model with one component in Python gives the numbers of the same model compiled, to the last digit, with and without a located switch, with every history, with `accuracy`, in a study and after `initialize()`; the time and the step size the component reads; a component that takes another way later; one that reads the step before, a rate, what is not a number, a list it appends to; numbers on a shared object in both directions; an error of the component; a number it remembers.
+
+Not done: a component in Python is called at every evaluation of the rows, also where the values it reads have not changed, as in most columns of a matrix. Keeping what it gave for the values it was last given would save its calls for the columns that do not reach it. Rates and the step before could be given to it from the buffers as its values are.
+
 ### The folder of kept code under faults
 
 Two scripts of the seventh review, and what they found beside the many faults that were harmless already (files cut short, emptied, filled at random or with flipped bits, a read-only folder, a file or a dangling link in the folder's place, the folder deleted between the solves of a study, runs killed while compiling, folders of three Python versions read by each other):

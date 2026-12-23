@@ -313,8 +313,9 @@ class Lane:
         n, m = len(compiled.unknowns), compiled.rows
         if n != m or n == 0 or n > DENSE_LIMIT:
             raise _NoLane("the step matrix is not square and dense")
-        if compiled.python_steps or compiled.load_steps:
-            raise _NoLane("components that run in Python")
+        reason = compiled.python_in_loop()
+        if reason is not None:
+            raise _NoLane(reason)
         records = [offset for slot in self.record_slots for offset in range(slot.offset, slot.offset + slot.size)]
         capacity = 64
         columns = 5 + 2 * m + len(records)
@@ -988,6 +989,10 @@ class Lane:
             compiled.ran(ending=True)
         if not rows:
             return 0
+        if not compiled.kept_fixed():
+            # A component in Python changed what the code took as fixed: the steps are not kept.
+            self.tried = True
+            return 0
         elapsed = (time.perf_counter() - began) / sum(len(part) for part in rows)
         table = np.concatenate(rows)
         work, engine = step.work_statistics, step.engine_statistics
@@ -1487,7 +1492,7 @@ class Lane:
         solver, step, cache, compiled, network = self.solver, self.step, self.cache, self.compiled, self.network
         compiled.layout.scatter(compiled.buffers)
         network.time.value = float(steps.times[-1])
-        compiled.refresh_caches()
+        compiled.refresh_caches(stepped=True)
         count = len(steps)
         full = history.mode == "full"
         # History of States the code does not hold: each step shifted it.
@@ -1715,7 +1720,7 @@ class Lane:
                     start += width
                 layout.scatter(buffers)
                 network.time.value = time_value
-                compiled.refresh_caches()
+                compiled.refresh_caches(stepped=True)
                 cache.set_transient_context(dt=dt)
                 if self.rates is not None:
                     self.rates.trial = False
@@ -1739,7 +1744,7 @@ class Lane:
                 buffers[name][:] = values
             layout.scatter(buffers)
             network.time.value = float(steps.times[-1])
-            compiled.refresh_caches()
+            compiled.refresh_caches(stepped=True)
             cache.set_transient_context(dt=float(steps.dts[-1]))
             if self.rates is not None:
                 self.rates.trial = False

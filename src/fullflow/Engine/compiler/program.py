@@ -8,6 +8,7 @@ import math
 import os
 import sys
 import time
+from contextlib import contextmanager
 
 import numpy as np
 
@@ -64,6 +65,10 @@ _GIVEN = "it reads a State whose value is not a number and is set by a component
 
 class CompileFailure(Exception):
     """The network cannot be compiled; the reason names the place."""
+
+
+class _Missed(Exception):
+    """A step in Python did not keep to what its trace showed, while the buffers were ahead of the network."""
 
 
 class ScheduleMissed(Exception):
@@ -244,6 +249,14 @@ class CompiledTransient:
         self._in_python = 0         # Python steps that compiled code is waiting for
         self._python_seconds = 0.0  # time in those steps since first builds were last timed
         self._timed = False         # whether a call was timed since then
+        # While steps are taken on the buffers, the network's own objects stay as they were:
+        # the buffers are ahead. A step in Python is then given what it reads from the buffers
+        # and watched, to see that it reads and writes what its trace showed; see ``_watched_step``.
+        self._watched = False       # whether the compiled code that runs now is ahead of the network
+        self.missed = None          # (step, what it read, what it wrote) beyond its trace, for a new order
+        self.unwatched = None       # why the step loop cannot take this code after all
+        self._kept = None           # what the steps in Python hold that can change where it lies; see ``_memory``
+        self._watch = {}            # step index -> (what it may read, what it may write, the slots it is given)
         self._has_run = False       # whether the code ran,
         self._again = False         # and whether a solve started after that: the code is run again
         # A steady solve has no steps in time: its cache keeps no storage equations.
@@ -296,6 +309,8 @@ class CompiledTransient:
         self.compile_seconds = time.perf_counter() - started
         self.contexts = (plain_context,)
         self.schedule_holds = self._schedule_holds()
+        # The same with the steps in Python taken by what their traces showed; see ``python_in_loop``.
+        self.schedule_watched = self._schedule_holds(watched=True)
         self.differences = self._objects_passed()
         self.compiled_sequence_steps = tuple(
             index for index in range(len(self.steps))
@@ -340,7 +355,7 @@ class CompiledTransient:
         Ordering the components again changes every later build, so this runs
         before any machine code is made.
         """
-        if self.python_steps or self._schedule_holds():
+        if self._schedule_holds(watched=True):
             return
         missed = self.schedule_trace()
         if missed is not None:
@@ -711,6 +726,24 @@ class CompiledTransient:
 
     def _call(self, function):
         """The status ``function`` stops with."""
+        if self.python_steps and (function.kind == "loop" or (function.kind == "rows" and self._adrift())):
+            # A step loop takes its steps on the buffers, and rows asked for at another time
+            # than the network's are part of such steps: the buffers are ahead of the network,
+            # and a component that runs in Python is watched; see ``_watched_step``.
+            from fullflow.Engine import trace
+
+            self._watched = True
+            trace.watch_on()
+            trace.follow_components()
+            try:
+                return self._timed_call(function)
+            finally:
+                trace.unfollow_components()
+                trace.watch_off()
+                self._watched = False
+        return self._timed_call(function)
+
+    def _timed_call(self, function):
         if self.quick:
             # Timed, to know when a thorough build would pay; see ``ran``.
             began = time.perf_counter()
@@ -929,18 +962,25 @@ class CompiledTransient:
         return [state for state in states
                 if type(state) is State and state._expr is None and id(state) not in changing]
 
-    def _schedule_holds(self):
+    def _schedule_holds(self, watched=False):
         """True when no step reads what a later step writes, as compiled.
 
         The compiled code includes every branch, so this holds at every point,
-        unlike a trace of the branches one evaluation took.
+        unlike a trace of the branches one evaluation took. ``watched`` takes a
+        step that runs in Python by what its trace showed it to read and write,
+        which holds for as long as the step is watched to keep to it.
         """
-        if self.python_steps or self.load_steps:
+        if self.python_steps and not watched:
+            return False
+        if self.load_steps and not watched:
             return False
         given = self._given_before()
         later = set()
         for index in reversed(range(len(self.steps))):
-            reads, writes = self.step_io[index]
+            if index in self.python_steps:
+                reads, writes = set(self.python_io[index][0]), self.python_writes[index]
+            else:
+                reads, writes = self.step_io[index]
             # What an earlier step gives on every way through it is what this one reads: a
             # later step that writes it too writes after it, in Python as here.
             if (reads & later) - given[index]:
@@ -977,6 +1017,9 @@ class CompiledTransient:
         traced = self.program.trace
         given = self._given_before()
         for index, (reads, writes) in self.step_io.items():
+            if index in self.python_steps:
+                # What a step in Python reads and writes is what the trace has of it.
+                continue
             components = self.program.blocks[index].components
             # What a step before this one gives on every way through it, this one writes over in
             # the order Python keeps the two in: what reads it between the two reads the first
@@ -1009,7 +1052,14 @@ class CompiledTransient:
         return found if (found.reads or found.writes) else None
 
     def _fixed_python_steps(self):
-        """Python steps that read nothing Newton changes, in schedule order."""
+        """Python steps that read nothing Newton changes, in schedule order.
+
+        Only a steady solve has them. The steps of a transient solve can be taken
+        by compiled code with no Python in between, and what is fixed while Newton
+        iterates, the time or a command, changes from one of those steps to the next.
+        """
+        if not self.steady:
+            return ()
         varying_inputs = {(id(state), "_value") for state in self.unknowns}
         fixed = set(self.python_steps)
         while True:
@@ -1239,12 +1289,257 @@ class CompiledTransient:
         return [key for key in reads if key in slots and key in self.layout.written]
 
     def _python_step_values(self, index):
+        if self._watched:
+            self._watched_step(index)
+            return
+        loose = self._watching(index)[4]
         self.layout.scatter(self.buffers, self._python_inputs(index))
+        if loose:
+            # What compiled steps left on objects of the model's own: nothing shows whether this step reads it.
+            self.layout.scatter(self.buffers, [(id(slot.owner), slot.name) for slot in loose])
         self.steps[index][0]()
         _, writes = self.python_io[index]
         self.layout.gather_slots(self.buffers, writes)
         # A step in Python can also give another value to what the code reads as it runs.
         self.layout.gather_slots(self.buffers, self._read_as_it_runs())
+        self.layout.gather_slots(self.buffers, loose)
+
+    # ---- Steps in Python while the buffers are ahead ------------------------------------------
+    def _adrift(self):
+        """Whether the buffers are at another time than the network: steps were taken on them alone."""
+        found = self.__dict__.get("_clock")
+        if found is None or found[0] != len(self.layout.slots):
+            clock = getattr(getattr(self.cache, "network", None), "time", None)
+            slot = self.layout.find(clock, "_value") if clock is not None else None
+            found = self._clock = (len(self.layout.slots), clock, slot)
+        _, clock, slot = found
+        return slot is not None and self.buffers[slot.buffer][slot.offset] != clock._value
+
+    def python_in_loop(self):
+        """Why the step loop cannot take this code with its steps in Python, or None when it can.
+
+        The loop takes its steps on the buffers. A component that runs in Python
+        must then get everything it reads from the buffers, or read what stays as
+        it is for the whole run, and the order of the components must hold with
+        what its trace showed it to read and write.
+        """
+        if not (self.python_steps or self.load_steps):
+            return None
+        if self._kept is not None:
+            # Steps on the buffers that were not kept: what the steps in Python hold is put back.
+            self.memory_kept()
+        if self.unwatched is not None:
+            return self.unwatched
+        if self.missed is not None:
+            return "a component that runs in Python read or wrote what its trace had not shown"
+        if self.load_steps:
+            return "a component that runs in Python is evaluated once for all the iterations of a solve"
+        from fullflow.Engine.trace import Attribute
+        from fullflow.System.Components.Lookup import Lookup
+        from fullflow.System.Components.Maps import Map
+        from fullflow.System.Components.Sensor import Sensor, SensorCondition
+        from fullflow.System.Components.Sequence import Sequence
+
+        trace = self.program.trace
+        slots = self.layout.slots
+        made = False
+        in_python = {id(component) for index in self.python_steps for component in self._step_components(index)}
+        for index in self.python_steps:
+            if self.program.blocks[index].cyclic:
+                return "components that run in Python need more than one pass"
+            components = self._step_components(index)
+            if len(components) != 1:
+                return "components that run in Python need more than one pass"
+            component = components[0]
+            if trace.rate_reads.get(id(component)):
+                return f"{component.name} runs in Python and reads a rate of change"
+            numbers = {(id(slot.owner), slot.name) for slot in self.python_io[index][1]}
+            if any(key[1] == "_value" and key not in numbers for key in self.python_writes[index]):
+                # The loop keeps what every State held at the step before, and it keeps numbers.
+                return f"{component.name} runs in Python and gives a State what is not a number"
+            for item in trace.reads.get(id(component), ()):
+                if type(item) is not Attribute:
+                    continue
+                owner = item._owner()
+                if owner is None or (id(owner), item.name) in slots:
+                    continue
+                if item.name == "_transient_dt":
+                    # The step size, which the loop gives to the buffers at every step.
+                    self.layout.slot(owner, "_transient_dt", "f", ())
+                    made = True
+                elif id(owner) not in in_python and isinstance(owner, (Lookup, Map, Sensor, SensorCondition, Sequence)):
+                    # What compiled code does for such a component it does in the buffers alone.
+                    return f"{component.name} runs in Python and reads what {owner.name} keeps between steps"
+        if made:
+            self._allocate()
+        if not self._schedule_holds(watched=True):
+            return "the components cannot be put in one fixed order"
+        return None
+
+    def kept_fixed(self):
+        """Whether the steps taken on the buffers can be kept, as far as the steps in Python go.
+
+        A component that runs in Python can give another number to an object of the
+        model's own at any call, and nothing shows it. Code that took that number
+        as fixed has then worked with the old one: the steps are not kept, Python
+        takes the next one, and finds what changed. Nor are they kept where such a
+        component changed what it holds from one call to the next; see ``_memory``.
+        """
+        if not (self.python_steps or self.load_steps):
+            return True
+        return self.memory_kept() and self.assumptions_hold(True)
+
+    def _memory(self):
+        """[(owner, name, a copy)] of what the steps in Python read that can be changed where it lies.
+
+        A list a component appends to, an array it writes into, an object it
+        changes: what it remembers from one call to the next, if it does change
+        them. The solver's own steps put such things back when a step is not
+        kept. A step loop keeps its numbers in the buffers, where Python's memory
+        is not. So a copy is taken before the first watched call, and compared
+        when the steps end (``memory_kept``).
+        """
+        from fullflow.Engine.trace import Attribute
+        from fullflow.Solvers.linearization.checkpoints import _ATOMIC, _copy
+        from fullflow.System.Component import Component
+        from fullflow.System.State import State, is_state_like
+
+        slots, trace = self.layout.slots, self.program.trace
+        kept, seen = [], set()
+        for index in self.python_steps:
+            for component in self._step_components(index):
+                for item in trace.reads.get(id(component), ()):
+                    if type(item) is Attribute:
+                        owner, name = item._owner(), item.name
+                    elif isinstance(item, State) and item._expr is None:
+                        owner, name = item, "_value"
+                    else:
+                        continue
+                    if owner is None or (id(owner), name) in slots or (id(owner), name) in seen:
+                        continue
+                    seen.add((id(owner), name))
+                    value = getattr(owner, name, None)
+                    if type(value) in _ATOMIC or isinstance(value, (Component, type)) or is_state_like(value) \
+                            or callable(value):
+                        continue
+                    try:
+                        kept.append((owner, name, _copy(value)))
+                    except Exception:
+                        # What cannot be copied cannot be put back: the step loop does without this model.
+                        self.unwatched = (f"{component.name} runs in Python and holds, as {name}, "
+                                          "what cannot be copied")
+        return kept
+
+    def memory_kept(self):
+        """Whether the steps in Python left what they hold as it was since they were first watched.
+
+        Where they did not, it is put back, and the step loop does without this
+        model from here on: Python's own steps keep such a memory right.
+        """
+        from fullflow.Solvers.linearization.checkpoints import _copy, _refill, _unchanged
+
+        kept, self._kept = self._kept, None
+        if not kept:
+            return self.unwatched is None
+        fine = True
+        for owner, name, value in kept:
+            now = getattr(owner, name, None)
+            if _unchanged(now, value):
+                continue
+            fine = False
+            if not _refill(now, value):
+                try:
+                    object.__setattr__(owner, name, _copy(value))
+                except (AttributeError, TypeError):
+                    pass
+        if not fine:
+            self.unwatched = ("a component that runs in Python changes, from one call to the next, "
+                              "what it holds that is not a number")
+        return fine and self.unwatched is None
+
+    def _watching(self, index):
+        """(what step ``index`` may read, what it may write, the slots it is given, ...) while it is watched.
+
+        The last two are the number of slots this was worked out for, and the slots
+        of the numbers that the model keeps on objects of its own that are neither
+        States nor components. Nothing shows whether a step in Python reads or
+        writes those, so it is given them all and all are read back after it.
+        """
+        from fullflow.System.Component import Component
+        from fullflow.System.State import State
+
+        slots = self.layout.slots
+        found = self._watch.get(index)
+        if found is None or found[3] != len(slots):
+            component = self._step_components(index)[0]
+            trace = self.program.trace
+            written = self.layout.written
+            if self.layout.network_readers:
+                # A function that reads States on its own may read any of them.
+                given = [key for key in written if key in slots]
+            else:
+                given = [key for key in self.python_io[index][0] if key in slots]
+            loose = [key for key in written if key in slots and slots[key].buffer != "work"
+                     and not isinstance(slots[key].owner, (State, Component))
+                     and not type(slots[key].owner).__module__.startswith("fullflow.")]
+            # A number the step keeps in a plain attribute and gives anew at each call, as a peak
+            # or a count, is its memory: the buffers hold it between the calls.
+            own = [(id(slot.owner), slot.name) for slot in self.python_io[index][1]
+                   if not isinstance(slot.owner, State)]
+            taken = set(given)
+            for key in loose + own:
+                if key not in taken:
+                    taken.add(key)
+                    given.append(key)
+            found = self._watch[index] = (frozenset(trace.reads.get(id(component), ())),
+                                          frozenset(trace.writes.get(id(component), ())), given, len(slots),
+                                          tuple(slots[key] for key in loose))
+        return found
+
+    def _watched_step(self, index):
+        """Run a step in Python on what the buffers hold, and see that it kept to its trace.
+
+        The network's own objects are given the values the step reads, and get
+        back what they held when the step has run: the buffers are ahead of the
+        network, which stays as it was until the steps taken on them are kept.
+        """
+        from fullflow.Engine import trace
+
+        reads, writes, given, _, loose = self._watching(index)
+        if self._kept is None:
+            self._kept = self._memory()
+        slots = self.layout.slots
+        gives = self.python_io[index][1]
+        held = [(slot.owner, slot.name, getattr(slot.owner, slot.name, None))
+                for slot in [slots[key] for key in given] + list(gives)]
+        try:
+            self.layout.scatter(self.buffers, given)
+            frame = trace.watched_call(self.steps[index][0])
+            self._kept_to(index, frame, reads, writes)
+            self.layout.gather_slots(self.buffers, gives)
+            # A step in Python can also give another value to what the code reads as it runs.
+            self.layout.gather_slots(self.buffers, self._read_as_it_runs())
+            self.layout.gather_slots(self.buffers, loose)
+        finally:
+            for owner, name, value in held:
+                try:
+                    object.__setattr__(owner, name, value)
+                except (AttributeError, TypeError):
+                    pass
+
+    def _kept_to(self, index, frame, reads, writes):
+        """Stop with ``_Missed`` where the call that ``frame`` followed went beyond the trace of step ``index``."""
+        if frame.history or frame.rate_reads:
+            # What a State held at the step before is in the buffers, where Python does not look.
+            name = ", ".join(component.name for component in self._step_components(index))
+            self.unwatched = f"{name} runs in Python and reads what a State held before the step, or a rate of change"
+            raise _Missed(self.unwatched)
+        if not (frame.reads <= reads and frame.writes <= writes):
+            # It may have read what the buffers hold and it was not given, and what it wrote
+            # beyond its trace no code reads: Python takes the step, and the components are
+            # put in order again with what it showed.
+            self.missed = (index, frame.reads - reads, frame.writes - writes)
+            raise _Missed("a component that runs in Python read or wrote what its trace had not shown")
 
     def _read_as_it_runs(self):
         """The slots of the numbers that the code reads as it runs from the model's own objects.
@@ -1471,16 +1766,29 @@ class CompiledTransient:
         """Empty the memos of functions that run in Python: a new solve may find them changed."""
         self.layout.forget_outside()
 
-    def refresh_caches(self):
+    def refresh_caches(self, stepped=False):
         """Evaluate each compiled Lookup and Map in Python at the values the network holds now.
 
         Compiled code follows the values without the caches these components
         keep, and without the objects that functions run in Python return.
         Both are brought up to date here; the values stay the compiled ones.
+
+        ``stepped`` says that the network was just given what steps on the buffers
+        ended at. A component that runs in Python is then evaluated once more too:
+        what it gives that is not a number, a name or an object, the network holds
+        from its last call, which may have been a try beyond the point that was kept.
         """
-        if self.python_steps or self.load_steps:
+        if (self.python_steps or self.load_steps) and not stepped:
             # Python has evaluated every component at the last point already.
             return
+        try:
+            self._refresh_lookups()
+        finally:
+            if stepped:
+                for index in sorted(self.python_steps):
+                    self.steps[index][0]()
+
+    def _refresh_lookups(self):
         found = self.__dict__.get("_cached")
         if found is None:
             components = [component for index in range(len(self.steps))

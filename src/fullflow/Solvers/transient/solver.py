@@ -685,7 +685,13 @@ class Transient:
         cache = self._cache()
         entry = cache.__dict__.get("_compiled_transient")
         compiled = entry[1] if entry is not None else None
-        if compiled is None or compiled.python_steps or compiled.load_steps or not compiled.schedule_holds:
+        if compiled is None:
+            return None
+        if compiled.python_steps or compiled.load_steps:
+            # The loop calls a component that runs in Python where it comes in the order, if it can.
+            if compiled.python_in_loop() is not None:
+                return None
+        elif not compiled.schedule_holds:
             return None
         kept = self.history.kept
         found = cache.__dict__.get("_plain_steps")

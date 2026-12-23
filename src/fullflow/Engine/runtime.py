@@ -122,9 +122,13 @@ def python_notes(cache) -> list:
                                       f"called {calls} time{'s' if calls != 1 else ''}"))
     found = cache.__dict__.get("_plain_steps")
     lane = found[1] if found is not None and found[0] is compiled else None
+    if lane is not None and compiled.unwatched is not None:
+        # The step loop was made and then found that it cannot give a component in Python what it reads.
+        lane = None
     if lane is None:
         if compiled.python_steps or compiled.load_steps:
-            notes.append(("The step loop", "a component above runs in Python"))
+            notes.append(("The step loop", str(compiled.python_in_loop() or cache.__dict__.get("_plain_steps_reason")
+                                               or "a component above runs in Python")))
         elif not compiled.schedule_holds:
             notes.append(("The step loop", "the components cannot be put in one fixed order"))
         elif cache.__dict__.get("_plain_steps_reason"):
@@ -267,7 +271,7 @@ def built_program(cache, max_passes: int, tolerance: float):
         for known in ((hint, None) if hint is not None else (None,)):
             start = program if known is None else _reschedule(cache, program, known)
             compiled, missed = _compiled_in_order(cache, start)
-            if compiled is not None and (known is None or compiled.schedule_holds):
+            if compiled is not None and (known is None or compiled.schedule_holds or compiled.schedule_watched):
                 if missed is not None:
                     if known is not None:
                         missed.merge(known)
@@ -507,6 +511,15 @@ def _kept_reads(cache) -> None:
 
 
 def _compiled_program(cache, max_passes: int, tolerance: float, dt: float):
+    entry = cache.__dict__.get("_compiled_transient")
+    if entry is not None and entry[1] is not None:
+        if entry[1]._kept is not None:
+            # Steps on the buffers that were not kept: what the steps in Python hold is put back.
+            entry[1].memory_kept()
+        if entry[1].missed is not None:
+            # A component that runs in Python went beyond its trace while compiled code took
+            # the steps: the components are put in order with what it showed, and code is made for that.
+            missed_in_python(cache, entry[1])
     compiled = built_program(cache, max_passes, tolerance)
     if compiled is None:
         return None
@@ -786,6 +799,26 @@ def _reschedule(cache, program, missed):
         cache._engine_evaluation = (entry[0], rebuilt)
     cache.__dict__.pop("_engine_structure", None)
     return rebuilt
+
+
+def missed_in_python(cache, compiled) -> None:
+    """Put the components in order again with what a component that runs in Python was seen to read or write.
+
+    While compiled code took the steps, the component went beyond what its trace
+    had shown. Python took the step from there; the next code is made for the new order.
+    """
+    from .trace import Trace
+
+    found, compiled.missed = compiled.missed, None
+    entry = cache.__dict__.get("_engine_evaluation")
+    if found is None or entry is None or entry[1] is not compiled.program:
+        return
+    index, reads, writes = found
+    missed = Trace()
+    for component in compiled._step_components(index):
+        missed.reads[id(component)] = set(reads)
+        missed.writes[id(component)] = set(writes)
+    _reschedule(cache, compiled.program, missed)
 
 
 def check_compiled_again(cache):

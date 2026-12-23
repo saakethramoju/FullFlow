@@ -1591,6 +1591,14 @@ class TransientStepSolve:
             held = held_objects(cache, compiled)
             compiled.asked = compiled.__dict__.get("asked", 0) + 1
             verdict = self._rows_agree(cache, compiled, cache.iteration_value_array())
+            if verdict is False and compiled.python_steps and not compiled.assumptions_hold(True):
+                # A component that runs in Python gave another number to what the code took as
+                # fixed, on an object of the model's own: nothing shows that before it runs. The
+                # next code reads it as it runs, and is compared in its turn.
+                from fullflow.Engine.runtime import forget_compiled
+
+                if forget_compiled(cache, compiled):
+                    return None
             if verdict is not None:
                 compiled.agrees = verdict
             return verdict
