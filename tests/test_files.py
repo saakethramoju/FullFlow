@@ -153,3 +153,16 @@ def test_steps_that_python_took_are_written_from_their_rows(tmp_path, monkeypatc
     assert used == [None]
     with h5py.File(tmp_path / "python.h5") as file:
         assert file["Tank/transient/tracks/level"].shape == (31,)
+
+
+def test_complex_numbers_are_left_to_the_rows():
+    from fullflow.Exports import HDF5
+
+    # Numbers of one kind and one shape make one array.
+    assert HDF5._stacked([1.0, 2.0, 3.5]).dtype == float
+    assert HDF5._stacked([np.arange(3), np.arange(3) + 0.5]).shape == (2, 3)
+    assert HDF5._stacked(np.arange(4.0)).shape == (4,)
+    # A complex number is written as the rows always wrote it: as text.
+    assert HDF5._stacked([1.0, 2.0 + 1j, 3.0]) is None
+    assert HDF5._stacked([np.array([1.0, 2.0]), np.array([1.0 + 1j, 2.0])]) is None
+    assert HDF5._stacked(np.array([1.0 + 1j, 2.0])) is None

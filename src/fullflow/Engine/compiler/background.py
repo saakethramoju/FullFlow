@@ -6,10 +6,11 @@ is kept in the folder of kept code as any thorough build is, so that every later
 run starts on it. Where several processes solve the same model, as the workers of
 a study do, one of them makes the code and the others take it from the folder.
 
-The thread lives only while there is something to build. Before the process forks
-and when Python exits, it gives up the build it is in as soon as LLVM returns from
-the piece of work it is at, and ends, so that neither happens in the middle of
-LLVM's work.
+The thread lives only while there is something to build, and makes a build a
+piece of LLVM's work at a time. Before the process forks and when Python exits,
+it stops after the piece it is at, and ends, so that neither happens in the middle
+of LLVM's work. After a fork another thread goes on with the build where the
+first one stopped.
 """
 
 from __future__ import annotations
@@ -18,36 +19,60 @@ import atexit
 import os
 import threading
 import time
+import weakref
 
 from . import cache, jit
 
 _waiting = threading.Condition()
-_texts = []         # (name of the thorough code, its text) still to build, oldest first
-_asked = set()      # names asked for and not yet taken
-_made = {}          # name -> the Library, or False where the build failed
+_jobs = []          # the builds asked for and not yet made, oldest first
+_let_go = []        # code that is no longer used, for the thread to clear away
 _thread = None
-_busy = False       # whether the thread is at work on a text
-_halted = False     # the thread is to end after the build it is in: a fork is about to happen
+_busy = False       # whether the thread is at work
+_halted = False     # the thread is to end after the piece it is at: a fork is about to happen
 _stopped = False    # Python exits: nothing more is built
+_interrupted = None     # what stopped the wait for the thread before a fork, to go on its way after it
 # Seconds between two looks into the folder for code that another process is making,
 _LOOK = 0.2
-# and the longest Python waits, when it exits or forks, for LLVM to finish the build it is in.
+# and the longest Python waits, when it exits or forks, for LLVM to finish the piece it is at.
 _PATIENCE = 60.0
 
 
-def ask(library) -> bool:
-    """Have the thorough build of the first build ``library`` made. False when no thread can make it."""
-    name = library.name
+class _Job:
+    """The thorough build one compiled function asked for."""
+
+    __slots__ = ("asker", "name", "text", "names", "library", "pieces", "claimed", "waits")
+
+    def __init__(self, function):
+        library = function.library
+        # The function is not kept alive by its build: a model that is gone needs none.
+        self.asker = weakref.ref(function)
+        self.name = library.name
+        self.text = library.text
+        self.names = function.names()
+        self.library = None
+        self.pieces = None
+        self.claimed = False
+        # Whether another process was found to be making the same code at the last look.
+        self.waits = False
+
+    def wanted(self) -> bool:
+        """Whether whoever asked is still there, and still on its first build."""
+        function = self.asker()
+        return function is not None and not function.library.thorough
+
+
+def ask(function) -> bool:
+    """Have the thorough build of ``function``'s first build made. False when no thread can make it.
+
+    The build is found with ``taken`` when it is made.
+    """
     with _waiting:
         if _stopped:
             return False
-        if name in _asked:
-            return True
-        _asked.add(name)
-        _texts.append((name, library.text))
+        function.ready = None
+        _jobs.append(_Job(function))
         if not _start():
-            _asked.discard(name)
-            _texts.pop()
+            _jobs.pop()
             return False
     return True
 
@@ -66,85 +91,130 @@ def _start() -> bool:
     return True
 
 
-def taken(library):
-    """The thorough build asked for ``library``: a Library once it is made, False where it failed, else None."""
-    if not _made:
-        return None
-    name = library.name
-    with _waiting:
-        made = _made.pop(name, None)
-        if made is not None:
-            _asked.discard(name)
+def taken(function):
+    """The thorough build asked for ``function``: a Library once it is made, False where it failed, else None."""
+    made = function.ready
+    if made is not None:
+        function.ready = None
     return made
+
+
+def let_go(libraries) -> None:
+    """Clear away code that is no longer used, where that holds up no solve.
+
+    LLVM lets one thread in at a time. While the thread is making a build, it
+    is the one that clears the code away, between two pieces of its work.
+    """
+    with _waiting:
+        if _busy and _thread is not None and _thread.is_alive():
+            _let_go.extend(libraries)
 
 
 def wait(seconds=60.0) -> bool:
     """Wait until every build asked for is made; False when ``seconds`` passed first."""
     until = time.monotonic() + seconds
     with _waiting:
-        while _texts or _busy:
+        while _jobs or _busy:
             left = until - time.monotonic()
             if left <= 0.0 or _stopped or _thread is None or not _thread.is_alive():
                 break
             _waiting.wait(min(left, 0.05))
-        return not (_texts or _busy)
+        return not (_jobs or _busy)
 
 
 def _work():
     global _busy, _thread
-    jit.stand_behind()
     while True:
         with _waiting:
+            unused, _let_go[:] = _let_go[:], []
             _busy = False
             _waiting.notify_all()
-            if not _texts or _halted or _stopped:
-                # Nothing to do, or nothing may be done now: the thread ends, and another is started when needed.
-                if _thread is threading.current_thread():
-                    _thread = None
-                return
-            name, text = _texts.pop(0)
-            _busy = True
-        claimed, made = False, False
-        try:
-            if not cache.has(name):
-                claimed = cache.claim(name)
-                if not claimed:
-                    # Another process is making it: look again shortly, behind the others that wait.
-                    time.sleep(_LOOK)
-                    with _waiting:
-                        _texts.append((name, text))
-                    continue
-            # Loaded where the folder has it by now, built and saved where it has not.
-            made = jit.Library(text)
-        except jit.Abandoned:
-            # The process forks or exits: the build is begun again when there is a thread again.
-            with _waiting:
-                _texts.insert(0, (name, text))
+            job = None
+            if _jobs and not (_halted or _stopped):
+                job = _jobs[0]
+                _busy = True
+            elif _thread is threading.current_thread():
+                # Nothing to do, or nothing may be done now: the thread ends, and another is started
+                # when needed. A build it was in the middle of waits in the queue as it is.
+                _thread = None
+        # Let go of here, on the thread that has LLVM to itself between two pieces.
+        del unused
+        if job is None:
+            return
+        if not job.wanted():
+            # Its model is gone, or has its thorough build from elsewhere.
+            _finish(job, None)
             continue
+        made = None
+        try:
+            if job.pieces is None:
+                if not cache.has(job.name):
+                    job.claimed = cache.claim(job.name)
+                    if not job.claimed:
+                        # Another process is making it: the builds behind this one go first, and
+                        # when all wait for another process, the folder is looked into again shortly.
+                        job.waits = True
+                        with _waiting:
+                            if _jobs and _jobs[0] is job:
+                                _jobs.append(_jobs.pop(0))
+                            if all(other.waits for other in _jobs) and not (_halted or _stopped):
+                                _waiting.wait(_LOOK)
+                        continue
+                job.waits = False
+                # Loaded where the folder has it by now, built and saved where it has not.
+                job.library, job.pieces = jit.Library.in_pieces(job.text, job.names)
+            # A build that a solve waits for goes first.
+            jit.let_pass()
+            try:
+                next(job.pieces)
+            except StopIteration:
+                made = job.library
+            else:
+                if job.claimed:
+                    cache.renew(job.name)
         except Exception:
             # Whoever asked makes the build itself, and meets what stopped this one.
             made = False
-        finally:
-            if claimed:
-                cache.release(name)
-        with _waiting:
-            _made[name] = made
+        if made is not None:
+            _finish(job, made)
+
+
+def _finish(job, made) -> None:
+    """Take ``job`` from the queue, and give whoever asked what was made."""
+    if job.claimed:
+        cache.release(job.name)
+        job.claimed = False
+    with _waiting:
+        if job in _jobs:
+            _jobs.remove(job)
+        function = job.asker()
+        if function is not None and made is not None and not function.library.thorough:
+            function.ready = made
+    job.library = job.pieces = None
 
 
 def _end(stop) -> None:
-    """Let the thread finish the build it is in, and end."""
-    global _halted, _stopped
+    """Let the thread finish the piece of work it is at, and end."""
+    global _halted, _stopped, _interrupted
     with _waiting:
         _halted = True
         _stopped = _stopped or stop
         thread = _thread
         _waiting.notify_all()
-    if thread is not None and thread is not threading.current_thread():
-        # It gives up the build it is in as soon as LLVM returns from the piece of work it is at.
-        jit.abandon = True
-        thread.join(_PATIENCE)
-        jit.abandon = False
-        _gone(thread)
+    if thread is None or thread is threading.current_thread():
+        return
+    until = time.monotonic() + _PATIENCE
+    while thread.is_alive():
+        left = until - time.monotonic()
+        if left <= 0.0:
+            break
+        try:
+            thread.join(min(left, 0.25))
+        except BaseException as error:  # noqa: BLE001
+            # Ctrl-C, or what a signal raises: the wait goes on, since a fork or an exit in the
+            # middle of LLVM's work would leave what LLVM held locked for ever. It goes on its way after.
+            _interrupted = error
+    _gone(thread)
 
 
 def _gone(thread) -> None:
@@ -160,6 +230,14 @@ def _gone(thread) -> None:
         time.sleep(0.0005)
 
 
+def _at_exit():
+    global _interrupted
+    _end(True)
+    error, _interrupted = _interrupted, None
+    if error is not None:
+        raise error
+
+
 def _before_fork():
     # A child made in the middle of LLVM's work would wait for ever for what LLVM held.
     if not _stopped:
@@ -167,25 +245,40 @@ def _before_fork():
 
 
 def _after_fork():
-    global _halted
+    global _halted, _interrupted
     with _waiting:
         _halted = False
-        if _texts and not _stopped:
+        if _jobs and not _stopped:
             _start()
+    error, _interrupted = _interrupted, None
+    if isinstance(error, KeyboardInterrupt):
+        # Ctrl-C arrived while the fork waited for the thread. Python only prints what a step
+        # of a fork raises, so it is given to the main thread a moment after the fork is over.
+        import _thread as threads
+
+        try:
+            later = threading.Timer(0.01, threads.interrupt_main)
+            later.daemon = True
+            later.start()
+        except RuntimeError:
+            pass
+    elif error is not None:
+        raise error
 
 
 def _in_child():
     """A forked child has no thread of builds: it asks again for what it needs."""
-    global _waiting, _thread, _busy, _halted
+    global _waiting, _thread, _busy, _halted, _interrupted
     _waiting = threading.Condition()
     _thread = None
     _busy = _halted = False
-    _texts.clear()
-    _asked.clear()
-    jit.abandon = False
+    _interrupted = None
+    # The builds, and the claims on them, are the parent's.
+    del _jobs[:]
+    del _let_go[:]
     jit._front = threading.RLock()
 
 
-atexit.register(_end, True)
+atexit.register(_at_exit)
 if hasattr(os, "register_at_fork"):
     os.register_at_fork(before=_before_fork, after_in_parent=_after_fork, after_in_child=_in_child)

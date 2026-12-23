@@ -191,9 +191,18 @@ def building():
     """
     held = gc.isenabled()
     gc.disable()
+    # What a solve waits for goes ahead of the builds made on a thread of their own, from the
+    # first of it to the last: such a build is then waited for once at most, for the piece
+    # of work it is at.
+    jit = sys.modules.get("fullflow.Engine.compiler.jit")
+    front = jit.in_front() if jit is not None else None
+    if front is not None:
+        front.__enter__()
     try:
         yield
     finally:
+        if front is not None:
+            front.__exit__(None, None, None)
         if held:
             gc.enable()
             # Those objects are garbage now. Freed here, they are looked through once and

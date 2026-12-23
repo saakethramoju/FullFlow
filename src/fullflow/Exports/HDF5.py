@@ -722,9 +722,10 @@ def _stacked(values):
 
     One float at every time gives an array of floats. Numbers or arrays of
     numbers that all have one shape are stacked, in the kind that holds them all.
+    Complex numbers are left to the rows, which write them as they always did.
     """
     if type(values) is np.ndarray:
-        return values if values.dtype.kind in "biufc" else None
+        return values if values.dtype.kind in "biuf" else None
     if not values:
         return None
     if _FLOAT_TYPE.issuperset(map(type, values)):
@@ -737,7 +738,7 @@ def _stacked(values):
             array = np.asarray(value)
         except (TypeError, ValueError):
             return None
-        if array.dtype.kind not in "biufc" or (arrays and array.shape != arrays[0].shape):
+        if array.dtype.kind not in "biuf" or (arrays and array.shape != arrays[0].shape):
             return None
         arrays.append(array)
     data = np.empty((len(arrays),) + arrays[0].shape, dtype=np.result_type(*(array.dtype for array in arrays)))

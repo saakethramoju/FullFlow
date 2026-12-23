@@ -6,6 +6,7 @@ import ctypes
 import re
 import threading
 import time
+from contextlib import contextmanager
 
 try:
     import llvmlite.binding as llvm
@@ -20,29 +21,52 @@ from . import cache
 _ready = False
 _machine_name = None
 # A build that a solve waits for goes ahead of the builds made on a thread of their own:
-# it holds this from start to end, and they pass through it between two pieces of LLVM's work.
+# whatever makes code for a solve holds this from start to end, and they pass through it
+# between two pieces of LLVM's work.
 _front = threading.RLock()
-_behind = threading.local()
+# Thorough code made in this process and not kept in a folder: its name -> the machine code,
+# for the next program of the same text, and how many bytes of it are held at most.
+_recent = {}
+_RECENT_BYTES = 8 << 20
 
 
-# True while the builds that stand behind are to stop: one in the middle of its work gives up.
-abandon = False
+def let_pass() -> None:
+    """Wait until no build that a solve waits for is under way."""
+    with _front:
+        pass
 
 
-class Abandoned(Exception):
-    """A build that stands behind was given up between two pieces of LLVM's work."""
+@contextmanager
+def in_front():
+    """What is built inside goes ahead of the builds made on a thread of their own, as one piece of work."""
+    with _front:
+        yield
 
 
-def stand_behind() -> None:
-    """Builds made on this thread let the builds of every other thread go first."""
-    _behind.does = True
+_first = threading.local()
 
 
-def _let_pass(behind) -> None:
-    if behind:
-        if abandon:
-            raise Abandoned
-        with _front:
+def go_first() -> None:
+    """What this thread builds from here on goes ahead of the builds made on a thread of their own, until ``go_on``.
+
+    A solve makes its code in several places before it takes its first step. Held
+    over all of them, a build on the other thread is waited for once at most,
+    for the piece of work it is at.
+    """
+    if not getattr(_first, "goes", False):
+        _front.acquire()
+        _first.goes = _front
+
+
+def go_on() -> None:
+    """The builds made on a thread of their own may go on."""
+    held = getattr(_first, "goes", False)
+    if held:
+        _first.goes = False
+        try:
+            held.release()
+        except RuntimeError:
+            # A forked child has other locks than the ones its parent held.
             pass
 
 # The first build of a program is a quick one: next to no time goes into making the code
@@ -184,6 +208,13 @@ def _tidy(parsed, tm) -> None:
     manager.run(parsed, llvm.create_pass_builder(tm, llvm.create_pipeline_tuning_options(speed_level=0)))
 
 
+def _remember(key, code) -> None:
+    """Keep thorough code that no folder keeps, for the next program of the same text in this process."""
+    _recent[key] = code
+    while len(_recent) > 1 and sum(map(len, _recent.values())) > _RECENT_BYTES:
+        del _recent[next(iter(_recent))]
+
+
 def new_module(name):
     module = ir.Module(name)
     module.triple = llvm.get_default_triple()
@@ -220,21 +251,32 @@ class Library:
         makes that first build a tidy one.
         """
         text = module if isinstance(module, str) else str(module)
-        behind = getattr(_behind, "does", False)
-        if not behind:
-            _front.acquire()
-        try:
-            self._build(text, speed, quick, tidy, behind)
-        finally:
-            if not behind:
-                _front.release()
+        with _front:
+            for _ in self._build(text, speed, quick, tidy):
+                pass
 
-    def _build(self, text, speed, quick, tidy, behind):
+    @classmethod
+    def in_pieces(cls, text, names=()):
+        """(a Library still to be made, the pieces of making its thorough build).
+
+        Each ``next`` of the pieces is one stretch of LLVM's work; the Library is
+        whole when they are through. ``names`` are the function and the pointers
+        its user will ask for: where they are is found with the last piece, so
+        that whoever takes the code up asks LLVM for nothing.
+        """
+        made = cls.__new__(cls)
+        return made, made._build(text, 2, False, False, names)
+
+    def _build(self, text, speed, quick, tidy, names=()):
+        """Make the code, a piece of LLVM's work at a time."""
+        self.where = {}
         _name_routines(text)
         key = cache.name(text, f"{identity()}|{speed}")
         # What the thorough build of this text is kept as.
         self.name = key
         kept = cache.load(key)
+        if kept is None:
+            kept = _recent.get(key)
         self.thorough = kept is not None or not (quick and QUICK)
         self.tidy = not self.thorough and tidy and bool(tidies())
         self.text, self.seconds, self.size = None, None, len(text)
@@ -243,11 +285,11 @@ class Library:
             key, kept, self.text = first_key, cache.load(first_key), text
         tm = machine(3 if self.thorough else _TIDY_LEVEL if self.tidy else 0)
         started = time.perf_counter()
-        _let_pass(behind)
+        yield
         parsed = llvm.parse_assembly(text)
         if kept is None:
             parsed.verify()
-            _let_pass(behind)
+            yield
             if self.thorough:
                 options = llvm.create_pipeline_tuning_options(speed_level=speed)
                 builder = llvm.create_pass_builder(tm, options)
@@ -256,27 +298,40 @@ class Library:
                 _tidy(parsed, tm)
         made = []
         self.module = parsed
-        _let_pass(behind)
+        yield
         self.engine = llvm.create_mcjit_compiler(parsed, tm)
         # The engine asks for finished code before it compiles, and hands over what it compiled.
         self.engine.set_object_cache(lambda _, code: made.append(bytes(code)), lambda _: kept)
         self.engine.finalize_object()
         if kept is None and made:
-            cache.save(key, made[0])
+            if not cache.save(key, made[0]) and self.thorough:
+                _remember(key, made[0])
             if self.thorough:
                 # The first builds of the same program have had their use.
                 for kind in ("quick", "tidy"):
                     cache.remove(cache.name(text, f"{identity()}|{kind}"))
         if not self.thorough and kept is None:
             self.seconds = time.perf_counter() - started
+        for name in names:
+            self._place(name)
+
+    def _place(self, name):
+        """Where the function or the global pointer ``name`` is; 0 where the code has none."""
+        found = self.where.get(name)
+        if found is None:
+            if name.startswith("()"):
+                found = self.engine.get_function_address(name[2:])
+            else:
+                found = self.engine.get_global_value_address(name)
+            self.where[name] = found
+        return found
 
     def function(self, name, restype, *argtypes):
-        address = self.engine.get_function_address(name)
+        address = self._place("()" + name)
         if not address:
             raise KeyError(name)
         return ctypes.CFUNCTYPE(restype, *argtypes)(address)
 
     def set_pointer(self, name, address):
         """Point the global pointer ``name`` at ``address``."""
-        where = self.engine.get_global_value_address(name)
-        ctypes.c_void_p.from_address(where).value = address
+        ctypes.c_void_p.from_address(self._place(name)).value = address

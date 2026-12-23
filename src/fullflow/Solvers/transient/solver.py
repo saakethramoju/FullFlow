@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 import math
+import sys
 import time
 import warnings
 
@@ -55,6 +56,20 @@ class _StartingPoint:
         if rates is not None:
             rates.invalidate()
 
+
+
+def _go_first() -> None:
+    """``jit.go_first`` where the compiler is loaded."""
+    jit = sys.modules.get("fullflow.Engine.compiler.jit")
+    if jit is not None:
+        jit.go_first()
+
+
+def _go_on() -> None:
+    """``jit.go_on`` where the compiler is loaded."""
+    jit = sys.modules.get("fullflow.Engine.compiler.jit")
+    if jit is not None:
+        jit.go_on()
 
 class Transient:
     """Backward-Euler transient solver for FullFlow networks."""
@@ -302,6 +317,8 @@ class Transient:
         context = rates.prepare(self.network, self._runtime_cache, self._rate_dt)
         self._given = rate_readers(self.network)
         self.step_solver.nominal_dt = self._rate_dt
+        # What this builds goes ahead of the builds made beside the solves, as one piece of work.
+        _go_first()
         try:
             switches, reused = self._initialize_consistent(
                 settings, state_settings, ignore_balances, statistics=statistics,
@@ -313,6 +330,7 @@ class Transient:
                 self._initialize_rates(context, self._cache(), switches, settings, state_settings)
                 self._read_again(context, self._cache(), switches, settings, state_settings)
         finally:
+            _go_on()
             from fullflow.Engine.runtime import forget_sources, stop_sharing
 
             # The caller may change an array in place before the solve: nothing stays shared.
@@ -680,6 +698,30 @@ class Transient:
         left = (float(t_final) - float(self.network.time.value)) / float(dt)
         return max(int(math.ceil(left - 1e-9)), 0) if math.isfinite(left) else None
 
+    def began(self, now):
+        """The steps begin, or begin anew after something else was done, at the time ``now``."""
+        self._began = self._looked = (now, time.perf_counter())
+
+    def left(self, now, t_final):
+        """Seconds the steps of this solve are expected to go on for from the time ``now``.
+
+        Worked out from how far they have come in how long, since they began and
+        since this was last asked, and the shorter of the two: 0.0 before they have
+        come anywhere, None where no end is known.
+        """
+        began = self.__dict__.get("_began")
+        if began is None or not math.isfinite(t_final):
+            return None
+        if not now > began[0]:
+            return 0.0
+        clock = time.perf_counter()
+        ahead = max(t_final - now, 0.0)
+        left = max(clock - began[1], 0.0) * ahead / (now - began[0])
+        looked, self._looked = self._looked, (now, clock)
+        if now > looked[0]:
+            left = min(left, max(clock - looked[1], 0.0) * ahead / (now - looked[0]))
+        return left
+
     def _plain_steps(self, switches):
         """What solves runs of plain steps on the compiled code, or None."""
         cache = self._cache()
@@ -764,6 +806,8 @@ class Transient:
         began = time.perf_counter()
         finished = False
         self._run = None
+        # What this solve builds before its first step goes ahead of the builds made beside the solves.
+        _go_first()
         try:
             result = self._advance(*args, **kwargs)
             finished = True
@@ -772,6 +816,7 @@ class Transient:
             self._keep_failed(error)
             raise
         finally:
+            _go_on()
             if finished and self._runtime_cache is not None:
                 worth_of(self.network).ended(self._runtime_cache, time.perf_counter() - began,
                                              self._compiled_code() is not None)
@@ -994,6 +1039,8 @@ class Transient:
         initialization_seconds = time.perf_counter() - initialization_started
         step_seconds = 0.0
         general_step = False
+        # Where and when the steps begin, for how long they still take; see ``left``.
+        self.began(float(self.network.time.value))
         # Python takes the steps until making code for them is expected to pay.
         worth = worth_of(self.network)
         if self._compiled_code() is None:
@@ -1010,10 +1057,12 @@ class Transient:
 
         while float(self.network.time.value) < t_final:
             if general_step:
+                # The solve has taken a step: what it builds from here on is a build like any other.
+                _go_on()
                 # Steps taken one at a time also run compiled code, and this is where it can be replaced.
                 compiled = self._compiled_code()
                 if compiled is not None and compiled.quick:
-                    compiled.ran()
+                    compiled.ran(left=self.left(float(self.network.time.value), t_final))
                 general_step = False
             current_time = float(self.network.time.value)
             if unfinished_endpoint is None or current_time >= unfinished_endpoint - 1e-12 * max(1.0, abs(current_time)):

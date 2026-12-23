@@ -57,6 +57,8 @@ def folder(tmp_path):
     """A folder of kept code that starts empty, so that no thorough code is there yet."""
     before = cache.FOLDER
     cache.FOLDER = tmp_path
+    # Nor is any remembered from a test that kept its code in no folder.
+    jit._recent.clear()
     yield tmp_path
     cache.FOLDER = before
 
@@ -149,16 +151,11 @@ def test_without_a_thread_a_build_is_made_between_two_calls(folder, monkeypatch)
 
 
 def test_a_build_that_failed_on_its_thread_is_made_between_two_calls(folder, monkeypatch):
-    import threading
-
-    real = jit.Library
     failed = []
 
-    def library(text, *arguments, **named):
-        if threading.current_thread() is not threading.main_thread():
-            failed.append(text)
-            raise RuntimeError("no build here")
-        return real(text, *arguments, **named)
+    def in_pieces(text, names=()):
+        failed.append(text)
+        raise RuntimeError("no build here")
 
     network = swing()
     solver = Transient(network)
@@ -166,7 +163,7 @@ def test_a_build_that_failed_on_its_thread_is_made_between_two_calls(folder, mon
     first = solve(solver)
     compiled = code(solver)
     monkeypatch.setattr(program.Function, "cost", lambda self: 0.0)
-    monkeypatch.setattr(jit, "Library", library)
+    monkeypatch.setattr(jit.Library, "in_pieces", staticmethod(in_pieces))
     second = again(network, solver, start)
     # The thread's builds failed: the functions are told so, and are built where they are called.
     third = again(network, solver, start)
@@ -227,11 +224,11 @@ def test_code_replaced_in_the_middle_of_a_run_gives_the_same_numbers(folder, mon
     calls = []
     original = program.CompiledTransient.ran
 
-    def ran(self, ending=False):
+    def ran(self, ending=False, left=None):
         calls.append(self.quick)
         if len(calls) == 3:
             self.build_thoroughly()
-        return original(self, ending)
+        return original(self, ending, left)
 
     monkeypatch.setattr(program.CompiledTransient, "ran", ran)
     solver = Transient(swing())
@@ -348,3 +345,357 @@ def test_one_process_makes_the_code_that_several_want(folder, monkeypatch):
     cache.FOLDER = False
     assert cache.claim(name) and not cache.has(name)
     cache.release(name)
+
+
+# ---- The thread that makes the thorough builds ------------------------------------------------
+def asked_again(network, solver, start, count=2):
+    """Solve ``count`` more times from ``start``, waiting for the builds asked for before each."""
+    found = []
+    for _ in range(count):
+        found.append(again(network, solver, start))
+    return found
+
+
+def test_two_networks_of_one_make_each_get_their_thorough_code(monkeypatch):
+    # Kept in no folder: what the first one's build made is not there for the second to load.
+    before = cache.FOLDER
+    cache.FOLDER = False
+    try:
+        monkeypatch.setattr(program.Function, "cost", lambda self: 0.0)
+        networks = [swing(), swing()]
+        solvers = [Transient(network) for network in networks]
+        starts = [network.snapshot() for network in networks]
+        first = [solve(solver) for solver in solvers]
+        assert all(code(solver).quick for solver in solvers)
+        # Both ask for the same code while it is being made.
+        for network, solver, start in zip(networks, solvers, starts):
+            network.restore(start)
+            solve(solver)
+        for _ in range(2):
+            for network, solver, start in zip(networks, solvers, starts):
+                found = again(network, solver, start)
+                assert same(found, first[0])
+        assert not any(code(solver).quick for solver in solvers)
+        assert not background._jobs
+        # The second one's code was made from what the first one's build left in memory.
+        assert jit._recent
+    finally:
+        cache.FOLDER = before
+        jit._recent.clear()
+
+
+def test_a_model_that_is_gone_leaves_no_build_behind(folder, monkeypatch):
+    import gc
+    import weakref
+
+    made = []
+    real = jit.Library.in_pieces.__func__
+
+    def in_pieces(text, names=()):
+        library, pieces = real(jit.Library, text, names)
+        made.append(weakref.ref(library))
+
+        def slowly():
+            # Slow enough for the model to be gone before its builds are made.
+            for _ in pieces:
+                __import__("time").sleep(0.05)
+                yield
+
+        return library, slowly()
+
+    monkeypatch.setattr(program.Function, "cost", lambda self: 0.0)
+    monkeypatch.setattr(jit.Library, "in_pieces", staticmethod(in_pieces))
+    network = swing()
+    solver = Transient(network)
+    start = network.snapshot()
+    solve(solver)
+    network.restore(start)
+    solve(solver)
+    functions = [weakref.ref(function) for function in code(solver).functions]
+    assert any(function().asked for function in functions) and background._jobs
+    # The model is let go of while its builds are asked for or being made.
+    del network, solver, start
+    gc.collect()
+    assert background.wait()
+    gc.collect()
+    assert not background._jobs and not background._let_go
+    assert all(function() is None for function in functions)
+    # What was made for it went with it.
+    assert all(library() is None for library in made)
+
+
+def test_code_made_on_the_thread_is_taken_up_without_asking_llvm(folder, monkeypatch):
+    monkeypatch.setattr(program.Function, "cost", lambda self: 0.0)
+    network = swing()
+    solver = Transient(network)
+    start = network.snapshot()
+    first = solve(solver)
+    network.restore(start)
+    solve(solver)
+    assert background.wait()
+    compiled = code(solver)
+    ready = [function for function in compiled.functions if function.ready]
+    assert ready
+    # Where every name the code is asked for is, was found on the thread.
+    for function in ready:
+        assert set(function.names()) <= set(function.ready.where)
+    asked = []
+    real = jit.Library._place
+
+    def place(self, name):
+        if name not in self.where:
+            asked.append(name)
+        return real(self, name)
+
+    monkeypatch.setattr(jit.Library, "_place", place)
+    network.restore(start)
+    assert same(first, solve(solver))
+    assert not any(function.ready for function in compiled.functions)
+    assert any(function.library.thorough for function in ready) and not asked
+
+
+def consistent(compiled):
+    """Whether every function is called where its code is, and calls the others where theirs is."""
+    import ctypes
+
+    places = set()
+    for function in compiled.functions:
+        place = function.library.engine.get_function_address(function.name)
+        places.add(place)
+        if ctypes.cast(function.call, ctypes.c_void_p).value != place:
+            return False
+    return all(address in places for function in compiled.functions
+               for name, address in function.links.items() if name.startswith("entry_"))
+
+
+@pytest.mark.parametrize("stops", [1, 2, 3])
+def test_an_interrupt_while_new_code_is_put_in_place_leaves_every_function_whole(folder, monkeypatch, stops):
+    network = swing()
+    solver = Transient(network)
+    start = network.snapshot()
+    first = solve(solver)
+    compiled = code(solver)
+    assert compiled.quick and consistent(compiled)
+    real = jit.Library.set_pointer
+    calls = []
+
+    def set_pointer(self, name, address):
+        calls.append(name)
+        # Ctrl-C at the moment a caller is pointed at new code: once, or again while what was left is done.
+        if moving and len(stopped) < stops:
+            stopped.append(name)
+            raise KeyboardInterrupt
+        return real(self, name, address)
+
+    real_move = program.CompiledTransient._move
+    moving, stopped = [], []
+
+    def move(self):
+        moving.append(1)
+        try:
+            return real_move(self)
+        finally:
+            moving.pop()
+
+    monkeypatch.setattr(program.CompiledTransient, "_move", move)
+    monkeypatch.setattr(jit.Library, "set_pointer", set_pointer)
+    with pytest.raises(KeyboardInterrupt):
+        compiled.build_thoroughly()
+    assert len(stopped) == min(stops, 2)
+    if stops == 1:
+        # What the interrupt left undone was done before it went on its way.
+        assert compiled._moving is None and not compiled.quick and consistent(compiled)
+    else:
+        # A second one in the same moment: the code that was replaced is still there to be called.
+        assert compiled._moving is not None and compiled._replaced
+    network.restore(start)
+    if stops == 3:
+        # The next solve meets a third as it starts, and what was left is done before it goes on its way.
+        with pytest.raises(KeyboardInterrupt):
+            solve(solver)
+        network.restore(start)
+    assert same(first, solve(solver))
+    assert compiled._moving is None and not compiled._replaced and not compiled.quick and consistent(compiled)
+    network.restore(start)
+    assert same(first, solve(solver))
+
+
+def slow_pieces(count, seconds, done):
+    """Stands for a thorough build of ``count`` pieces of LLVM's work that take ``seconds`` each."""
+    def in_pieces(text, names=()):
+        library = jit.Library.__new__(jit.Library)
+        library.thorough = True
+
+        def pieces():
+            for index in range(count):
+                done.append(index)
+                __import__("time").sleep(seconds)
+                yield
+            done.append("made")
+
+        return library, pieces()
+
+    return staticmethod(in_pieces)
+
+
+class Asker:
+    """Stands for a compiled function that asks for its thorough build."""
+
+    def __init__(self, name="0e" * 32):
+        self.library = type("First", (), {"name": name, "text": "text", "thorough": False})()
+        self.ready = None
+
+    def names(self):
+        return []
+
+
+def wait_until(condition, seconds=5.0):
+    import time
+
+    until = time.monotonic() + seconds
+    while not condition() and time.monotonic() < until:
+        time.sleep(0.002)
+    return condition()
+
+
+def test_a_build_goes_on_after_a_fork_where_it_stopped(folder, monkeypatch):
+    done = []
+    monkeypatch.setattr(jit.Library, "in_pieces", slow_pieces(4, 0.05, done))
+    asker = Asker()
+    assert background.ask(asker)
+    assert wait_until(lambda: len(done) >= 2)
+    # What a fork does before and after, without the fork.
+    background._before_fork()
+    assert background._thread is None and background._jobs and "made" not in done
+    reached = len(done)
+    __import__("time").sleep(0.12)
+    # Nothing is built while the fork is under way.
+    assert len(done) == reached
+    background._after_fork()
+    assert background.wait()
+    # Each piece was made once: the build was not begun again.
+    assert done == [0, 1, 2, 3, "made"] and asker.ready.thorough
+    assert background.taken(asker) is not None and asker.ready is None
+
+
+def test_an_interrupt_while_a_fork_waits_for_the_thread_is_given_after_the_fork(folder, monkeypatch):
+    import signal
+    import threading
+    import time
+
+    done = []
+    monkeypatch.setattr(jit.Library, "in_pieces", slow_pieces(2, 0.3, done))
+    asker = Asker()
+    assert background.ask(asker)
+    assert wait_until(lambda: len(done) >= 1)
+    threading.Timer(0.05, signal.raise_signal, [signal.SIGINT]).start()
+    # The wait is not cut short: the fork must not happen in the middle of the piece.
+    background._before_fork()
+    assert background._thread is None and isinstance(background._interrupted, KeyboardInterrupt)
+    assert not background._halted or background._jobs
+    with pytest.raises(KeyboardInterrupt):
+        background._after_fork()
+        time.sleep(2.0)
+    assert background._interrupted is None
+    assert background.wait()
+    assert done == [0, 1, "made"] and background.taken(asker).thorough
+
+
+def test_a_claim_of_a_process_that_is_gone_is_taken_over(folder, monkeypatch):
+    import os
+    import subprocess
+    import sys
+    import time
+
+    name = "0d" * 32
+    # Claimed by a process that ended without taking its word back, as a worker that is stopped does.
+    done = subprocess.run([sys.executable, "-c",
+                           "import sys; from fullflow.Engine.compiler import cache; "
+                           "cache.FOLDER = sys.argv[1]; assert cache.claim(sys.argv[2]); print(__import__('os').getpid())",
+                           str(folder), name], capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr[-1000:]
+    path = folder / "claims" / name
+    assert path.read_text().split()[0] == done.stdout.strip()
+    assert not cache.running(int(done.stdout)) and cache.running(os.getpid())
+    assert cache.claim(name)
+    assert path.read_text().split()[0] == str(os.getpid())
+    # This process's own word holds while it is said again.
+    assert not cache.claim(name)
+    old = time.time() - 2.0 * cache._CLAIMED
+    os.utime(path, (old, old))
+    cache.renew(name)
+    assert not cache.claim(name)
+    # A word from another computer cannot be looked into: its age decides.
+    path.write_text("1 another-computer")
+    assert not cache.claim(name)
+    os.utime(path, (old, old))
+    assert cache.claim(name)
+    # One from the future was left by a clock that is wrong.
+    ahead = time.time() + 3600.0
+    os.utime(path, (ahead, ahead))
+    path.write_text("1 another-computer")
+    os.utime(path, (ahead, ahead))
+    assert cache.claim(name)
+    cache.release(name)
+    assert not path.exists()
+
+
+def test_a_first_solve_asks_for_no_build_it_would_not_outlast(folder, monkeypatch):
+    asked = []
+    monkeypatch.setattr(background, "ask", lambda function: asked.append(function) or True)
+    monkeypatch.setattr(program.Function, "cost", lambda self: 0.05)
+    lefts = []
+    real = program.CompiledTransient.ran
+
+    def ran(self, ending=False, left=None):
+        if not ending:
+            lefts.append(left)
+            for function in self.functions:
+                # As if every first build had lost its thorough build's time.
+                function.lost = 1.0
+        return real(self, ending, left)
+
+    monkeypatch.setattr(program.CompiledTransient, "ran", ran)
+    network = swing()
+    solver = Transient(network)
+    start = network.snapshot()
+    solve(solver)
+    # The solve was to be over in less than the builds take: none was asked for.
+    assert lefts and all(left is not None and left < 0.1 for left in lefts) and not asked
+    network.restore(start)
+    solve(solver)
+    # Run again, the code is likely to run many times.
+    assert asked
+
+
+def test_what_a_solve_builds_goes_ahead_only_until_its_steps_begin(folder):
+    import threading
+
+    solver = Transient(swing())
+    held = []
+    real = program.CompiledTransient.ran
+
+    def free():
+        got = jit._front.acquire(blocking=False)
+        if got:
+            jit._front.release()
+        return got
+
+    def look():
+        result = []
+        thread = threading.Thread(target=lambda: result.append(free()))
+        thread.start()
+        thread.join()
+        return result[0]
+
+    def ran(self, ending=False, left=None):
+        held.append(look())
+        return real(self, ending, left)
+
+    program.CompiledTransient.ran = ran
+    try:
+        solve(solver)
+    finally:
+        program.CompiledTransient.ran = real
+    # While the steps are taken, and after the solve, the thread of builds can go on.
+    assert held and all(held) and look()

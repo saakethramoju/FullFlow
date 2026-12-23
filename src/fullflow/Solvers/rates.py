@@ -808,6 +808,9 @@ def finish(network):
     if context is not None:
         context.solving = False
         context.allow_unknown = False
+        if _active[0] is context:
+            # Looked at only while it solves: a network that is let go of is not held by it.
+            _active[0] = None
 
 
 def initialize(context, solver, settings, state_settings, resolve, always=False):

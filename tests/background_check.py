@@ -27,10 +27,10 @@ if __name__ == "__main__":
 
     mode, cache.FOLDER = sys.argv[1], sys.argv[2]
     compiled = model()
-    first = [function.library for function in compiled.functions if not function.library.thorough]
+    first = [function for function in compiled.functions if not function.library.thorough]
     assert len(first) >= 3
-    for library in first:
-        assert background.ask(library)
+    for function in first:
+        assert background.ask(function)
     # LLVM is at work on the first of them by now, or about to be.
     time.sleep(0.02)
     if mode == "exit":
@@ -40,7 +40,7 @@ if __name__ == "__main__":
     if child == 0:
         # A build of the child's own needs what LLVM held when the parent forked.
         try:
-            made = jit.Library(first[-1].text)
+            made = jit.Library(first[-1].library.text)
             os._exit(0 if made.thorough else 3)
         except BaseException:
             os._exit(4)
@@ -56,6 +56,6 @@ if __name__ == "__main__":
         sys.exit(1)
     assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, status
     assert background.wait()
-    for library in first:
-        assert background.taken(library).thorough
+    for function in first:
+        assert background.taken(function).thorough
     print("ok", len(first))

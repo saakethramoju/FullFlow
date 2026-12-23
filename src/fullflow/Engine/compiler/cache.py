@@ -38,9 +38,12 @@ _started = None
 # The most the folder may hold. Past it, the files used longest ago are removed.
 LIMIT = 256 * 1024 * 1024
 
-# How long a process's word that it is making some code holds. An older one was left by a
-# process that ended before it was done.
-_CLAIMED = 120.0
+# How long a process's word that it is making some code holds without being said again. The
+# one that makes the code says it again between the pieces of that work; an older word was
+# left by a process that ended before it was done. A word from further ahead than the clocks
+# of two computers differ by counts as left behind too.
+_CLAIMED = 20.0
+_AHEAD = 5.0
 
 _MARK = b"fullflow code 1\n"
 _DIGEST = 32
@@ -112,20 +115,36 @@ def claim(key):
     try:
         _begin(where)
         path.parent.mkdir(exist_ok=True)
-        os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+        handle = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        try:
+            os.write(handle, _me().encode())
+        finally:
+            os.close(handle)
         return True
     except FileExistsError:
         try:
-            if time.time() - path.stat().st_mtime <= _CLAIMED:
+            age = time.time() - path.stat().st_mtime
+            if -_AHEAD <= age <= _CLAIMED and _at_work(path):
                 return False
             # Left by a process that ended: this one takes it over.
-            os.utime(path)
+            path.write_text(_me())
         except OSError:
             pass
         return True
     except OSError:
         # Nothing can be written here, so nothing is to be gained by waiting for another.
         return True
+
+
+def renew(key):
+    """Say again what ``claim`` said: the code is still being made."""
+    where = folder()
+    if where is None:
+        return
+    try:
+        os.utime(where / "claims" / key)
+    except OSError:
+        pass
 
 
 def release(key):
@@ -137,6 +156,82 @@ def release(key):
         (where / "claims" / key).unlink()
     except OSError:
         pass
+
+
+def _me():
+    """This process, as a claim names it: its number and its computer."""
+    return f"{os.getpid()} {_computer()}"
+
+
+def _computer():
+    global _host
+    if _host is None:
+        try:
+            import socket
+
+            _host = socket.gethostname() or "?"
+        except Exception:
+            _host = "?"
+    return _host
+
+
+_host = None
+
+
+def _at_work(path) -> bool:
+    """Whether the process that wrote the claim at ``path`` may still be at work.
+
+    Only a process of this computer can be looked for. One that is gone, as a
+    worker that was ended in the middle of a build is, left the claim behind.
+    """
+    try:
+        words = path.read_text().split(None, 1)
+        number = int(words[0])
+    except (OSError, ValueError, IndexError):
+        # Written this moment, or by something else: its age decides.
+        return True
+    if len(words) < 2 or words[1].strip() != _computer():
+        return True
+    return running(number)
+
+
+def running(number) -> bool:
+    """Whether a process with the number ``number`` runs on this computer; True where that cannot be told."""
+    if number <= 0:
+        return False
+    if os.name == "nt":
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel.OpenProcess.restype = wintypes.HANDLE
+            kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+            kernel.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+            kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+            # PROCESS_QUERY_LIMITED_INFORMATION
+            handle = kernel.OpenProcess(0x1000, False, number)
+            if not handle:
+                # 87: no such process. Anything else, as a process that may not be asked about, runs.
+                return ctypes.get_last_error() != 87
+            try:
+                code = wintypes.DWORD()
+                if not kernel.GetExitCodeProcess(handle, ctypes.byref(code)):
+                    return True
+                # STILL_ACTIVE
+                return code.value == 259
+            finally:
+                kernel.CloseHandle(handle)
+        except Exception:
+            return True
+    try:
+        os.kill(number, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        # It is there and belongs to someone else.
+        return True
+    return True
 
 
 def load(key):
@@ -167,14 +262,15 @@ def load(key):
     return code
 
 
-def save(key, code):
-    """Keep ``code`` as ``key``. Failing to is not an error."""
+def save(key, code) -> bool:
+    """Keep ``code`` as ``key``; whether it is kept. Failing to is not an error."""
     global saved
     where = folder()
     if where is None or not code:
-        return
+        return False
     directory = where / key[:2]
     temporary = None
+    kept = False
     try:
         _begin(where)
         directory.mkdir(exist_ok=True)
@@ -187,6 +283,7 @@ def save(key, code):
         os.replace(temporary, directory / key)
         temporary = None
         saved += 1
+        kept = True
     except OSError:
         pass
     finally:
@@ -196,6 +293,7 @@ def save(key, code):
             except OSError:
                 pass
     _prune(where)
+    return kept
 
 
 def note(key):

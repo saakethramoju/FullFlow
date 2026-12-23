@@ -34,6 +34,9 @@ _NUMBERS = (float, np.float64)
 _WITHIN = 0.5
 # and where a solve starts, since code that is run again is likely to be run many times.
 _SOON = 0.1
+# In the middle of a first solve the build must also be expected to take no more than this
+# share of the time the solve still has to go.
+_OUTLASTS = 0.5
 # Where no thread can make it, it is made between two calls of the code once the first
 # build has lost all of that time: it is then likely to run as long again, and the build
 # pays for itself. This is the share of the time it runs that a thorough build would save,
@@ -167,8 +170,9 @@ class Function:
         self.shortest = math.inf
         self.lost = 0.0
         # The process that asked for its thorough build to be made on a thread of its own;
-        # False where that cannot be done.
+        # False where that cannot be done. ``ready`` is that build once it is made.
         self.asked = None
+        self.ready = None
         self.call = library.function(name, ctypes.c_int32, ctypes.c_void_p)
         self.keep = keep
         # What the code calls by name and where each is, and whether it calls back into Python:
@@ -188,6 +192,16 @@ class Function:
         if self.kind == "rows" and not library.tidy:
             return _THOROUGH_QUICK_ROWS * library.seconds
         return _THOROUGH[self.kind] * library.seconds
+
+    def names(self):
+        """What the code is asked for by name: the function, and the pointers it is linked through."""
+        names = ["()" + self.name]
+        names.extend(f"constant_{index}" for index in range(len(self.keep)))
+        names.extend(f"table_{index}" for index in range(len(self.tables)))
+        names.extend(self.links)
+        if self.python:
+            names.append("python_step")
+        return names
 
     def point(self, place, array):
         """Read table ``place`` from ``array`` from now on."""
@@ -254,6 +268,8 @@ class CompiledTransient:
         # and watched, to see that it reads and writes what its trace showed; see ``_watched_step``.
         self._watched = False       # whether the compiled code that runs now is ahead of the network
         self._stopped = None        # a KeyboardInterrupt or the like that a step in Python met inside the code
+        self._moving = None         # thorough builds on their way into the place of first builds; see ``_settle``
+        self._replaced = []         # the first builds they replace, kept until every caller is pointed at the new
         self._holding = None        # what the steps in Python hold, while the code that runs now is ahead; see ``_hold``
         self.missed = None          # (step, what it read, what it wrote) beyond its trace, for a new order
         self.unwatched = None       # why the step loop cannot take this code after all
@@ -529,18 +545,28 @@ class CompiledTransient:
         self._again = self._has_run
         self._look(None if builds or not self._again else _SOON)
 
-    def ran(self, ending=False):
-        """Compiled code ran and none is running now; ``ending`` where the solve ends, and the process may be about to."""
-        self._look(None if ending else _SOON if self._again else _WITHIN)
+    def ran(self, ending=False, left=None):
+        """Compiled code ran and none is running now; ``ending`` where the solve ends, and the process may be about to.
 
-    def _look(self, share):
+        ``left`` is how many seconds the solve is expected to go on for, where
+        that is known. In the middle of a first solve a build is asked for only
+        if the solve is likely to outlast it: a script that solves once is not
+        to wait, when it ends, for a build it has no more use for.
+        """
+        self._look(None if ending else _SOON if self._again else _WITHIN, None if self._again else left)
+
+    def _look(self, share, left=None):
         """Count what the first builds lost since the last call, and take up their thorough builds.
 
         The thorough build of a function is asked for once the function has lost
         ``share`` of the time that build takes; None asks for nothing. Each function
         is counted for itself: the rows of a large model are where its time goes,
-        and the step loop is where the time of a small one goes.
+        and the step loop is where the time of a small one goes. With ``left``,
+        the seconds the solve still has to go, none is asked for that would take
+        more than ``_OUTLASTS`` of them.
         """
+        if self._moving:
+            self._settle()
         if self._timed:
             self._count()
         process = os.getpid()
@@ -550,15 +576,16 @@ class CompiledTransient:
             if library.thorough:
                 continue
             if function.asked == process:
-                built = background.taken(library)
+                built = background.taken(function)
                 if built is None:
                     continue
                 if built is not False:
                     made[function] = built
                     continue
                 function.asked = False
-            if function.asked is not False and share is not None and function.lost >= share * function.cost():
-                if background.ask(library):
+            if function.asked is not False and share is not None and function.lost >= share * function.cost() \
+                    and (left is None or function.cost() <= _OUTLASTS * left):
+                if background.ask(function):
                     function.asked = process
                     continue
                 function.asked = False
@@ -613,26 +640,60 @@ class CompiledTransient:
         if self._in_python:
             # Compiled code is waiting for a Python step to return; it is replaced at a later call.
             return
-        moved = {}
+        self._settle()
         made = functions if isinstance(functions, dict) else {}
+        # Everything that takes time or can fail is done with nothing changed yet: the new code
+        # is made and pointed at what the code in use is pointed at.
+        ready = []
         for function in self.functions if functions is None else functions:
             if function.library.thorough:
                 continue
-            before = ctypes.cast(function.call, ctypes.c_void_p).value
             library_code = made.get(function) or jit.Library(function.library.text)
             self._link(library_code, function.keep, function.links, function.python, function.tables)
-            function.library = library_code
-            function.call = library_code.function(function.name, ctypes.c_int32, ctypes.c_void_p)
+            call = library_code.function(function.name, ctypes.c_int32, ctypes.c_void_p)
+            ready.append((function, library_code, call, ctypes.cast(function.call, ctypes.c_void_p).value))
+        self._moving = ready
+        self._settle()
+
+    def _settle(self):
+        """Put the new code of ``build_thoroughly`` in the place of the old, all of it or none.
+
+        Ctrl-C can arrive between any two lines. The code that is replaced is
+        kept until every function is called at its new address and every function
+        that calls one of them is pointed there, and what an interrupt left undone
+        is done before the interrupt goes on its way.
+        """
+        if not self._moving:
+            return
+        try:
+            self._move()
+        except BaseException:
+            self._move()
+            raise
+
+    def _move(self):
+        moving = self._moving
+        moved = {before: ctypes.cast(call, ctypes.c_void_p).value for _, _, call, before in moving}
+        for function, library_code, call, _ in moving:
+            if function.library is not library_code:
+                self._replaced.append(function.library)
+                function.library = library_code
+            function.call = call
+            function.ready = None
             # The new code is timed anew.
             function.shortest, function.lost, function.asked = math.inf, 0.0, None
-            moved[before] = ctypes.cast(function.call, ctypes.c_void_p).value
-        # Code that calls a replaced function does so by its address.
+        # Code that calls a replaced function does so by its address. The code is pointed there
+        # before that is written down: what an interrupt leaves between the two is done again.
         for function in self.functions:
             for name, address in function.links.items():
                 if address in moved:
-                    function.links[name] = moved[address]
                     function.library.set_pointer(name, moved[address])
+                    function.links[name] = moved[address]
         self.quick = not all(function.library.thorough for function in self.functions)
+        self._moving = None
+        # The old code is let go of where that holds up no solve.
+        replaced, self._replaced = self._replaced, []
+        background.let_go(replaced)
 
     def _link(self, library_code, constants, links, python, tables=()):
         """Point loaded code at the arrays it reads and the routines it calls."""

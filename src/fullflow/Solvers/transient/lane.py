@@ -674,6 +674,10 @@ class Lane:
         steps = []
         saved = None
         stop_tolerance = None
+        # The steps begin: what is built from here on is a build like any other.
+        from fullflow.Engine.compiler import jit
+
+        jit.go_on()
         while True:
             # The step the general loop would take, if it is plain.
             current = t
@@ -939,10 +943,15 @@ class Lane:
                 return 0
         by_special = False
         held = 0
+        # The steps begin: what is built from here on is a build like any other.
+        from fullflow.Engine.compiler import jit
+
+        jit.go_on()
+        self.solver.began(t)
         while True:
             if compiled.quick:
                 # No compiled code is running here, so this is where it can be replaced.
-                compiled.ran()
+                compiled.ran(left=self.solver.left(float(values[self.clock_slot.offset]), t_final))
             if held >= HELD_STEPS and not full and (special is None or special.unfinished is None):
                 # Enough steps to hand over; the next run begins here.
                 break
