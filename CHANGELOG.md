@@ -23,6 +23,7 @@
 - Removed `history="summary"`. `history="minimal"` takes its place: name the tracks you want with a word, for example `store={"Altitude [m]": "max"}`, and read `result["Altitude [m]"]` where `result["tracked"]["Altitude [m]"]["max"]` was read.
 - Solves in several processes can save to one HDF5 file with `filename=...`. Each write waits until the file is free, so a lock of your own is no longer needed.
 - `Map.from_hdf5` takes a State as `group`. The Map then reads the group the State names whenever a solve starts and the name has changed, so a study can go through the groups of one file, such as atmospheres of different days. With tables of the same size nothing is compiled again. A plain group name works as before.
+- The file of a `history="tracked"` solve is written about three times faster for a model with many tracked values. The file is the same.
 - A `Map` with three or more inputs is 3 to 4.5 times faster where it is evaluated in Python, with the same numbers to the last digit. `Map.interpolators` is made when it is first asked for.
 - Sequences with `event=True` are located faster: the search for the instant of a switch between two points now runs on the compiled functions of the Sequences. The instants found are the same.
 - A study that fills a table a component holds where it lies (`part.table[:] = ...`) before each solve gets new code once, with the table read as the code runs. Before, code was made again at every solve unless the study called `Network.restore()` in between.

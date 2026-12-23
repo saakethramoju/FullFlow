@@ -717,9 +717,107 @@ def _write_component_history(parent: h5py.Group, rows: list[dict[str, Any]], tim
     return components_group
 
 
-def _write_tracks(parent: h5py.Group, rows: list[dict[str, Any]], time_values: np.ndarray) -> h5py.Group:
+def _stacked(values):
+    """The array ``_history_data`` makes of the samples ``values``, one for each time; None where it makes no such array.
+
+    One float at every time gives an array of floats. Numbers or arrays of
+    numbers that all have one shape are stacked, in the kind that holds them all.
+    """
+    if type(values) is np.ndarray:
+        return values if values.dtype.kind in "biufc" else None
+    if not values:
+        return None
+    if _FLOAT_TYPE.issuperset(map(type, values)):
+        return np.array(values, dtype=float)
+    arrays = []
+    for value in values:
+        if value is None:
+            return None
+        try:
+            array = np.asarray(value)
+        except (TypeError, ValueError):
+            return None
+        if array.dtype.kind not in "biufc" or (arrays and array.shape != arrays[0].shape):
+            return None
+        arrays.append(array)
+    data = np.empty((len(arrays),) + arrays[0].shape, dtype=np.result_type(*(array.dtype for array in arrays)))
+    for index, array in enumerate(arrays):
+        data[index] = array
+    return data
+
+
+def track_columns(records, time_values) -> dict[str, np.ndarray] | None:
+    """Each tracked history of ``records`` as the array the file holds of it, where every one of them is one.
+
+    Steps that compiled code took are kept a column at a time, and a column is what
+    the file holds of a track: nothing has to be taken apart into rows and put
+    together again. None where a track is anything but numbers of one shape at
+    every output time, in the order of the times; the rows are then written as
+    they always were.
+    """
+    segments = getattr(records, "segments", None)
+    if segments is None or not getattr(records, "blocks", None):
+        return None
+    times, parts = [], {}
+    for part in segments():
+        if isinstance(part, list):
+            if not part:
+                continue
+            # Rows of single steps between the runs: the rows of each time, track after track.
+            values: dict[str, list] = {}
+            stamps: dict[str, list] = {}
+            for row in part:
+                if not isinstance(row, dict) or row.get("component_type") != "TrackedState":
+                    return None
+                name = str(row.get("attribute", "track"))
+                values.setdefault(name, []).append(row.get("value"))
+                stamps.setdefault(name, []).append(float(row["time"]))
+            own = None
+            for name, column in values.items():
+                if own is None:
+                    own = stamps[name]
+                elif stamps[name] != own:
+                    return None
+                parts.setdefault(name, []).append(column)
+            times.append(np.array(own, dtype=float))
+            continue
+        rows, columns = getattr(part, "rows", None), getattr(part, "columns", None)
+        if rows is None or not isinstance(columns, (list, tuple)) or len(columns) != len(rows):
+            return None
+        for row, column in zip(rows, columns):
+            if row.get("component_type") != "TrackedState":
+                return None
+            parts.setdefault(str(row.get("attribute", "track")), []).append(column)
+        times.append(np.asarray(part.times, dtype=float))
+    if not times:
+        return None
+    whole = np.concatenate(times)
+    if whole.shape != np.shape(time_values) or not np.array_equal(whole, np.asarray(time_values, dtype=float)):
+        return None
+    found = {}
+    for name, columns in parts.items():
+        if len(columns) != len(times):
+            # Not at every time, or two tracks of one name.
+            return None
+        stacked = [_stacked(column) for column in columns]
+        if any(data is None or len(data) != len(stamp) for data, stamp in zip(stacked, times)):
+            return None
+        if any(data.shape[1:] != stacked[0].shape[1:] for data in stacked):
+            return None
+        found[name] = np.concatenate(stacked).astype(np.result_type(*(data.dtype for data in stacked)), copy=False)
+    return found
+
+
+def _write_tracks(parent: h5py.Group, rows: list[dict[str, Any]], time_values: np.ndarray,
+                  columns: dict[str, np.ndarray] | None = None) -> h5py.Group:
     tracks_group = _replace_group(parent, "tracks")
     tracks_group.attrs["kind"] = "tracked_histories"
+
+    if columns is not None:
+        for track_name, data in columns.items():
+            dataset = _write_dataset(tracks_group, track_name, data, attrs={"name": track_name})
+            _history_dimensions(dataset, parent)
+        return tracks_group
 
     grouped: dict[str, list[dict[str, Any]]] = {}
 
@@ -1046,7 +1144,9 @@ def write_transient_solution(
     """Write one time-history run for a network."""
     path = hdf5_path(filename)
     history_rows = solution_records(history_records)
-    track_rows = solution_records(track_records)
+    # Tracks that are one float at every output time are written from their columns.
+    columns = track_columns(track_records, output_times) if output_times is not None else None
+    track_rows = solution_records(track_records) if columns is None else []
     final_rows = solution_records(final_records)
     if output_times is None:
         time_values = _ordered_times(history_rows + track_rows)
@@ -1077,7 +1177,7 @@ def write_transient_solution(
 
         _write_dataset(run_group, "time", time_values, attrs={"name": "time"})
         _write_component_history(run_group, history_rows, time_values)
-        _write_tracks(run_group, track_rows, time_values)
+        _write_tracks(run_group, track_rows, time_values, columns)
         _write_sensors(run_group, history_rows, time_values)
         _write_sensor_conditions(run_group, sensor_condition_trace_rows or [])
         _write_sequence_commands(run_group, sequence_command_trace_rows or [])

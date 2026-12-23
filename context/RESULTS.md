@@ -850,6 +850,8 @@ The five calls of `2transient` take 55 ms on the first run of the script and 81 
 
 Imports are now most of a short script: FullFlow 0.20 s, FullPlot 0.35 s, ThermoProp 1.7 s. `33predator_prey` solves twice with a different constant, so its second solve is read again, and both solves write a full history. The run at which a short script's code is made, the third for `24closed_loop_control` and `10custom_component`, takes 0.1 to 0.2 s longer once.
 
+A whole run of the private vehicle model's own flight script, which prints the step table and the statistics and writes a tracked history to a file, takes 19 times less than with 5.0.1 on a first run ever and 28 times less on later runs; without the imports and the building of the model, which FullFlow does not decide, `initialize()` and `solve()` together take 28 and 45 times less. Of what `solve()` took on a later run, a quarter was writing the file: the tracked values of compiled steps are kept a column at a time, and were taken apart into one row for each value at each time and put together again for the file. Tracks of numbers and of arrays of numbers are now written from their columns (`HDF5.track_columns`), which takes 0.3 of the time for that model's 75 tracks, and gives the same file but for the time stamps in it (`tests/test_files.py`, 4). Printing the summary of a verbose solve, a table of every value of the model, takes as long as it did in 5.0.1.
+
 ## Tried without gain
 
 - Exact derivatives for the step matrix instead of differences: the same cost as the differences on the private model.
