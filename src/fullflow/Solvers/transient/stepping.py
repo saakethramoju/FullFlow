@@ -58,6 +58,17 @@ def _resolution(a, b):
     return 64.0 * 2.220446049250313e-16 * max(1.0, abs(a), abs(b))
 
 
+# The status of rows at a point that Python has to evaluate, as on a side of a test that is left
+# to Python: ``emit.ERRORS["python"]``. Any other status but zero is an error Python would raise there.
+_PYTHON = 8
+
+
+def _asked_for_python():
+    """Note that rows were asked for at a point that Python has to evaluate."""
+    scalars = drivers.buffer("scalars", 2)
+    scalars[1] = 1.0
+
+
 def _residual(plan, x, r):
     """Rows at ``x`` into ``r``; False when Python must evaluate the point."""
     point = drivers.buffer("x", plan.n)
@@ -67,6 +78,8 @@ def _residual(plan, x, r):
     out = drivers.buffer("out", plan.m)
     for i in drivers.passes(plan.m):
         r[i] = out[i]
+    if status == _PYTHON:
+        _asked_for_python()
     return status == 0
 
 
@@ -810,6 +823,8 @@ def _held(p, x, r, base):
         value = base[p.full + q]
         if math.isfinite(value):
             r[p.pair_rows[q]] = (x[p.pair_columns[q]] - value) / max(abs(value), 1.0)
+    if status == _PYTHON:
+        _asked_for_python()
     return status == 0
 
 
@@ -949,6 +964,8 @@ def _solve(p, x, r, dt, t_new, rtol, first, check, fine, shorter, lower, upper, 
     r_probe = drivers.zeros(m)
     built = drivers.zeros(1)
     converged = False
+    asked = drivers.buffer("scalars", 2)
+    asked[1] = 0.0
     failed = not _model(p, x, r, dt, t_new, False, shorter, lower, upper, mask, previous, base, model, matrix,
                         lu, piv, column, row, raw, jac, probe, r_probe, tally, built)
     here = bool(built[0] != 0.0)
@@ -1118,6 +1135,10 @@ def _solve(p, x, r, dt, t_new, rtol, first, check, fine, shorter, lower, upper, 
             tally[0] += 1.0
             if failed:
                 why = NEEDS_PYTHON
+    if failed and asked[1] != 0.0:
+        # A point on the way needed Python. Inside the iteration it counted as one where the rows
+        # did not fall; a solve that fails after it is Python's to take, not one that cannot be solved.
+        why = NEEDS_PYTHON
     tally[2] = iterations
     tally[3] = why
     return not failed

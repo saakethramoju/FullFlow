@@ -48,9 +48,15 @@ class Scalar:
 
     ``within`` is (low, high) for an integer known to stay in ``low <= value < high``,
     as the counter of a loop does inside its body; None when nothing is known.
+
+    ``mixed`` holds the kinds the number may be in Python where the way the code took
+    decides it, as a whole number on one side of a test and a float on the other. The
+    code holds it as the widest of them, which gives the same numbers. What Python does
+    differently for each kind, as ``isinstance`` answers, is not compiled for it. None
+    for a number that is of its ``kind`` on every way.
     """
 
-    __slots__ = ("kind", "value", "tangent", "numpy", "within")
+    __slots__ = ("kind", "value", "tangent", "numpy", "within", "mixed")
 
     def __init__(self, kind, value, tangent=None, numpy=False):
         self.kind = kind
@@ -58,6 +64,7 @@ class Scalar:
         self.tangent = tangent
         self.numpy = numpy
         self.within = None
+        self.mixed = None
 
     def __repr__(self):
         return f"Scalar({self.kind}{', np' if self.numpy else ''})"
@@ -1176,6 +1183,9 @@ class Emitter:
                 result[key] = plan.value
             else:
                 result[key] = self.join(plan, incoming[key])
+                if plan.kind == "array":
+                    # Whose numbers the joined array is: what the ways brought, where they agree.
+                    reader.context.note_joined(result[key], [names.get(key, MISSING) for _, names in paths])
         return result
 
     def conform(self, plan, value, reader):
@@ -1219,7 +1229,9 @@ class Emitter:
                 t = b.phi(self.vector)
                 for (_, tangent), block in incoming:
                     t.add_incoming(tangent, block)
-            return Scalar(plan.scalar_kind, phi, t, plan.numpy)
+            joined = Scalar(plan.scalar_kind, phi, t, plan.numpy)
+            joined.mixed = plan.mixed
+            return joined
         if plan.kind == "array":
             phi = b.phi(DP)
             for (pointer, _), block in incoming:
@@ -1318,7 +1330,9 @@ class Emitter:
         if plan.kind == "scalar":
             type_ = {"f": D, "i": I64, "b": I1}[plan.scalar_kind]
             t = ir.Constant(self.vector, ir.Undefined) if (plan.scalar_kind == "f" and self.width) else None
-            return Scalar(plan.scalar_kind, ir.Constant(type_, ir.Undefined), t, plan.numpy)
+            held = Scalar(plan.scalar_kind, ir.Constant(type_, ir.Undefined), t, plan.numpy)
+            held.mixed = plan.mixed
+            return held
         if plan.kind == "array":
             return self.new_array(plan.dtype, plan.shape)
         if plan.kind == "sequence":
@@ -1393,7 +1407,7 @@ class Emitter:
 def _type_plan(value):
     """The plan that carries a value of ``value``'s type through a loop; None where a pass must find it."""
     if isinstance(value, Scalar):
-        return Plan("scalar", scalar_kind=value.kind, numpy=value.numpy)
+        return Plan("scalar", scalar_kind=value.kind, numpy=value.numpy, mixed=value.mixed)
     if isinstance(value, Array):
         return Plan("array", shape=value.shape, dtype=value.dtype)
     if type(value) in (bool, int, float):
@@ -1461,7 +1475,7 @@ def add_incoming(value, conformed, block):
 def _kind_key(value):
     """What a loop's types depend on in a value: its kind for runtime values, else the value."""
     if isinstance(value, Scalar):
-        return ("scalar", value.kind, value.numpy, value.tangent is not None)
+        return ("scalar", value.kind, value.numpy, value.tangent is not None, value.mixed)
     if isinstance(value, Array):
         return ("array", value.dtype, value.shape, value.tangent is not None)
     if isinstance(value, (tuple, list)):
@@ -1482,11 +1496,12 @@ class Plan:
     """How values from several paths are joined."""
 
     def __init__(self, kind, value=None, scalar_kind=None, numpy=False, shape=None, dtype=None,
-                 parts=None, container=None):
+                 parts=None, container=None, mixed=None):
         self.kind = kind
         self.value = value
         self.scalar_kind = scalar_kind
         self.numpy = numpy
+        self.mixed = mixed
         self.shape = shape
         self.dtype = dtype
         self.parts = parts
@@ -1497,7 +1512,7 @@ def same_plan(a, b):
     if a.kind != b.kind:
         return False
     if a.kind == "scalar":
-        return a.scalar_kind == b.scalar_kind and a.numpy == b.numpy
+        return a.scalar_kind == b.scalar_kind and a.numpy == b.numpy and a.mixed == b.mixed
     if a.kind == "array":
         return a.shape == b.shape and a.dtype == b.dtype
     if a.kind == "sequence":
@@ -1518,6 +1533,24 @@ class _PlanValue:
 
 
 _NUMBER = (bool, int, float, np.bool_, np.integer, np.floating)
+
+
+def kinds_of(value):
+    """The kinds of number ``value`` may be in Python where the code runs: some of "b", "i" and "f"; None for what is no number."""
+    if isinstance(value, Scalar):
+        return value.mixed or frozenset(value.kind)
+    if isinstance(value, _NUMBER):
+        return frozenset(_scalar_kind(value))
+    return None
+
+
+def of_two_kinds(value) -> bool:
+    """Whether ``value`` is a number whose kind the way the code took decides; see ``Scalar.mixed``."""
+    return isinstance(value, Scalar) and value.mixed is not None
+
+
+# Why what Python does differently for each kind of number is not compiled for such a number.
+TWO_KINDS = "a number that is a whole number, a float or a truth value depending on the way the code took"
 
 
 def _scalar_kind(value):
@@ -1568,9 +1601,12 @@ def merge_plan(values, name=""):
         order = "bif"
         kind = "b"
         found = set()
+        kinds_met = set()
         for v in resolved:
             k = v.scalar_kind if isinstance(v, Plan) else _scalar_kind(v)
             found.add(v.numpy if isinstance(v, (Plan, Scalar)) else isinstance(v, np.generic))
+            # What Python holds on this way: a whole number, a float or a truth value.
+            kinds_met.update(getattr(v, "mixed", None) or k)
             if order.index(k) > order.index(kind):
                 kind = k
         if len(found) == 1:
@@ -1580,7 +1616,8 @@ def merge_plan(values, name=""):
             # whose errors send the evaluation to Python, where it is whichever it is. A truth
             # value is marked: what differs between the two kinds is not compiled for it.
             numpy = None if kind == "b" else False
-        return Plan("scalar", scalar_kind=kind, numpy=numpy)
+        return Plan("scalar", scalar_kind=kind, numpy=numpy,
+                    mixed=frozenset(kinds_met) if len(kinds_met) > 1 else None)
     if all(k == "array" for k in kinds):
         shapes = {tuple(v.shape) for v in resolved}
         if len(shapes) != 1:

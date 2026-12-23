@@ -220,7 +220,7 @@ class SteadyRows:
         """The rows at ``x`` from compiled code, or None when Python evaluates this point."""
         from . import runtime
 
-        if self.choice is False or not (runtime.SCHEDULED and runtime.COMPILED):
+        if self.choice is False or not runtime.compiling():
             return None
         if self.compiled is None and not self.due:
             return None
@@ -480,6 +480,8 @@ class SteadyRows:
 
         if not (runtime.SCHEDULED and runtime.COMPILED):
             return []
+        if runtime.numpy_raises():
+            return [("The whole model", runtime._NUMPY_RAISES)]
         if self.choice is False:
             return [("The whole model", str(self.reason))]
         compiled = self.compiled

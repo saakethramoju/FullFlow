@@ -11,7 +11,9 @@ stay branches and loops.
 from __future__ import annotations
 
 import __future__
+import array
 import ast
+import collections
 import functools
 import itertools
 import builtins
@@ -28,7 +30,7 @@ import weakref
 
 import numpy as np
 
-from .emit import Array, Scalar, Unsupported
+from .emit import TWO_KINDS, Array, Scalar, Unsupported, kinds_of, of_two_kinds
 
 
 def runtime(value):
@@ -108,6 +110,78 @@ class LocalDict(dict):
     def __init__(self, *items, **named):
         super().__init__(*items, **named)
         self.born = _regions[-1]
+
+
+class LocalView(LocalList):
+    """What ``keys()``, ``values()`` or ``items()`` of a dictionary the function made gave, laid out.
+
+    Python's view shows what is put into the dictionary afterwards, and this list does
+    not: once the dictionary holds something else, what goes through the list is
+    left to Python.
+    """
+
+    def __init__(self, owner, name):
+        super().__init__(getattr(dict, name)(owner))
+        self.owner, self.name = owner, name
+
+    def _fresh(self):
+        now = list(getattr(dict, self.name)(self.owner))
+        mine = list(list.__iter__(self))
+        same = len(now) == len(mine) and all(
+            a is b or (self.name == "items" and a[0] is b[0] and a[1] is b[1]) for a, b in zip(now, mine))
+        if not same:
+            raise Unsupported(f"{self.name}() of a dictionary that was changed after they were taken")
+
+    def __iter__(self):
+        self._fresh()
+        return list.__iter__(self)
+
+    def __len__(self):
+        self._fresh()
+        return list.__len__(self)
+
+    def __getitem__(self, index):
+        self._fresh()
+        return list.__getitem__(self, index)
+
+    def __contains__(self, item):
+        self._fresh()
+        return list.__contains__(self, item)
+
+    def __reversed__(self):
+        self._fresh()
+        return list.__reversed__(self)
+
+
+class LocalOnce:
+    """What ``zip``, ``enumerate``, ``map``, ``filter``, ``reversed`` or a generator expression gives.
+
+    Python works its items out as they are asked for, and gives each of them once.
+    ``make`` gives them here in the same way, one after the other as they are asked
+    for, from when they are first gone through, in the stretch of code the object
+    was made in. A second time through, which in Python finds nothing left, or what
+    a loop that was left did not take, is left to Python.
+    """
+
+    __slots__ = ("make", "born", "used")
+
+    def __init__(self, make):
+        self.make = make
+        self.born = _regions[-1]
+        self.used = False
+
+    def take(self):
+        """The items, once."""
+        if self.used:
+            raise Unsupported("going a second time through what zip, map, a generator or the like gave")
+        if self.born != _regions[-1]:
+            raise Unsupported("going through what zip, map, a generator or the like gave on one side of a test "
+                              "on a value of the solve, or in a loop, that was made before it")
+        self.used = True
+        return iter(self.make())
+
+    def __iter__(self):
+        return self.take()
 
 
 class Unbound:
@@ -536,6 +610,7 @@ class Frame:
         self.closure = closure
         self.returns = []      # (position, value)
         self.loops = []        # stack of LoopTarget
+        self.outer = None      # of a comprehension: the frame of the function around it
 
 
 def _holds(value, array, depth=0):
@@ -557,6 +632,18 @@ class LoopTarget:
 
 class Exit(Exception):
     """All paths left the current statement list (return, break, continue or raise)."""
+
+
+class Raised(Exception):
+    """A ``raise`` statement that Python gets to whenever it gets to the ``try`` around it.
+
+    ``kind`` is the class of what it raises. The ``try`` whose handler takes that class reads
+    the handler, as for an error that reading the code raised itself.
+    """
+
+    def __init__(self, kind):
+        super().__init__(kind.__name__)
+        self.kind = kind
 
 
 _BINARY = {
@@ -616,6 +703,8 @@ class Reader:
         self.depth = 0
         self.frames = []
         self.merging = 0               # unrolled loops open, whose paths are joined later
+        self.named = 0                 # names given with := so far
+        self._tries = []               # the ``try`` statements being read: [statement, frame, where its body is]
         # When set, a branch taken at runtime that cannot be compiled returns to
         # Python instead; each such branch is listed here.
         self.python_branches = None
@@ -728,7 +817,7 @@ class Reader:
             elif parameter.arg in kwargs:
                 names[parameter.arg] = kwargs.pop(parameter.arg)
             elif index >= first_default:
-                names[parameter.arg] = defaults[index - first_default]
+                names[parameter.arg] = self.context.default_value(self, function, "__defaults__", index - first_default)
             else:
                 raise Unsupported(f"missing argument {parameter.arg}")
         extra = args[len(positional):]
@@ -740,7 +829,7 @@ class Reader:
             if parameter.arg in kwargs:
                 names[parameter.arg] = kwargs.pop(parameter.arg)
             elif parameter.arg in kwdefaults:
-                names[parameter.arg] = kwdefaults[parameter.arg]
+                names[parameter.arg] = self.context.default_value(self, function, "__kwdefaults__", parameter.arg)
             else:
                 raise Unsupported(f"missing argument {parameter.arg}")
         if arguments.kwarg is not None:
@@ -788,7 +877,10 @@ class Reader:
     def s_Assign(self, node, frame):
         if len(node.targets) == 1 and isinstance(node.targets[0], ast.Subscript):
             target = node.targets[0]
-            if not isinstance(target.slice, (ast.Slice, ast.Tuple)):
+            # Python works the index out once, after the value. Where working it out does
+            # nothing else, it is looked at first: a mask of truth values decides how the
+            # value is read.
+            if not isinstance(target.slice, (ast.Slice, ast.Tuple)) and self._only_reads(target.slice, frame):
                 mask = self.index_expression(target.slice, frame)
                 if isinstance(mask, Array) and mask.dtype == "b":
                     self.masked_assign(target, mask, node.value, frame)
@@ -796,6 +888,32 @@ class Reader:
         value = self.expression(node.value, frame)
         for target in node.targets:
             self.assign(target, value, frame)
+
+    def _only_reads(self, node, frame):
+        """Whether working out the expression ``node`` does nothing but give its value.
+
+        Names, attributes, numbers, arithmetic, comparisons and calls of NumPy's functions
+        count. Any other call may change something, as ``order.pop()`` does.
+        """
+        for part in ast.walk(node):
+            if isinstance(part, (ast.NamedExpr, ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp,
+                                 ast.GeneratorExp, ast.Await, ast.Yield, ast.YieldFrom)):
+                return False
+            if isinstance(part, ast.Call):
+                function = part.func
+                while isinstance(function, ast.Attribute):
+                    function = function.value
+                if not isinstance(function, ast.Name):
+                    return False
+                try:
+                    called = self.expression(part.func, frame)
+                except Exception:
+                    return False
+                module = getattr(called, "__module__", None) or ""
+                if not (isinstance(called, np.ufunc) or module == "numpy" or module.startswith("numpy.")
+                        or called in (abs, len, min, max, float, int, bool)):
+                    return False
+        return True
 
     def masked_assign(self, target, mask, value_node, frame):
         """``out[mask] = f(z[mask], ...)``: ``f`` of whole arrays, kept where ``mask`` holds.
@@ -825,11 +943,32 @@ class Reader:
         if node.value is not None:
             self.assign(node.target, self.expression(node.value, frame), frame)
 
+    def _in_place(self, op, current, value_node, frame):
+        """``current op= value`` where the class of ``current`` writes that operator itself: (True, what it gives).
+
+        Python calls ``__iadd__`` and the like where a class has one, and gives the name what it
+        returns; ``__add__`` only where it has none or that one declines.
+        """
+        if runtime(current) or isinstance(current, (Unbound, LocalList, LocalDict)):
+            return False, None
+        function = python_method(current, _IN_PLACE[op])
+        if function is None:
+            return False, None
+        value = self.expression(value_node, frame)
+        result = self.inline(function, [current, value], {})
+        if result is NotImplemented:
+            return True, self.binary(op, current, value)
+        return True, result
+
     def s_AugAssign(self, node, frame):
         target = node.target
         op = type(node.op)
         if isinstance(target, ast.Name):
             current = self.name(target.id, frame)
+            done, result = self._in_place(op, current, node.value, frame)
+            if done:
+                self.assign(target, result, frame)
+                return
             if isinstance(current, Array):
                 # NumPy arrays change in place.
                 result = self.binary(op, current, self.expression(node.value, frame), inplace=True)
@@ -840,6 +979,24 @@ class Reader:
                 change(current)
                 current.extend(items)
                 return
+            if isinstance(current, LocalList) and op is ast.Mult:
+                times = self.expression(node.value, frame)
+                if runtime(times) or type(times) is not int:
+                    raise Unsupported("a list made longer by a number that is not a known whole number")
+                change(current)
+                current[:] = list(list.__iter__(current)) * times
+                return
+            if isinstance(current, LocalDict) and op is ast.BitOr:
+                other = self.expression(node.value, frame)
+                if not isinstance(other, (dict, LocalDict)):
+                    raise Unsupported("a dictionary joined with something that is not a dictionary")
+                change(current)
+                current.update(other)
+                return
+            if isinstance(current, _CHANGED_IN_PLACE):
+                # Python changes the object itself, which other names may hold too: a new object
+                # under this name alone would not be that.
+                raise Unsupported(f"changing a {type(current).__name__} with an operator that changes it in place")
             if isinstance(current, np.ndarray):
                 # NumPy changes the array in place: only an array no one else holds can be replaced.
                 names = self.own_array(target, current, frame)
@@ -852,6 +1009,10 @@ class Reader:
         if isinstance(target, ast.Attribute):
             owner = self.expression(target.value, frame)
             current = self.attribute(owner, self.private(target.attr, frame))
+            done, result = self._in_place(op, current, node.value, frame)
+            if done:
+                self.set_attribute(owner, self.private(target.attr, frame), result)
+                return
             value = self.binary(op, current, self.expression(node.value, frame), inplace=isinstance(current, Array))
             if isinstance(current, Array) and not current.readonly and self.context.is_view(owner, self.private(target.attr, frame)) is False:
                 self.library.assign_into(self, current, value)
@@ -862,7 +1023,10 @@ class Reader:
             owner = self.writable(target.value, self.expression(target.value, frame), frame)
             index = self.index_expression(target.slice, frame)
             current = self.library.getitem(self, owner, index)
-            self.library.setitem(self, owner, index, self.binary(op, current, self.expression(node.value, frame)))
+            done, result = self._in_place(op, current, node.value, frame)
+            if not done:
+                result = self.binary(op, current, self.expression(node.value, frame))
+            self.library.setitem(self, owner, index, result)
             return
         raise Unsupported("augmented assignment target")
 
@@ -899,10 +1063,17 @@ class Reader:
         else:
             raise Unsupported(f"assignment to {type(target).__name__}")
 
+    def names(self, array) -> bool:
+        """Whether a name of a function being read stands for ``array``, or for a list that holds it."""
+        return any(_holds(value, array) for frame in self.frames for value in frame.names.values())
+
     def own_array(self, node, array, frame):
         """Names in this frame bound to ``array``, which the code made and nothing else holds; else Unsupported."""
         if not isinstance(node, ast.Name) or not self.library.is_fresh(array):
             raise Unsupported("changing an array the model holds")
+        if self.context.was_given(array):
+            # Python's State holds this very array: what is written into it now is the State's too.
+            raise Unsupported("changing an array after it was given to a State or kept as an attribute")
         # The innermost call is this one: loops read its body in copies of its names.
         for other in self.frames[:-1]:
             if any(_holds(value, array) for value in other.names.values()):
@@ -931,9 +1102,53 @@ class Reader:
         raise Exit
 
     def s_Raise(self, node, frame):
+        kind = self._raised_kind(node, frame)
+        if kind is not None:
+            # Python gets to this statement at every evaluation that gets to the ``try`` around it,
+            # where no way has left since that ``try`` began the statement it is at: its handler
+            # for this error is what follows, and nothing ends the evaluation.
+            for entry in reversed(self._tries):
+                tried, around, before = entry
+                if before != (_regions[-1], len(_regions), self._joins(around)):
+                    break
+                if self._handler_for(tried, around, kind) is not None:
+                    raise Raised(kind)
+                if tried.finalbody:
+                    break
         # The message is formed in Python when the point is evaluated again there.
         self.code.raise_error()
         raise Exit
+
+    def _raised_kind(self, node, frame):
+        """The class of the error a ``raise`` statement raises, where reading it tells; else None."""
+        raised = node.exc
+        if raised is None:
+            return None
+        if isinstance(raised, ast.Call):
+            raised = raised.func
+        if not isinstance(raised, (ast.Name, ast.Attribute)):
+            return None
+        try:
+            kind = self.expression(raised, frame)
+        except Exception:
+            return None
+        if isinstance(kind, type) and issubclass(kind, BaseException):
+            return kind
+        if isinstance(kind, BaseException):
+            return type(kind)
+        return None
+
+    def _handler_for(self, node, frame, kind):
+        """The handler of the ``try`` statement ``node`` that takes an error of the class ``kind``; None when none does."""
+        for handler in node.handlers:
+            taken = Exception if handler.type is None else self.expression(handler.type, frame)
+            if not isinstance(taken, tuple):
+                taken = (taken,)
+            if not all(isinstance(each, type) and issubclass(each, BaseException) for each in taken):
+                return None
+            if issubclass(kind, taken):
+                return handler
+        return None
 
     def s_Assert(self, node, frame):
         test = self.boolean(self.expression(node.test, frame))
@@ -1006,10 +1221,16 @@ class Reader:
         # Errors raised at runtime end the evaluation, and Python evaluates the
         # point again; only errors raised while compiling reach the handlers.
         before = None
+        # What a ``raise`` statement on the way looks at; see ``s_Raise``.
+        entry = [node, frame, None]
+        self._tries.append(entry)
         try:
-            for statement in node.body:
-                before = _regions[-1], len(_regions), self._joins(frame)
-                self.statement(statement, frame)
+            try:
+                for statement in node.body:
+                    entry[2] = before = _regions[-1], len(_regions), self._joins(frame)
+                    self.statement(statement, frame)
+            finally:
+                self._tries.pop()
         except (Unsupported, Exit) as stop:
             if isinstance(stop, Exit) and node.finalbody:
                 raise Unsupported("leaving a try block that has finally") from None
@@ -1020,21 +1241,51 @@ class Reader:
                 raise conditional(error) from None
             # Python raises this whenever it gets here, after everything that was read up to
             # it: that code and its names stay, and the handler follows them.
+            raised = type(error) is Raised
             for handler in node.handlers:
                 kind = Exception if handler.type is None else self.expression(handler.type, frame)
-                if isinstance(error, kind):
+                if issubclass(error.kind, kind) if raised else isinstance(error, kind):
                     if handler.name:
-                        frame.names[handler.name] = error
-                    self.statements(handler.body, frame)
+                        # What a ``raise`` statement raised was not made while the code was read.
+                        frame.names[handler.name] = OPAQUE if raised else error
+                    self._before_finally(node, handler.body, frame)
                     break
             else:
+                # No handler takes it: it goes on, after ``finally``.
+                self.statements(node.finalbody, frame)
                 raise
             self.statements(node.finalbody, frame)
             return
-        self.statements(node.orelse, frame)
+        self._before_finally(node, node.orelse, frame)
         self.statements(node.finalbody, frame)
 
     s_TryStar = s_Try
+
+    def _before_finally(self, node, body, frame):
+        """Read ``body``, a handler or the ``else`` of the ``try`` statement ``node``.
+
+        Python runs ``finally`` on every way out of it. The way through its end is the
+        caller's. An error of its own, which Python raises at every evaluation, goes on
+        after ``finally``. A ``return``, a ``break`` or a ``continue`` would have to run
+        ``finally`` before it leaves: such code is left to Python.
+        """
+        if not node.finalbody:
+            self.statements(body, frame)
+            return
+        before = None
+        try:
+            for statement in body:
+                before = _regions[-1], len(_regions), self._joins(frame)
+                self.statement(statement, frame)
+        except Exit:
+            raise Unsupported("leaving a try block that has finally") from None
+        except Unsupported:
+            raise
+        except Exception as error:
+            if before != (_regions[-1], len(_regions), self._joins(frame)):
+                raise conditional(error) from None
+            self.statements(node.finalbody, frame)
+            raise
 
     # ---- Branches ----------------------------------------------------------------------
     def s_If(self, node, frame):
@@ -1108,6 +1359,15 @@ class Reader:
     # ---- Loops -------------------------------------------------------------------------
     def s_For(self, node, frame):
         iterable = self.expression(node.iter, frame)
+        if type(iterable) is LocalOnce:
+            # Its items are worked out as the loop asks for them: none after the loop is left.
+            self.unrolled_loop(node, frame, iterable.take())
+            return
+        if type(iterable) in (LocalList, LocalDict):
+            # Python goes through it as it is at each turn: a list that the loop makes longer
+            # is gone through to its new end, and a dictionary that it changes stops the loop.
+            self.unrolled_loop(node, frame, iter(iterable))
+            return
         count = self.library.runtime_range(iterable)
         if count is not None:
             self.runtime_for(node, frame, *count)
@@ -1124,20 +1384,29 @@ class Reader:
         self.merging += 1
         region, returned = _regions[-1], len(frame.returns)
         try:
-            for item in items:
-                self.assign(node.target, item, frame)
-                target.continues = []
-                try:
-                    self.statements(node.body, frame)
-                    fallthrough = [(self.code.position(), dict(frame.names))]
-                except Exit:
-                    fallthrough = []
-                paths = fallthrough + target.continues
-                if not paths:
-                    break
-                frame.names.clear()
-                frame.names.update(self.code.merge(paths, self))
-            else:
+            ended = True
+            try:
+                for turn, item in enumerate(items):
+                    if turn >= MAX_UNROLL:
+                        raise Unsupported("loop too long to unroll")
+                    self.assign(node.target, item, frame)
+                    target.continues = []
+                    try:
+                        self.statements(node.body, frame)
+                        fallthrough = [(self.code.position(), dict(frame.names))]
+                    except Exit:
+                        fallthrough = []
+                    paths = fallthrough + target.continues
+                    if not paths:
+                        ended = False
+                        break
+                    frame.names.clear()
+                    frame.names.update(self.code.merge(paths, self))
+            finally:
+                frame.loops.pop()
+            if ended:
+                # The ``else`` of the loop is outside it: a ``break`` or a ``continue`` written
+                # there is of the loop around this one.
                 try:
                     self.statements(node.orelse, frame)
                     exits.append((self.code.position(), dict(frame.names)))
@@ -1146,7 +1415,6 @@ class Reader:
             exits.extend(target.breaks)
         finally:
             self.merging -= 1
-            frame.loops.pop()
         if not exits:
             raise Exit
         frame.names.clear()
@@ -1325,6 +1593,12 @@ class Reader:
         frame.loops[-1].continues.append((self.code.position(), dict(frame.names)))
         raise Exit
 
+    def lazily(self, value):
+        """``iterate(value)``, with the items of a ``LocalOnce`` worked out as they are asked for."""
+        if type(value) is LocalOnce:
+            return value.take()
+        return self.iterate(value)
+
     def iterate(self, value):
         """Items of a known sequence (or a runtime array along its first axis)."""
         if isinstance(value, Unbound):
@@ -1419,10 +1693,17 @@ class Reader:
             if spec is OPAQUE:
                 return OPAQUE
             if value.conversion == ord("r"):
-                inner = repr(inner)
+                inner = self.library.text_of(self, inner, "repr")
             elif value.conversion == ord("s"):
-                inner = str(inner)
-            parts.append(format(inner, spec))
+                inner = self.library.text_of(self, inner, "str")
+            elif value.conversion == ord("a"):
+                inner = self.library.text_of(self, inner, "repr")
+                if inner is not OPAQUE:
+                    inner = inner.encode("ascii", "backslashreplace").decode("ascii")
+            text = self.library.formatted(self, inner, spec)
+            if text is OPAQUE:
+                return OPAQUE
+            parts.append(text)
         return "".join(parts)
 
     def e_FormattedValue(self, node, frame):
@@ -1453,6 +1734,9 @@ class Reader:
     def attribute(self, owner, name):
         if isinstance(owner, Unbound):
             raise Unsupported(f"name {owner.name} is {owner.reason}")
+        if owner is OPAQUE:
+            # The text itself is not there while the code is read: no method of it can be looked up.
+            raise Unsupported("a text made from values of the solve is used for more than a message")
         if runtime(owner):
             return self.library.runtime_attribute(self, owner, name)
         if name == "__class__" and type(owner) in (LocalList, LocalDict):
@@ -1463,6 +1747,9 @@ class Reader:
     def set_attribute(self, owner, name, value):
         if runtime(owner):
             raise Unsupported("attribute of a runtime value")
+        if self.library.made_elsewhere(owner):
+            raise Unsupported("giving a value to an object the function made, on one side of a test on a value "
+                              "of the solve, or in a loop, that was made before it")
         self.context.set_attribute(self, owner, name, value)
 
     def e_Subscript(self, node, frame):
@@ -1500,7 +1787,19 @@ class Reader:
     def e_unary_value(self, op, operand):
         if not runtime(operand):
             return self.library.known_unary(self, op, operand)
-        return self.library.unary(self, op, operand)
+        if not of_two_kinds(operand):
+            return self.library.unary(self, op, operand)
+        try:
+            result = self.library.unary(self, op, operand)
+        except Unsupported:
+            raise
+        except Exception:
+            raise Unsupported(f"arithmetic that fails for {TWO_KINDS}") from None
+        if isinstance(result, Scalar):
+            # The negative of a truth value is a whole number.
+            kinds = frozenset("i" if kind == "b" else kind for kind in operand.mixed)
+            result.mixed = kinds if len(kinds) > 1 else None
+        return result
 
     def boolean(self, value):
         """``bool(value)``: a known bool or a runtime one, through ``__bool__`` and ``__len__``."""
@@ -1538,16 +1837,33 @@ class Reader:
             raise Unsupported("unbound name in arithmetic")
         if not contains_runtime(left) and not contains_runtime(right):
             return self.library.known_binary(self, _BINARY[op], left, right)
-        return self.library.binary(self, op, left, right)
+        if not of_two_kinds(left) and not of_two_kinds(right):
+            return self.library.binary(self, op, left, right)
+        # One of them is a whole number on one way and a float on another: what Python gives
+        # is then of one kind or the other too, and an error may be one of one way alone.
+        try:
+            result = self.library.binary(self, op, left, right)
+        except Unsupported:
+            raise
+        except Exception:
+            raise Unsupported(f"arithmetic that fails for {TWO_KINDS}") from None
+        if isinstance(result, Scalar):
+            result.mixed = _kinds_given(op, kinds_of(left), kinds_of(right))
+        return result
 
     def e_BoolOp(self, node, frame):
         # Short-circuit: later operands run only when needed.
         is_and = isinstance(node.op, ast.And)
         paths = []
         value = None
+        named = self.named
         try:
             for index, item in enumerate(node.values):
                 value = self.expression(item, frame)
+                if paths:
+                    self._named_on_one_way(named)
+                else:
+                    named = self.named
                 last = index == len(node.values) - 1
                 if last:
                     break
@@ -1585,9 +1901,14 @@ class Reader:
         # a < b < c: each comparison runs only if the previous one held.
         paths = []
         result = None
+        named = self.named
         try:
             for index, (op, item) in enumerate(zip(node.ops, node.comparators)):
                 right = self.expression(item, frame)
+                if paths:
+                    self._named_on_one_way(named)
+                else:
+                    named = self.named
                 result = self.compare(type(op), left, right)
                 last = index == len(node.ops) - 1
                 if runtime(result):
@@ -1642,12 +1963,14 @@ class Reader:
             return self.expression(node.body if self.known_truth(test) else node.orelse, frame)
         then_position, else_position = self.code.branch(self.truth(test))
         paths = []
+        named = self.named
         for position, item in ((then_position, node.body), (else_position, node.orelse)):
             self.code.goto(position)
             self.context.enter_branch(test)
             enter_region()
             try:
                 paths.append((self.code.position(), {"value": self.expression(item, frame)}))
+                self._named_on_one_way(named)
             except Exception as error:
                 raise conditional(error) from None
             finally:
@@ -1712,29 +2035,40 @@ class Reader:
     def e_Lambda(self, node, frame):
         raise Unsupported("lambda inside compiled code")
 
-    def comprehension(self, node, frame, make):
-        """List, set, dict comprehensions and generators over known sequences."""
+    def comprehension(self, node, frame, make, first=None):
+        """List, set, dict comprehensions and generators over known sequences.
+
+        ``first`` is what the first ``for`` goes through, where that was worked out before.
+        """
+        return list(self.comprehended(node, frame, make, first))
+
+    def comprehended(self, node, frame, make, first=None):
+        """The items of ``comprehension``, each worked out when it is asked for."""
         names = dict(frame.names)
         inner = Frame(frame.function, names, frame.globals, frame.closure)
-        results = []
+        inner.outer = frame
 
         def walk(index):
             if index == len(node.generators):
-                results.append(make(inner))
+                yield make(inner)
                 return
             generator = node.generators[index]
-            iterable = self.expression(generator.iter, inner)
-            count = self.library.runtime_range(iterable)
+            iterable = first[0] if index == 0 and first is not None else self.expression(generator.iter, inner)
+            count = None if type(iterable) is LocalOnce else self.library.runtime_range(iterable)
             if count is not None:
                 start, stop, step, element = count
                 if runtime(start) or runtime(stop) or runtime(step):
                     raise Unsupported("comprehension over a runtime range")
-                items = [element(self, i) for i in range(start, stop, step)]
+                if len(range(start, stop, step)) > MAX_UNROLL:
+                    raise Unsupported("comprehension too long")
+                items = (element(self, i) for i in range(start, stop, step))
             else:
-                items = self.iterate(iterable)
-            if len(items) > MAX_UNROLL:
-                raise Unsupported("comprehension too long")
-            for item in items:
+                items = self.lazily(iterable)
+                if type(iterable) is not LocalOnce and len(items) > MAX_UNROLL:
+                    raise Unsupported("comprehension too long")
+            for turn, item in enumerate(items):
+                if turn >= MAX_UNROLL:
+                    raise Unsupported("comprehension too long")
                 self.assign(generator.target, item, inner)
                 keep = True
                 for condition in generator.ifs:
@@ -1745,16 +2079,19 @@ class Reader:
                         keep = False
                         break
                 if keep:
-                    walk(index + 1)
+                    yield from walk(index + 1)
 
-        walk(0)
-        return results
+        return walk(0)
 
     def e_ListComp(self, node, frame):
         return LocalList(self.comprehension(node, frame, lambda inner: self.expression(node.elt, inner)))
 
     def e_GeneratorExp(self, node, frame):
-        return LocalList(self.comprehension(node, frame, lambda inner: self.expression(node.elt, inner)))
+        # What its first ``for`` goes through is worked out where the generator is written,
+        # everything else where its items are asked for, with the names as they are then.
+        first = (self.expression(node.generators[0].iter, frame),)
+        return LocalOnce(lambda: self.comprehended(
+            node, frame, lambda inner: self.expression(node.elt, inner), first))
 
     def e_SetComp(self, node, frame):
         items = self.comprehension(node, frame, lambda inner: self.expression(node.elt, inner))
@@ -1769,8 +2106,23 @@ class Reader:
 
     def e_NamedExpr(self, node, frame):
         value = self.expression(node.value, frame)
+        self.named += 1
         self.assign(node.target, value, frame)
+        # Inside a comprehension the name is one of the function around it.
+        outer = frame.outer
+        while outer is not None:
+            self.assign(node.target, value, outer)
+            outer = outer.outer
         return value
+
+    def _named_on_one_way(self, before):
+        """Refuse a name given with ``:=`` in a part of an expression that a value of the solve may skip.
+
+        The parts of such an expression are joined by their value alone: the name would
+        hold what was given there on every way.
+        """
+        if self.named != before:
+            raise Unsupported("a name given with := where a value of the solve decides whether it is given")
 
     # ---- Helpers ---------------------------------------------------------------------------
     def as_scalar(self, value):
@@ -1781,6 +2133,38 @@ class Reader:
         if isinstance(value, Array) and value.size == 1:
             return self.code.load(value, 0)
         raise Unsupported(f"expected a number, got {type(value).__name__}")
+
+
+def _kinds_given(op, left, right):
+    """The kinds of number that Python's ``left op right`` may give, for the kinds each side may be; None where it is one."""
+    if left is None or right is None or op is ast.Div:
+        return None
+    kinds = set()
+    for a in left:
+        for c in right:
+            if "f" in (a, c):
+                kinds.add("f")
+            elif a == c == "b" and op in (ast.BitAnd, ast.BitOr, ast.BitXor):
+                kinds.add("b")
+            else:
+                kinds.add("i")
+                if op is ast.Pow:
+                    # A whole number to a negative whole power is a float.
+                    kinds.add("f")
+    return frozenset(kinds) if len(kinds) > 1 else None
+
+
+# The method Python asks first for each operator written with ``=``.
+_IN_PLACE = {
+    ast.Add: "__iadd__", ast.Sub: "__isub__", ast.Mult: "__imul__", ast.Div: "__itruediv__",
+    ast.FloorDiv: "__ifloordiv__", ast.Mod: "__imod__", ast.Pow: "__ipow__", ast.MatMult: "__imatmul__",
+    ast.BitAnd: "__iand__", ast.BitOr: "__ior__", ast.BitXor: "__ixor__", ast.LShift: "__ilshift__",
+    ast.RShift: "__irshift__",
+}
+
+
+# What an operator such as ``+=`` or ``|=`` changes where it lies, in Python.
+_CHANGED_IN_PLACE = (list, dict, set, bytearray, collections.deque, array.array)
 
 
 class NeedsUnroll(Unsupported):

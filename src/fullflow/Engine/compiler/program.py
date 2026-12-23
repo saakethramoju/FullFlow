@@ -13,7 +13,7 @@ from . import cache, jit
 from .context import Context, Layout, _Namespace
 from .emit import DP, I32, I64, Array, Emitter, Scalar, Unsupported, scrap
 from .library import Library
-from .reader import Reader, describe
+from .reader import Reader, _regions, describe
 from . import dependence, drivers, outside
 
 # Directions differentiated together in one call.
@@ -195,6 +195,7 @@ class CompiledTransient:
         self.python_writes = {}     # step index -> keys of all it writes, numbers or not
         self.step_writes = {}       # step index -> slot keys it writes
         self.step_io = {}           # step index -> (keys read before written, keys written)
+        self.step_sure = {}         # step index -> the keys it writes on every way through it
         # Python steps whose inputs stay fixed while Newton iterates: run once per load.
         self.load_steps = ()
         self._tangent_mode = False
@@ -642,6 +643,7 @@ class CompiledTransient:
                 before = set(self.layout.written)
                 if not width:
                     self.layout.step_log, context.read_log = set(), set()
+                    self.layout.sure_log, self.layout.sure_region = set(), _regions[-1]
                 if index in self.python_steps:
                     self._emit_python_step(code, function, context, index)
                 else:
@@ -661,7 +663,10 @@ class CompiledTransient:
                     self.step_writes.setdefault(index, set()).update(self.layout.written - before)
                 if not width:
                     self.step_io[index] = (context.read_log, self.layout.step_log)
+                    # A step that runs in Python says nothing of the ways through it.
+                    self.step_sure[index] = frozenset(() if index in self.python_steps else self.layout.sure_log)
                     self.layout.step_log, context.read_log = None, None
+                    self.layout.sure_log = None
             if self.steady:
                 rows = self._read_fixed_if_needed(code, context, lambda: library.operand(
                     reader, reader.call(drivers.steady_rows, [self.cache])))
@@ -702,6 +707,8 @@ class CompiledTransient:
                 # What the discarded reading read and stored is not what the step does.
                 self.layout.step_log.clear()
                 context.read_log.clear()
+                if self.layout.sure_log is not None:
+                    self.layout.sure_log.clear()
 
         try:
             self._read_fixed_if_needed(reader.code, context, read, again)
@@ -824,15 +831,29 @@ class CompiledTransient:
         """
         if self.python_steps or self.load_steps:
             return False
+        given = self._given_before()
         later = set()
         for index in reversed(range(len(self.steps))):
             reads, writes = self.step_io[index]
-            if reads & later:
+            # What an earlier step gives on every way through it is what this one reads: a
+            # later step that writes it too writes after it, in Python as here.
+            if (reads & later) - given[index]:
                 return False
             if not self.program.blocks[index].cyclic and reads & writes:
                 return False
             later |= writes
         return True
+
+    def _given_before(self):
+        """For each step, the keys that the steps before it write on every way through them."""
+        found = self.__dict__.get("_given")
+        if found is None or len(found) != len(self.steps):
+            found, so_far = [], set()
+            for index in range(len(self.steps)):
+                found.append(frozenset(so_far))
+                so_far |= self.step_sure.get(index, ())
+            self._given = found
+        return found
 
     def schedule_trace(self):
         """The reads and writes the compiled steps showed that the trace missed, or None.
@@ -848,8 +869,13 @@ class CompiledTransient:
         # The same without what lies on objects the components share; see ``runtime._compiled_in_order``.
         found.unshared = Trace()
         traced = self.program.trace
+        given = self._given_before()
         for index, (reads, writes) in self.step_io.items():
             components = self.program.blocks[index].components
+            # What a step before this one gives on every way through it, this one writes over in
+            # the order Python keeps the two in: what reads it between the two reads the first
+            # one's value there as here, and is not to be moved behind this one for it.
+            writes = writes - given[index]
             for keys, target, own, known in ((reads, found.reads, found.unshared.reads, traced.reads),
                                               (writes, found.writes, found.unshared.writes, traced.writes)):
                 items, shared = set(), set()

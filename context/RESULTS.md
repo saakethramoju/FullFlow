@@ -358,6 +358,36 @@ Seven cases on the way a solve takes its steps. None of them is in 5.0.1; each c
 - Not lifted: a component that reads what it wrote at its evaluation before (a peak, a counter) cannot be put in one fixed order with the others by reading its code, so its network has no step loop, and Python evaluates the model once at each accepted step to confirm the order. The general loop gives exactly the numbers of 5.0.1 there. A step loop for such a model would have to evaluate twice at each accepted point and compare, as that check does; it is listed with the other work on the step loop.
 - Regression: 841 quick tests on Python 3.13, 3.14 and 3.11 and 269 without llvmlite; flights of the private vehicle model the same in every number, 100 and 173 times 5.0.1 on a repeat; 301 campaign flights the same in every number; four passes over the examples with every value of every pass as before; the four other private models the same in every series. 22 new tests, 13 of which fail on the code before.
 
+### What code reads: the sixteen cases of the eighth review
+
+Each case is a construct of Python that compiled code did otherwise than Python does. Fourteen gave wrong numbers or cost a model all of its code, two cost speed. Each is now read as Python runs it, or left to Python where it cannot be.
+
+| Case | Before | Now |
+| --- | --- | --- |
+| `accuracy=` with a side that is left to Python on the way | one backward Euler step over the stretch, up to 6.7e-3 off where 1e-6 was asked for | Python takes the step: 2.6e-7, as in Python |
+| A name, None, or a float that turns to True, from a function that runs in Python | the first value for the whole solve | followed: points where it is another are evaluated in Python |
+| `break` and `continue` in the `else` of a `for` loop | taken for the inner loop's own | of the loop around it |
+| `finally`, where its handler or `else` leaves, fails, or no handler fits | not run | run before an error goes on; a `return`, `break` or `continue` there is left to Python |
+| `zip`, `enumerate`, `map`, `filter`, `reversed`, generators | lists: there again the second time, worked out where written | worked out item by item as asked for; a second time through is left to Python |
+| `:=` in an arm of `a if c else b`, after `and`/`or`, in a chain, in a comprehension | given on every way; lost in a comprehension | left to Python where a value of the solve may skip it; kept in a comprehension |
+| A list made longer while gone through, views of a dictionary, `a *= 3`, `seen \|= {...}`, a `defaultdict` read on one side, an object given a number on one side, `slots[order.pop()] = v` | six different wrong answers | as Python, or left to Python |
+| A built-in function, module, partial or bound method under a name of the model's module or class | the first one for ever | new code when the name holds another |
+| `np.errstate(invalid="raise")`, `np.seterr(invalid="raise")` | NaN saved, success reported | the component in Python; nothing compiled while NumPy is set to raise |
+| `sorted(key=...)`, `__lt__`, `__format__`, `__str__`, `__repr__` of the model's own | run unseen while the code was read: the order and the name of the first solve | read by the reader, so what they read is followed |
+| `isinstance(y, int)` for a number that is whole on one way and a float on another; `(a, b) == [a, b]` | answered once for "a float"; compared item by item | left to Python; never equal |
+| `__iadd__`, comparisons of a class's own against a value of the solve, a method of a text made from such a value inside a `try` | `__add__`; `__float__` compared; the handler taken | as Python; left to Python |
+| A settings object made anew with another list for every solve; a default argument changed before every solve | 19 programs, then Python; a program at every solve without end | 2 programs, then 0.5 ms a solve where Python takes 9 ms |
+| A `raise` that its own `try` takes at every evaluation | every evaluation ended and taken by Python: 60 ms a solve | read as an error that reading raised: 0.7 ms |
+| A State that a second component writes on one side of a test | the reader moved behind both writers in one of six orders | the order Python keeps, in all six |
+| An array given to a State and filled afterwards, or held by two States | the State kept the numbers of the moment | left to Python |
+
+- A number carries the kinds it may be in Python where the way decides (`Scalar.mixed`), through joins, `min`/`max` and arithmetic; the code holds it as the widest kind, which gives the same numbers, and refuses only what Python does differently for each.
+- A step notes what it writes on every way through it (`Layout.sure_log`, `CompiledTransient.step_sure`). What an earlier step gives for sure, a later step writes over in the order Python keeps the two in, so the later write moves no reader.
+- An array is followed to where its numbers lie (`Context.root_of`): the place of a State or an attribute, or the array itself. Writing into one that two hold is refused.
+- Lists, dictionaries, tuples and objects inside a settings object are read as the code runs a few levels down (`item_kinds`, `Path`), and so are the default values of a function's arguments (`Context.default_value`).
+- Nothing in the examples or the private models uses these constructs: every value of four passes over the examples is as before, the flights of the private vehicle model are the same in every number with no component in Python, and 301 campaign flights are the same in every number.
+- `tests/test_reads.py`: 154 cases, 131 of which fail on the code before. Quick tests: 995 on Python 3.13, 3.14 and 3.11, 272 without llvmlite.
+
 ### The folder of kept code under faults
 
 Two scripts of the seventh review, and what they found beside the many faults that were harmless already (files cut short, emptied, filled at random or with flipped bits, a read-only folder, a file or a dangling link in the folder's place, the folder deleted between the solves of a study, runs killed while compiling, folders of three Python versions read by each other):

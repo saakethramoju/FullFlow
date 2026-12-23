@@ -1363,6 +1363,9 @@ class Switching:
                 self._forget()
                 solved = self._counted(self._attempt(t_sub, h, control.tight, plain=True, fine=control.fine()))
             if not solved:
+                if self.why == _WHY[stepping.NEEDS_PYTHON]:
+                    # Not a substep that cannot be solved: one that Python solves.
+                    raise Leave("a substep needs Python")
                 return False
             if not compiled.call_entry(self.substep):
                 raise Leave("accepting a substep needs Python")
@@ -1389,8 +1392,11 @@ class Switching:
         self._forget()
         # The one step left to take where nothing closer can be: with its rates over a probe
         # step where it is too short for backward differences.
-        return (self._counted(self._attempt(t_new, left, self.rtol, plain=True, long=True))
-                and self.lane.compiled.call_entry(self.substep))
+        if not self._counted(self._attempt(t_new, left, self.rtol, plain=True, long=True)):
+            if self.why == _WHY[stepping.NEEDS_PYTHON]:
+                raise Leave("a step needs Python")
+            return False
+        return self.lane.compiled.call_entry(self.substep)
 
     def _accurate_attempt(self, t_new, dt, rtol):
         """``_attempt`` with the error of every step held below the accuracy of the run.

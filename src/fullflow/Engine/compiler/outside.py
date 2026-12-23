@@ -192,14 +192,19 @@ class Outside:
         if places is None or places[0] != (len(self.outputs), len(layout.slots)):
             found = []
             for name, (plan, count) in self.outputs.items():
+                if plan is None:
+                    continue
                 slot = layout.find(self, ("output", name))
                 if slot is not None:
                     found.append((name, plan, slot.offset, count))
+                elif not count:
+                    # A name or None, which the code holds as it was read: it must still be that.
+                    found.append((name, plan, None, 0))
             places = self._places = ((len(self.outputs), len(layout.slots)), tuple(found))
         extract = self.component._extract_output_value
         for name, plan, offset, count in places[1]:
             value = result if name == ITSELF else extract(result, name)
-            if plan == _NUMBER:
+            if plan == _NUMBER and type(value) is float:
                 work[offset + row] = value
             else:
                 numbers = []
@@ -262,6 +267,9 @@ def _flatten(plan, value, numbers, component, name):
     """Add the numbers of ``value`` to ``numbers``; an error when it is no longer laid out as ``plan``."""
     kind = plan[0]
     if kind == "f":
+        if type(value) is not float and not isinstance(value, np.floating):
+            # A truth value or a whole number where the code reads a float: Python tells them apart.
+            raise ValueError(f"{component.name}.{name} changed type.")
         numbers.append(float(value))
     elif kind == "i":
         if not isinstance(value, (int, np.integer)) or isinstance(value, bool):
@@ -275,6 +283,9 @@ def _flatten(plan, value, numbers, component, name):
         if type(value) is not type(plan[1]) or value != plan[1]:
             raise ValueError(f"{component.name}.{name} changed.")
     elif kind == "a":
+        if not isinstance(value, np.ndarray) or value.dtype.kind not in "biuf" \
+                or {"b": "b", "i": "i", "u": "i", "f": "f"}[value.dtype.kind] != plan[1]:
+            raise ValueError(f"{component.name}.{name} changed type.")
         array = np.asarray(value, dtype=float)
         if array.shape != plan[2]:
             raise ValueError(f"{component.name}.{name} changed shape.")

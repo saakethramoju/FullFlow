@@ -28,6 +28,29 @@ COMPILED = True
 # Evaluations in Python that are timed for each cache; the shortest one counts.
 _TIMED = 8
 
+def numpy_raises() -> bool:
+    """Whether NumPy is told to raise an error, or to call a function, where a number cannot be given.
+
+    ``np.seterr(invalid="raise")`` makes the root of a negative number an error in
+    Python. Compiled code gives NaN there and goes on, so nothing is compiled while
+    that is set, and code made before is left unused.
+    """
+    import numpy as np
+
+    state = np.geterr()
+    return any(state.get(kind) in ("raise", "call") for kind in ("divide", "over", "under", "invalid"))
+
+
+def compiling() -> bool:
+    """Whether models are evaluated on compiled code now."""
+    return SCHEDULED and COMPILED and not numpy_raises()
+
+
+# Why a model stays in Python while NumPy is told to raise.
+_NUMPY_RAISES = ("NumPy is told to raise an error where a number cannot be given (np.seterr), "
+                 "which compiled code does not do")
+
+
 # Code for a transient network is made once that is expected to pay; see ``worth.Worth``.
 # When True it is made at the first solve of every network, however short.
 EAGER = False
@@ -73,6 +96,8 @@ def python_notes(cache) -> list:
     notes = []
     if not (SCHEDULED and COMPILED):
         return notes
+    if numpy_raises():
+        return [("The whole model", _NUMPY_RAISES)]
     if not jit.available():
         return [("The whole model", "llvmlite is not installed, so nothing is compiled")]
     entry = cache.__dict__.get("_compiled_transient")
@@ -183,7 +208,7 @@ def forget_sources() -> None:
 
 def built_program(cache, max_passes: int, tolerance: float):
     """The compiled residual of the scheduled evaluation, made when it can be; no values are read."""
-    if not (SCHEDULED and COMPILED) or cache.__dict__.get("_engine_suspended"):
+    if not compiling() or cache.__dict__.get("_engine_suspended"):
         return None
     if getattr(cache, "force_steady", None) is not None:
         # A quasi-steady sweep is a row of steady solves, each with its own solver and
@@ -590,8 +615,9 @@ def _program_text(guard) -> bool:
     from .compiler.context import _Namespace
 
     if isinstance(guard.owner, types.FunctionType):
-        # The code and the default values of a function.
-        return True
+        # The code of a function. The default values of its arguments are values like others: a
+        # study that gives them other numbers at solve after solve is counted.
+        return guard.name not in ("__defaults__", "__kwdefaults__")
     if not isinstance(guard.owner, (_Namespace, types.ModuleType, type)):
         return False
     return isinstance(guard.value, (types.FunctionType, types.MethodType, type, staticmethod,

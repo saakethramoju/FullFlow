@@ -13,6 +13,7 @@ import enum
 import functools
 import hashlib
 import math
+import sys
 import types
 import weakref
 
@@ -24,7 +25,7 @@ from fullflow.Engine import shared_arrays
 from fullflow.Engine.expressions import BinaryExpression, ValueReference
 
 from .emit import D, DP, I64, Array, Scalar, Unsupported
-from .reader import LocalDict, LocalList, Super, python_method, runtime
+from .reader import LocalDict, LocalList, Super, _regions, python_method, runtime
 from . import outside
 
 
@@ -80,6 +81,10 @@ class Layout:
         self.written_log = []    # keys in the order they joined ``written``
         self.writes = {}         # key -> how many stores the code has made to it so far
         self.step_log = None     # keys stored to by the step being compiled
+        # Of those, the keys it stores to on every way through it: stored where the code is read
+        # in the stretch the step began in; see ``reader._regions``.
+        self.sure_log = None
+        self.sure_region = None
         self.views = {}          # (id(owner), name) -> OptionalNumber
         # Lookups whose function runs in Python: (id(component), how its inputs are built) -> Outside.
         self.outside = {}
@@ -116,6 +121,8 @@ class Layout:
         self.writes[key] = self.writes.get(key, 0) + 1
         if self.step_log is not None:
             self.step_log.add(key)
+            if self.sure_log is not None and self.sure_region == _regions[-1]:
+                self.sure_log.add(key)
         if key not in self.written:
             self.written.add(key)
             self.written_log.append(key)
@@ -310,7 +317,12 @@ def read_number(value, whole=True):
     return kind in _READ_NUMBERS
 
 
-def item_kinds(value, whole=True, lists=None):
+# How many levels of lists, dictionaries and objects inside one another are read as the code runs.
+_INSIDE = 2
+_NOT_RECORDS = frozenset((str, bytes, type(None), bool, int, float, complex))
+
+
+def item_kinds(value, whole=True, lists=None, depth=0):
     """What each item of a tuple of tables and numbers is, or None for anything else.
 
     Such a tuple is what a component keeps when it works something out once and uses
@@ -359,8 +371,20 @@ def item_kinds(value, whole=True, lists=None):
         elif read_number(item, whole):
             kinds.append(number_kind(item)[0])
         else:
-            kinds.append(("=", lists(item)))
-            continue
+            # A list, a dictionary, a tuple or an object of numbers inside it is read the same
+            # way, a few levels down: a study that makes the whole thing anew for each sample
+            # makes these anew with it.
+            inner = None
+            if depth < _INSIDE:
+                if type(item) is tuple:
+                    inner = item_kinds(item, whole)
+                    inner = None if inner is None else ("tuple", inner)
+                elif type(item) in (list, dict) or (type(item) not in _NOT_RECORDS and plain_record(type(item))):
+                    inner = item_kinds(item, whole, lists, depth + 1)
+            if inner is None:
+                kinds.append(("=", lists(item)))
+                continue
+            kinds.append(inner)
         read = True
     if not read:
         # Nothing in it that code could read as it runs.
@@ -376,8 +400,18 @@ class Field(str):
     __slots__ = ()
 
 
+class Path(tuple):
+    """The way to an item that lies inside an item: the place of each on the way down."""
+
+    __slots__ = ()
+
+
 def item_of(value, index):
-    """``value[index]``, or the attribute of ``value`` that a ``Field`` names."""
+    """``value[index]``, or the attribute of ``value`` that a ``Field`` names; a ``Path`` is followed step by step."""
+    if type(index) is Path:
+        for step in index:
+            value = item_of(value, step)
+        return value
     if type(index) is Field:
         return getattr(value, index)
     return value[index]
@@ -1019,6 +1053,9 @@ class Context:
         self.state_objects = set()
         # Objects made for the reader in place of ones whose numbers are read as the code runs.
         self.stand_ins = {}
+        self._roots = {}                # id(array) -> (the array, where its numbers lie); see ``root_of``
+        self._given = {}                # id(array) -> (an array given to a State or an attribute, the place of that)
+        self._shared = set()            # places of States and attributes that hold one array with another
         self.code = None
 
     def release(self):
@@ -1092,16 +1129,49 @@ class Context:
         for name in ("__defaults__", "__kwdefaults__"):
             value = getattr(function, name, None)
             if value:
-                self._guard(function, name, value)
                 self.source_reads.add((id(function), name))
+                # Found to have other values at the start of a solve, they count as a plain value
+                # that a study changes; see ``default_value``.
+                self.known_reads.add((id(function), name))
+                if self._defaults_read(function, name, value) is None:
+                    self._guard(function, name, value)
+
+    def _defaults_read(self, function, name, value):
+        """What the default values ``function.name`` are, where they are read as the code runs; else None."""
+        key = (id(function), name)
+        if not self.varying or key not in self.varying or key in self.fixed_marks:
+            return None
+        return item_kinds(value, lists=_shallow)
+
+    def default_value(self, reader, function, name, place):
+        """The default value of an argument of ``function``: item ``place`` of its ``__defaults__``,
+        or what its ``__kwdefaults__`` hold under that name.
+
+        Taken as fixed, or read as the code runs once a study was seen to give the function
+        other defaults.
+        """
+        value = getattr(function, name)
+        kinds = self._defaults_read(function, name, value)
+        if kinds is None:
+            return value[place]
+        self._read_as_it_runs((id(function), name))
+        return self.items(reader, function, name, kinds)[place]
 
     def guard_closure(self, cell, value):
         self._guard(cell, "cell_contents", value)
 
     def guard_global(self, namespace, name, value):
         if isinstance(value, (types.ModuleType, types.BuiltinFunctionType)):
-            # Modules and built-in routines are taken as fixed once imported. A function or a
-            # class of the model's own can be written again under its name, as in a notebook.
+            # Modules and built-in routines are taken as fixed where an installed package names
+            # them. A module of the model's own may choose among them under a name, as
+            # ``LAW = math.cos`` does, and a study may give the name another: there it is
+            # assumed to be the one that was read.
+            if _installed_namespace(namespace):
+                return
+            key = (id(namespace), name)
+            if key not in self.guards:
+                self._assume(key, Guard(_Namespace(namespace), name, value, None))
+                self.source_reads.add(key)
             return
         self._guard(_Namespace(namespace), name, value)
 
@@ -1223,7 +1293,11 @@ class Context:
                 self._absent(owner, name)
                 raise
             if isinstance(value, (types.ModuleType, types.BuiltinFunctionType)):
-                # Modules and built-in routines are taken as fixed once imported.
+                # Modules and built-in routines are taken as fixed where an installed package holds
+                # them; a module of the model's own can be given another under the name.
+                if not _installed_namespace(vars(owner)) and (id(owner), name) not in self.guards:
+                    self._assume((id(owner), name), Guard(owner, name, value, None))
+                    self.source_reads.add((id(owner), name))
                 return value
             if isinstance(value, (types.FunctionType, type)):
                 # The module can be given another function or class under the name.
@@ -1245,9 +1319,11 @@ class Context:
                         return self.held(reader, owner, name, value, source=True)
                     break
             if isinstance(value, (types.FunctionType, types.MethodType, type, float, int, str, bytes, bool,
-                                  type(None), np.ndarray, np.generic, tuple)):
+                                  type(None), np.ndarray, np.generic, tuple)) or self._found_again(owner, name, value):
                 # A method asked of the class, or what the class of the class works out: the class
-                # can be given another. Other kinds of values cannot be compared and are taken as fixed.
+                # can be given another. So can it be given another built-in function, partial or
+                # bound method, which is told from the first by which object it is. A value that
+                # is another object each time it is asked for cannot be compared and is taken as fixed.
                 self._guard(owner, name, value)
                 self.source_reads.add((id(owner), name))
             return value
@@ -1316,6 +1392,14 @@ class Context:
                 # A stand-in is another object at every reading, and has nothing of its own
                 # under the name: there the value is asked of the class that holds it.
                 return self.held(reader, klass if id(owner) in self.stand_ins else owner, name, value, source=True)
+            if self._found_again(klass, name, descriptor):
+                # A built-in function, a partial or a bound method that the class holds: the class
+                # can be given another, and the object one of its own.
+                self._no_own(owner, name, instance)
+                key = (id(klass), name)
+                if key not in self.guards:
+                    self._assume(key, Guard(klass, name, descriptor, None))
+                    self.source_reads.add(key)
             return value
         getattr_function = python_method(owner, "__getattr__")
         if getattr_function is not None:
@@ -1329,6 +1413,20 @@ class Context:
             # The model may give the object this name later: ``getattr(self, "limit", None)``.
             self._absent(owner, name)
             raise
+
+    @staticmethod
+    def _found_again(owner, name, value) -> bool:
+        """Whether asking the class ``owner`` for ``name`` once more gives ``value`` again, or what can stand for it."""
+        try:
+            again = getattr(owner, name)
+        except Exception:
+            return False
+        if again is value:
+            return True
+        try:
+            return bool(_same(again, value))
+        except Exception:
+            return False
 
     def _absent(self, owner, name):
         """Assume that ``owner`` still has nothing under ``name``."""
@@ -1440,6 +1538,8 @@ class Context:
             if (slot.kind, slot.shape) != found:
                 raise Unsupported(f"attribute {name} changes type while evaluating")
             self.store_slot(reader, slot, value)
+            if slot.shape:
+                self.gave(slot, value)
             return
         current = self.known_values.get(key, getattr(owner, name, _MISSING))
         if slot is None and not runtime(value) and _same(current, value):
@@ -1528,6 +1628,7 @@ class Context:
             tangent = b.gep(tangents, [I64(slot.offset * code.width)]) if slot.offset else tangents
         array = Array(slot.kind, slot.shape, where, tangent, readonly=slot.buffer not in ("values", "work"))
         if slot.shape:
+            self._roots[id(array)] = (array, (id(slot.owner), slot.name))
             return array
         scalar = code.load(array, 0)
         scalar.numpy = False
@@ -1560,6 +1661,8 @@ class Context:
         if found != (slot.kind, slot.shape):
             raise Unsupported("a State changes type while evaluating")
         self.store_slot(reader, slot, value)
+        if slot.shape:
+            self.gave(slot, value)
 
     def store_slot(self, reader, slot, value):
         code = reader.code
@@ -1661,14 +1764,79 @@ class Context:
         return value
 
     # ---- Arrays --------------------------------------------------------------------------
+    # ---- Arrays that two hold -------------------------------------------------------------
+    # In Python a State that is given an array holds that very array: what is written into it
+    # afterwards, through the name it was made under or through the State, is seen through
+    # both. The code keeps a State's numbers in a place of their own, so the two would part.
+    # Each array is therefore followed to where its numbers lie (``root_of``): the place of
+    # a State or an attribute, or the array itself where the code made it. An array that was
+    # given away may no longer be written into, and neither may the place of a State while a
+    # name still stands for the array it was given, or while another State holds the same
+    # array: such code is left to Python.
     def note_view(self, base, view):
-        pass
+        self._roots[id(view)] = (view, self.root_of(base))
+
+    def note_joined(self, joined, arrays):
+        """``joined`` is one of ``arrays``, whichever way the code took."""
+        roots = []
+        for array in arrays:
+            root = self.root_of(array)
+            if not any(root is other for other in roots):
+                roots.append(root)
+        if len(roots) == 1 and (isinstance(roots[0], tuple) or roots[0] is _SEVERAL):
+            self._roots[id(joined)] = (joined, roots[0])
+        elif len(roots) > 1 and any(isinstance(root, tuple) or root is _SEVERAL or self.was_given(root)
+                                    for root in roots):
+            self._roots[id(joined)] = (joined, _SEVERAL)
+
+    def root_of(self, array):
+        """Where the numbers of ``array`` lie: (id(owner), name) of a State's or an attribute's place,
+        ``_SEVERAL`` where the way the code took decides, else the array itself."""
+        found = self._roots.get(id(array))
+        if found is not None and found[0] is array:
+            return found[1]
+        return array
+
+    def was_given(self, array) -> bool:
+        """Whether a State or an attribute was given ``array`` and may still hold it."""
+        found = self._given.get(id(array))
+        return found is not None and found[0] is array
+
+    def gave(self, slot, value):
+        """The State or the attribute of ``slot`` was given the array ``value``."""
+        key = (id(slot.owner), slot.name)
+        root = self.root_of(value)
+        # It no longer holds what it was given before.
+        for place in [place for place, entry in self._given.items() if entry[1] == key]:
+            del self._given[place]
+        if isinstance(root, tuple) or root is _SEVERAL:
+            if root != key:
+                # The array of another State or attribute: the two hold one array from here on.
+                self._shared.add(key)
+                self._shared.add(root)
+            return
+        known = self._given.get(id(root))
+        if known is not None and known[0] is root and known[1] != key:
+            self._shared.update((key, known[1]))
+        self._given[id(root)] = (root, key)
 
     def may_overlap(self, a, b):
         return a.pointer is b.pointer
 
     def wrote_array(self, reader, array):
         self.array_writes += 1
+        if not self._given and not self._shared:
+            return
+        root = self.root_of(array)
+        if root is _SEVERAL or (isinstance(root, tuple) and root in self._shared) or _SEVERAL in self._shared:
+            raise Unsupported("writing into an array that two States hold, or a State and an attribute")
+        if isinstance(root, tuple):
+            for held, key in self._given.values():
+                if key == root and reader.names(held):
+                    raise Unsupported("writing into the array of a State while a name of the function "
+                                      "stands for the array it was given")
+        elif self.was_given(root):
+            raise Unsupported("changing an array after it was given to a State or kept as an attribute")
 
     def constant_array(self, reader, value):
         """A read-only array whose data stay in the NumPy array."""
@@ -1722,26 +1890,35 @@ class Context:
         key = (id(owner), name, "items")
         if key not in self.guards:
             self._assume(key, Guard(ItemKinds(owner, name), "kinds", kinds, None))
+        return self._items(reader, owner, name, kinds, None, getattr(owner, name))
+
+    def _items(self, reader, owner, name, kinds, way, held):
+        """``items`` for what lies at ``way`` inside ``owner.name``, which is ``held``; None for ``owner.name`` itself."""
         if kinds[0] == "list":
             places, each, make = range(len(kinds[1])), kinds[1], list
         elif kinds[0] == "dict":
             places, each, make = kinds[1], kinds[2], lambda items: dict(zip(kinds[1], items))
         elif kinds[0] == "object":
-            places, each, make = kinds[2], kinds[3], lambda items: self._stand_in(getattr(owner, name), kinds[2], items)
+            places, each, make = kinds[2], kinds[3], lambda items: self._stand_in(held, kinds[2], items)
+        elif kinds[0] == "tuple":
+            places, each, make = range(len(kinds[1])), kinds[1], tuple
         else:
             places, each, make = range(len(kinds)), kinds, tuple
         found = []
         views = self.layout.views
-        held = None
-        for index, kind in zip(places, each):
+        for place, kind in zip(places, each):
+            index = place if way is None else Path(way + (place,))
             if kind == "table":
                 found.append(self.table(reader, owner, name, index))
                 continue
-            if type(kind) is tuple:
+            if type(kind) is tuple and kind[0] == "=":
                 # Neither a table nor a number: as it is, and assumed with the kinds.
-                if held is None:
-                    held = getattr(owner, name)
-                found.append(item_of(held, index))
+                found.append(item_of(held, place))
+                continue
+            if type(kind) is tuple:
+                # A list, a dictionary, a tuple or an object inside: read in its turn.
+                found.append(self._items(reader, owner, name, kind, (place,) if way is None else way + (place,),
+                                         item_of(held, place)))
                 continue
             view = views.get((id(owner), name, index))
             if view is None:
@@ -1901,6 +2078,36 @@ def _changes_between_steps(guard):
         return (kind.set_transient_context is not Component.set_transient_context
                 or any(hasattr(kind, name) for name in ("apply_commands", "commit_commands", "clear_command_pending")))
     return False
+
+
+# Where the numbers of an array lie that is one array on one way through the code and another on another.
+_SEVERAL = "several"
+
+_NAMESPACES = {}
+
+
+def _installed_namespace(namespace) -> bool:
+    """Whether ``namespace`` holds the names of a module of an installed package, or of Python itself."""
+    key = id(namespace)
+    found = _NAMESPACES.get(key)
+    if found is None or found[0] is not namespace:
+        from .reader import _is_installed
+
+        filename = namespace.get("__file__")
+        if isinstance(filename, str):
+            installed = _is_installed(filename)
+        else:
+            # Modules written in C have no file of Python code; a script, a notebook and a
+            # module made as the program runs are the model's own.
+            name = namespace.get("__name__")
+            module = sys.modules.get(name) if isinstance(name, str) else None
+            installed = module is not None and name != "__main__" and (
+                name in sys.builtin_module_names or isinstance(getattr(module, "__file__", None), str)
+                and _is_installed(module.__file__))
+        if len(_NAMESPACES) > 4096:
+            _NAMESPACES.clear()
+        found = _NAMESPACES[key] = (namespace, installed)
+    return found[1]
 
 
 class _Namespace:

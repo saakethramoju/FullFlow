@@ -213,7 +213,7 @@ class ConsistencySolver:
         from fullflow.Engine import runtime
         from fullflow.Engine.newton import JacobianModel, NewtonFailure, newton_solve
 
-        if (not variables or not (runtime.SCHEDULED and runtime.COMPILED)
+        if (not variables or not runtime.compiling()
                 or cache.__dict__.get("_engine_suspended")):
             return None
         entry = cache.__dict__.get("_compiled_transient")
@@ -367,7 +367,7 @@ class ConsistencySolver:
         """
         from fullflow.Engine import runtime
 
-        if not (runtime.SCHEDULED and runtime.COMPILED) or cache.__dict__.get("_engine_suspended"):
+        if not runtime.compiling() or cache.__dict__.get("_engine_suspended"):
             return None
         from fullflow.Engine.compiler import jit
 

@@ -26,9 +26,10 @@ import warnings
 import numpy as np
 from llvmlite import ir
 
-from .emit import D, DP, I1, I32, I64, Array, Scalar, Unsupported
+from .emit import TWO_KINDS, D, DP, I1, I32, I64, Array, Scalar, Unsupported, kinds_of, of_two_kinds
 from .context import _same, followed, one_of_many, pin, value_kind
-from .reader import OPAQUE, LocalDict, LocalList, Unbound, _is_installed, change, contains_runtime, runtime
+from .reader import (OPAQUE, LocalDict, LocalList, LocalOnce, LocalView, Unbound, _is_installed, change,
+                     contains_runtime, runtime)
 from .reader import _regions
 
 
@@ -63,6 +64,23 @@ def plain(value, depth=0):
     return False
 
 
+def _written(value, name):
+    """The function that a class of the model's own wrote for ``type(value).name``; None for a built-in
+    one and for one of an installed package, which Python may call itself."""
+    function = python_method(value, name)
+    if function is None or _is_installed(function.__code__.co_filename):
+        return None
+    return function
+
+
+def _falls_through(value, name) -> bool:
+    """Whether ``type(value).name`` is the one that ``object`` gives every class."""
+    for klass in type(value).__mro__:
+        if name in klass.__dict__:
+            return klass is object
+    return True
+
+
 def python_method(value, name):
     """The Python function behind ``type(value).name``, or None if it is built in."""
     for klass in type(value).__mro__:
@@ -82,6 +100,13 @@ def seen_type(value):
     if kind is LocalDict:
         return dict
     return kind
+
+
+# What ``Library._asked`` gives where no class answers a comparison itself.
+_NO_ANSWER = object()
+
+# A number of Python's of each kind a runtime number may be.
+_OF_KIND = {"b": True, "i": 1, "f": 1.0}
 
 
 def representative(value):
@@ -258,6 +283,7 @@ class Library:
         self.fresh = {}                 # id -> fixed arrays the code made itself, which nothing else holds
         self._ufunc_kinds = {}          # (ufunc, kinds of its operands) -> the kind NumPy gives, None for another
         self._iterators = {}            # id -> (an iterator the code made with ``iter``, the region it was made in)
+        self._made = {}                 # id -> (an object the code made by calling its class, the region it was made in)
         self._register()
 
     def mark_fresh(self, result, *sources):
@@ -448,15 +474,17 @@ class Library:
         h[list] = lambda r, a, k: LocalList(r.iterate(a[0]) if a else [])
         h[tuple] = lambda r, a, k: tuple(r.iterate(a[0]) if a else ())
         h[dict] = self.builtin_dict
-        h[reversed] = lambda r, a, k: LocalList(reversed(r.iterate(a[0])))
+        h[reversed] = self.builtin_reversed
         h[sorted] = self.builtin_sorted
         h[divmod] = lambda r, a, k: (r.binary(ast.FloorDiv, a[0], a[1]), r.binary(ast.Mod, a[0], a[1]))
         h[pow] = self.builtin_pow
         h[id] = self.builtin_id
         h[callable] = lambda r, a, k: callable(a[0]) if not runtime(a[0]) else False
-        h[repr] = lambda r, a, k: OPAQUE if contains_runtime(a[0]) else repr(a[0])
-        h[str] = lambda r, a, k: OPAQUE if a and contains_runtime(a[0]) else str(*a)
-        h[format] = lambda r, a, k: OPAQUE if contains_runtime(a) else format(*a)
+        h[repr] = lambda r, a, k: self.text_of(r, a[0], "repr")
+        h[str] = lambda r, a, k: self.text_of(r, a[0], "str") if len(a) == 1 and not k else (
+            OPAQUE if contains_runtime((a, k)) else str(*a, **k))
+        h[format] = lambda r, a, k: self.formatted(r, *a) if 1 <= len(a) <= 2 and not k else (
+            OPAQUE if contains_runtime((a, k)) else format(*a, **k))
         h[iter] = self.builtin_iter
         h[next] = self.builtin_next
         h[map] = self.builtin_map
@@ -1162,8 +1190,8 @@ class Library:
         negate = function(0, (1,))
         return self.contains(reader, left, right, negate)
 
-    def compare_values(self, reader, function, left, right):
-        """Comparison following Python's protocol, for runtime or object operands."""
+    def _asked(self, reader, function, left, right):
+        """What the classes of ``left`` and ``right`` answer to the comparison themselves; ``_NO_ANSWER`` when neither does."""
         for owner, other, name in ((left, right, _COMPARE_NAMES[function][0]),
                                    (right, left, _COMPARE_NAMES[function][1])):
             if runtime(owner) or plain(owner):
@@ -1180,6 +1208,29 @@ class Library:
             result = reader.inline(method, [owner, other], {})
             if result is not NotImplemented:
                 return result
+        return _NO_ANSWER
+
+    @staticmethod
+    def _compares_itself(value) -> bool:
+        """Whether ``value`` is an object of a class that writes a comparison of its own in Python.
+
+        A State and anything that gives an array are read for their values, and a number
+        of a class made from float or int compares as that number.
+        """
+        if runtime(value) or plain(value) or isinstance(value, (bool, int, float, complex, np.generic, list, tuple)):
+            return False
+        kind = type(value)
+        if getattr(kind, "_fullflow_state_like", False) or getattr(kind, "_fullflow_state_array", False) \
+                or python_method(value, "__array__") is not None:
+            return False
+        return any(python_method(value, name) is not None
+                   for name in ("__lt__", "__le__", "__gt__", "__ge__", "__eq__", "__ne__"))
+
+    def compare_values(self, reader, function, left, right):
+        """Comparison following Python's protocol, for runtime or object operands."""
+        found = self._asked(reader, function, left, right)
+        if found is not _NO_ANSWER:
+            return found
         if not contains_runtime(left) and not contains_runtime(right):
             if plain(left) and plain(right):
                 return function(left, right)
@@ -1262,6 +1313,18 @@ class Library:
             if symbol in ("==", "!="):
                 return symbol == "!="
             raise TypeError("comparison with None")
+        if self._compares_itself(left) or self._compares_itself(right):
+            # Python asks the class that writes the comparison, not the number the object
+            # would give as a float: the two need not say the same.
+            found = self._asked(reader, _SYMBOL_OPERATOR[symbol], left, right)
+            if found is not _NO_ANSWER:
+                return found
+            if contains_runtime((left, right)):
+                if symbol in ("==", "!="):
+                    # Neither says when the two are equal: they are not the same object.
+                    return symbol == "!="
+                raise TypeError(f"'{symbol}' not supported between instances of "
+                                f"'{type(left).__name__}' and '{type(right).__name__}'")
         left = self.value_of(reader, left)
         right = self.value_of(reader, right)
         if not runtime(left) and not runtime(right) and not contains_runtime((left, right)):
@@ -1272,7 +1335,8 @@ class Library:
                                     [left, right], dtype="b")
         if isinstance(left, (list, tuple)) or isinstance(right, (list, tuple)):
             if symbol in ("==", "!=") and isinstance(left, (list, tuple)) and isinstance(right, (list, tuple)):
-                if len(left) != len(right):
+                if len(left) != len(right) or isinstance(left, tuple) != isinstance(right, tuple):
+                    # A tuple is never equal to a list, whatever the two hold.
                     return symbol == "!="
                 result = True
                 for a, c in zip(left, right):
@@ -1374,8 +1438,22 @@ class Library:
             # Made now where no code of the model's own runs to make it.
             if (cls.__init__ is object.__init__ or not isinstance(cls.__init__, types.FunctionType)) \
                     and not isinstance(cls.__new__, types.FunctionType) and cls is not np.ndarray:
-                return cls(*args, **kwargs)
+                made = cls(*args, **kwargs)
+                if len(self._made) > 4096:
+                    self._made.clear()
+                # Kept with the region it was made in; see ``reader._regions``.
+                self._made[id(made)] = (made, reader_region())
+                return made
         raise Unsupported(f"creating a {cls.__name__} while evaluating")
+
+    def made_elsewhere(self, owner) -> bool:
+        """Whether the function made the object ``owner`` in another stretch of code than the one being read.
+
+        What is given to it here would be given at every evaluation that gets here and
+        stay with it at those that do not: the object is made once, when the code is read.
+        """
+        made = self._made.get(id(owner))
+        return made is not None and made[0] is owner and made[1] != reader_region()
 
     def known_method(self, reader, owner, name, args, kwargs):
         if isinstance(owner, LocalList):
@@ -1415,9 +1493,9 @@ class Library:
                 if name == "update":
                     owner.update(*args, **kwargs)
                     return None
-                result = getattr(owner, name)(*args, **kwargs)
                 if name in ("keys", "values", "items"):
-                    return LocalList(result)
+                    return LocalView(owner, name)
+                result = getattr(owner, name)(*args, **kwargs)
                 if name == "copy":
                     return LocalDict(result)
                 return result
@@ -1555,6 +1633,10 @@ class Library:
                 if isinstance(owner, dict) and not plain(index) and (
                         _own_equality(index) or any(_own_equality(key) for key in owner if not plain(key))):
                     raise Unsupported("looking in a dictionary for an object that says itself what it is equal to")
+                if isinstance(owner, dict) and getattr(type(owner), "__missing__", None) is not None \
+                        and not dict.__contains__(owner, index):
+                    # A defaultdict would put the key in, here and now and on every way.
+                    self.context.refuse(owner, f"reading a key that a {type(owner).__name__} puts in when it is read")
                 return owner[index]
             if isinstance(owner, np.ndarray) and owner.dtype.hasobject:
                 if not contains_runtime(index) and plain(index):
@@ -1820,6 +1902,8 @@ class Library:
     def items(self, reader, value):
         if isinstance(value, (list, tuple, LocalList)):
             return list(value)
+        if type(value) is LocalOnce:
+            return list(value.take())
         if isinstance(value, (dict, LocalDict)):
             return list(value)
         if isinstance(value, (range, set, frozenset, str, bytes, np.ndarray, type({}.items()),
@@ -1937,7 +2021,16 @@ class Library:
         return None
 
     def harmless_context(self, manager):
-        return isinstance(manager, np.errstate) or type(manager).__name__ in ("catch_warnings", "suppress")
+        if isinstance(manager, np.errstate):
+            # Harmless while it does not make NumPy raise: that is an error in Python where the
+            # code would give NaN and go on. What it sets is asked of NumPy itself.
+            try:
+                with manager:
+                    state = np.geterr()
+            except Exception:
+                return False
+            return not any(state.get(kind) in ("raise", "call") for kind in ("divide", "over", "under", "invalid"))
+        return type(manager).__name__ == "catch_warnings" and type(manager).__module__ == "warnings"
 
     # ---- Builtins -----------------------------------------------------------------------
     def builtin_abs(self, reader, args, kwargs):
@@ -1951,6 +2044,13 @@ class Library:
             if function is None:
                 raise Unsupported("abs of an object")
             return reader.inline(function, [value], {})
+        if of_two_kinds(value):
+            if value.kind != "f" or value.numpy:
+                raise Unsupported(f"abs of {TWO_KINDS}")
+            result = reader.code.unary("fabs", value)
+            kinds = frozenset("i" if kind == "b" else kind for kind in value.mixed)
+            result.mixed = kinds if len(kinds) > 1 else None
+            return result
         if value.kind == "f":
             return reader.code.unary("fabs", value)
         if value.numpy:
@@ -1995,6 +2095,9 @@ class Library:
         if x.kind != y.kind and "f" not in (x.kind, y.kind):
             x, y = code.as_int(x), code.as_int(y)
         result = code.select(reader.truth(condition), x, y)
+        # Python gives the one or the other as it is: of the kind that one has.
+        kinds = kinds_of(a) | kinds_of(c)
+        result.mixed = kinds if len(kinds) > 1 else None
         return result
 
     def builtin_float(self, reader, args, kwargs):
@@ -2087,11 +2190,15 @@ class Library:
         if self.runtime_range(iterable) is not None and start == 0:
             if isinstance(iterable, _RuntimeRange) or (isinstance(iterable, Array) and iterable.shape[0] > 8):
                 return _RuntimeEnumerate(iterable)
-        return LocalList(enumerate(reader.iterate(iterable), start))
+        return LocalOnce(lambda: enumerate(reader.lazily(iterable), start))
 
     def builtin_zip(self, reader, args, kwargs):
-        lists = [reader.iterate(a) for a in args]
-        return LocalList(zip(*lists, **kwargs))
+        return LocalOnce(lambda: zip(*[reader.lazily(a) for a in args], **kwargs))
+
+    def builtin_reversed(self, reader, args, kwargs):
+        if type(args[0]) is LocalOnce:
+            raise TypeError(f"'{type(args[0]).__name__}' object is not reversible")
+        return LocalOnce(lambda: list(reversed(reader.iterate(args[0]))))
 
     def builtin_sum(self, reader, args, kwargs):
         total = args[1] if len(args) > 1 else kwargs.get("start", 0)
@@ -2207,6 +2314,13 @@ class Library:
     def builtin_isinstance(self, reader, args, kwargs):
         value, kind = args
         if runtime(value):
+            if of_two_kinds(value):
+                # Python answers for the kind it holds on the way it took. The answer is the same
+                # for all of them where none of the kinds asked for is a number's.
+                answers = {isinstance(_OF_KIND[letter], kind) for letter in value.mixed}
+                if len(answers) > 1:
+                    raise Unsupported(f"the kind of {TWO_KINDS}")
+                return answers.pop()
             return isinstance(representative(value), kind)
         return isinstance(value, kind)
 
@@ -2214,6 +2328,8 @@ class Library:
         if len(args) != 1:
             raise Unsupported("type() with three arguments")
         if runtime(args[0]):
+            if of_two_kinds(args[0]):
+                raise Unsupported(f"the kind of {TWO_KINDS}")
             return type(representative(args[0]))
         return seen_type(args[0])
 
@@ -2584,10 +2700,70 @@ class Library:
         items = reader.iterate(args[0])
         if contains_runtime(items):
             raise Unsupported("sorting runtime values")
-        return LocalList(sorted(items, **kwargs))
+        named = dict(kwargs)
+        key, reverse = named.pop("key", None), named.pop("reverse", False)
+        if named:
+            raise TypeError(f"sort() got an unexpected keyword argument '{next(iter(named))}'")
+        if runtime(reverse):
+            raise Unsupported("sorting in an order that a value of the solve decides")
+        # What each item is sorted by is worked out by the reader, so that what a function of the
+        # model's own reads for it is followed: Python's own ``sorted`` would call it unseen.
+        keys = items if key is None else [reader.call(key, [item]) for item in items]
+        if contains_runtime(keys):
+            raise Unsupported("sorting by values of the solve")
+        if not plain(keys):
+            raise Unsupported("sorting objects, which say themselves which of two comes first")
+        order = sorted(range(len(items)), key=keys.__getitem__, reverse=bool(reverse))
+        return LocalList(items[place] for place in order)
+
+    def text_of(self, reader, value, how="str"):
+        """``str(value)`` or ``repr(value)``.
+
+        A ``__str__`` or a ``__repr__`` that a class of the model's own writes is read by
+        the reader, so that what it reads is followed; Python calling it would not be seen.
+        """
+        if contains_runtime(value):
+            return OPAQUE
+        if not plain(value):
+            for name in (("__str__", "__repr__") if how == "str" else ("__repr__",)):
+                function = _written(value, name)
+                if function is not None:
+                    text = reader.inline(function, [value], {})
+                    if contains_runtime(text):
+                        return OPAQUE
+                    if type(text) is not str:
+                        raise TypeError(f"{name} returned non-string (type {type(text).__name__})")
+                    return text
+                if name == "__str__" and not _falls_through(value, "__str__"):
+                    break
+            if isinstance(value, (list, tuple, dict, set, frozenset)) and any(
+                    _written(item, "__repr__") is not None
+                    for item in (list(value.values()) + list(value) if isinstance(value, dict) else value)):
+                raise Unsupported("the text of a list of objects that write their own")
+        return str(value) if how == "str" else repr(value)
+
+    def formatted(self, reader, value, spec=""):
+        """``format(value, spec)``, with a ``__format__`` of the model's own read as ``text_of`` reads ``__str__``."""
+        if contains_runtime(value) or contains_runtime(spec):
+            return OPAQUE
+        if value is OPAQUE or spec is OPAQUE:
+            return OPAQUE
+        if not plain(value):
+            function = _written(value, "__format__")
+            if function is not None:
+                text = reader.inline(function, [value, spec], {})
+                if contains_runtime(text):
+                    return OPAQUE
+                if type(text) is not str:
+                    raise TypeError(f"__format__ must return a str, not {type(text).__name__}")
+                return text
+            if _falls_through(value, "__format__") and spec == "":
+                # ``object.__format__`` gives ``str(value)``.
+                return self.text_of(reader, value, "str")
+        return format(value, spec)
 
     def builtin_iter(self, reader, args, kwargs):
-        found = iter(reader.iterate(args[0]))
+        found = iter(reader.lazily(args[0]))
         if len(self._iterators) > 4096:
             self._iterators.clear()
         # Kept with the region it was made in; see ``reader._regions``.
@@ -2614,19 +2790,21 @@ class Library:
 
     def builtin_map(self, reader, args, kwargs):
         function = args[0]
-        lists = [reader.iterate(a) for a in args[1:]]
-        return LocalList(reader.call(function, list(items)) for items in zip(*lists))
+        return LocalOnce(lambda: (reader.call(function, list(items))
+                                  for items in zip(*[reader.lazily(a) for a in args[1:]])))
 
     def builtin_filter(self, reader, args, kwargs):
-        function, items = args[0], reader.iterate(args[1])
-        result = LocalList()
-        for item in items:
-            keep = reader.boolean(item if function is None else reader.call(function, [item]))
-            if runtime(keep):
-                raise Unsupported("filter on runtime values")
-            if keep:
-                result.append(item)
-        return result
+        function = args[0]
+
+        def kept():
+            for item in reader.lazily(args[1]):
+                keep = reader.boolean(item if function is None else reader.call(function, [item]))
+                if runtime(keep):
+                    raise Unsupported("filter on runtime values")
+                if keep:
+                    yield item
+
+        return LocalOnce(kept)
 
     # ---- NumPy constructors ----------------------------------------------------------
     @staticmethod
