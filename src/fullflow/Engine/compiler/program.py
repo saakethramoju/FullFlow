@@ -13,7 +13,7 @@ from contextlib import contextmanager
 import numpy as np
 
 from . import background, cache, jit
-from .context import Context, Layout, _Namespace
+from .context import Context, Layout, _Namespace, number_kind, put, value_kind
 from .emit import DP, I32, I64, Array, Emitter, Scalar, Unsupported, scrap
 from .library import Library
 from .reader import Reader, _regions, describe
@@ -253,9 +253,10 @@ class CompiledTransient:
         # the buffers are ahead. A step in Python is then given what it reads from the buffers
         # and watched, to see that it reads and writes what its trace showed; see ``_watched_step``.
         self._watched = False       # whether the compiled code that runs now is ahead of the network
+        self._stopped = None        # a KeyboardInterrupt or the like that a step in Python met inside the code
+        self._holding = None        # what the steps in Python hold, while the code that runs now is ahead; see ``_hold``
         self.missed = None          # (step, what it read, what it wrote) beyond its trace, for a new order
         self.unwatched = None       # why the step loop cannot take this code after all
-        self._kept = None           # what the steps in Python hold that can change where it lies; see ``_memory``
         self._watch = {}            # step index -> (what it may read, what it may write, the slots it is given)
         self._has_run = False       # whether the code ran,
         self._again = False         # and whether a solve started after that: the code is run again
@@ -730,18 +731,41 @@ class CompiledTransient:
             # A step loop takes its steps on the buffers, and rows asked for at another time
             # than the network's are part of such steps: the buffers are ahead of the network,
             # and a component that runs in Python is watched; see ``_watched_step``.
-            from fullflow.Engine import trace
+            return self._watched_call(function)
+        status = self._timed_call(function)
+        if self._stopped is not None:
+            self._go_on()
+        return status
 
-            self._watched = True
-            trace.watch_on()
-            trace.follow_components()
-            try:
-                return self._timed_call(function)
-            finally:
-                trace.unfollow_components()
-                trace.watch_off()
-                self._watched = False
-        return self._timed_call(function)
+    def _watched_call(self, function):
+        """``_call`` while the buffers are ahead of the network: the status, not 0 where the call cannot count."""
+        from fullflow.Engine import trace
+
+        held = self._holding = self._hold()
+        self._watched = True
+        trace.watch_on()
+        trace.follow_components()
+        try:
+            status = self._timed_call(function)
+        finally:
+            trace.unfollow_components()
+            trace.watch_off()
+            self._watched = False
+            self._holding = None
+            kept = self._let_go(held)
+        if self._stopped is not None:
+            self._go_on()
+        if not kept and not status:
+            # A component in Python changed what it holds from one call to the next: what
+            # the code worked out is not to be kept, and Python takes it from here.
+            self.python_error = _Missed(self.unwatched)
+            return 1
+        return status
+
+    def _go_on(self):
+        """Let an interrupt that a component in Python met go on its way, now that the code has returned."""
+        error, self._stopped = self._stopped, None
+        raise error
 
     def _timed_call(self, function):
         if self.quick:
@@ -1100,10 +1124,14 @@ class CompiledTransient:
         for component in self._step_components(index):
             reads |= self.program.trace.reads.get(id(component), set())
             writes |= self.program.trace.writes.get(id(component), set())
+        # An attribute a component both reads and writes is its own persistent data, not an
+        # input: also where one evaluation showed the read and another the write.
+        reads = {item for item in reads if not (type(item) is Attribute and item in writes)}
         # Slots are given out in the order they are asked for, and a set of States comes in
         # another order at every run of a script: the code would differ from run to run.
         reads, writes = self._in_network_order(reads), self._in_network_order(writes)
         read_keys, write_slots = [], []
+        widened = self.cache.__dict__.get("_widened") or ()
         for item in reads:
             if type(item) is Attribute:
                 owner = item._owner()
@@ -1123,7 +1151,12 @@ class CompiledTransient:
             found = value_kind(getattr(owner, name, None))
             if found is None:
                 continue
+            if found[0] != "f" and (id(owner), name) in widened:
+                # Seen to get a fraction where it held a whole number or a truth value: a float from here on.
+                found = ("f", found[1])
             slot = self.layout.slot(owner, name, *found)
+            if slot.kind == "f":
+                self.layout.any_number.add((id(owner), name))
             self.layout.write(slot)
             write_slots.append(slot)
         self.python_io[index] = (tuple(read_keys), tuple(write_slots))
@@ -1273,8 +1306,13 @@ class CompiledTransient:
             else:
                 self._python_step_values(index)
             return 0
-        except BaseException as error:  # noqa: BLE001 - reported by evaluating in Python
+        except Exception as error:  # noqa: BLE001 - reported by evaluating in Python
             self.python_error = error
+            return 1
+        except BaseException as error:  # noqa: BLE001
+            # Ctrl-C, or an exit: it cannot pass through the code that called, which stops with a
+            # status, and goes on its way when that has returned (``_go_on``).
+            self.python_error = self._stopped = error
             return 1
         finally:
             self._in_python -= 1
@@ -1299,10 +1337,39 @@ class CompiledTransient:
             self.layout.scatter(self.buffers, [(id(slot.owner), slot.name) for slot in loose])
         self.steps[index][0]()
         _, writes = self.python_io[index]
+        self._same_kinds(index, writes)
         self.layout.gather_slots(self.buffers, writes)
         # A step in Python can also give another value to what the code reads as it runs.
         self.layout.gather_slots(self.buffers, self._read_as_it_runs())
         self.layout.gather_slots(self.buffers, loose)
+
+    def _same_kinds(self, index, slots):
+        """Stop with ``_Missed`` where step ``index`` gave a number of another kind than its slot holds.
+
+        The code was made for a float, a whole number, a truth value or an array of
+        one shape. A float slot takes a whole number or a truth value as the float
+        it equals. A component that gives a fraction where it gave a whole number
+        or a truth value when the code was made needs new code, which holds a
+        float there from then on: this code is out of date, and Python takes the point.
+        """
+        other = None
+        for slot in slots:
+            value = getattr(slot.owner, slot.name, None)
+            if slot.shape:
+                found = value_kind(value)
+                if found is not None and found[1] == slot.shape and (slot.kind == "f" or found[0] == slot.kind):
+                    continue
+            else:
+                found = number_kind(value)
+                if found is not None and not found[1] and (slot.kind == "f" or found[0] == slot.kind):
+                    continue
+            if found is not None:
+                self.cache.__dict__.setdefault("_widened", {})[(id(slot.owner), slot.name)] = slot.owner
+            other = other or slot
+        if other is not None:
+            self.stale = True
+            name = ", ".join(component.name for component in self._step_components(index))
+            raise _Missed(f"{name} gave {other.name.lstrip('_')} a value of another kind than before")
 
     # ---- Steps in Python while the buffers are ahead ------------------------------------------
     def _adrift(self):
@@ -1325,9 +1392,6 @@ class CompiledTransient:
         """
         if not (self.python_steps or self.load_steps):
             return None
-        if self._kept is not None:
-            # Steps on the buffers that were not kept: what the steps in Python hold is put back.
-            self.memory_kept()
         if self.unwatched is not None:
             return self.unwatched
         if self.missed is not None:
@@ -1354,9 +1418,10 @@ class CompiledTransient:
             if trace.rate_reads.get(id(component)):
                 return f"{component.name} runs in Python and reads a rate of change"
             numbers = {(id(slot.owner), slot.name) for slot in self.python_io[index][1]}
-            if any(key[1] == "_value" and key not in numbers for key in self.python_writes[index]):
-                # The loop keeps what every State held at the step before, and it keeps numbers.
-                return f"{component.name} runs in Python and gives a State what is not a number"
+            if any(key not in numbers for key in self.python_writes[index]):
+                # The loop keeps numbers: what every State held at the step before, what a full
+                # history holds of every step, and what is put back when a step is not kept.
+                return f"{component.name} runs in Python and gives a State or itself what is not a number"
             for item in trace.reads.get(id(component), ()):
                 if type(item) is not Attribute:
                     continue
@@ -1377,85 +1442,207 @@ class CompiledTransient:
         return None
 
     def kept_fixed(self):
-        """Whether the steps taken on the buffers can be kept, as far as the steps in Python go.
+        """Whether the steps in Python left alone what the code took as fixed, where a stretch of steps ends.
 
         A component that runs in Python can give another number to an object of the
-        model's own at any call, and nothing shows it. Code that took that number
-        as fixed has then worked with the old one: the steps are not kept, Python
-        takes the next one, and finds what changed. Nor are they kept where such a
-        component changed what it holds from one call to the next; see ``_memory``.
+        model's own, to a module or to a class at any call, and nothing shows it. Code
+        that took that number as fixed has then worked with the old one: the stretch
+        is not kept, Python takes the next step, and finds what changed.
         """
-        if not (self.python_steps or self.load_steps):
-            return True
-        return self.memory_kept() and self.assumptions_hold(True)
+        return not self.python_steps or self.assumptions_hold(True)
 
-    def _memory(self):
-        """[(owner, name, a copy)] of what the steps in Python read that can be changed where it lies.
+    def _hold(self):
+        """Before a call into code that is ahead of the network: (the arrays, everything else) the steps in Python hold.
 
-        A list a component appends to, an array it writes into, an object it
-        changes: what it remembers from one call to the next, if it does change
-        them. The solver's own steps put such things back when a step is not
-        kept. A step loop keeps its numbers in the buffers, where Python's memory
-        is not. So a copy is taken before the first watched call, and compared
-        when the steps end (``memory_kept``).
+        A list a component appends to, an array it writes into, an object of its
+        own that it changes: what it remembers from one call to the next, if it
+        does change them. The solver's own steps put such things back when a step
+        is not kept. A step loop keeps its numbers in the buffers, where Python's
+        memory is not. So no array can be written to while the code runs, and
+        everything else is copied here and compared after every call of such a
+        component (``_as_held``). The numbers a component gives itself are not
+        among what changes: the buffers hold them, and each call leaves the
+        component as it found it.
         """
-        from fullflow.Engine.trace import Attribute
-        from fullflow.Solvers.linearization.checkpoints import _ATOMIC, _copy
-        from fullflow.System.Component import Component
-        from fullflow.System.State import State, is_state_like
+        from fullflow.Solvers.linearization.checkpoints import captured
 
-        slots, trace = self.layout.slots, self.program.trace
-        kept, seen = [], set()
-        for index in self.python_steps:
-            for component in self._step_components(index):
-                for item in trace.reads.get(id(component), ()):
-                    if type(item) is Attribute:
-                        owner, name = item._owner(), item.name
-                    elif isinstance(item, State) and item._expr is None:
-                        owner, name = item, "_value"
-                    else:
-                        continue
-                    if owner is None or (id(owner), name) in slots or (id(owner), name) in seen:
-                        continue
-                    seen.add((id(owner), name))
-                    value = getattr(owner, name, None)
-                    if type(value) in _ATOMIC or isinstance(value, (Component, type)) or is_state_like(value) \
-                            or callable(value):
-                        continue
-                    try:
-                        kept.append((owner, name, _copy(value)))
-                    except Exception:
-                        # What cannot be copied cannot be put back: the step loop does without this model.
-                        self.unwatched = (f"{component.name} runs in Python and holds, as {name}, "
-                                          "what cannot be copied")
-        return kept
+        roots = self.__dict__.get("_python_components")
+        if roots is None:
+            roots = self._python_components = [component for index in sorted(self.python_steps)
+                                               for component in self._step_components(index)]
+        arrays = []
+        try:
+            attributes = captured(getattr(self.cache, "network", None), arrays, roots=roots)
+        except Exception:
+            attributes = []
+            if self.unwatched is None:
+                self.unwatched = "a component that runs in Python holds what cannot be copied"
+        opened = []
+        for array in arrays:
+            if array.flags.writeable:
+                array.flags.writeable = False
+                opened.append(array)
+        return opened, attributes
 
-    def memory_kept(self):
-        """Whether the steps in Python left what they hold as it was since they were first watched.
-
-        Where they did not, it is put back, and the step loop does without this
-        model from here on: Python's own steps keep such a memory right.
-        """
-        from fullflow.Solvers.linearization.checkpoints import _copy, _refill, _unchanged
-
-        kept, self._kept = self._kept, None
-        if not kept:
-            return self.unwatched is None
-        fine = True
-        for owner, name, value in kept:
-            now = getattr(owner, name, None)
-            if _unchanged(now, value):
-                continue
-            fine = False
-            if not _refill(now, value):
+    def _let_go(self, held) -> bool:
+        """After the call: the arrays can be written to again; whether everything else is as it was."""
+        pending = held[0]
+        for _ in range(3):
+            # An array that shows a part of another can be written to once the other can.
+            failed = []
+            for array in pending:
                 try:
-                    object.__setattr__(owner, name, _copy(value))
-                except (AttributeError, TypeError):
-                    pass
-        if not fine:
+                    array.flags.writeable = True
+                except ValueError:
+                    failed.append(array)
+            if not failed:
+                break
+            pending = failed[::-1]
+        return self._as_held(held[1]) and self.unwatched is None
+
+    def _as_held(self, attributes) -> bool:
+        """Whether the steps in Python hold what ``attributes`` has of them; what they do not is put back.
+
+        The step loop then does without this model: Python's own steps keep such a memory right.
+        """
+        from fullflow.Solvers.linearization.checkpoints import _ABSENT, _unchanged, put_back
+
+        fine = True
+        for obj, attrs in attributes:
+            for name, value in attrs.items():
+                try:
+                    now = getattr(obj, name, _ABSENT)
+                except Exception:
+                    now = _ABSENT
+                if now is not value and not _unchanged(now, value):
+                    fine = False
+                    break
+            if not fine:
+                break
+        if fine:
+            return True
+        try:
+            put_back(attributes)
+        except Exception:
+            pass
+        if self.unwatched is None:
             self.unwatched = ("a component that runs in Python changes, from one call to the next, "
-                              "what it holds that is not a number")
-        return fine and self.unwatched is None
+                              "a list or another object it holds")
+        return False
+
+    def _near(self):
+        """What the code took as fixed that a step in Python can change with nothing to show it: [guards], how they are checked.
+
+        A State and a plain attribute of a component are followed as the step
+        writes them. A name of the module the component is written in, what its
+        class holds, and what an object, a class or a module named there holds
+        are not: these are looked at after every call (``_watched_step``).
+        Everything else the code took as fixed is checked where a stretch of
+        steps ends (``kept_fixed``).
+        """
+        from fullflow.System.Component import Component
+        from fullflow.System.State import State
+        from .context import ItemKinds, NumberKind, Own, TableShape, _Namespace, _installed_namespace, split_guards
+
+        def own(space):
+            """Whether ``space`` holds the names of a module of the model's own."""
+            return type(space) is dict and not _installed_namespace(space)
+
+        if self.__dict__.get("_assumptions") is None:
+            self.assumptions_hold(True)
+        mark = self._assumptions[0]
+        found = self.__dict__.get("_near_guards")
+        if found is not None and found[0] == mark:
+            return found[1], found[2]
+        spaces, near = {}, {}
+        for component in self.__dict__.get("_python_components") or ():
+            for kind in type(component).__mro__:
+                space = getattr(sys.modules.get(kind.__module__), "__dict__", None)
+                if kind is not object and own(space):
+                    near[id(kind)] = kind
+                    spaces[id(space)] = space
+        for space in spaces.values():
+            for value in tuple(space.values()):
+                if isinstance(value, type(sys)):
+                    if not own(getattr(value, "__dict__", None)):
+                        continue
+                elif isinstance(value, type):
+                    if not own(getattr(sys.modules.get(value.__module__), "__dict__", None)):
+                        continue
+                elif (isinstance(value, (State, Component)) or callable(value) or not hasattr(value, "__dict__")
+                      or not own(getattr(sys.modules.get(type(value).__module__), "__dict__", None))):
+                    continue
+                near[id(value)] = value
+        guards, seen = [], set()
+        for context in self.contexts + tuple(self.entry_contexts):
+            for guard in context.guards.values():
+                owner = guard.owner
+                if type(owner) is _Namespace:
+                    if id(owner.namespace) not in spaces:
+                        continue
+                else:
+                    if isinstance(owner, (Own, TableShape, ItemKinds, NumberKind)):
+                        owner = owner.owner
+                    if near.get(id(owner)) is not owner:
+                        continue
+                if id(guard) not in seen:
+                    seen.add(id(guard))
+                    guards.append(guard)
+        self._near_guards = (mark, guards, split_guards(guards))
+        return guards, self._near_guards[2]
+
+    def _near_holds(self) -> bool:
+        """Whether the last step in Python left alone what ``_near`` looks at; what it did not is put back."""
+        from .context import _MISSING, ItemKinds, NumberKind, Own, TableShape, check, guards_hold
+
+        guards, split = self._near()
+        if not guards or guards_hold(split):
+            return True
+        for guard in guards:
+            try:
+                if check(guard):
+                    continue
+            except Exception:
+                pass
+            owner = guard.owner
+            if guard.digest is None and guard.value is not _MISSING and not isinstance(
+                    owner, (Own, TableShape, ItemKinds, NumberKind)):
+                # The number, the name or the object that was there before the call.
+                try:
+                    put(owner, guard.name, guard.value)
+                except Exception:
+                    pass
+        if self.unwatched is None:
+            self.unwatched = ("a component that runs in Python changes what other components read from its "
+                              "module or its class")
+        return False
+
+    def _carried(self):
+        """Keys of the numbers on objects of the model's own that the code reads as it runs.
+
+        They were seen to change, and a step in Python may be what changes them.
+        While the buffers are ahead of the network they are carried in the
+        buffers like what compiled steps leave on such objects: given to each
+        step in Python, read back after it, and given to the network with the
+        steps that are kept (``refresh_caches``).
+        """
+        from fullflow.System.Component import Component
+        from fullflow.System.State import State
+
+        slots = self.layout.slots
+        marks = self.cache.__dict__.get("_varying_attributes") or {}
+        found = self.__dict__.get("_carried_keys")
+        if found is None or found[0] != (len(slots), len(marks)):
+            written = self.layout.written
+            # A global is named by its module's dictionary; its slot is on the ``_Namespace`` that reads it.
+            keys = [(id(owner), key[1]) if type(owner) is _Namespace else key for key, owner in marks.items()]
+            keys = [key for key in keys if key in slots and key not in written
+                    and slots[key].buffer != "work" and slots[key].name == key[1]
+                    and not isinstance(slots[key].owner, (State, Component))
+                    and (type(slots[key].owner) is _Namespace
+                         or not type(slots[key].owner).__module__.startswith("fullflow."))]
+            found = self._carried_keys = ((len(slots), len(marks)), keys)
+        return found[1]
 
     def _watching(self, index):
         """(what step ``index`` may read, what it may write, the slots it is given, ...) while it is watched.
@@ -1482,10 +1669,24 @@ class CompiledTransient:
             loose = [key for key in written if key in slots and slots[key].buffer != "work"
                      and not isinstance(slots[key].owner, (State, Component))
                      and not type(slots[key].owner).__module__.startswith("fullflow.")]
-            # A number the step keeps in a plain attribute and gives anew at each call, as a peak
-            # or a count, is its memory: the buffers hold it between the calls.
-            own = [(id(slot.owner), slot.name) for slot in self.python_io[index][1]
-                   if not isinstance(slot.owner, State)]
+            # The same for the numbers on such objects that the code reads as it runs: a step in
+            # Python may be what gives them.
+            loose += self._carried()
+            # What the step gives, it is given first: a State it gives on some of its ways only
+            # keeps what it was last given, and a number it keeps in a plain attribute and gives
+            # anew at each call, as a peak or a count, is its memory. The buffers hold both
+            # between the calls. The time is given whether the trace saw it read or not.
+            own = [(id(slot.owner), slot.name) for slot in self.python_io[index][1]]
+            clock = getattr(getattr(self.cache, "network", None), "time", None)
+            if clock is not None and (id(clock), "_value") in slots:
+                own.append((id(clock), "_value"))
+            # A State the component holds may be read past its ``value``, as its text is.
+            for part in self._step_components(index):
+                for value in list(vars(part).values()) + list(getattr(part, "_output_states", {}).values()):
+                    members = (value,) if isinstance(value, State) else getattr(value, "_flat_members", ())
+                    own.extend((id(member), "_value") for member in members
+                               if isinstance(member, State) and member._expr is None
+                               and (id(member), "_value") in slots)
             taken = set(given)
             for key in loose + own:
                 if key not in taken:
@@ -1500,32 +1701,56 @@ class CompiledTransient:
         """Run a step in Python on what the buffers hold, and see that it kept to its trace.
 
         The network's own objects are given the values the step reads, and get
-        back what they held when the step has run: the buffers are ahead of the
-        network, which stays as it was until the steps taken on them are kept.
+        back what they held when the step has run, with everything else the step
+        changed: the buffers are ahead of the network, which stays as it was until
+        the steps taken on them are kept.
         """
         from fullflow.Engine import trace
 
         reads, writes, given, _, loose = self._watching(index)
-        if self._kept is None:
-            self._kept = self._memory()
         slots = self.layout.slots
         gives = self.python_io[index][1]
-        held = [(slot.owner, slot.name, getattr(slot.owner, slot.name, None))
-                for slot in [slots[key] for key in given] + list(gives)]
+        held = [(slot.owner, slot.name, getattr(slot.owner, slot.name, None)) for slot in map(slots.get, given)]
+        frame = None
         try:
             self.layout.scatter(self.buffers, given)
-            frame = trace.watched_call(self.steps[index][0])
+            try:
+                frame = trace.watched_call(self.steps[index][0])
+            except BaseException as error:
+                frame = getattr(error, "watched", None)
+                if isinstance(error, ValueError) and "read-only" in str(error) and self.unwatched is None:
+                    # It wrote into an array it holds, which no call can while the code is ahead.
+                    name = ", ".join(component.name for component in self._step_components(index))
+                    self.unwatched = f"{name} runs in Python and writes into an array it holds"
+                raise
             self._kept_to(index, frame, reads, writes)
+            self._same_kinds(index, gives)
             self.layout.gather_slots(self.buffers, gives)
             # A step in Python can also give another value to what the code reads as it runs.
             self.layout.gather_slots(self.buffers, self._read_as_it_runs())
             self.layout.gather_slots(self.buffers, loose)
         finally:
-            for owner, name, value in held:
+            for owner, name, value in (list(frame.before.values()) if frame is not None and frame.before else ()):
+                # What it wrote, also beyond its trace and on its way to an error.
                 try:
-                    object.__setattr__(owner, name, value)
+                    if value is trace._ABSENT:
+                        object.__delattr__(owner, name)
+                    else:
+                        object.__setattr__(owner, name, value)
                 except (AttributeError, TypeError):
                     pass
+            for owner, name, value in held:
+                try:
+                    put(owner, name, value)
+                except (AttributeError, TypeError):
+                    pass
+        # What nothing followed: a list or an object of its own that it changed, and what other
+        # components read from its module or its class.
+        holding = self._holding
+        if holding is not None and not self._as_held(holding[1]):
+            raise _Missed(self.unwatched)
+        if not self._near_holds():
+            raise _Missed(self.unwatched)
 
     def _kept_to(self, index, frame, reads, writes):
         """Stop with ``_Missed`` where the call that ``frame`` followed went beyond the trace of step ``index``."""
@@ -1554,6 +1779,8 @@ class CompiledTransient:
         if found is None or found[0] != len(slots):
             marks = self.cache.__dict__.get("_varying_attributes") or {}
             written = self.layout.written
+            # A global is named by its module's dictionary; its slot is on the ``_Namespace`` that reads it.
+            marks = {(id(owner), key[1]) if type(owner) is _Namespace else key for key, owner in marks.items()}
             chosen = [slots[key] for key in marks if key in slots and key not in written
                       and slots[key].buffer != "work"]
             for key, view in self.layout.views.items():
@@ -1781,6 +2008,11 @@ class CompiledTransient:
         if (self.python_steps or self.load_steps) and not stepped:
             # Python has evaluated every component at the last point already.
             return
+        if stepped and self.python_steps:
+            # The numbers a step in Python left on objects of the model's own; see ``_carried``.
+            carried = self._carried()
+            if carried:
+                self.layout.scatter(self.buffers, carried)
         try:
             self._refresh_lookups()
         finally:

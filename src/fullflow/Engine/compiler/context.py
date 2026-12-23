@@ -97,6 +97,9 @@ class Layout:
         # the residual, it only marks those entries unusable.
         self.soft = set()
         self.soft_failed = False
+        # Keys of the float slots that a step in Python gives: a whole number or a truth value
+        # is taken there as the float it equals, as Python takes the one for the other.
+        self.any_number = set()
 
     def slot(self, owner, name, kind, shape, buffer=None, kept=False):
         """The slot of ``owner.name``; ``buffer`` "work" for arrays the solver itself fills and reads.
@@ -204,6 +207,10 @@ class Layout:
                         and (slot.kind != "i" or -_WHOLE <= value <= _WHOLE):
                     target[slot.offset] = value
                     continue
+                if found is not None and not found[1] and key in self.any_number and slot.kind == "f" \
+                        and -_WHOLE <= value <= _WHOLE:
+                    target[slot.offset] = value
+                    continue
             if value is None and slot.name == "_second_previous":
                 # No second previous value yet: NaN until two steps have been accepted.
                 target[slot.offset:slot.offset + slot.size] = np.nan
@@ -234,7 +241,9 @@ class Layout:
             target[slot.offset:slot.offset + slot.size] = value.ravel()
             return True
         found = value_kind(value)
-        if found is None or found[0] != slot.kind or found[1]:
+        if found is None or found[1]:
+            return False
+        if found[0] != slot.kind and not (slot.kind == "f" and (id(owner), slot.name) in self.any_number):
             return False
         target[slot.offset] = value
         return True
@@ -1582,6 +1591,11 @@ class Context:
                 self._guard(state, name, value)
                 self._held_by_state(value)
                 return value
+            if name != "_value" and found[0] != "f" and (id(state), "_value") in layout.any_number:
+                # A step in Python gives this State whole numbers and fractions in turn: its
+                # history holds floats, as its value does.
+                found = ("f", found[1])
+                layout.any_number.add((id(state), name))
             slot = layout.slot(state, name, *found)
         return self.load_slot(reader, slot)
 
@@ -2114,7 +2128,7 @@ class _Namespace:
     """A module's globals, so they can be guarded, and read as the code runs, like attributes."""
 
     def __init__(self, namespace):
-        self.namespace = namespace
+        self.__dict__["namespace"] = namespace
 
     def get(self, name):
         return self.namespace.get(name, _MISSING)
@@ -2125,9 +2139,23 @@ class _Namespace:
         except KeyError:
             raise AttributeError(name) from None
 
+    def __setattr__(self, name, value):
+        # A global is given a value as an attribute is: the module's own dictionary takes it.
+        self.__dict__["namespace"][name] = value
+
 
 # Globals with these names are not read through a ``_Namespace``: it has attributes of its own by them.
 _OWN_NAMES = frozenset(("namespace", "get"))
+
+
+def put(owner, name, value):
+    """Give ``owner.name`` the value it held, past what a class does when one of its attributes is set."""
+    if type(owner) is _Namespace:
+        owner.namespace[name] = value
+    elif isinstance(owner, type):
+        type.__setattr__(owner, name, value)
+    else:
+        object.__setattr__(owner, name, value)
 
 
 def check(guard):

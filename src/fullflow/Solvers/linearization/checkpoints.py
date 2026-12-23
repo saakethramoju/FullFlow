@@ -69,6 +69,8 @@ def _copy(value, array_cache=None, memo=None):
     ``memo`` holds the copies made so far of the lists, dictionaries and deques inside
     one value, by ``id``: one that is held twice in it is copied once, and one that
     holds itself, as a tree whose nodes know their parent, is copied as it is.
+    A list for ``array_cache`` takes every array that is met, and each then stays
+    the array it is: the caller sees to it that none of them is written to.
     """
     kind = type(value)
     if kind in _ATOMIC or kind is State:
@@ -99,6 +101,9 @@ def _copy(value, array_cache=None, memo=None):
     if isinstance(value, Component) or is_state_like(value):
         return value
     if isinstance(value, np.ndarray):
+        if type(array_cache) is list:
+            array_cache.append(value)
+            return value
         if array_cache is not None and value.nbytes >= 4096:
             key = id(value)
             previous, current = array_cache
@@ -165,6 +170,8 @@ def _copy(value, array_cache=None, memo=None):
         _copy_fields(copied, value, None, array_cache, memo)
         return copied
     if isinstance(value, deque) or kind is array.array or kind is bytearray:
+        if type(array_cache) is list:
+            array_cache = None
         if array_cache is not None:
             # One that holds what it held at the checkpoint before is kept once, as an array is.
             key = id(value)
@@ -226,6 +233,8 @@ def _same(actual, expected, _active=None):
     if is_state_like(expected) or isinstance(expected, Component):
         return actual is expected
     if isinstance(expected, np.ndarray):
+        if actual is expected:
+            return True
         if not isinstance(actual, np.ndarray) or actual.dtype != expected.dtype:
             return False
         try:
@@ -356,13 +365,15 @@ def _same_fields(actual, expected, base, _active) -> bool:
     return True
 
 
-def captured(network, array_cache=None, lookups=True) -> list:
+def captured(network, array_cache=None, lookups=True, roots=None) -> list:
     """What the components and Balances of ``network``, and the objects they hold, hold in plain attributes.
 
     One (object, {name: value}) for each: a number or a name as it is, a list, a
     dictionary, an array and the like as a copy. ``put_back`` gives them back.
     Without ``lookups`` every ``Lookup`` is left out with what only it holds: what it
     keeps says which inputs its result is for, and goes with the result.
+    ``roots`` are the components to start from in place of all of them; what
+    another component holds is then left out.
     """
     seen = set()
     attributes = []
@@ -376,6 +387,8 @@ def captured(network, array_cache=None, lookups=True) -> list:
         if kind in scalar_types:
             return
         if depth > 4 or id(obj) in seen or (state_like(kind) and not isinstance(obj, Component)) or obj is network:
+            return
+        if depth and roots is not None and isinstance(obj, Component):
             return
         seen.add(id(obj))
         if isinstance(obj, (list, tuple, set, frozenset, deque)):
@@ -422,6 +435,10 @@ def captured(network, array_cache=None, lookups=True) -> list:
             visit(value, depth + 1)
         attributes.append((obj, attrs))
 
+    if roots is not None:
+        for component in roots:
+            visit(component, 0)
+        return attributes
     for component in network.component_list:
         if lookups or not hasattr(type(component), "_result_moved"):
             visit(component, 0)

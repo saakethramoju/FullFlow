@@ -2358,7 +2358,13 @@ class Library:
             held = getattr(state, name)
             # Before two accepted steps there is no second previous value yet; the slot waits for it.
             if value_kind(held) != found and not (held is None and name == "_second_previous"):
-                raise Unsupported("a State history that is not a number like its value")
+                kind = value_kind(held)
+                if not (found[0] == "f" and (id(state), "_value") in layout.any_number
+                        and kind is not None and kind[1] == found[1]):
+                    raise Unsupported("a State history that is not a number like its value")
+                # A step in Python gives this State whole numbers and fractions in turn: its
+                # history holds floats, as its value does.
+                layout.any_number.add((id(state), name))
             slot = layout.slot(state, name, *found)
         if (slot.kind, slot.shape) != found:
             raise Unsupported("a State history changes type")

@@ -250,9 +250,14 @@ class Lane:
         self.unknown_slots = np.array([layout.find(state, "_value").offset for state in compiled.unknowns])
         self.record_slots = [layout.find(self.recorder, f"value_{index}") for index in range(len(self.tracked))]
         self.types = []
-        for source in self.tracked:
+        for slot, source in zip(self.record_slots, self.tracked):
             value = network._safe_value(source)
-            self.types.append(np.ndarray if isinstance(value, np.ndarray) else type(value))
+            kind = np.ndarray if isinstance(value, np.ndarray) else type(value)
+            if kind in (bool, int) and slot is not None and slot.kind == "f":
+                # A whole number or a truth value now, and a fraction at other steps, which a
+                # component in Python gives it: the float it is at every step.
+                kind = float
+            self.types.append(kind)
         self.step = step
         self.controls = self._control_layout()
         self.switches = switches
@@ -768,7 +773,8 @@ class Lane:
                 self._restore(saved)
                 break
             if not compiled.call_entry(self.accept) or (
-                    history.mode == "full" and self.derive is not None and not compiled.call_entry(self.derive)):
+                    history.mode == "full" and self.derive is not None and not compiled.call_entry(self.derive)
+            ) or not compiled.kept_fixed():
                 work["residual_calls"], work["newton_jacobian_builds"], engine["compiled_jacobians"] = counts
                 model, scale_step = model_before, scale_before
                 self._restore(saved)
@@ -941,9 +947,12 @@ class Lane:
                 # Enough steps to hand over; the next run begins here.
                 break
             if plain:
-                keep = (values.copy(), buffers["previous"].copy(), buffers["second"].copy())
-                if not compiled.call_entry(self.stepper):
-                    # The loop itself stopped with an error: Python solves these steps.
+                keep = (values.copy(), buffers["previous"].copy(), buffers["second"].copy(),
+                        self._loop_memory() if compiled.python_steps else None)
+                if not compiled.call_entry(self.stepper) or not compiled.kept_fixed():
+                    # The loop itself stopped with an error, or a component in Python changed what the
+                    # code took as fixed: these steps are as if they had not been tried, and Python
+                    # solves them.
                     self._restore(keep)
                     break
                 outputs = get("outputs")
@@ -989,10 +998,6 @@ class Lane:
             compiled.ran(ending=True)
         if not rows:
             return 0
-        if not compiled.kept_fixed():
-            # A component in Python changed what the code took as fixed: the steps are not kept.
-            self.tried = True
-            return 0
         elapsed = (time.perf_counter() - began) / sum(len(part) for part in rows)
         table = np.concatenate(rows)
         work, engine = step.work_statistics, step.engine_statistics
@@ -1033,9 +1038,12 @@ class Lane:
         adjust = (lambda: self._after_special(flags, by_special)) if special is not None else None
         if special is not None:
             special.end_accuracy()
+        # What the last step changed outside the buffers, where a full history ends its run at it.
+        self._held_before = special.before if special is not None and by_special and full else []
         return self._finish(steps, model, scale_step, get("prior"), get("last"), float(inputs[4]),
                             float(inputs[5]), accepted_controls, older, summary, history,
-                            guards=not by_special, adjust=adjust)
+                            guards=not by_special, adjust=adjust,
+                            settled=bool(special is not None and by_special and special.settled))
 
     def _stops(self, now, breakpoints):
         """The next times a plain step must not cross: Sequence breakpoints and samples."""
@@ -1185,6 +1193,10 @@ class Lane:
                 samples.append([values[slot.offset:slot.offset + slot.size].reshape(slot.shape).copy()
                                 if slot.shape else float(values[slot.offset]) for slot in slots])
                 self._restore(keep)
+            if not compiled.kept_fixed():
+                # A component in Python changed what the code took as fixed while the steps were taken.
+                self.probe_reason = "guards"
+                return None
             return samples
         finally:
             context.trial, context.h = saved
@@ -1401,7 +1413,7 @@ class Lane:
                 if not self._newton(np.array(guess, dtype=float), t_new, dt, rtol, lower, upper,
                                     values[self.unknown_slots]):
                     return None
-                if not compiled.call_entry(self.inputs):
+                if not compiled.call_entry(self.inputs) or not compiled.kept_fixed():
                     return None
                 guards = {sequence: tuple(float(x) for x in values[slot.offset:slot.offset + slot.size])
                           for sequence, slot in zip(self.events, inputs)}
@@ -1416,6 +1428,24 @@ class Lane:
         buffers["values"][:] = saved[0]
         buffers["previous"][:] = saved[1]
         buffers["second"][:] = saved[2]
+        if len(saved) > 3 and saved[3] is not None:
+            work = buffers["work"]
+            for start, held in saved[3]:
+                work[start:start + len(held)] = held
+
+    def _loop_memory(self):
+        """What the step loop holds beside the values, but for the table of its rows: [(where, a copy)].
+
+        Its matrix, the last steps it predicts from and the like. A model with a
+        component in Python may find, where a stretch of steps ends, that the
+        stretch cannot be kept: the loop is then put back as it began the stretch.
+        """
+        work = self.compiled.buffers["work"]
+        table = self.work_slots["table"]
+        first = min(slot.offset for slot in self.work_slots.values())
+        last = max(slot.offset + slot.size for slot in self.work_slots.values())
+        return [(start, work[start:end].copy())
+                for start, end in ((first, table.offset), (table.offset + table.size, last)) if end > start]
 
     # ---- Prediction, as the general step makes it --------------------------------------
     def _predict(self, x0, old_time, dt, prior, last, old_dt, last_time, accepted_controls,
@@ -1487,11 +1517,20 @@ class Lane:
         return tuple((key, flag, float(values[offset])) for key, flag, offset in layout)
 
     # ---- Bringing Python up to date ----------------------------------------------------
+    def _step_size(self, dt):
+        """Give the components the step size ``dt`` where one of them runs in Python: its next evaluation reads it."""
+        if self.compiled.python_steps:
+            for set_context in self.cache._transient_context_hooks:
+                set_context(dt=dt)
+
     def _finish(self, steps, model, scale_step, previous_x, accepted_x, accepted_dt, accepted_time,
-                accepted_controls, older, summary, history, guards=True, adjust=None):
+                accepted_controls, older, summary, history, guards=True, adjust=None, settled=False):
         solver, step, cache, compiled, network = self.solver, self.step, self.cache, self.compiled, self.network
         compiled.layout.scatter(compiled.buffers)
         network.time.value = float(steps.times[-1])
+        # A component in Python is evaluated once more at the last point, with the step size of
+        # the last evaluation there: none where a consistency solve came last.
+        self._step_size(0.0 if settled else float(steps.dts[-1]))
         compiled.refresh_caches(stepped=True)
         count = len(steps)
         full = history.mode == "full"
@@ -1700,7 +1739,8 @@ class Lane:
         k = len(steps) - 1
         return StepBlock(
             steps.times[:k], steps.dts[:k], steps.stored[:k], [column[:k] for column in tracked], columns, sources,
-            {state: tuple(made) for state, made in makers.items()}, entries[:k] if entries else None)
+            {state: tuple(made) for state, made in makers.items()}, entries[:k] if entries else None,
+            self.__dict__.get("_held_before") or ())
 
     def _replay(self, steps, history, loose, before, entries):
         """Put each earlier step back into the Python objects and record it."""
@@ -1710,6 +1750,12 @@ class Lane:
         final_loose = {id(state): (state._value, state._previous, state._second_previous) for state in loose}
         commands = [entry for sequence in self.sequences for entry in sequence._command_entries]
         widths = [len(part) for part in self.stored_index]
+        # The steps before the last were taken with what the last one changed outside the buffers.
+        held_before = self.__dict__.get("_held_before") or ()
+        held_last = [(item, {name: getattr(item, name) for name in fields}) for item, fields in held_before]
+        for item, fields in held_before:
+            for name, value in fields.items():
+                setattr(item, name, _copy(value))
         try:
             for index in range(len(steps) - 1):
                 stored = steps.stored[index]
@@ -1720,6 +1766,7 @@ class Lane:
                     start += width
                 layout.scatter(buffers)
                 network.time.value = time_value
+                self._step_size(dt)
                 compiled.refresh_caches(stepped=True)
                 cache.set_transient_context(dt=dt)
                 if self.rates is not None:
@@ -1740,10 +1787,14 @@ class Lane:
                         setattr(entry, name, _copy(value))
                 history.append(network, time_value, cache)
         finally:
+            for item, fields in held_last:
+                for name, value in fields.items():
+                    setattr(item, name, value)
             for name, values in final.items():
                 buffers[name][:] = values
             layout.scatter(buffers)
             network.time.value = float(steps.times[-1])
+            self._step_size(float(steps.dts[-1]))
             compiled.refresh_caches(stepped=True)
             cache.set_transient_context(dt=float(steps.dts[-1]))
             if self.rates is not None:

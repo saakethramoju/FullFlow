@@ -513,9 +513,6 @@ def _kept_reads(cache) -> None:
 def _compiled_program(cache, max_passes: int, tolerance: float, dt: float):
     entry = cache.__dict__.get("_compiled_transient")
     if entry is not None and entry[1] is not None:
-        if entry[1]._kept is not None:
-            # Steps on the buffers that were not kept: what the steps in Python hold is put back.
-            entry[1].memory_kept()
         if entry[1].missed is not None:
             # A component that runs in Python went beyond its trace while compiled code took
             # the steps: the components are put in order with what it showed, and code is made for that.

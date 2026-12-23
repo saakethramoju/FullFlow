@@ -24,7 +24,7 @@ from fullflow.Engine.expressions import ScalarExpression
 
 
 class _Frame:
-    __slots__ = ("reads", "writes", "owner", "rate_reads", "history")
+    __slots__ = ("reads", "writes", "owner", "rate_reads", "history", "before")
 
     def __init__(self, owner=None):
         self.reads = set()
@@ -35,6 +35,8 @@ class _Frame:
         self.owner = self if owner is None else owner
         # Whether a State was asked for what it held before this step, or for its rate; see ``watching``.
         self.history = False
+        # For a watched call: what each State and attribute held before its first write in the call.
+        self.before = None
 
 
 class Trace:
@@ -93,11 +95,23 @@ def _plain(value) -> bool:
                 or is_state_like(value))
 
 
+_ABSENT = object()
+
+
 def _component_setattr(self, name, value):
-    if _stack and _plain(value):
-        key = _attribute(self, name)
-        if key is not None:
-            _stack[-1].owner.writes.add(key)
+    if _stack:
+        owner = _stack[-1].owner
+        if owner.before is not None and (id(self), name) not in owner.before:
+            # A watched call: what it changes is put back afterwards, whatever kind of value it is.
+            try:
+                held = object.__getattribute__(self, "__dict__").get(name, _ABSENT)
+            except AttributeError:
+                held = getattr(self, name, _ABSENT)
+            owner.before[(id(self), name)] = (self, name, held)
+        if _plain(value):
+            key = _attribute(self, name)
+            if key is not None:
+                owner.writes.add(key)
     object.__setattr__(self, name, value)
 
 
@@ -142,7 +156,10 @@ def _make_getter(original):
 def _make_setter(original):
     def value(self, new_value):
         if _stack:
-            _stack[-1].owner.writes.add(self)
+            owner = _stack[-1].owner
+            if owner.before is not None and (id(self), "_value") not in owner.before:
+                owner.before[(id(self), "_value")] = (self, "_value", self._value)
+            owner.writes.add(self)
         return original(self, new_value)
     return value
 
@@ -305,14 +322,19 @@ def watched_call(function):
     States must be watched (``watch_on``) and the attributes of components
     followed (``follow_components``) while it runs. A call that stopped because
     it asked for the history of a State returns its frame like any other, with
-    ``history`` set.
+    ``history`` set. ``before`` of the frame holds (owner, name, value) of every
+    State and attribute as it was before the call first wrote it; an error of
+    the call carries the frame as ``watched``.
     """
     frame = _Frame()
+    frame.before = {}
     _stack.append(frame)
     try:
         function()
-    except BaseException:
+    except BaseException as error:
         if not frame.history:
+            # Whoever watches puts back what the call changed before the error goes on.
+            error.watched = frame
             raise
     finally:
         _stack.pop()

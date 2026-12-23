@@ -321,7 +321,7 @@ class TrackedBlock:
 class StepBlock:
     """Accepted steps of one run of compiled steps, but the last."""
 
-    def __init__(self, times, dts, stored, tracked, columns, sources, states, entries):
+    def __init__(self, times, dts, stored, tracked, columns, sources, states, entries, before=()):
         self.times = times              # (k,) step times
         self.dts = dts                  # (k,) step sizes
         self.stored = stored            # (k, width) stored values of each step
@@ -330,6 +330,8 @@ class StepBlock:
         self.sources = sources          # record sources, in record order
         self.states = states            # State -> (value, previous, second) makers
         self.entries = entries          # per step: {id(entry): {field: value}} for command entries
+        self.before = before            # (object, {field: value}): what the last step changed outside the buffers
+        self.held = ()                  # the same by the object's place in the template
         self.rows = None                # records of the last step, the template
         self.point = None               # operating point of the last step, the template
         self.attributes = None
@@ -357,6 +359,8 @@ class StepBlock:
             if names:
                 patches.append((index, obj, names))
         self.attributes = patches
+        places = {id(obj): index for index, (obj, _) in enumerate(point.attributes)}
+        self.held = tuple((places[id(obj)], fields) for obj, fields in self.before if id(obj) in places)
 
     # ---- Records --------------------------------------------------------------------
     def value(self, j, i):
@@ -430,6 +434,12 @@ class StepBlock:
         states.values = values
         point.states = states
         attributes = list(base.attributes)
+        for index, fields in self.held:
+            # These steps were taken with what the template's step changed outside the buffers.
+            obj, attrs = attributes[index]
+            attrs = dict(attrs)
+            attrs.update((name, _copy(value)) for name, value in fields.items() if name in attrs)
+            attributes[index] = (obj, attrs)
         entries = self.entries[i] if self.entries else {}
         columns = self.columns
         for index, obj, names in self.attributes:

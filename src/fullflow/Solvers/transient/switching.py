@@ -207,6 +207,7 @@ class Switching:
         # the instant at hand, NaN where it moves; see ``carried``.
         self.kept = np.zeros(0)
         self.settled = self.changed = self.sensor_events = False
+        self.before = []
         # Why the last solve did not converge, and what it took: calls, matrices, iterations.
         self.why = None
         self.counts = (0, 0, 0)
@@ -893,6 +894,8 @@ class Switching:
         cache = lane.cache
         lane.compiled.layout.scatter(lane.compiled.buffers)
         if lane.compiled.python_steps:
+            # Evaluated once more in Python, with no step size, as a consistency solve leaves it.
+            lane._step_size(0.0)
             lane.compiled.refresh_caches(stepped=True)
         for state in self.loose:
             state.clear_previous()
@@ -1438,6 +1441,20 @@ class Switching:
                     "max_residual", "max_scaled_residual")},
                 self.control.report() if self.control is not None else None)
 
+    def _before(self, kept):
+        """What a step changed outside the buffers, as it was before: (object, {name: what it held}).
+
+        The commands in force, the memory of sampled Sequences, and what a Sensor
+        event changed. A full history keeps them with the steps before this one,
+        which were taken with them.
+        """
+        found = [(sequence, {"_event_command": command}) for sequence, command in kept[8]]
+        found += [(sequence, {"_sample_command": command, "_sample_memory": memory, "_sample_index": index})
+                  for sequence, command, memory, index in kept[9]]
+        if self.synced:
+            found += [(item, dict(fields)) for item, fields in self.synced[3]]
+        return found
+
     def _put_back(self, kept):
         lane = self.lane
         switches, step = lane.switches, lane.step
@@ -1589,6 +1606,8 @@ class Switching:
                 raise Leave("tracked values need Python")
             if self.full and lane.derive is not None and not compiled.call_entry(lane.derive):
                 raise Leave("recorded formulas need Python")
+            if not compiled.kept_fixed():
+                raise Leave("a component in Python changed what the code took as fixed")
         except Leave as reason:
             self.reason = str(reason)
             self.leaves[self.reason] = self.leaves.get(self.reason, 0) + 1
@@ -1614,5 +1633,6 @@ class Switching:
         lane.put("x", x)
         # Components read the last step size; after a consistency solve that is zero.
         self.changed = localized or self.sensor_events
+        self.before = self._before(kept) if self.changed else []
         values[self.modes] = 0.0
         return row
