@@ -471,9 +471,9 @@ def looks(monkeypatch):
     made = []
     real = views.RuntimeCache.refresh
 
-    def counting(self):
+    def counting(self, *arguments):
         made.append(1)
-        real(self)
+        real(self, *arguments)
 
     monkeypatch.setattr(views.RuntimeCache, "refresh", counting)
     return made
@@ -620,3 +620,44 @@ def test_a_component_of_another_network_is_refused_wherever_it_is_put(holder):
     place(foreign)
     with pytest.raises(ValueError, match="another Network"):
         SteadyState(network).solve(verbose=False)
+
+
+class Recounted(Component):
+    """Counts its evaluations; has one equation, or two when ``two`` is set."""
+
+    def __init__(self, name, network, x, y, target, error=None, other=None):
+        self.setup()
+        self.calls = 0
+        self.two = False
+
+    def evaluate_states(self):
+        self.calls += 1
+        self.error.value = self.x.value - self.target.value
+        self.other.value = self.y.value - 2.0 * self.target.value
+
+    @property
+    def balances(self):
+        found = [(self.x, self.error)]
+        if self.two:
+            found.append((self.y, self.other))
+        return found
+
+
+def test_a_network_whose_equations_changed_is_evaluated_as_often_as_one_that_is_looked_through(monkeypatch):
+    """A component that counts, relaxes or draws at each evaluation gets the answer it got."""
+    from fullflow.Solvers.steady_state import runtime as views
+
+    def counts():
+        network = Network("Recounted")
+        part = Recounted("Part", network, x=State(0.0), y=State(0.0), target=State(1.5))
+        found = []
+        for two in (False, False, True, True, False, False):
+            part.two = two
+            before = part.calls
+            SteadyState(network).solve(verbose=False)
+            found.append(part.calls - before)
+        return found
+
+    taken_over = counts()
+    monkeypatch.setattr(views.RuntimeCache, "again", lambda self: None)
+    assert taken_over == counts()

@@ -1566,6 +1566,9 @@ class Context:
                 slot = self.layout.slot(owner, name, *found)
             if (slot.kind, slot.shape) != found:
                 raise Unsupported(f"attribute {name} changes type while evaluating")
+            # Whoever reads the number reads it from this object: another one that holds the
+            # same, put in its place for one of them, is another object to write to.
+            pin(owner)
             self.store_slot(reader, slot, value)
             if slot.shape:
                 self.gave(slot, value)

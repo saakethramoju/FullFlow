@@ -1375,3 +1375,57 @@ def test_a_component_that_changes_its_settings_object_stays_right(code_at_once):
             runtime.COMPILED = before
 
     assert study(True) == pytest.approx(study(False), rel=1e-12)
+
+
+# ---- An object that code leaves a number on ---------------------------------------------
+class Board:
+    def __init__(self):
+        self.total = 0.0
+
+
+class Posts(Component):
+    """Leaves a number on the object it shares, once its State has grown."""
+
+    def __init__(self, name, network, x, x_dot=None):
+        self.setup()
+
+    def evaluate_states(self):
+        if self.x.value > 1.5:
+            self.bus.total = 2.0 * self.x.value
+        self.x_dot.value = 1.0
+
+    @property
+    def dynamics(self):
+        return [(self.x, self.x_dot)]
+
+
+class Looks(Component):
+    """Reads the number from the object it holds."""
+
+    def __init__(self, name, network, y, y_dot=None):
+        self.setup()
+
+    def evaluate_states(self):
+        self.y_dot.value = -(0.1 + self.bus.total) * self.y.value
+
+    @property
+    def dynamics(self):
+        return [(self.y, self.y_dot)]
+
+
+def test_an_equal_object_in_the_place_of_one_that_code_writes_to_is_another_object(route, code_at_once):
+    """Two components share an object; then one of them is given one of its own that holds the same."""
+    network = Network("Board")
+    writer = Posts("W", network, x=State(1.0))
+    reader = Looks("R", network, y=State(1.0))
+    writer.bus = reader.bus = Board()
+    network.track("y", reader.y)
+    start = network.snapshot()
+    solver = Transient(network)
+    shared = float(solver.solve(dt=0.02, t_final=1.0, history="tracked")["tracked"]["y"]["values"][-1])
+    network.restore(start)
+    writer.bus.total = 0.0
+    reader.bus = Board()
+    apart = float(solver.solve(dt=0.02, t_final=1.0, history="tracked")["tracked"]["y"]["values"][-1])
+    # What the writer leaves no longer reaches the reader: y falls at the rate 0.1 alone.
+    assert apart == pytest.approx(1.0 / 1.002 ** 50, rel=1e-9) and shared < 0.5 * apart

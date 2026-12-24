@@ -272,6 +272,49 @@ def test_a_run_that_made_its_code_once_more_does_not_say_how_long_later_runs_tak
     assert record.note["again"] == 2.0 and record.note["compiled"] == COMPILED
 
 
+def test_a_script_that_builds_sent_to_python_tries_its_code_again_now_and_then(monkeypatch):
+    """A model that is edited between runs makes its code at each of them. Its time with a build
+    in it may send the script to Python; once the edits stop, the code in the folder is far faster."""
+    from fullflow.Engine.compiler import cache as kept
+
+    first, solve = runs_until_both_ways_are_timed(monkeypatch)
+    real = worth.Worth.ended
+
+    def made_again(self, cache, seconds, compiled):
+        kept.saved += 1
+        real(self, cache, seconds, compiled)
+
+    # Two runs in a row that make their code: the second one's time is taken for compiled code,
+    monkeypatch.setattr(worth.Worth, "ended", made_again)
+    for _ in range(2):
+        found, has_code, record = run_of_a_script(models.oscillator, **solve)
+        assert has_code and record.started == "compiled"
+    assert record.note["again"] == 2.0
+    monkeypatch.setattr(worth.Worth, "ended", real)
+    # and it is no faster than Python.
+    kept.keep_note(record.mark, dict(record.note, compiled=10.0 * record.note["python"]))
+    routes = []
+    for _ in range(3):
+        found, has_code, record = run_of_a_script(models.oscillator, **solve)
+        routes.append(record.started)
+        close(first, found)
+    # The first run after is sent to Python, the second tries the code that lies in the folder,
+    # and its time, with no build in it, is what the runs from then on go by.
+    assert routes == ["python", "compiled", "compiled"]
+    assert record.note["compiled"] == COMPILED and "again" not in record.note and "sent" not in record.note
+    # While every run still makes its code, the tries thin out: the second, the fourth, the eighth.
+    kept.keep_note(record.mark, dict(record.note, compiled=10.0 * record.note["python"], again=2.0))
+    monkeypatch.setattr(worth.Worth, "ended", made_again)
+    routes = []
+    for _ in range(9):
+        found, has_code, record = run_of_a_script(models.oscillator, **solve)
+        routes.append(record.started)
+        if record.started == "compiled":
+            # Its time has a build in it again.
+            kept.keep_note(record.mark, dict(record.note, compiled=10.0 * record.note["python"]))
+    assert routes == ["python", "compiled", "python", "compiled", "python", "python", "python", "compiled", "python"]
+
+
 def test_a_solve_much_longer_than_the_one_that_was_timed_gets_code_again(monkeypatch):
     first, solve = runs_until_both_ways_are_timed(monkeypatch)
     monkeypatch.setattr(worth, "_FASTER", 0.0)

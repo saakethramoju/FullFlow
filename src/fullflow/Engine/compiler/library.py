@@ -36,7 +36,7 @@ from .reader import _regions
 def reader_region():
     """The region of code that is being read; see ``reader._regions``."""
     return _regions[-1]
-from . import outside
+from . import formulas, outside
 from fullflow.System.State import State as _State
 
 
@@ -65,26 +65,8 @@ def plain(value, depth=0):
     return False
 
 
-def _is_state(value) -> bool:
-    """Whether ``value`` is a State or a group of States of FullFlow's own classes, whose arithmetic is known."""
-    kind = type(value)
-    return kind is _State or (getattr(kind, "_fullflow_state_array", False)
-                              and kind.__module__ == "fullflow.System.StateArray")
-
-
-def _makes_formula(owner, other) -> bool:
-    """Whether ``owner`` is a State or a group of States, and ``other`` a State, a group or numbers that are known.
-
-    Their arithmetic gives a State that follows a formula, whatever they hold.
-    A State of a class of the model's own may do anything, and is read.
-    """
-    if not _is_state(owner):
-        return False
-    if _is_state(other):
-        return True
-    # A number is what it is. An array is an object that the model can fill with other numbers,
-    # or put another in the place of: the formula would hold on to the one it was made with.
-    return type(other) in (int, float, bool, np.float64, np.int64, np.bool_)
+# What ``Library.made_formula`` gives for a function that makes no formula here.
+_UNMADE = object()
 
 
 def _written(value, name):
@@ -1046,24 +1028,76 @@ class Library:
             function = python_method(owner, method)
             if function is None:
                 continue
-            if _makes_formula(owner, other):
-                # Arithmetic of States makes a State that follows a formula. Nothing of that
-                # State depends on what the States hold now, so it is made here, as Python
-                # makes it at every evaluation of a property that writes such a formula.
-                result = function(owner, other)
-                if result is not NotImplemented:
-                    try:
-                        # Its first evaluation settles what kind of value it gives, as the
-                        # first evaluation of a formula made with the model has done long ago.
-                        result.value
-                    except Exception:  # noqa: BLE001 - a formula that cannot be evaluated yet is read as it is
-                        pass
-                    self.context.formulas.append((result, owner, method, other))
-            else:
-                result = reader.inline(function, [owner, other], {})
+            # Arithmetic of States is done where the code is read; see ``made_formula``.
+            result = reader.inline(function, [owner, other], {})
             if result is not NotImplemented:
                 return result
         raise Unsupported(f"operator {name} for {type(left).__name__} and {type(right).__name__}")
+
+    unmade = _UNMADE
+
+    def made_formula(self, reader, function, args, kwargs):
+        """The State that ``function`` makes of ``args`` where it is one that makes a formula; ``_UNMADE`` otherwise.
+
+        Arithmetic of States, and the methods of a State that give a live value,
+        make a State that follows a formula. Nothing of that State depends on
+        what the States hold now, so it is made here, as Python makes it at every
+        evaluation of a property that writes such a formula.
+        """
+        maker = formulas.makers().get(function)
+        if maker is None:
+            return _UNMADE
+        try:
+            given = [self._operand(value) for value in args]
+            named = {name: self._operand(value) for name, value in kwargs.items()}
+            if maker[1] not in ("maximum", "minimum") and not (given and formulas.is_state(given[0][0])):
+                # A method of a State, called on something else.
+                return _UNMADE
+            # A number or an array that is known only when the code runs: a State of the code's
+            # own stands for it, and is given it here, before anything reads the formula.
+            given = [self._placed(reader, found) for found in given]
+            named = {name: self._placed(reader, found) for name, found in named.items()}
+            made = formulas.make(function, [value for value, _ in given],
+                                 {name: value for name, (value, _) in named.items()})
+        except formulas.NotMade:
+            # A State of a class of the model's own may do anything, and what cannot be given
+            # here is no part of a formula made here: the function is read.
+            return _UNMADE
+        if made is not NotImplemented and not any(made is value for value, _ in given):
+            self.context.formulas.append((made, function, [record for _, record in given],
+                                          {name: record for name, (_, record) in named.items()}))
+        return made
+
+    def _operand(self, value):
+        """(what a function that makes a formula is given for ``value``, what tells of it); see ``_placed``."""
+        if not runtime(value):
+            return formulas.operand(value, self._tied)
+        if len(_regions) != 1:
+            # Code that may or may not run, or runs several times, would give the State that
+            # stands for the value now and then: Python makes a State of its own each time.
+            raise formulas.NotMade("a formula of a value of the solve in code that may or may not run")
+        if isinstance(value, Array):
+            if value.dtype != "f" or not value.shape or value.size > formulas.PLACED:
+                raise formulas.NotMade("a formula of an array of another kind")
+        elif of_two_kinds(value) or value.kind not in ("f", "i"):
+            raise formulas.NotMade("a formula of a value of another kind")
+        return value, None
+
+    def _placed(self, reader, found):
+        value, record = found
+        if record is not None:
+            return found
+        state, record = formulas.placed(value.shape if isinstance(value, Array) else ())
+        # A State takes a whole number as a float.
+        self.context.store_state(reader, state, value if isinstance(value, Array) or value.kind == "f"
+                                 else reader.code.as_float(value))
+        return state, record
+
+    def _tied(self, array) -> bool:
+        """Whether the code is made for the numbers that the fixed ``array`` holds."""
+        if self.is_fresh(array):
+            return True
+        return any(guard.value is array and guard.digest is not None for guard in self.context.guards.values())
 
     def binary(self, reader, op, left, right):
         if not runtime(left) and not plain(left) and not isinstance(left, (list, tuple)):
@@ -2077,6 +2111,9 @@ class Library:
 
     # ---- Builtins -----------------------------------------------------------------------
     def builtin_abs(self, reader, args, kwargs):
+        if formulas.is_state(args[0]):
+            # Of a State it is what the State's own ``__abs__`` gives: a State that follows a formula.
+            return reader.inline(python_method(args[0], "__abs__"), [args[0]], {})
         value = self.value_of(reader, args[0])
         if isinstance(value, Array):
             return self.elementwise(reader, self._numpy_abs, [value])

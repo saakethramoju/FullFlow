@@ -767,6 +767,9 @@ class Reader:
     def inline(self, function, args, kwargs):
         if self.depth > 400:
             raise Unsupported("recursion")
+        made = self.library.made_formula(self, function, args, kwargs)
+        if made is not self.library.unmade:
+            return made
         tree = function_tree(function)
         self.context.guard_code(function)
         names = self.bind(function, tree.args, list(args), dict(kwargs))

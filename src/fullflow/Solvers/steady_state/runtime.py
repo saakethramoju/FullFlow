@@ -49,19 +49,24 @@ class IterationItem:
 class RuntimeCache(RuntimeMetadata):
     """Cached solver metadata for one ``Network`` instance."""
 
-    def __init__(self, network, ignore_balances=None) -> None:
+    def __init__(self, network, ignore_balances=None, evaluated=None) -> None:
         self.network = network
         self.ignore_balances = ignore_balances
         self._active_sensor_balance_owner_ids: set[int] = set()
         self._direct_sensor_balance_owner_ids: set[int] = set()
         self.version = -1
-        self.refresh()
+        self.refresh(evaluated)
 
-    def refresh(self) -> None:
-        """Rebuild all cached lists, labels, and validation checks."""
+    def refresh(self, evaluated=None) -> None:
+        """Rebuild all cached lists, labels, and validation checks.
+
+        ``evaluated`` is given where the components were evaluated a moment ago
+        to see which equations they declare, as ``again`` does: what the network
+        held before that. They are not evaluated a second time then.
+        """
         self.network.validate_component_references()
         # Which objects the network holds as it is now, before its components are evaluated.
-        links = self._links()
+        links = self._links() if evaluated is None else evaluated
         self.component_list = tuple(self.network.component_list)
         self.active_component_list = tuple(
             component
@@ -74,10 +79,11 @@ class RuntimeCache(RuntimeMetadata):
         )
 
         # Evaluate once before collecting equations created during evaluation.
-        evaluate_components_for_equation_discovery(
-            self.active_component_list,
-            solve_mode="steady",
-        )
+        if evaluated is None:
+            evaluate_components_for_equation_discovery(
+                self.active_component_list,
+                solve_mode="steady",
+            )
 
         validate_group_ownership(self.active_component_list + self.balance_list)
 
@@ -146,10 +152,14 @@ class RuntimeCache(RuntimeMetadata):
             return None
         if tuple(getattr(owner, "name", None) for owner in components + tuple(balances)) != self._names_seen:
             return None
-        if self._links() not in self._links_seen:
+        links = self._links()
+        if links not in self._links_seen:
             return None
+        evaluate_components_for_equation_discovery(active, solve_mode="steady")
+        # From here on the components have been evaluated as a new cache evaluates them: one
+        # that looks through the network after all does not evaluate them again.
+        self.evaluated = links
         try:
-            evaluate_components_for_equation_discovery(active, solve_mode="steady")
             validate_group_ownership(self.active_component_list + self.balance_list)
         except FullFlowConfigurationError:
             # Whatever is wrong is said by the cache that looks through the network.

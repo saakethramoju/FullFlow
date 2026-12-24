@@ -132,11 +132,133 @@ def own():
     return network, part
 
 
+class Signed(Component):
+    """A minus sign in front, a magnitude and a root."""
+
+    def __init__(self, name, network, x, a, k):
+        self.setup()
+
+    @property
+    def dynamics(self):
+        return [(self.x, -self.k * self.x + abs(self.a - self.x).sqrt() * 0.1)]
+
+
+def signed():
+    network = Network("Signed")
+    part = Signed("Signed", network, x=State(0.5), a=State(1.5), k=State(0.8))
+    network.track("x", part.x)
+    return network, part
+
+
+class Lively(Component):
+    """The methods of a State that give a live value."""
+
+    def __init__(self, name, network, x, a):
+        self.setup()
+
+    @property
+    def dynamics(self):
+        return [(self.x, State.maximum(self.a, self.x).sin() + self.x.clip(0.1, 2.0).exp() * -0.2
+                 + self.a.hypot(self.x) * 0.01 - State.minimum(self.x, 0.3).copysign(self.a) * 0.05
+                 + (self.x ** 2).log1p().tanh() * 0.02)]
+
+
+def lively():
+    network = Network("Lively")
+    part = Lively("Lively", network, x=State(0.5), a=State(1.5))
+    network.track("x", part.x)
+    return network, part
+
+
+class Vector(Component):
+    """Products, lengths and sums of groups of States, and an array the component holds."""
+
+    def __init__(self, name, network, x: StateArray[3], a: StateArray[3]):
+        self.weights = np.array([1.0, 2.0, 3.0])
+        self.setup()
+
+    @property
+    def dynamics(self):
+        return [(self.x, self.a.cross(self.x) * 0.3 - self.x * self.weights + self.x.dot(self.a) * 0.01
+                 - self.x.norm() * 0.02 + self.x.sum() * 0.001 - self.x.mean() * 0.001)]
+
+
+def vector():
+    network = Network("Vector")
+    part = Vector("Vector", network, x=[1.0, 0.5, -0.2], a=[0.3, 0.1, 0.7])
+    network.track("x", part.x)
+    return network, part
+
+
+class Turned(Component):
+    """A matrix of States turned over."""
+
+    def __init__(self, name, network, x: StateArray[2], m: StateArray[2, 2]):
+        self.setup()
+
+    @property
+    def dynamics(self):
+        return [(self.x, self.m.T @ self.x * -1.0)]
+
+
+def turned():
+    network = Network("Turned")
+    part = Turned("Turned", network, x=[1.0, 0.5], m=[[1.0, 0.2], [0.4, 2.0]])
+    network.track("x", part.x)
+    return network, part
+
+
+class StateSpace(Component):
+    """x' = A x + B u, written as a formula of the group of States and two matrices the component holds."""
+
+    def __init__(self, name, network, x: StateArray[2], u: StateArray[1]):
+        self.setup()
+        self.A = np.array([[0.0, 1.0], [-4.0, -0.4]])
+        self.B = np.array([[0.0], [1.0]])
+
+    @property
+    def dynamics(self):
+        return [(self.x, self.A @ self.x + self.B @ self.u)]
+
+
+def state_space():
+    network = Network("State Space")
+    part = StateSpace("Plant", network, x=[1.0, 0.0], u=[0.5])
+    network.track("x", part.x)
+    return network, part
+
+
+class Captured(Component):
+    """Numbers and arrays that are known only when the code runs, in formulas."""
+
+    def __init__(self, name, network, x, a, xs: StateArray[2], m: StateArray[2, 2]):
+        self.setup()
+
+    @property
+    def dynamics(self):
+        return [(self.x, self.x * (self.a.value * -0.5) + 2 * self.a.value / (self.x + 1.0)),
+                (self.xs, self.xs * self.m.value[0] - self.m.value[1] * self.xs * 0.5)]
+
+
+def captured():
+    network = Network("Captured")
+    part = Captured("Captured", network, x=State(0.5), a=State(1.5), xs=[1.0, 0.5], m=[[1.0, 0.2], [0.4, 2.0]])
+    network.track("x", part.x)
+    network.track("xs", part.xs)
+    return network, part
+
+
 MODELS = {
     "a quotient of two States": point_mass, "a quotient of a group and a State": point_mass_of_three,
     "numbers, sums, products and a power": mixed, "a balance": balanced, "in evaluate_states": evaluated,
+    "a minus sign, a magnitude and a root": signed, "methods that give a live value": lively,
+    "groups of States and an array": vector, "a matrix turned over": turned, "two matrices": state_space,
+    "numbers known only as the code runs": captured,
     "a State of the model's own": own,
 }
+# NumPy hands products of matrices and vectors to a library that may fuse a multiplication with
+# an addition: these agree with Python to rounding, and the others to the last digit.
+ROUNDED = ("groups of States and an array", "a matrix turned over", "two matrices")
 
 
 def solve(make, change=None, compiled=True):
@@ -159,7 +281,9 @@ def solve(make, change=None, compiled=True):
         runtime.COMPILED = before
 
 
-def same(a, b):
+def same(a, b, rounded=False):
+    if rounded:
+        return a.keys() == b.keys() and all(np.allclose(a[name], b[name], rtol=1e-12, atol=1e-13) for name in a)
     return a.keys() == b.keys() and all(np.array_equal(a[name], b[name]) for name in a)
 
 
@@ -168,7 +292,8 @@ def test_a_formula_written_where_it_is_evaluated_gives_what_python_gives(kind):
     pytest.importorskip("llvmlite")
     python, _, _ = solve(MODELS[kind], compiled=False)
     found, _, _ = solve(MODELS[kind])
-    assert same(python[0], found[0]) and same(python[1], found[1]) and same(found[0], found[1])
+    rounded = kind in ROUNDED
+    assert same(python[0], found[0], rounded) and same(python[1], found[1], rounded) and same(found[0], found[1])
     moved = [name for name, values in found[0].items() if not np.array_equal(values[0], values[-1])]
     assert moved, "the model must move"
 
@@ -224,47 +349,183 @@ def test_a_model_of_the_same_make_takes_what_was_kept_of_its_formulas(kind, tmp_
         cache.FOLDER = before
 
 
-class StateSpace(Component):
-    """x' = A x + B u, written as a formula of the group of States and two matrices the component holds."""
+class WeightedSum(Component):
+    """A State times an array the component holds, in ``evaluate_states``."""
 
-    def __init__(self, name, network, x: StateArray[2], u: StateArray[1]):
+    def __init__(self, name, network, x, a, x_dot=None, y=None):
         self.setup()
-        self.A = np.array([[0.0, 1.0], [-4.0, -0.4]])
-        self.B = np.array([[0.0], [1.0]])
+        self.weights = np.array([1.0, 2.0, 3.0])
+
+    def evaluate_states(self):
+        scaled = self.a * self.weights
+        self.y.value = float(np.sum(scaled.value))
+        self.x_dot.value = self.y.value - 4.0 * self.x.value
 
     @property
     def dynamics(self):
-        return [(self.x, self.A @ self.x + self.B @ self.u)]
+        return [(self.x, self.x_dot)]
 
 
-def state_space():
-    network = Network("State Space")
-    part = StateSpace("Plant", network, x=[1.0, 0.0], u=[0.5])
-    network.track("x", part.x)
+def weighted_sum():
+    network = Network("Weighted Sum")
+    part = WeightedSum("Weighted", network, x=State(0.2), a=State(1.5))
+    network.track("x", part.y)
     return network, part
 
 
-def test_a_matrix_given_again_after_a_restore_is_the_matrix_that_is_solved_with():
-    """A study that restores and gives the component another matrix, and a matrix it had before."""
+def stiffness(k):
+    def change(part):
+        part.A = np.array([[0.0, 1.0], [-k, -0.4]])
+    return change
+
+
+def stiffness_in_place(k):
+    def change(part):
+        part.A[1, 0] = -k
+    return change
+
+
+def last_weight(weight):
+    def change(part):
+        part.weights = np.array([1.0, 2.0, weight])
+    return change
+
+
+# What a study gives the component before each solve, and which solves give the same numbers.
+STUDIES = {
+    "another matrix, and one it had before": (
+        state_space, [None, stiffness(9.0), stiffness(9.0), stiffness(4.0), stiffness(16.0), stiffness(9.0)],
+        [(1, 2), (0, 3), (1, 5)], True),
+    "a matrix written into the array where it lies": (
+        state_space, [None, stiffness_in_place(9.0), stiffness(9.0), stiffness_in_place(16.0), stiffness(9.0)],
+        [(1, 2), (1, 4)], True),
+    "an array of weights in evaluate_states": (
+        weighted_sum, [None, last_weight(30.0), last_weight(30.0), last_weight(3.0)], [(1, 2), (0, 3)], True),
+    "the start put back by hand": (
+        state_space, [None, stiffness(9.0), stiffness(16.0), stiffness(9.0)], [(1, 3)], False),
+}
+
+
+@pytest.mark.parametrize("kind", list(STUDIES))
+def test_a_formula_is_solved_with_the_array_the_component_holds_now(kind):
+    """The State that follows the formula holds a copy of the array it was made with: the model's own
+    array may be filled with other numbers by a restore, or given up for another."""
     pytest.importorskip("llvmlite")
+    make, changes, alike, restores = STUDIES[kind]
 
     def study(compiled):
         before = runtime.COMPILED
         runtime.COMPILED = compiled
         try:
-            network, part = state_space()
+            network, part = make()
             solver = Transient(network)
             start = network.snapshot()
+            begin = {name: getattr(part, name).value for name in ("x", "u") if hasattr(part, name)}
             found = []
-            for stiffness in (4.0, 9.0, 9.0, 4.0, 9.0):
-                network.restore(start)
-                part.A = np.array([[0.0, 1.0], [-stiffness, -0.4]])
+            for change in changes:
+                if restores:
+                    network.restore(start)
+                else:
+                    network.time.value = 0.0
+                    for name, value in begin.items():
+                        getattr(part, name).value = value
+                if change is not None:
+                    change(part)
                 result = solver.solve(dt=0.01, t_final=1.0, history="tracked")
-                found.append(np.array(result["tracked"]["x"]["values"], dtype=float)[-1])
-            return found
+                found.append(np.atleast_1d(np.array(result["tracked"]["x"]["values"], dtype=float)[-1]))
+            entry = solver._cache().__dict__.get("_compiled_transient")
+            return found, entry[1] if entry is not None else None
         finally:
             runtime.COMPILED = before
 
-    python, found = study(False), study(True)
-    assert all(np.array_equal(a, b) for a, b in zip(python, found))
-    assert not np.array_equal(found[0], found[1]) and np.array_equal(found[1], found[2])
+    (python, _), (found, compiled) = study(False), study(True)
+    assert compiled is not None and not compiled.python_steps
+    # To rounding: the product of a matrix and a vector is NumPy's in Python.
+    assert all(np.allclose(a, b, rtol=1e-12, atol=1e-13) for a, b in zip(python, found))
+    assert not np.array_equal(found[0], found[1])
+    assert all(np.array_equal(found[one], found[other]) for one, other in alike)
+
+
+class Gained(Component):
+    """A plain number of the component in a formula, as a study may give it for each sample."""
+
+    def __init__(self, name, network, x, source, k):
+        self.setup()
+        self.gain = 0.5
+
+    @property
+    def dynamics(self):
+        return [(self.x, 0.0 - self.k * self.x + self.source * self.gain)]
+
+
+def gained():
+    network = Network("Gained")
+    part = Gained("Gained", network, x=State(0.2), source=State(1.5), k=State(0.8))
+    network.track("x", part.x)
+    return network, part
+
+
+class Sided(Component):
+    """The same, on one side of a test on a value of the solve: Python makes a formula there or not."""
+
+    def __init__(self, name, network, x, source, k):
+        self.setup()
+        self.gain = 0.5
+
+    @property
+    def dynamics(self):
+        if self.x.value < 0.4:
+            return [(self.x, self.source * self.gain - self.k * self.x)]
+        return [(self.x, self.source * self.gain - self.k * self.x - (self.x - 0.4) * (self.gain * 0.25))]
+
+
+def sided():
+    network = Network("Sided")
+    part = Sided("Sided", network, x=State(0.2), source=State(1.5), k=State(0.8))
+    network.track("x", part.x)
+    return network, part
+
+
+def gain(value):
+    def change(part):
+        part.gain = value
+    return change
+
+
+@pytest.mark.parametrize("kind", ["a number", "a matrix", "on one side of a test"])
+def test_a_study_over_what_a_formula_was_given_makes_code_once_more_and_no_more(kind):
+    """What a study gives the component for each sample is read as the code runs: a State of the
+    code's own stands for it in the formula."""
+    pytest.importorskip("llvmlite")
+    make, changes = {
+        "a number": (gained, [gain(0.5 + 0.1 * sample) for sample in range(12)]),
+        "a matrix": (state_space, [stiffness(4.0 + sample) for sample in range(12)]),
+        "on one side of a test": (sided, [gain(0.5 + 0.1 * sample) for sample in range(12)]),
+    }[kind]
+
+    def study(compiled):
+        before = runtime.COMPILED
+        runtime.COMPILED = compiled
+        try:
+            network, part = make()
+            solver = Transient(network)
+            start = network.snapshot()
+            found, codes = [], []
+            for change in changes:
+                network.restore(start)
+                change(part)
+                result = solver.solve(dt=0.01, t_final=1.0, history="tracked")
+                found.append(np.atleast_1d(np.array(result["tracked"]["x"]["values"], dtype=float)[-1]))
+                entry = solver._cache().__dict__.get("_compiled_transient")
+                codes.append(entry[1] if entry is not None else None)
+            return found, codes
+        finally:
+            runtime.COMPILED = before
+
+    (python, _), (found, codes) = study(False), study(True)
+    assert all(np.allclose(a, b, rtol=1e-12, atol=1e-13) for a, b in zip(python, found))
+    assert not np.array_equal(found[0], found[1])
+    if kind != "on one side of a test":
+        # The first change is seen and the code made once more; then it is the same code at every sample.
+        assert codes[2] is not None and not codes[2].python_steps
+        assert all(code is codes[2] for code in codes[2:])

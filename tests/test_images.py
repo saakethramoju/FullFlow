@@ -147,11 +147,13 @@ MODELS = {"plain attributes": cell, "a group of States": drift, "switches and a 
 
 @pytest.fixture(autouse=True)
 def a_folder_of_its_own(tmp_path):
-    """Each test starts with nothing kept."""
+    """Each test starts with nothing kept, as a process of its own would."""
     before = cache.FOLDER
     cache.FOLDER = tmp_path / "kept"
+    image._missed.clear()
     yield cache.FOLDER
     cache.FOLDER = before
+    image._missed.clear()
 
 
 def solve(network):
@@ -367,12 +369,13 @@ def test_a_model_that_holds_something_else_is_read(name):
     assert same(values, read(changed, change))
     if name != "an object of another class":
         assert not same(values, before), "the change must change the answer"
-    # What the read of the changed model left is what is kept now.
+    # What the read of the changed model left is kept beside what the first one left.
     third, values_again = solve(changed(change)[0])
     assert third.image[0] == "taken" and same(values, values_again)
-    # And the model as it was first is read again in its turn.
+    # And the model as it was first still finds its own.
     fourth, values_before = solve(cell()[0])
-    assert fourth.image[0] != "taken" and same(values_before, before)
+    assert fourth.image == ("taken", first.image[1]) and same(values_before, before)
+    assert third.image[1] != first.image[1]
 
 
 def test_a_function_given_with_other_code_is_read():
@@ -853,3 +856,352 @@ def test_code_that_works_with_the_number_of_an_object_is_not_kept():
     assert first.image[0] == "read" and "number an object has" in first.image[1], first.image
     again, _ = solve(tagged()[0])
     assert again.image[0] == "read"
+
+
+def gain(value):
+    def change(part):
+        part.gain = value
+    return change
+
+
+def test_models_of_one_make_that_hold_other_values_each_find_their_own():
+    """A script that builds a nominal case and others, in whatever order, finds each of them again."""
+    gains = [0.7, 0.9, 1.1, 1.3, 1.5]
+    kept = []
+    for value in gains:
+        image._missed.clear()
+        compiled, _ = solve(changed(gain(value))[0])
+        assert compiled.image[0] == "kept", compiled.image
+        kept.append(compiled.image[1])
+    assert len(set(kept)) == len(gains)
+    for value, name in list(zip(gains, kept))[::-1] + list(zip(gains, kept)):
+        compiled, values = solve(changed(gain(value))[0])
+        assert compiled.image == ("taken", name) and set(entries(compiled)) == {"taken"}
+        assert same(values, read(changed, gain(value)))
+    # What tells them apart may be two things.
+    both = lambda part: (gain(0.9)(part), part.weights.__setitem__(1, 5.0))  # noqa: E731
+    first, values = solve(changed(both)[0])
+    assert first.image[0] == "kept" and first.image[1] not in kept
+    again, _ = solve(changed(both)[0])
+    assert again.image == ("taken", first.image[1]) and same(values, read(changed, both))
+    for value, name in zip(gains, kept):
+        compiled, _ = solve(changed(gain(value))[0])
+        assert compiled.image == ("taken", name)
+
+
+def test_a_study_that_builds_a_model_with_other_numbers_for_each_sample_is_left_alone():
+    """Neither kept for each sample nor looked up for each: after a few in a row that none of the kept ones fit."""
+    statuses = []
+    for sample in range(14):
+        compiled, values = solve(changed(gain(0.7 + 0.01 * sample))[0])
+        statuses.append(compiled.image)
+        assert same(values, read(changed, gain(0.7 + 0.01 * sample)))
+    assert [status[0] for status in statuses[:1 + image._IN_A_ROW]] == ["kept"] * (1 + image._IN_A_ROW)
+    assert all(status[0] == "read" for status in statuses[1 + image._IN_A_ROW:]), statuses
+    assert "hold other values each" in statuses[-1][1]
+    files = [path for path in cache.FOLDER.rglob("*") if path.is_file() and path.parent.name != "notes"]
+    # Once a sample is one that was kept, the models of the make are looked up again.
+    compiled, _ = solve(changed(gain(0.7))[0])
+    assert compiled.image[0] == "read"
+    image._missed.clear()
+    compiled, _ = solve(changed(gain(0.7 + 0.01 * image._IN_A_ROW))[0])
+    assert compiled.image[0] == "taken"
+    assert files == [path for path in cache.FOLDER.rglob("*") if path.is_file() and path.parent.name != "notes"]
+
+
+def test_the_processes_of_a_folder_keep_a_few_models_of_one_make_an_hour(monkeypatch):
+    """A study that starts a process for each sample, each with other numbers."""
+    import time
+
+    kept = 0
+    for sample in range(image._AN_HOUR + 6):
+        # Each as a process of its own.
+        image._missed.clear()
+        compiled, _ = solve(changed(gain(0.7 + 0.01 * sample))[0])
+        kept += compiled.image[0] == "kept"
+    assert kept == 1 + image._AN_HOUR
+    assert "kept of late" in compiled.image[1]
+    # An hour on, one is kept again.
+    real = time.time
+    monkeypatch.setattr(time, "time", lambda: real() + image._HOUR + 1.0)
+    image._missed.clear()
+    compiled, _ = solve(changed(gain(2.0))[0])
+    assert compiled.image[0] == "kept"
+
+
+SAME_NAMES = """
+    import os
+    import sys
+
+    from fullflow import Component, Network, State, Transient
+    from fullflow.Engine import runtime
+    from fullflow.Engine.compiler import cache
+
+    runtime.EAGER = True
+    cache.FOLDER = sys.argv[1]
+    KINDS = {"a": 1.0, "b": 2.0, "c": 3.0}
+
+
+    class Cell(Component):
+        def __init__(self, name, network, level, drive, rate=None):
+            self.gain = 0.7
+            self.kinds = ["b", "a", "c"]
+            self.shares = {"b": 0.5, "a": 0.25}
+            self.setup()
+
+        def evaluate_states(self):
+            pull = sum(KINDS[kind] * self.shares.get(kind, 1.0) for kind in self.kinds) * self.gain
+            self.rate.value = self.drive.value - pull * self.level.value
+
+        @property
+        def dynamics(self):
+            return [(self.level, self.rate - abs(self.drive - self.level).sqrt() * 0.1)]
+
+
+    # Objects lie elsewhere in memory in every process.
+    elsewhere = [bytearray(int(sys.argv[2]) * 37 + size % 211) for size in range(int(sys.argv[2]) * 700)]
+    network = Network("Cells")
+    drive = State(3.0)
+    for number in range(4):
+        elsewhere.extend(object() for _ in range(int(sys.argv[2]) * 13))
+        part = Cell(f"Cell {number}", network, level=State(1.5 + number), drive=drive)
+        drive = part.level
+    network.track("level", part.level)
+    solver = Transient(network)
+    solver.solve(dt=0.02, t_final=1.0, history="tracked")
+    assert solver._cache().__dict__["_compiled_transient"][1].image[0] == "kept"
+    names = sorted(name for _, _, files in os.walk(sys.argv[1]) for name in files if len(name) == 64)
+    print(" ".join(names))
+"""
+
+
+def test_a_model_is_kept_under_the_same_names_by_every_process(tmp_path):
+    """What is written of a model is the same whatever order a process goes through its sets in."""
+    script = tmp_path / "names.py"
+    script.write_text(textwrap.dedent(SAME_NAMES))
+    found = []
+    for seed in ("1", "2", "3"):
+        environment = dict(os.environ, PYTHONHASHSEED=seed, PYTHONDONTWRITEBYTECODE="1")
+        done = subprocess.run([sys.executable, str(script), str(tmp_path / f"kept{seed}"), seed],
+                              capture_output=True, text=True, env=environment, cwd=tmp_path, timeout=300)
+        assert done.returncode == 0, done.stderr[-2000:]
+        found.append(done.stdout.split())
+    assert found[0] and found[0] == found[1] == found[2]
+
+
+class Sorted(Component):
+    """A table of what each kind of value is worth, with a kind that Python has no built-in name for."""
+
+    WORTH = {float: 1.0, int: 2.0, type(None): 0.0}
+
+    def __init__(self, name, network, level, rate=None):
+        self.given = None
+        self.setup()
+
+    def evaluate_states(self):
+        self.rate.value = -(self.WORTH[type(self.given)] + self.WORTH[float]) * self.level.value
+
+    @property
+    def dynamics(self):
+        return [(self.level, self.rate)]
+
+
+def test_a_kind_of_value_that_python_has_no_built_in_name_for_is_found_again():
+    def make():
+        network = Network("Sorted")
+        part = Sorted("Sorted", network, level=State(1.5))
+        network.track("level", part.level)
+        return network, part
+
+    first, values = solve(make()[0])
+    assert first.image[0] == "kept", first.image
+    again, values_again = solve(make()[0])
+    assert again.image == ("taken", first.image[1]) and same(values, values_again)
+    assert same(values, read(make))
+
+
+IN_WORKERS = """
+    import math
+    import multiprocessing
+    import sys
+    from concurrent.futures import ProcessPoolExecutor
+
+    from fullflow import Component, Network, State, Transient
+    from fullflow.Engine import runtime
+    from fullflow.Engine.compiler import cache
+
+    runtime.EAGER = True
+    cache.FOLDER = sys.argv[1]
+
+
+    class Cell(Component):
+        def __init__(self, name, network, level, rate=None):
+            self.setup()
+
+        def evaluate_states(self):
+            self.rate.value = -math.sqrt(self.level.value)
+
+        @property
+        def dynamics(self):
+            return [(self.level, self.rate)]
+
+
+    def case(start):
+        network = Network("Cell")
+        part = Cell("Cell", network, level=State(start))
+        network.track("level", part.level)
+        solver = Transient(network)
+        result = solver.solve(dt=0.02, t_final=0.5, history="tracked")
+        return solver._cache().__dict__["_compiled_transient"][1].image[0], result["tracked"]["level"]["values"][-1]
+
+
+    if __name__ == "__main__":
+        with ProcessPoolExecutor(2, mp_context=multiprocessing.get_context(sys.argv[2])) as pool:
+            found = list(pool.map(case, [1.5, 2.5, 3.5, 4.5]))
+        print(" ".join(f"{status}:{value!r}" for status, value in found))
+"""
+
+
+@pytest.mark.parametrize("method", ["spawn", "forkserver"])
+def test_workers_that_run_the_script_again_take_what_was_kept_of_its_models(tmp_path, method):
+    """A worker that is started anew runs the main script again, and its module holds a copy of
+    the names the script's functions read."""
+    import multiprocessing
+
+    if method not in multiprocessing.get_all_start_methods():
+        pytest.skip(f"no {method} here")
+    script = tmp_path / "study.py"
+    script.write_text(textwrap.dedent(IN_WORKERS))
+    runs = []
+    for _ in range(2):
+        done = subprocess.run([sys.executable, str(script), str(tmp_path / "kept"), method], capture_output=True,
+                              text=True, cwd=tmp_path, timeout=300,
+                              env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
+        assert done.returncode == 0, done.stderr[-2000:]
+        runs.append([found.split(":") for found in done.stdout.split()])
+    assert {status for status, _ in runs[0]} <= {"kept", "taken"} and "kept" in {status for status, _ in runs[0]}
+    assert {status for status, _ in runs[1]} == {"taken"}
+    assert [value for _, value in runs[0]] == [value for _, value in runs[1]]
+
+
+HELD = '''
+import collections
+import datetime
+import enum
+import fractions
+import sys
+
+import numpy as np
+
+from fullflow import Component, Network, State, Transient
+from fullflow.Engine import runtime
+
+runtime.EAGER = True
+Point = collections.namedtuple("Point", "{fields}")
+MARK = object()
+
+
+class Color(enum.Enum):
+    RED = {red}
+    BLUE = 2.5
+
+
+class Mode(enum.IntEnum):
+    SLOW = 1
+    FAST = {fast}
+
+
+class Cell(Component):
+    def __init__(self, name, network, level, rate=None):
+        self.kind = sys.argv[2]
+        self.point = Point(1.0, 2.0)
+        self.color = Color.RED
+        self.mode = Mode.FAST
+        self.mark = {mark}
+        self.day = datetime.date(2024, 1, {day})
+        self.z = 1.0 + {imag}j
+        self.share = fractions.Fraction(1, {parts})
+        self.setup()
+
+    def evaluate_states(self):
+        r = 0.5
+        if self.kind == "field":
+            r += self.point.x * 0.01
+        elif self.kind == "member":
+            r += self.color.value * 0.01
+        elif self.kind == "number":
+            if self.mode == 2:
+                r += 0.01
+        elif self.kind == "marker":
+            if self.mark is MARK:
+                r += 0.01
+        elif self.kind == "date":
+            r += self.day.day * 0.001
+        elif self.kind == "complex":
+            r += self.z.imag * 0.001
+        elif self.kind == "fraction":
+            r += float(self.share) * 0.01
+        self.rate.value = -r * self.level.value
+
+    @property
+    def dynamics(self):
+        return [(self.level, self.rate)]
+
+
+network = Network("Held")
+part = Cell("Cell", network, level=State(float(sys.argv[1])))
+network.track("level", part.level)
+solver = Transient(network)
+result = solver.solve(dt=0.02, t_final=1.0, history="tracked")
+compiled = solver._cache()._compiled_transient[1]
+print(" ".join(sorted(set(status for _, status, _ in compiled.entry_images))) or "none")
+print(compiled.image[0] if compiled.image else "read")
+print(float(np.asarray(result["tracked"]["level"]["values"], dtype=float)[-1]).hex())
+'''
+
+
+def held(**edit):
+    values = dict(fields="x y", red="1.5", fast="2", mark="MARK", day="2", imag="2.0", parts="4")
+    values.update(edit)
+    return HELD.format(**values)
+
+
+# The kind of value the code reads, and an edit of the script that gives it another.
+HELD_KINDS = {
+    "field": dict(fields="y x"), "member": dict(red="9.5"), "number": dict(fast="3"), "marker": dict(mark="object()"),
+    "date": dict(day="7"), "complex": dict(imag="5.0"), "fraction": dict(parts="8"),
+}
+
+
+@pytest.mark.parametrize("kind", list(HELD_KINDS))
+def test_values_of_the_standard_library_that_a_model_holds_are_kept_and_an_edit_of_one_is_seen(kind, tmp_path):
+    """A field of a named tuple, members of enumerations, a marker told by ``is``, a date, a complex
+    number and a fraction: taken at a later run, and read where the script gives another."""
+    def once(text, images=True):
+        path = tmp_path / "model.py"
+        path.write_text(text)
+        environment = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+        source = os.path.dirname(os.path.dirname(os.path.abspath(sys.modules["fullflow"].__file__)))
+        environment["PYTHONPATH"] = os.pathsep.join(filter(None, [source, os.environ.get("PYTHONPATH")]))
+        command = [sys.executable, str(path), "1.0", kind]
+        if not images:
+            command = [sys.executable, "-c", textwrap.dedent(f"""
+                import runpy, sys
+                from fullflow.Engine.compiler import image
+                image.ENABLED = False
+                sys.argv = [{str(path)!r}, "1.0", {kind!r}]
+                runpy.run_path({str(path)!r}, run_name="__main__")
+            """)]
+        done = subprocess.run(command, cwd=tmp_path, env=environment, capture_output=True, text=True, timeout=300)
+        assert done.returncode == 0, done.stderr[-2000:]
+        lines = done.stdout.strip().splitlines()
+        return lines[-2], lines[-1]
+
+    first = once(held())
+    again = once(held())
+    assert (first[0], again[0]) == ("kept", "taken") and first[1] == again[1]
+    edited = once(held(**HELD_KINDS[kind]))
+    assert edited[0] != "taken"
+    assert edited[1] == once(held(**HELD_KINDS[kind]), images=False)[1] and edited[1] != first[1]
+    # Both are kept now, each for the script that holds it.
+    assert once(held(**HELD_KINDS[kind]))[0] == "taken" and once(held()) == ("taken", first[1])

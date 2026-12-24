@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import os
 import sys
 
@@ -47,7 +48,7 @@ def _times(kept, found):
     another tool wrote under this name, only means that the runs are timed again.
     """
     note = {}
-    for name in ("python", "compiled", "spent", "again"):
+    for name in ("python", "compiled", "spent", "again", "sent"):
         value = kept.number(found, name)
         if value is not None:
             note[name] = value
@@ -116,6 +117,7 @@ class Worth:
         self.noted = False          # this run has left its own
         self.started = None         # whether this run's first solve started on compiled code
         self.kept_before = 0        # programs kept on disk when it started
+        self.sent = 0.0             # how many runs in a row a time with a build in it has sent to Python
         self.before = 0.0           # time in Python before this solve
         # Seconds in Python below which this solve stays there, because earlier runs showed a
         # solve of the script to be no faster on compiled code; 0 when they showed no such thing.
@@ -182,6 +184,12 @@ class Worth:
         if python and compiled:
             # A run in Python and a run on compiled code were both timed: the faster way is taken.
             self.open = compiled < _FASTER * python
+            if not self.open and self.note.get("again"):
+                # The time for compiled code is that of a run which made its code, as the runs of
+                # a model that is being edited do: a run on kept code may be far shorter. The
+                # second, fourth, eighth run that this sends to Python tries the code again.
+                self.sent = self.note.get("sent", 0.0) + 1.0
+                self.open = self.sent >= 2.0 and math.log2(self.sent).is_integer()
             if not self.open:
                 # Python it is, unless this solve turns out much longer than the one that was timed.
                 self.declined = _TWICE * python
@@ -205,6 +213,8 @@ class Worth:
         except ImportError:
             return
         note = dict(self.note)
+        if self.sent:
+            note["sent"] = self.sent
         if self.started == "python" and not compiled:
             note["python"] = seconds
             if seconds >= _KEEP * self.cost:
@@ -219,6 +229,7 @@ class Worth:
                 # The code was loaded from disk, as it will be at later runs.
                 note["compiled"] = seconds
                 note.pop("again", None)
+                note.pop("sent", None)
             elif note.get("made"):
                 # It was made again although an earlier run made it. Once, that is what a new
                 # FullFlow or a model that was edited asks for, and says nothing of the runs to

@@ -154,13 +154,18 @@ class SteadyState:
         # formula anew after each restore, is asked only now and then: asking costs a walk.
         kept.asked += 1
         ask = fits and (kept.missed < _MISSES or kept.asked % _NOW_AND_THEN == 0)
+        evaluated = None
         if ask:
+            before.__dict__.pop("evaluated", None)
             cache = before.again()
             kept.missed = 0 if cache is not None else kept.missed + 1
+            # What the network held before ``again`` evaluated its components, where it did.
+            evaluated = before.__dict__.pop("evaluated", None)
         if cache is None:
             cache = RuntimeCache(
                 self.network,
                 ignore_balances=self._ignore_balances,
+                evaluated=evaluated,
             )
             if ask:
                 cache.found_again(before)
