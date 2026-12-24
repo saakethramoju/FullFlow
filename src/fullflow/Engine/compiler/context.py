@@ -1038,6 +1038,9 @@ class Context:
         self.branch_depth = 0
         self.constants = []             # arrays whose data the code reads
         self.constant_sources = []      # for each of them, the array of the model it is a copy of
+        # States made by arithmetic of States while the code was read: (the State that was made,
+        # the State whose method made it, the name of the method, what it was given).
+        self.formulas = []
         self.tables = []                # (owner, name, index, array) of arrays read where they lie
         self._table_places = {}
         self.links = {}                 # routine name -> address, set when the code is loaded

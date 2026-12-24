@@ -80,6 +80,11 @@ _PREFIXES = ("case", "mode", "known", "history", "accepted")
 _NUMBERED = re.compile(r"^(case|mode|known|history|accepted)_(\d+)$")
 
 
+# The methods by which arithmetic of States makes a State that follows a formula; see ``Ways.learn``.
+_ARITHMETIC = frozenset(f"__{prefix}{name}__" for prefix in ("", "r") for name in (
+    "add", "sub", "mul", "truediv", "floordiv", "mod", "pow", "matmul", "and", "or", "xor"))
+
+
 class Unkept(Exception):
     """What a read left behind cannot be kept, or what was kept does not fit the model at hand."""
 
@@ -311,6 +316,20 @@ class Ways:
                         given = self._give(value, number, step)
                         if given is not None:
                             self._inside(given)
+                # A State that arithmetic of States made while the code was read: made again from
+                # the same two, by the same method, wherever the ways are gone again.
+                for made, owner, method, other in getattr(context, "formulas", ()):
+                    if id(made) in self.numbers or id(owner) not in self.numbers or method not in _ARITHMETIC:
+                        continue
+                    if type(other) in (int, float, bool):
+                        given = ["l", other]
+                    elif id(other) in self.numbers:
+                        given = ["o", self.numbers[id(other)]]
+                    else:
+                        continue
+                    found = self._give(made, self.numbers[id(owner)], ["f", method, given])
+                    if found is not None:
+                        self._inside(found)
             for number in sorted(self._waiting):
                 self._waiting.discard(number)
                 self._inside(number)
@@ -345,6 +364,9 @@ class Ways:
                 elif step[0] == "kid":
                     # Under the number that the object has in this process.
                     value = self.objects[parent][id(self.objects[step[1]])]
+                elif step[0] == "f":
+                    value = _formula(self.objects[parent], step[1],
+                                     self.objects[step[2][1]] if step[2][0] == "o" else step[2][1])
                 else:
                     value = _step(self.objects[parent], step)
             except Unkept:
@@ -379,6 +401,37 @@ class Ways:
         del self.objects[count:], self.rows[count:]
         self._of_class = {kind: number for kind, number in self._of_class.items() if number < count}
         self._waiting = {number for number in self._waiting if number < count}
+
+
+def _formula(owner, method, other):
+    """The State that arithmetic of ``owner`` and ``other`` makes, as it was made while the code was read."""
+    kind = type(owner)
+    if not (kind is State or (getattr(kind, "_fullflow_state_array", False)
+                              and kind.__module__ == "fullflow.System.StateArray")) or method not in _ARITHMETIC:
+        raise Unkept("arithmetic of something that is no State")
+    if type(other) not in (int, float, bool) and type(other) is not State \
+            and not getattr(type(other), "_fullflow_state_array", False):
+        raise Unkept("arithmetic with something that is no State and no number")
+    made = getattr(kind, method)(owner, other)
+    if made is NotImplemented:
+        raise Unkept("arithmetic that gives nothing")
+    try:
+        # As where it was first made: its first evaluation settles what kind of value it gives.
+        made.value
+    except Exception:  # noqa: BLE001 - one that cannot be evaluated yet is taken as it is
+        pass
+    return made
+
+
+def _formulas(ways, first=0):
+    """The States that arithmetic made on the ways numbered ``first`` and above, as a context lists them."""
+    found = []
+    for number in range(first, len(ways.rows)):
+        parent, step, _ = ways.rows[number]
+        if step[0] == "f":
+            other = ways.objects[step[2][1]] if step[2][0] == "o" else step[2][1]
+            found.append((ways.objects[number], ways.objects[parent], step[1], other))
+    return found
 
 
 def _held_as(held, function):
@@ -1242,6 +1295,7 @@ def _apply_rows(compiled, record, text, taken, guards, slots, sizes, written, wr
     context.tables = list(tables)
     context._table_places = {(id(owner), name, index): place for place, (owner, name, index, _) in enumerate(tables)}
     context.links = dict(links)
+    context.formulas = _formulas(taken.ways)
     context.release()
     # The code: the kept machine code of this very text, or made from the text where that is gone.
     library_code = jit.Library(text, quick=True, tidy=True)
@@ -1569,6 +1623,7 @@ def _fit_entry(compiled, record, blobs, arguments):
         "tables": tables, "links": links, "constants": constants, "known": keys(record["known"][0]),
         "source": keys(record["source"][0]), "pinned": [ways.objects[number] for number in record.get("pinned", ())],
         "kind": entry["kind"], "branches": entry["branches"], "in_place": bool(record["in_place"][0]),
+        "formulas": _formulas(ways, entry["base"]),
     }
 
 
@@ -1610,6 +1665,7 @@ def _apply_entry(compiled, record, library_code, fitted):
     context.tables = list(tables)
     context._table_places = {(id(owner), name, index): place for place, (owner, name, index, _) in enumerate(tables)}
     context.links = dict(fitted["links"])
+    context.formulas = fitted["formulas"]
     context.release()
     function = compiled._made(Function(library_code, "run", fitted["constants"], fitted["links"], False, tables,
                                        fitted["kind"]))

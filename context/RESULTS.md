@@ -388,6 +388,17 @@ Each case is a construct of Python that compiled code did otherwise than Python 
 - Nothing in the examples or the private models uses these constructs: every value of four passes over the examples is as before, the flights of the private vehicle model are the same in every number with no component in Python, and 301 campaign flights are the same in every number.
 - `tests/test_reads.py`: 154 cases, 131 of which fail on the code before. Quick tests: 995 on Python 3.13, 3.14 and 3.11, 272 without llvmlite.
 
+### Formulas written where they are evaluated
+
+A model usually writes its formulas of States once, where it is built. A `dynamics` or `balances` property can also write one in place, as `(self.velocity, self.force / self.mass)`, and the point mass of the README and `examples/arrays/3vector_math.py` do. The property is called at every evaluation, so Python makes the formula again each time; the compiler read into the arithmetic of States, found what it does not read, and left the whole model to Python. The arithmetic of FullFlow's own States is now done where the code is read: the State it makes depends on nothing its operands hold, so one made there stands for the one Python makes at each evaluation. The numbers are Python's to the last bit.
+
+| Model, 2,000 steps | Repeat before | Repeat now |
+| --- | --- | --- |
+| A point mass, the rate of its velocity written as `force / mass` | 197 ms | 1.5 ms (134x) |
+| The same with three positions and three velocities in two groups | 256 ms | 2.3 ms (104x) |
+
+`tests/test_formulas.py` (18): a quotient of two States and of a group and a State, formulas with numbers, sums, products and a power, a balance, a formula made in `evaluate_states` and read at once, against Python; a State of a class of the model's own, whose arithmetic is its own code and is read as before; and each model taking what an earlier one of its make kept.
+
 ### One component in Python
 
 A model with one component that the compiler leaves to Python had no compiled step loop: Python took every step with the general solver and evaluated the whole model once more at each accepted step, to confirm the order of the components. The compiled step loop now takes such a model. The rows call the component where it comes in the order. Before each call the network's own objects are given the values it reads, from the buffers the steps are taken on; after it they get back what they held, since the buffers are ahead of the network until the steps are kept. The call is watched as a trace watches it: what it reads and writes of States and of the plain attributes of components must be what its trace showed. Where it goes beyond that, the step is handed to Python and the components are put in order again with what it showed. The numbers that compiled code leaves on objects of the model's own, which nothing can watch, are given to it and read back at every call.

@@ -37,6 +37,7 @@ def reader_region():
     """The region of code that is being read; see ``reader._regions``."""
     return _regions[-1]
 from . import outside
+from fullflow.System.State import State as _State
 
 
 _PLAIN = (type(None), bool, int, float, complex, str, bytes, np.generic, np.ndarray, range, slice,
@@ -62,6 +63,27 @@ def plain(value, depth=0):
     if depth < 6 and type(value) in (dict, LocalDict):
         return all(plain(k, depth + 1) and plain(v, depth + 1) for k, v in value.items())
     return False
+
+
+def _is_state(value) -> bool:
+    """Whether ``value`` is a State or a group of States of FullFlow's own classes, whose arithmetic is known."""
+    kind = type(value)
+    return kind is _State or (getattr(kind, "_fullflow_state_array", False)
+                              and kind.__module__ == "fullflow.System.StateArray")
+
+
+def _makes_formula(owner, other) -> bool:
+    """Whether ``owner`` is a State or a group of States, and ``other`` a State, a group or numbers that are known.
+
+    Their arithmetic gives a State that follows a formula, whatever they hold.
+    A State of a class of the model's own may do anything, and is read.
+    """
+    if not _is_state(owner):
+        return False
+    if _is_state(other):
+        return True
+    return type(other) in (int, float, bool, np.ndarray, np.float64, np.int64) and not (
+        isinstance(other, np.ndarray) and other.dtype.kind not in "biuf")
 
 
 def _written(value, name):
@@ -1018,7 +1040,21 @@ class Library:
             function = python_method(owner, method)
             if function is None:
                 continue
-            result = reader.inline(function, [owner, other], {})
+            if _makes_formula(owner, other):
+                # Arithmetic of States makes a State that follows a formula. Nothing of that
+                # State depends on what the States hold now, so it is made here, as Python
+                # makes it at every evaluation of a property that writes such a formula.
+                result = function(owner, other)
+                if result is not NotImplemented:
+                    try:
+                        # Its first evaluation settles what kind of value it gives, as the
+                        # first evaluation of a formula made with the model has done long ago.
+                        result.value
+                    except Exception:  # noqa: BLE001 - a formula that cannot be evaluated yet is read as it is
+                        pass
+                    self.context.formulas.append((result, owner, method, other))
+            else:
+                result = reader.inline(function, [owner, other], {})
             if result is not NotImplemented:
                 return result
         raise Unsupported(f"operator {name} for {type(left).__name__} and {type(right).__name__}")
