@@ -243,3 +243,49 @@ def test_a_loop_through_a_shared_object_is_left_to_python():
     for a, b in zip(python[1:], compiled[1:]):
         assert np.array_equal(a, b)
     assert compiled[0] == pytest.approx(python[0], rel=1e-9)
+
+
+class Leaky(Component):
+    """A level that falls through a leak which a command opens later."""
+
+    def __init__(self, name, network, level, leak, level_dot=None):
+        self.setup()
+
+    def evaluate_states(self):
+        self.level_dot.value = -self.leak.value * self.level.value
+
+    @property
+    def dynamics(self):
+        return [(self.level, self.level_dot)]
+
+
+def commanded():
+    """The Sequence comes after the component that reads what its command writes, and the command starts at 0.5."""
+    import fullplot as fplt
+
+    from fullflow import Sequence
+
+    network = Network("Commanded")
+    level, leak = State(1.0), State(0.1)
+    Leaky("Leaky", network, level=level, leak=leak)
+    program = Sequence("Program", network)
+    program.command(leak, fplt.Trace(x=[0.0, 10.0], y=[0.8, 0.8], name="More Leak", role="command"), condition=0.5)
+    network.track("level", level)
+    return network
+
+
+def test_what_a_sequence_writes_later_orders_the_model_before_it_is_read(reads, monkeypatch):
+    """One evaluation at the start shows no write of the command: the Sequence says what it will write."""
+    pytest.importorskip("fullplot")
+    monkeypatch.setattr(runtime, "COMPILED", False)
+    network = commanded()
+    expected = np.asarray(Transient(network).solve(dt=0.01, t_final=1.0, history="tracked")["tracked"]["level"]["values"])
+    monkeypatch.setattr(runtime, "COMPILED", True)
+    network = commanded()
+    solver = Transient(network)
+    found = np.asarray(solver.solve(dt=0.01, t_final=1.0, history="tracked")["tracked"]["level"]["values"])
+    assert found == pytest.approx(expected, rel=1e-12, abs=1e-12)
+    assert solver._cache().__dict__.get("_compiled_transient", (None, None))[1] is not None
+    # The leak opened: the level fell faster in the second half.
+    assert found[-1] < np.exp(-0.1) * 0.9
+    assert not reads, "the model was read, ordered again and read a second time"

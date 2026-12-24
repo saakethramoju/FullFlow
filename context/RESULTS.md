@@ -891,7 +891,7 @@ The parts add up to more than the whole, since LLVM and the text are also inside
 
 - **One step loop for all models.** The two loops are the same logic for every model, and are 70% of a small model's build. They are compiled for each model because the plan of a model, 65 numbers and tables, is written into their code as constants, and because the compiler makes arrays of a size it knows while it reads. One program for all models needs the plan's numbers and tables in memory that the code reads when it runs, and arrays whose size is read then. A small model's first solve would be about 0.05 s on the first run ever. This rewrites the 1,200 lines of the step loop and the 1,700 that prepare its plan, and was not started.
 - **The loop of special steps made when one is needed.** A first solve with no switch in it would save the 30% above. The loop is used at the start of every later solve, so it would be made then.
-- **The private model read once.** Its first reading shows an order of the components that the trace of one evaluation missed, and it is read again in that order: a fifth of its build. The extra dependencies could be kept in the note between runs; on a first run ever nothing would change.
+- **The private model read once:** done. Seven of the nine reads and writes that the trace of one evaluation missed were those of Sequences, whose inputs and command targets are known without any evaluation. With them in the order from the start the model is read once on a first run ever, and its first solve there takes 0.91 of the time: 29x of 5.0.1 where it was 26x.
 - **A leaner writer of program text:** as before, not done. A whole model kept between runs is done; see change 11 above.
 
 ## Steady solves

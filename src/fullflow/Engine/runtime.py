@@ -331,6 +331,22 @@ def _compiled_in_order(cache, program):
     from .trace import Trace
 
     found = None
+    # What a Sequence reads and writes by what it is, where one evaluation did not show it.
+    declared = _declared(program)
+    if declared is not None:
+        rebuilt = _reschedule(cache, program, declared)
+        if _in_loops(rebuilt) <= _in_loops(program):
+            found = Trace()
+            found.merge(declared)
+            entry = cache.__dict__.get("_engine_evaluation")
+            if entry is not None:
+                cache._engine_evaluation = (entry[0], rebuilt)
+            program = rebuilt
+        elif cache.__dict__.get("_engine_evaluation", (None, None))[1] is rebuilt:
+            # It would put components into a loop that the code may not have: the order stays
+            # as it was, and the code shows what it needs.
+            cache._engine_evaluation = (cache._engine_evaluation[0], program)
+            cache.__dict__.pop("_engine_structure", None)
     for attempt in range(4):
         try:
             return compiled_transient(cache, program, reorder=attempt < 3), found
@@ -363,6 +379,38 @@ def _compiled_in_order(cache, program):
             cache.__dict__.pop("_engine_structure", None)
             program = rebuilt
     return None, found
+
+
+def _declared(program):
+    """The inputs each Sequence reads and the States its commands write, where the trace of ``program`` lacks any; else None.
+
+    One evaluation in Python shows a Sequence reading its inputs only where
+    its function ran then, and writing the target of a command only where the
+    command was at work. The code reads and writes them at every evaluation.
+    With them in the order from the start, the model is read once: found in
+    the code, they had it ordered again and read a second time.
+    """
+    from fullflow.System.Components.Sequence import Sequence
+    from fullflow.System.State import State
+
+    from .trace import Trace
+
+    declared = None
+    for component in program.components:
+        if not isinstance(component, Sequence):
+            continue
+        reads = {item for item in getattr(component, "_input_list", ()) if type(item) is State}
+        writes = {entry.target for entry in getattr(component, "_command_entries", ()) if type(entry.target) is State}
+        reads -= program.trace.reads.get(id(component), set())
+        writes -= program.trace.writes.get(id(component), set())
+        if reads or writes:
+            if declared is None:
+                declared = Trace()
+            if reads:
+                declared.reads[id(component)] = reads
+            if writes:
+                declared.writes[id(component)] = writes
+    return declared
 
 
 _SHARED_LOOP = "components depend on each other in a loop through numbers they leave on an object they share"
