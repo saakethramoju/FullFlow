@@ -69,8 +69,6 @@ def _copy(value, array_cache=None, memo=None):
     ``memo`` holds the copies made so far of the lists, dictionaries and deques inside
     one value, by ``id``: one that is held twice in it is copied once, and one that
     holds itself, as a tree whose nodes know their parent, is copied as it is.
-    A list for ``array_cache`` takes every array that is met, and each then stays
-    the array it is: the caller sees to it that none of them is written to.
     """
     kind = type(value)
     if kind in _ATOMIC or kind is State:
@@ -101,9 +99,6 @@ def _copy(value, array_cache=None, memo=None):
     if isinstance(value, Component) or is_state_like(value):
         return value
     if isinstance(value, np.ndarray):
-        if type(array_cache) is list:
-            array_cache.append(value)
-            return value
         if array_cache is not None and value.nbytes >= 4096:
             key = id(value)
             previous, current = array_cache
@@ -170,8 +165,6 @@ def _copy(value, array_cache=None, memo=None):
         _copy_fields(copied, value, None, array_cache, memo)
         return copied
     if isinstance(value, deque) or kind is array.array or kind is bytearray:
-        if type(array_cache) is list:
-            array_cache = None
         if array_cache is not None:
             # One that holds what it held at the checkpoint before is kept once, as an array is.
             key = id(value)

@@ -286,7 +286,13 @@ class Layout:
                     value = None
                 else:
                     value = number if slot.kind == "f" else (bool(number) if slot.kind == "b" else int(number))
-            setattr(slot.owner, slot.name, value)
+            owner = slot.owner
+            if key not in self.written and not isinstance(owner, State):
+                # A number that code only reads, on an object or on a class: it goes where it is
+                # kept, which may be the class the object is of.
+                put(owner, slot.name, value)
+            else:
+                setattr(owner, slot.name, value)
 
 
 class OptionalNumber:
@@ -485,6 +491,11 @@ class NumberKind:
             return None
         # A truth value of NumPy is not the object True, which code may ask for.
         return "numpy b" if type(value) is np.bool_ else found[0]
+
+    @property
+    def number(self):
+        """Whether it is a number at all, of any of the three kinds."""
+        return self.kind is not None
 
 
 class Absent:
@@ -1047,6 +1058,8 @@ class Context:
         # needs them fixed is read.
         self.varying = None
         self.marks = {}
+        # Numbers that a step in Python was seen to give as whole numbers and as fractions; see ``number_slot``.
+        self.widened = {}
         self.varying_reads = 0
         # The keys of those reads in their order, and the marked values that the code being
         # read takes as fixed all the same because it cannot read them as it runs.
@@ -1708,10 +1721,21 @@ class Context:
         a study that gives a float where a whole number was gets code for the float.
         """
         slot = self.layout.find(owner, name)
+        wide = (id(owner), name) in self.widened
         if slot is None:
-            slot = self.layout.slot(owner, name, number_kind(value)[0], ())
-        key = (id(owner), name, "kind")
+            slot = self.layout.slot(owner, name, "f" if wide else number_kind(value)[0], ())
         view = NumberKind(owner, name)
+        if wide and slot.kind == "f":
+            # A step in Python was seen to give it whole numbers and fractions in turn: it is
+            # read as the float it equals, whichever it is, and only has to be a number.
+            self.layout.any_number.add((id(owner), name))
+            key = (id(owner), name, "number")
+            if key not in self.guards:
+                if not view.number:
+                    raise Unsupported(f"{name} is not a number")
+                self._assume(key, Guard(view, "number", True, None))
+            return self.load_slot(reader, slot)
+        key = (id(owner), name, "kind")
         if key not in self.guards:
             kind = view.kind
             if kind is None or kind.split()[-1] != slot.kind:
@@ -2148,8 +2172,38 @@ class _Namespace:
 _OWN_NAMES = frozenset(("namespace", "get"))
 
 
-def put(owner, name, value):
-    """Give ``owner.name`` the value it held, past what a class does when one of its attributes is set."""
+def home(owner, name):
+    """Where the value ``owner.name`` is kept: ``owner`` itself, or the class that gives it the value.
+
+    A number of a class is read through every class made from it and through
+    every object of them. Given back through one of those, it would stay there
+    as a number of its own and hide what the class holds from then on.
+    """
+    if type(owner) is _Namespace:
+        return owner
+    if isinstance(owner, type):
+        for kind in owner.__mro__:
+            if name in vars(kind):
+                return kind
+        return owner
+    held = getattr(owner, "__dict__", None)
+    if held is not None and name in held:
+        return owner
+    for kind in type(owner).__mro__:
+        found = vars(kind).get(name, _MISSING)
+        if found is not _MISSING:
+            # A slot or a property gives the object a value of its own under the name.
+            return owner if hasattr(type(found), "__set__") else kind
+    return owner
+
+
+def put(owner, name, value, own=False):
+    """Give ``owner.name`` the value it held, past what a class does when one of its attributes is set.
+
+    It goes where the value is kept (``home``), unless ``own`` says that the object has it for itself.
+    """
+    if not own:
+        owner = home(owner, name)
     if type(owner) is _Namespace:
         owner.namespace[name] = value
     elif isinstance(owner, type):

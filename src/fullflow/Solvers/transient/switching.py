@@ -860,6 +860,7 @@ class Switching:
                 self.unfit = True
                 return False
             compiled.buffers["scalars"][0] = 0.0
+            compiled.synced()
             if not compiled.layout.gather(compiled.buffers) or compiled.layout.soft_failed:
                 return False
         finally:
@@ -1080,6 +1081,7 @@ class Switching:
                            [(item, {name: getattr(item, name) for name in field_names(item)})
                             for item in self.conditions + self._entries()])
         compiled.layout.scatter(compiled.buffers)
+        compiled.synced()
         network.time.value = t
         if lane.rates is not None:
             lane.rates.trial = False
@@ -1103,6 +1105,7 @@ class Switching:
             for name, value in fields.items():
                 setattr(item, name, value)
         lane.compiled.layout.scatter(lane.compiled.buffers)
+        lane.compiled.synced()
         lane.switches._refresh_commands(lane.cache)
         self.synced = None
 
@@ -1301,11 +1304,14 @@ class Switching:
         if acting:
             self.contexts.append(compiled.entry_contexts[-1])
         smooth = np.zeros(layout.sizes["values"], dtype=bool)
+        # What a step in Python keeps for itself from call to call, as a sum or the level of a
+        # filter, is no answer of the step: it goes with the calls that were made.
+        kept = compiled.remembered()
         for key in layout.written:
             slot = layout.slots.get(key)
-            if slot is not None and slot.buffer == "values" and slot.kind == "f":
+            if slot is not None and slot.buffer == "values" and slot.kind == "f" and key not in kept:
                 smooth[slot.offset:slot.offset + slot.size] = True
-        # Whole numbers and flags are not combined: they keep the finest answer.
+        # Whole numbers, flags and what is remembered are not combined: they keep the finest answer.
         self.smooth_slots = smooth
         # The error is judged on the unknowns. Rates that derivatives report jump where a
         # quantity has a kink, and no step is small enough for a jump.

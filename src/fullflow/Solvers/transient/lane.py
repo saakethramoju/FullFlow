@@ -922,6 +922,9 @@ class Lane:
         put("controls", control_values)
 
         rows = []
+        # For each row, whether a consistency solve was the last evaluation of its step: components
+        # then read no step size, as after such a solve in Python.
+        settled = []
         residuals = builds = looped = 0
         full = history.mode == "full"
         place = 5 + 2 * m
@@ -967,6 +970,7 @@ class Lane:
                     width = slot.shape[1]
                     rows.append(arrays[slot.offset:slot.offset + count * width].reshape(count, width)[
                         :, :self.row_width].copy())
+                    settled.extend([False] * count)
                     looped += count
                     held += count
                     by_special = False
@@ -983,6 +987,7 @@ class Lane:
             if row is None:
                 break
             rows.append(row[None, :])
+            settled.append(bool(special.settled))
             held += 1
             by_special = True
             if special.sensor_events:
@@ -1015,7 +1020,7 @@ class Lane:
             np.full(len(table), elapsed), table[:, place:records],
             table[:, records:points] if full else None,
             table[:, points:points + n] if full else None, table[:, points + n:points + 2 * n] if full else None,
-            get("start"), get("x"))
+            get("start"), get("x"), np.array(settled, dtype=bool))
         state = get("model")
         if state[stepping.HAS]:
             model = object.__new__(JacobianModel)
@@ -1044,8 +1049,7 @@ class Lane:
         self._held_before = special.before if special is not None and by_special and full else []
         return self._finish(steps, model, scale_step, get("prior"), get("last"), float(inputs[4]),
                             float(inputs[5]), accepted_controls, older, summary, history,
-                            guards=not by_special, adjust=adjust,
-                            settled=bool(special is not None and by_special and special.settled))
+                            guards=not by_special, adjust=adjust)
 
     def _stops(self, now, breakpoints):
         """The next times a plain step must not cross: Sequence breakpoints and samples."""
@@ -1526,13 +1530,13 @@ class Lane:
                 set_context(dt=dt)
 
     def _finish(self, steps, model, scale_step, previous_x, accepted_x, accepted_dt, accepted_time,
-                accepted_controls, older, summary, history, guards=True, adjust=None, settled=False):
+                accepted_controls, older, summary, history, guards=True, adjust=None):
         solver, step, cache, compiled, network = self.solver, self.step, self.cache, self.compiled, self.network
         compiled.layout.scatter(compiled.buffers)
         network.time.value = float(steps.times[-1])
         # A component in Python is evaluated once more at the last point, with the step size of
         # the last evaluation there: none where a consistency solve came last.
-        self._step_size(0.0 if settled else float(steps.dts[-1]))
+        self._step_size(float(steps.shown[-1]))
         compiled.refresh_caches(stepped=True)
         count = len(steps)
         full = history.mode == "full"
@@ -1740,7 +1744,7 @@ class Lane:
             made[2] = _shifted(state, made[0], before[id(state)])
         k = len(steps) - 1
         return StepBlock(
-            steps.times[:k], steps.dts[:k], steps.stored[:k], [column[:k] for column in tracked], columns, sources,
+            steps.times[:k], steps.shown[:k], steps.stored[:k], [column[:k] for column in tracked], columns, sources,
             {state: tuple(made) for state, made in makers.items()}, entries[:k] if entries else None,
             self.__dict__.get("_held_before") or ())
 
@@ -1761,7 +1765,7 @@ class Lane:
         try:
             for index in range(len(steps) - 1):
                 stored = steps.stored[index]
-                time_value, dt = float(steps.times[index]), float(steps.dts[index])
+                time_value, dt = float(steps.times[index]), float(steps.shown[index])
                 start = 0
                 for name, where, width in zip(("values", "previous", "second"), self.stored_index, widths):
                     buffers[name][where] = stored[start:start + width]
@@ -1796,7 +1800,7 @@ class Lane:
                 buffers[name][:] = values
             layout.scatter(buffers)
             network.time.value = float(steps.times[-1])
-            self._step_size(float(steps.dts[-1]))
+            self._step_size(float(steps.shown[-1]))
             compiled.refresh_caches(stepped=True)
             cache.set_transient_context(dt=float(steps.dts[-1]))
             if self.rates is not None:
@@ -1832,8 +1836,10 @@ class Steps:
     """Accepted steps of one run, a column per quantity."""
 
     def __init__(self, times, dts, nfev, builds, iterations, residuals, scales, elapsed, tracked, stored,
-                 starts, xs, last_start, last_x):
+                 starts, xs, last_start, last_x, settled=None):
         self.times, self.dts = times, dts
+        # The step size the components read at each kept point: none where a consistency solve came last.
+        self.shown = dts if settled is None or not settled.any() else np.where(settled, 0.0, dts)
         self.nfev, self.builds, self.iterations = nfev, builds, iterations
         self.residuals, self.scales = residuals, scales
         self.elapsed = elapsed

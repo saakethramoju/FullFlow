@@ -467,7 +467,8 @@ def _memo_function(code, layout, record, work_index):
     status = b.call(call, [b.add(I64(FIRST + record.number * ROWS), oldest), function.args[0]])
     failed = function.append_basic_block("failed")
     filled = function.append_basic_block("filled")
-    b.cbranch(b.icmp_signed("!=", status, I32(0)), failed, filled)
+    # 1 says that the function ran; see ``CompiledTransient._run_python_step``.
+    b.cbranch(b.icmp_signed("!=", status, I32(1)), failed, filled)
     b.position_at_end(failed)
     b.ret(I64(-1))
     b.position_at_end(filled)

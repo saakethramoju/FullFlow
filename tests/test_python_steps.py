@@ -1194,7 +1194,7 @@ class Tabled(Spring):
 
 
 @pytest.mark.parametrize("writes", [False, True])
-def test_an_array_a_component_in_python_holds_is_read_and_not_written_while_the_loop_runs(writes):
+def test_an_array_a_component_in_python_holds_may_be_read_and_not_written_in_the_loop(writes):
     def build():
         network = cart(spring=Tabled, event=True)
         spring_of(network).writes = writes
@@ -1204,14 +1204,14 @@ def test_an_array_a_component_in_python_holds_is_read_and_not_written_while_the_
     solver, tracks = solve(network)
     compiled = code(solver)
     part = spring_of(network)
-    # The arrays can be written to again once the code has returned.
+    # The arrays are compared, not locked: they can be written to as ever.
     assert part.grid.flags.writeable and part.table["scale"].flags.writeable and part.last.flags.writeable
     other_network = build()
     other = general(other_network)
     if writes:
-        # No call can write into the array while the loop is ahead of the network: Python's own
-        # steps took the model, and the array holds what the last point gave.
-        assert "writes into an array" in compiled.unwatched
+        # The array was found changed after the first call that wrote into it, and put back:
+        # Python's own steps took the model, and the array holds what the last point gave.
+        assert "an array" in compiled.unwatched
         assert same(tracks, other)
         assert np.array_equal(part.last, spring_of(other_network).last) and part.last[1] > 0.0
     else:
@@ -1315,3 +1315,513 @@ def test_a_component_in_python_that_gives_whole_numbers_and_fractions_in_turn_ge
     assert len(made) == 2
     for found in other:
         assert close(found, reference[0], 1e-7)
+
+
+# ---- What a component in Python reaches past its own numbers ---------------------------------------
+class Guarded(Spring):
+    """Works in an array it holds, and takes care of its own errors."""
+
+    def __init__(self, name, network, x, v, push, stiffness, damping, force=None):
+        self.setup()
+        self.work = np.zeros(2)
+
+    def evaluate_states(self):
+        random.random()
+        try:
+            np.multiply(self.v.value, abs(self.v.value), out=self.work[:1])
+            self.work[1] = self.stiffness.value * self.x.value
+            self.force.value = self.push.value - self.work[1] - self.damping.value * self.work[0]
+        except Exception:
+            self.force.value = 0.0
+
+
+def test_a_component_that_looks_after_its_own_errors_gets_no_error_to_look_after():
+    network = cart(spring=Guarded)
+    solver, tracks = solve(network)
+    reference = in_python(cart(spring=Guarded))
+    # The cart moves: nothing was raised in the component for its handler to answer with a force of 0.
+    assert float(np.max(np.abs(tracks["x"] - 0.3))) > 0.1
+    assert close(tracks, reference, 1e-9)
+    # Its array was found changed, and Python's own steps took the model.
+    assert "array" in code(solver).unwatched
+    assert same(tracks, general(cart(spring=Guarded)))
+
+
+class Kept(Spring):
+    """Trips a latch a little past where the push sets in; ``where`` says where the latch is kept."""
+
+    where = "array"
+    limit = -0.0535
+    other = None
+
+    def __init__(self, name, network, x, v, push, stiffness, damping, force=None):
+        self.setup()
+        self.memory = None
+
+    def evaluate_states(self):
+        random.random()
+        x, v = self.x.value, self.v.value
+        past = x < self.limit
+        where = self.where
+        if where in ("array", "list"):
+            # In what a State holds, changed where it lies.
+            if past:
+                self.memory.value[0] = True
+            tripped = bool(self.memory.value[0])
+        elif where == "dict":
+            if past:
+                self.memory.value["tripped"] = True
+            tripped = self.memory.value["tripped"]
+        elif where == "direct":
+            # In a State, past its ``value``.
+            if past:
+                self.memory._value = True
+            tripped = self.memory.value
+        elif where == "other dict":
+            # In what another component holds.
+            if past:
+                self.other.notes["tripped"] = True
+            tripped = self.other.notes["tripped"]
+        elif where == "other array":
+            if past:
+                self.other.table[0] = 1.0
+            tripped = self.other.table[0] > 0.5
+        else:
+            if past:
+                self.other.helper.gain = True
+            tripped = self.other.helper.gain
+        self.force.value = (self.push.value + (3.0 if tripped else 0.0) - self.stiffness.value * x
+                            - self.damping.value * v * abs(v))
+
+
+def kept(where):
+    network = cart(spring=Kept, event=True, function=strong)
+    part = spring_of(network)
+    part.where = where
+    part.memory = State({"array": np.zeros(2), "list": [False], "dict": {"tripped": False}}.get(where, False))
+    meter = next(c for c in network.component_list if c.name == "Meter")
+    meter.notes, meter.table, meter.helper = {"tripped": False}, np.zeros(2), Shelf()
+    meter.helper.gain = False
+    part.other = meter
+    return network
+
+
+@pytest.mark.parametrize("where", ["array", "list", "dict", "direct", "other dict", "other array", "other object"])
+def test_a_latch_kept_where_the_buffers_do_not_reach_keeps_python_s_steps(where):
+    solver, tracks = solve(kept(where))
+    reference = in_python(kept(where))
+    high = reference["force"] > 500.0
+    row = int(np.flatnonzero(high[1:] & ~high[:-1])[-1]) + 1
+    # The step that is kept ends before the latch: the force there has no 3 in it.
+    assert tracks["time"][row] == pytest.approx(reference["time"][row], rel=1e-7)
+    assert tracks["force"][row] == pytest.approx(reference["force"][row], rel=1e-6)
+    assert close(tracks, reference, 1e-6)
+    # The try that tripped it was put back, and the loop does without the model.
+    assert code(solver).unwatched is not None
+    assert same(tracks, general(kept(where)))
+
+
+LEVEL = 1
+
+
+def level(x, truth):
+    """A whole number, another, and then a fraction, as the cart comes in from the right."""
+    if x > 0.2:
+        return False if truth else 1
+    if x > 0.1:
+        return True if truth else 2
+    return 2.5
+
+
+class Stepped(Spring):
+    """Leaves a number for another component that is a whole number or a truth value first, and a fraction later."""
+
+    gain = 1
+    where = "shelf"
+    truth = False
+    shelf = None
+
+    def evaluate_states(self):
+        global LEVEL
+        random.random()
+        x, v = self.x.value, self.v.value
+        self.force.value = self.push.value - self.stiffness.value * x - self.damping.value * v * abs(v)
+        gain = level(x, self.truth)
+        if self.where == "shelf":
+            self.shelf.gain = gain
+        elif self.where == "module":
+            LEVEL = gain
+        else:
+            Stepped.gain = gain
+
+
+class Levelled(Component):
+    """Compiled: reads the number where the spring left it."""
+
+    where = "shelf"
+    shelf = None
+
+    def __init__(self, name, network, force, reading=None):
+        self.setup()
+
+    def evaluate_states(self):
+        if self.where == "shelf":
+            gain = self.shelf.gain
+        elif self.where == "module":
+            gain = LEVEL
+        else:
+            gain = Stepped.gain
+        self.reading.value = gain * self.force.value
+
+
+def stepped(where, truth):
+    global LEVEL
+    LEVEL = Stepped.gain = level(0.3, truth)
+    network = cart(spring=Stepped)
+    part = spring_of(network)
+    reader = Levelled("Reading", network, force=part.force)
+    part.where = reader.where = where
+    part.truth = truth
+    part.shelf = reader.shelf = Shelf()
+    part.shelf.gain = level(0.3, truth)
+    network.track("reading", reader.reading)
+    return network
+
+
+@pytest.mark.parametrize("truth", [False, True])
+@pytest.mark.parametrize("where", ["shelf", "module", "class"])
+def test_a_number_left_for_code_may_become_a_fraction(where, truth):
+    solver, tracks = solve(stepped(where, truth))
+    reference = in_python(stepped(where, truth))
+    force = reference["force"]
+    plenty = np.abs(force) > 1e-6
+    gains = set(np.round(reference["reading"][plenty] / force[plenty], 6).tolist())
+    assert gains == ({0.0, 1.0, 2.5} if truth else {1.0, 2.0, 2.5})
+    assert close(tracks, reference, 1e-6)
+    assert loop(solver) is not None and code(solver).unwatched is None
+    assert close(general(stepped(where, truth)), reference, 1e-6)
+
+
+REGISTRY = {"shelf": None}
+
+
+def shelf_of(shelf=Shelf()):
+    return shelf
+
+
+class Passing(Spring):
+    """Doubles a gain for the two steps in which the cart passes its rest, on a shelf it reaches in one of several ways."""
+
+    where = "network"
+    other = None
+
+    def evaluate_states(self):
+        random.random()
+        x, v = self.x.value, self.v.value
+        self.force.value = self.push.value - self.stiffness.value * x - self.damping.value * v * abs(v)
+        inside = abs(x) < 0.012
+        where = self.where
+        if where == "network":
+            self.network.shelf.gain = 2.0 if inside else 1.0
+        elif where == "other":
+            self.other.shelf.gain = 2.0 if inside else 1.0
+        elif where == "registry":
+            REGISTRY["shelf"].gain = 2.0 if inside else 1.0
+        elif where == "default":
+            shelf_of().gain = 2.0 if inside else 1.0
+        else:
+            self.network.shelf.drag = "fast" if inside else "slow"
+
+
+class Passed(Component):
+    """Compiled: reads the gain where the spring left it."""
+
+    where = "network"
+    shelf = None
+
+    def __init__(self, name, network, force, reading=None):
+        self.setup()
+
+    def evaluate_states(self):
+        where = self.where
+        if where == "other":
+            gain = self.shelf.gain
+        elif where == "network":
+            gain = self.network.shelf.gain
+        elif where == "registry":
+            gain = REGISTRY["shelf"].gain
+        elif where == "default":
+            gain = shelf_of().gain
+        elif self.network.shelf.drag == "fast":
+            gain = 2.0
+        else:
+            gain = 1.0
+        self.reading.value = gain * self.force.value
+
+
+def passing(where):
+    shelf_of().gain = 1.0
+    network = cart(spring=Passing, event=True)
+    part = spring_of(network)
+    reader = Passed("Reading", network, force=part.force)
+    part.where = reader.where = where
+    shelf = reader.shelf = Shelf()
+    shelf.drag = "slow"
+    if where in ("network", "name"):
+        network.shelf = shelf
+    elif where == "other":
+        part.other = reader
+    elif where == "registry":
+        REGISTRY["shelf"] = shelf
+    network.track("reading", reader.reading)
+    return network
+
+
+@pytest.mark.parametrize("where", ["network", "other", "registry", "default", "name"])
+def test_a_value_changed_for_a_few_steps_is_seen_wherever_it_is_kept(where):
+    def doubled(tracks):
+        return np.flatnonzero((np.abs(tracks["reading"] - 2.0 * tracks["force"]) < 1e-9 * (1.0 + np.abs(tracks["force"])))
+                              & (np.abs(tracks["force"]) > 1e-9)).tolist()
+
+    solver, tracks = solve(passing(where))
+    reference = in_python(passing(where))
+    # Two rows at each passage, each inside one stretch of steps: back to 1 where the stretch ends.
+    assert len(doubled(reference)) == 4
+    assert doubled(tracks) == doubled(reference)
+    assert close(tracks, reference, 1e-6)
+    assert close(general(passing(where)), reference, 1e-6)
+
+
+class Summing(Spring):
+    """Keeps a sum of where the cart was at the times before, and pushes with its mean."""
+
+    def __init__(self, name, network, x, v, push, stiffness, damping, force=None):
+        self.setup()
+        self.count = 0
+        self.last = -1.0
+        self.total = 0.0
+        self.now = 0.0
+
+    def evaluate_states(self):
+        random.random()
+        t = self.network.time.value
+        x, v = self.x.value, self.v.value
+        if t > self.last:
+            # A new time: what the last evaluation at the time before held is added.
+            self.total += self.now
+            self.count += 1
+            self.last = t
+        self.now = x
+        self.force.value = (self.push.value + 0.5 * self.total / self.count - self.stiffness.value * x
+                            - self.damping.value * v * abs(v))
+
+
+@pytest.mark.parametrize("event", [False, True])
+def test_accuracy_does_not_combine_what_a_component_remembers(event):
+    solver, tracks = solve(cart(spring=Summing, event=event), accuracy=1e-5)
+    assert loop(solver) is not None and code(solver).python_steps and code(solver).unwatched is None
+    before = lane.ENABLED
+    lane.ENABLED = False
+    try:
+        reference = solve(cart(spring=Summing, event=event), accuracy=1e-5)[1]
+    finally:
+        lane.ENABLED = before
+    # The sum is what the calls made of it, not an answer of the step to be combined with others.
+    assert close(tracks, reference, 1e-6)
+
+
+class Timed(Spring):
+    """Keeps the time it first saw the cart on the left: None until then."""
+
+    def __init__(self, name, network, x, v, push, stiffness, damping, force=None):
+        self.setup()
+        self.since = None
+
+    def evaluate_states(self):
+        random.random()
+        x, v = self.x.value, self.v.value
+        if self.since is None and x < 0.0 and self.network.time.value > 0.0:
+            self.since = self.network.time.value
+        extra = 0.0 if self.since is None else 0.5
+        self.force.value = self.push.value + extra - self.stiffness.value * x - self.damping.value * v * abs(v)
+
+
+def test_what_is_no_number_for_a_while_makes_code_once_more_and_not_at_every_step(made):
+    solver, tracks = solve(cart(spring=Timed))
+    reference = in_python(cart(spring=Timed))
+    assert float(np.min(reference["x"])) < 0.0
+    # Tracks as far apart as the tries of the two routes are, where the time was taken.
+    assert close(tracks, reference, 1e-3)
+    # Code with a place for the number it kept at the start, and code without one: no more.
+    assert len(made) <= 3
+    assert "not a number" in code(solver).python_in_loop()
+
+
+class Reader(Spring):
+    """Reads its stiffness from a large table it holds and never changes."""
+
+    def __init__(self, name, network, x, v, push, stiffness, damping, force=None):
+        self.setup()
+        self.table = {index: 1.0 + 1e-6 * index for index in range(3000)}
+        self.rows = [[index, 2.0 * index] for index in range(500)]
+
+    def evaluate_states(self):
+        random.random()
+        x, v = self.x.value, self.v.value
+        scale = self.table[int(1000 * abs(x)) % 3000] * (1.0 + 1e-9 * self.rows[7][1])
+        self.force.value = self.push.value - scale * self.stiffness.value * x - self.damping.value * v * abs(v)
+
+
+def test_a_large_table_a_component_only_reads_is_compared_where_a_stretch_of_steps_ends(monkeypatch):
+    from fullflow.Engine.compiler import program
+    from fullflow.Solvers.linearization import checkpoints
+
+    compared = []
+    real = checkpoints._unchanged
+
+    def unchanged(now, kept):
+        if type(kept) in (dict, list) and len(kept) >= 500:
+            compared.append(len(kept))
+        return real(now, kept)
+
+    monkeypatch.setattr(checkpoints, "_unchanged", unchanged)
+    network = cart(spring=Reader, event=True)
+    solver, tracks = solve(network)
+    compiled = code(solver)
+    assert loop(solver) is not None and compiled.unwatched is None
+    calls = solver.step_solver.work_statistics["residual_calls"]
+    # Compared a few times for each stretch of steps, not at each of the thousands of calls.
+    assert compared and len(compared) < calls / 5
+    assert close(tracks, in_python(cart(spring=Reader, event=True)), 1e-7)
+
+
+def test_ctrl_c_that_arrives_between_two_calls_of_the_component_stops_the_solve():
+    import sys
+
+    from fullflow.Engine.compiler import program
+
+    target = program.CompiledTransient._run_python_step.__code__
+    sent = []
+
+    def call(frame, event, argument):
+        # As Ctrl-C that arrived while compiled code ran: raised at the first line Python runs next.
+        if frame.f_code is target and event == "call":
+            sent.append(1)
+            if len(sent) == 40:
+                raise KeyboardInterrupt
+        return None
+
+    network = cart(spring=Spring)
+    solver = Transient(network)
+    sys.settrace(call)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            solver.solve(dt=0.01, t_final=1.5, history="tracked", verbose=False)
+    finally:
+        sys.settrace(None)
+    assert len(sent) >= 40
+    # The network is at a point the solver gave it, and the solve can be taken up again.
+    _, rest = solve(network, solver=solver, t_final=1.0)
+    assert rest["time"][-1] == pytest.approx(1.0)
+    whole = solve(cart(spring=Spring), t_final=1.0)[1]
+    assert rest["x"][-1] == pytest.approx(whole["x"][-1], rel=1e-9)
+
+
+class Shown(Spring):
+    """Shows the step size it reads among what it saves."""
+
+    @property
+    def export_attributes(self):
+        return {"force": self.force, "seen_dt": float(self.dt)}
+
+
+@pytest.mark.parametrize("opaque", [True, False])
+def test_rows_that_end_with_a_consistency_solve_show_no_step_size(opaque):
+    def rows(network):
+        result = Transient(network).solve(dt=0.01, t_final=0.5, history="full", verbose=False, accuracy=1e-5)
+        return result["components"]["Spring"]["seen_dt"]["values"]
+
+    found = rows(cart(opaque=opaque, spring=Shown))
+    before = lane.ENABLED, runtime.COMPILED
+    lane.ENABLED = runtime.COMPILED = False
+    try:
+        reference = rows(cart(opaque=opaque, spring=Shown))
+    finally:
+        lane.ENABLED, runtime.COMPILED = before
+    found, reference = np.asarray(found, dtype=float), np.asarray(reference, dtype=float)
+    assert found.shape == reference.shape and len(found) > 20
+    # No step size at the points that were made consistent, which with ``accuracy`` are all of them.
+    assert np.array_equal(found, reference) and not reference[1:].any()
+
+
+class Graded(Component):
+    gain = 1.0
+
+
+class Racked:
+    gain = 1.0
+
+
+class Rating(Spring):
+    """Leaves a gain on a class, 1 on the right and 2 on the left."""
+
+    how = "subclass"
+
+    def evaluate_states(self):
+        random.random()
+        x, v = self.x.value, self.v.value
+        self.force.value = self.push.value - self.stiffness.value * x - self.damping.value * v * abs(v)
+        gain = 1.0 if x > 0.0 else 2.0
+        if self.how == "object":
+            Racked.gain = gain
+        else:
+            Graded.gain = gain
+
+
+class Inheriting(Graded):
+    """Compiled: reads the class's gain through what inherits it."""
+
+    how = "subclass"
+    rack = None
+
+    def __init__(self, name, network, force, reading=None):
+        self.setup()
+
+    def evaluate_states(self):
+        if self.how == "subclass":
+            gain = Inheriting.gain
+        elif self.how == "type":
+            gain = type(self).gain
+        elif self.how == "self":
+            gain = self.gain
+        else:
+            gain = self.rack.gain
+        self.reading.value = gain * self.force.value
+
+
+def inheriting(how):
+    Graded.gain = Racked.gain = 1.0
+    network = cart(spring=Rating)
+    part = spring_of(network)
+    reader = Inheriting("Reading", network, force=part.force)
+    part.how = reader.how = how
+    reader.rack = Racked()
+    network.track("reading", reader.reading)
+    return network
+
+
+@pytest.mark.parametrize("route", ["loop", "general"])
+@pytest.mark.parametrize("how", ["subclass", "type", "self", "object"])
+def test_a_number_of_a_class_read_through_what_inherits_it_stays_the_class_s(how, route):
+    def doubled(tracks):
+        return int(np.sum(np.abs(tracks["reading"] - 2.0 * tracks["force"]) < 1e-9 * (1.0 + np.abs(tracks["force"]))))
+
+    network = inheriting(how)
+    tracks = solve(network)[1] if route == "loop" else general(network)
+    reader = next(c for c in network.component_list if c.name == "Reading")
+    # Nothing was left on the class that inherits it, or on the object, to hide the class's number.
+    assert "gain" not in vars(Inheriting) and "gain" not in vars(reader) and "gain" not in vars(reader.rack)
+    reference = in_python(inheriting(how))
+    assert 20 < doubled(reference) < len(reference["x"]) - 20
+    assert doubled(tracks) == doubled(reference)
+    assert close(tracks, reference, 1e-6)
