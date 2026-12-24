@@ -570,3 +570,53 @@ def test_a_network_that_always_holds_other_objects_is_asked_only_now_and_then(mo
     assert all(pressure == pytest.approx(4.0, rel=1e-6) for pressure, _ in found)
     # Eighty caches were made; the question was put to the first few and to every sixteenth after.
     assert len(asked) <= 6 + 80 // 16 + 1
+
+
+def test_a_state_in_the_place_of_another_inside_a_kind_of_dictionary_has_the_network_looked_through(looks):
+    import collections
+
+    network, part = split()
+    part.extras = collections.OrderedDict(spare=State(1.0))
+    start = network.snapshot()
+    study(network, part, [3.0, 4.5, 6.0], start)
+    seen = len(looks)
+    network.restore(start)
+    part.extras["spare"] = State(2.0)
+    solver = SteadyState(network)
+    solver.solve(verbose=False)
+    assert len(looks) > seen
+    assert any(state is part.extras["spare"] for state in solver._cache().state_refs)
+
+
+@pytest.mark.parametrize("holder", ["an ordered dictionary", "a dictionary that makes its items", "a list of its own class",
+                                    "a list ten deep"])
+def test_a_component_of_another_network_is_refused_wherever_it_is_put(holder):
+    """Put where it lies into something the component held all along, after solves that took over what was found."""
+    import collections
+
+    class Row(list):
+        pass
+
+    network, part = split()
+    if holder == "an ordered dictionary":
+        part.extras = collections.OrderedDict()
+        place = lambda guest: part.extras.__setitem__("guest", guest)
+    elif holder == "a dictionary that makes its items":
+        part.extras = collections.defaultdict(list)
+        place = lambda guest: part.extras["guest"].append(guest)
+    elif holder == "a list of its own class":
+        part.extras = Row()
+        place = part.extras.append
+    else:
+        innermost = []
+        nested = innermost
+        for _ in range(10):
+            nested = [nested]
+        part.extras = nested
+        place = innermost.append
+    start = network.snapshot()
+    study(network, part, [3.0, 4.5, 6.0], start)
+    other, foreign = split()
+    place(foreign)
+    with pytest.raises(ValueError, match="another Network"):
+        SteadyState(network).solve(verbose=False)

@@ -222,3 +222,49 @@ def test_a_model_of_the_same_make_takes_what_was_kept_of_its_formulas(kind, tmp_
         assert same(first[0], again[0]) and same(first[1], again[1])
     finally:
         cache.FOLDER = before
+
+
+class StateSpace(Component):
+    """x' = A x + B u, written as a formula of the group of States and two matrices the component holds."""
+
+    def __init__(self, name, network, x: StateArray[2], u: StateArray[1]):
+        self.setup()
+        self.A = np.array([[0.0, 1.0], [-4.0, -0.4]])
+        self.B = np.array([[0.0], [1.0]])
+
+    @property
+    def dynamics(self):
+        return [(self.x, self.A @ self.x + self.B @ self.u)]
+
+
+def state_space():
+    network = Network("State Space")
+    part = StateSpace("Plant", network, x=[1.0, 0.0], u=[0.5])
+    network.track("x", part.x)
+    return network, part
+
+
+def test_a_matrix_given_again_after_a_restore_is_the_matrix_that_is_solved_with():
+    """A study that restores and gives the component another matrix, and a matrix it had before."""
+    pytest.importorskip("llvmlite")
+
+    def study(compiled):
+        before = runtime.COMPILED
+        runtime.COMPILED = compiled
+        try:
+            network, part = state_space()
+            solver = Transient(network)
+            start = network.snapshot()
+            found = []
+            for stiffness in (4.0, 9.0, 9.0, 4.0, 9.0):
+                network.restore(start)
+                part.A = np.array([[0.0, 1.0], [-stiffness, -0.4]])
+                result = solver.solve(dt=0.01, t_final=1.0, history="tracked")
+                found.append(np.array(result["tracked"]["x"]["values"], dtype=float)[-1])
+            return found
+        finally:
+            runtime.COMPILED = before
+
+    python, found = study(False), study(True)
+    assert all(np.array_equal(a, b) for a, b in zip(python, found))
+    assert not np.array_equal(found[0], found[1]) and np.array_equal(found[1], found[2])

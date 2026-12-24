@@ -65,6 +65,9 @@ _PLACE = 0x8000000 | 0x20000 | 0x40000 | 0x80000 | 0x100000 | 0x200000 | 0x40000
 # No object lies this near the start of the memory of a process on any system, so a whole
 # number below it under which a dictionary holds something is no number of an object.
 _NO_OBJECT = 65536
+# A list of more plain values than this is written down by a digest.
+_LONG = 256
+_PLAIN_ITEMS = (float, int, bool, str, type(None))
 # Kinds of dictionary views: what one shows changes with its dictionary.
 _VIEWS = (type({}.keys()), type({}.values()), type({}.items()))
 # What is program text and is found by its name: a way to one of these through the attribute
@@ -115,11 +118,44 @@ def code_digest(code) -> str:
                 digest.update(b"code(")
                 add(item)
                 digest.update(b")")
+            elif isinstance(item, frozenset):
+                # What ``x in {...}`` holds: written in the order of its items' own text, since
+                # the order a set goes through its items is another one in every process.
+                digest.update(("frozenset:" + repr(sorted(f"{type(part).__name__}:{part!r}" for part in item))
+                               + "\0").encode())
             else:
                 digest.update(f"{type(item).__name__}:{item!r}\0".encode())
 
     add(code)
     return digest.hexdigest()
+
+
+# The functions the solver itself looks up on a component before any of its code is read.
+_CALLED = ("evaluate_states", "apply_commands", "_apply_command")
+
+
+def _calls(component):
+    """What the solver will call of ``component``, by what each function does and where it is from.
+
+    Which function a component's class holds under these names is found by the
+    solver, not by the read, so nothing the read assumes says it. It is part
+    of the make: a class of the same name with another method is another make.
+    """
+    found = []
+    held = getattr(component, "__dict__", {})
+    for name in _CALLED:
+        if name in held:
+            raise Unkept("a component that holds a function of its own under a name its class has")
+        function = getattr(type(component), name, None)
+        if isinstance(function, types.FunctionType):
+            if function.__closure__:
+                raise Unkept("a method that was made by another function")
+            found.append([name, function.__module__, function.__qualname__, code_digest(function.__code__)])
+        elif function is None:
+            found.append([name, None])
+        else:
+            raise Unkept("a method that is no plain function")
+    return found
 
 
 def _array_digest(array) -> str:
@@ -363,7 +399,7 @@ class Ways:
                     value = _start(step, named)
                 elif step[0] == "kid":
                     # Under the number that the object has in this process.
-                    value = self.objects[parent][id(self.objects[step[1]])]
+                    value = _item(self.objects[parent], id(self.objects[step[1]]))
                 elif step[0] == "f":
                     value = _formula(self.objects[parent], step[1],
                                      self.objects[step[2][1]] if step[2][0] == "o" else step[2][1])
@@ -490,22 +526,41 @@ def _start(step, roots):
     raise Unkept(f"no start of the kind {kind}")
 
 
+def _item(value, key):
+    """``value[key]`` of a dictionary, without having one that makes missing items make this one."""
+    if not isinstance(value, dict):
+        raise Unkept("no dictionary to take an item of")
+    if not dict.__contains__(value, key):
+        raise Unkept("a dictionary without the item that was there")
+    return dict.__getitem__(value, key)
+
+
+def _attribute(value, name):
+    """``value.name`` where the object or its class holds it: a class that answers for any name is not asked."""
+    held = getattr(value, "__dict__", None)
+    if type(held) is dict and name in held and not isinstance(value, type):
+        return held[name]
+    for klass in (value.__mro__ if isinstance(value, type) else type(value).__mro__):
+        if name in klass.__dict__:
+            return getattr(value, name)
+    if isinstance(value, (types.MethodType, types.FunctionType, types.CellType, functools.partial, property)) \
+            or type(value).__module__.startswith("fullflow."):
+        return getattr(value, name)
+    raise Unkept(f"nothing under {name} any more")
+
+
 def _step(value, step):
     kind = step[0]
     if kind == "a":
-        return getattr(value, step[1])
+        return _attribute(value, step[1])
     if kind == "i":
         if not isinstance(value, (tuple, list)):
             raise Unkept("no list to take an item of")
         return value[step[1]]
     if kind == "k":
-        if not isinstance(value, dict):
-            raise Unkept("no dictionary to take an item of")
-        return value[step[1]]
+        return _item(value, step[1])
     if kind == "kt":
-        if not isinstance(value, dict):
-            raise Unkept("no dictionary to take an item of")
-        return value[_tupled(step[1])]
+        return _item(value, _tupled(step[1]))
     if kind == "kid":
         raise Unkept("a step that needs the objects found so far")
     if kind == "c":
@@ -527,12 +582,16 @@ def _step(value, step):
 
 
 # ---- What a value is, written so that another process can compare ----------------------------
-def mark(value, ways, depth=0):
+def mark(value, ways, depth=0, own=False):
     """``value`` as numbers, names and lists that say the same in every process.
 
     A number or a name by itself, an array by a digest of its numbers, a code
     object by a digest of what it does, a list by its items, and any other
-    object by its number among the objects the read touched.
+    object by its number among the objects the read touched. ``own`` says
+    that the value is one FullFlow itself keeps: only there does a large whole
+    number stand for the object whose number it is in this process. In a
+    value of the model it is a number like any other, which the code may
+    have worked with.
     """
     if value is _MISSING:
         return ["missing"]
@@ -540,7 +599,7 @@ def mark(value, ways, depth=0):
     if value is None or kind is bool or kind is str:
         return ["l", value]
     if kind is int:
-        if not _small(value) and value in ways.numbers:
+        if own and not _small(value) and value in ways.numbers:
             # The number of an object in this process, as a signature made of such numbers holds it.
             return ["id", ways.numbers[value]]
         return ["l", value] if -2**53 < value < 2**53 else ["I", str(value)]
@@ -555,12 +614,12 @@ def mark(value, ways, depth=0):
     if kind is Field:
         return ["F", str.__str__(value)]
     if kind is Path:
-        return ["P", [mark(item, ways, depth + 1) for item in value]]
+        return ["P", [mark(item, ways, depth + 1, own) for item in value]]
     if isinstance(value, np.ndarray):
         if value.dtype.hasobject:
             if value.size > 65536:
                 raise Unkept("a large array of objects")
-            return ["N", list(value.shape), [mark(item, ways, depth + 1) for item in value.flat]]
+            return ["N", list(value.shape), [mark(item, ways, depth + 1, own) for item in value.flat]]
         return ["n", value.dtype.str, list(value.shape), _array_digest(value)]
     if isinstance(value, np.generic):
         return ["g", value.dtype.str, value.tobytes().hex()]
@@ -572,15 +631,21 @@ def mark(value, ways, depth=0):
     # code read the items from it as it lay there, with nothing assumed of each by itself.
     held = None
     if isinstance(value, (tuple, list, collections.deque)):
-        held = [mark(item, ways, depth + 1) for item in value]
+        if len(value) > _LONG and all(type(item) in _PLAIN_ITEMS for item in value):
+            # A long list of numbers by a digest of what it prints as, which tells 1 from 1.0 and 0.0 from -0.0.
+            held = ["long", len(value), hashlib.blake2b(repr(list(value)).encode(), digest_size=16).hexdigest()]
+        else:
+            held = [mark(item, ways, depth + 1, own) for item in value]
         if isinstance(value, collections.deque):
             held = [value.maxlen, held]
     elif isinstance(value, (dict, types.MappingProxyType)):
-        held = [[_key(key, ways, depth), mark(item, ways, depth + 1)] for key, item in value.items()]
+        held = [[_key(key, ways, depth, own), mark(item, ways, depth + 1, own)] for key, item in value.items()]
     elif isinstance(value, (set, frozenset)):
-        held = sorted(json.dumps(mark(item, ways, depth + 1)) for item in value)
+        # In the order the set goes through its items: code that goes through them depends on it,
+        # and it is another order in another process wherever the items are names.
+        held = [mark(item, ways, depth + 1, own) for item in value]
     elif isinstance(value, _VIEWS):
-        held = [mark(item, ways, depth + 1) for item in value]
+        held = [mark(item, ways, depth + 1, own) for item in value]
     elif isinstance(value, array.array):
         held = [value.typecode, hashlib.blake2b(value.tobytes(), digest_size=16).hexdigest()]
     elif isinstance(value, bytearray):
@@ -588,7 +653,7 @@ def mark(value, ways, depth=0):
     elif isinstance(value, range):
         held = [value.start, value.stop, value.step]
     elif isinstance(value, slice):
-        held = [mark(part, ways, depth + 1) for part in (value.start, value.stop, value.step)]
+        held = [mark(part, ways, depth + 1, own) for part in (value.start, value.stop, value.step)]
     if held is not None:
         if kind is tuple:
             return ["t", held]
@@ -606,7 +671,7 @@ def mark(value, ways, depth=0):
         return ["partial", mark(value.func, ways, depth + 1), mark(value.args, ways, depth + 1),
                 mark(value.keywords, ways, depth + 1)]
     if isinstance(value, property):
-        return ["property"] + [mark(part, ways, depth + 1) for part in (value.fget, value.fset, value.fdel)]
+        return ["property"] + [mark(part, ways, depth + 1, own) for part in (value.fget, value.fset, value.fdel)]
     if isinstance(value, (staticmethod, classmethod)):
         return [type(value).__name__, mark(value.__func__, ways, depth + 1)]
     if isinstance(value, _DESCRIPTORS):
@@ -647,15 +712,21 @@ def _code_mark(function):
             str(function.__globals__.get("__name__"))]
 
 
-def _key(key, ways, depth):
-    """``mark`` for the key of a dictionary: a large whole number is the number of an object in this process."""
-    if type(key) is int and not _small(key):
+def _key(key, ways, depth, own=False):
+    """``mark`` for the key of a dictionary; see ``mark`` for ``own``."""
+    if own and type(key) is int and not _small(key):
         number = ways.numbers.get(key)
         if number is not None:
             return ["id", number]
         if not -2**31 < key < 2**31:
             raise Unkept("a dictionary with a large number for a key")
-    return mark(key, ways, depth + 1)
+    return mark(key, ways, depth + 1, own)
+
+
+def _own(owner) -> bool:
+    """Whether what ``owner`` holds is FullFlow's own to keep: where numbers of objects are written, they are that."""
+    # The solvers and the engine: not a State or a Component, which hold what the model gave them.
+    return type(_inner(owner)).__module__.startswith(("fullflow.Solvers.", "fullflow.Engine."))
 
 
 def _same_mark(a, b) -> bool:
@@ -726,6 +797,8 @@ def describe(compiled, contexts, ways, slots, text, before=None):
         raise Unkept("values that are read as the code runs")
     if any(context.varying_reads for context in contexts):
         raise Unkept("values that are read as the code runs")
+    if any(getattr(context, "numbered", False) for context in contexts):
+        raise Unkept("code that asks for the number an object has in this process")
     ways.learn(contexts)
     # A slot is named by its place among all the slots of the layout, in the order they were made.
     place = {key: index for index, key in enumerate(layout.slots)}
@@ -757,7 +830,7 @@ def describe(compiled, contexts, ways, slots, text, before=None):
                 value = _code_mark(owner)
             else:
                 try:
-                    value = mark(guard.value, ways)
+                    value = mark(guard.value, ways, 0, _own(owner))
                 except Unkept as why:
                     raise Unkept(f"{why} under {guard.name} of a {_kind(_inner(owner))}") from None
             try:
@@ -847,6 +920,7 @@ def unpack(data):
 class Taken:
     """A kept read, fitted to the model at hand: everything is looked at first, and only then is anything changed."""
 
+
     def __init__(self, compiled, record, ways):
         self.compiled = compiled
         self.record = record
@@ -911,9 +985,12 @@ class Taken:
         except Exception as error:
             raise Unkept(f"{name} cannot be asked for ({type(error).__name__})") from None
         if value[0] == "o":
-            # An object: the one that its own way leads to, or one that stands for it.
-            guard = Guard(owner, name, self.ways.objects[value[1]], None)
-            if not _holds(guard):
+            # An object: the very one that its own way leads to. One that only equals it will not
+            # do here: where two components held one object and now hold one each, the code
+            # still has one place for what both of them read.
+            expected = self.ways.objects[value[1]]
+            guard = Guard(owner, name, expected, None)
+            if not _holds(guard) or (_as_it_is(owner) and now is not expected):
                 raise Unkept(f"another object under {name} of a {_kind(inner)}")
             return key, guard
         if value[0] == "rate":
@@ -924,7 +1001,7 @@ class Taken:
                 raise Unkept(f"another rate under {name}")
             return key, guard
         try:
-            found = _code_mark(owner) if value[0] == "code" else mark(now, self.ways)
+            found = _code_mark(owner) if value[0] == "code" else mark(now, self.ways, 0, _own(owner))
         except Unkept:
             raise Unkept(f"another kind of value under {name} of a {_kind(inner)}") from None
         if not _same_mark(found, value):
@@ -937,6 +1014,12 @@ class Taken:
             else:
                 digest = _shallow(now, 0, {} if isinstance(owner, State) else None)
         return key, Guard(owner, name, now, digest)
+
+
+def _as_it_is(owner) -> bool:
+    """Whether an assumption about ``owner`` is about what one of its attributes holds, and not about a view of it."""
+    return type(owner) not in (Own, Absent, NumberKind, ItemKinds, TableShape, OptionalNumber) \
+        and not isinstance(owner, RateView)
 
 
 def _holds(guard) -> bool:
@@ -1004,7 +1087,8 @@ def rows_key(compiled):
         import scipy
 
         program, held = compiled.program, compiled.cache
-        make = [[_kind(component) for component in block.components] + [bool(block.cyclic)] for block in program.blocks]
+        make = [[[_kind(component), _calls(component)] for component in block.components] + [bool(block.cyclic)]
+                for block in program.blocks]
         parts = ["rows", VERSION, _stamp(), jit.identity(), list(sys.version_info[:3]), np.__version__,
                  scipy.__version__, bool(compiled.fold_numbers), len(compiled.unknowns), make,
                  str(getattr(getattr(held, "network", None), "name", ""))]
@@ -1083,7 +1167,7 @@ def keep_rows(compiled, context, text, pinned):
                        for block, order in compiled._orders.items()],
             "branches": [str(why) for why in compiled.python_branches],
         }
-        record["pinned"] = [ways.number(found) for found in _newly_pinned(pinned)]
+        record["pinned"] = _pinned(ways, pinned)
         data = pack(record, text, blobs)
     except Unkept as why:
         compiled.image = ("read", f"not kept: {why}"[:_REASON])
@@ -1114,6 +1198,21 @@ def _newly_pinned(before):
         if value is not None:
             found.append(value)
     return found
+
+
+def _pinned(ways, before):
+    """The numbers of the objects that code told from others by which object they are.
+
+    Those this read told apart must each have a way to them. Those an earlier
+    read of the process told apart count as well where a way leads to them:
+    the code of this read was made knowing them for what they are.
+    """
+    numbers = {ways.number(found) for found in _newly_pinned(before)}
+    for held in list(cx._pinned.values()):
+        value = held() if isinstance(held, cx.weakref.ReferenceType) else held
+        if value is not None and id(value) in ways.numbers:
+            numbers.add(ways.numbers[id(value)])
+    return sorted(numbers)
 
 
 def take_rows(compiled):
@@ -1491,7 +1590,7 @@ def keep_entry(compiled, key, function, arguments, context, compiled_function, t
             "arguments": mark(ways.objects[base], ways),
             "branches": [str(why) for why in compiled.python_branches[before.branches:]],
         }
-        record["pinned"] = [ways.number(found) for found in _newly_pinned(before.pinned)]
+        record["pinned"] = _pinned(ways, before.pinned)
         data = pack(record, text, blobs)
     except Unkept as why:
         compiled._kept = None

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import math
+from collections import deque
+from collections.abc import Mapping
 from typing import Any
 
 import numpy as np
@@ -33,46 +35,77 @@ class RuntimeMetadata:
 
         Numbers and text are left out: they change no reference. Two equal
         results mean that walking the network finds the same States and
-        Components as before.
+        Components as before. It looks wherever the walks it stands for look:
+        into a State of any class, into whatever is made from a dictionary, a
+        list, a tuple or a set, and as deep as they go.
         """
         tokens = []
         add = tokens.append
         seen = set()
         plain = _PLAIN_LINKS
 
-        def walk(value, depth):
+        def state(value):
+            add(id(value))
+            if id(value) in seen:
+                return
+            seen.add(id(value))
+            expression = getattr(value, "_expr", None)
+            if expression is not None:
+                add(id(expression))
+            else:
+                held = getattr(value, "_value", None)
+                if type(held) not in plain:
+                    walk(held)
+
+        def walk(value):
             kind = type(value)
             if kind in plain:
                 return
             if kind is State:
-                add(id(value))
+                state(value)
+            elif kind is dict:
                 if id(value) in seen:
+                    add(id(value))
                     return
                 seen.add(id(value))
-                if value._expr is not None:
-                    add(id(value._expr))
-                elif type(value._value) not in plain:
-                    walk(value._value, depth + 1)
-                return
-            if depth > 8:
-                add(id(value))
-            elif kind is dict:
                 add(len(value))
                 for key, item in value.items():
-                    walk(key, depth + 1)
-                    walk(item, depth + 1)
+                    walk(key)
+                    walk(item)
             elif kind is list or kind is tuple or kind is set or kind is frozenset:
+                if kind is list or kind is set:
+                    if id(value) in seen:
+                        add(id(value))
+                        return
+                    seen.add(id(value))
                 add(len(value))
                 for item in value:
-                    walk(item, depth + 1)
+                    walk(item)
             elif kind is np.ndarray:
                 if value.dtype.hasobject:
                     for item in value.flat:
-                        walk(item, depth + 1)
+                        walk(item)
             elif isinstance(value, StateArray):
                 add(id(value))
                 for member in value._members.flat:
-                    walk(member, depth + 1)
+                    walk(member)
+            elif is_state_like(value):
+                state(value)
+            elif isinstance(value, (Mapping, list, tuple, set, frozenset, deque)):
+                # A kind made from a dictionary, a list, a tuple or a set: which kind it is, and what it holds.
+                add(id(kind))
+                if id(value) in seen:
+                    add(id(value))
+                    return
+                seen.add(id(value))
+                add(len(value))
+                if isinstance(value, Mapping):
+                    for key, item in tuple(value.items()):
+                        walk(key)
+                        walk(item)
+                else:
+                    for item in tuple(value):
+                        walk(item)
             else:
                 add(id(value))
 
@@ -80,7 +113,7 @@ class RuntimeMetadata:
         for owner in (*network.component_list, *network.balance_list):
             add(id(owner))
             for value in owner.__dict__.values():
-                walk(value, 0)
+                walk(value)
         add(id(network.time))
         add(network.version)
         return tuple(tokens)

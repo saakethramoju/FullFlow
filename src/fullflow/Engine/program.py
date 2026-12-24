@@ -155,14 +155,22 @@ def trace_components(components, passes: int = 2, restore=None, unknowns=None) -
 class EvaluationProgram:
     """Generated single pass over a fixed component schedule."""
 
-    def __init__(self, components, unknowns, *, max_passes=5, tolerance=1e-10, restore=None, prior=None):
+    def __init__(self, components, unknowns, *, max_passes=5, tolerance=1e-10, restore=None, prior=None,
+                 trace=None):
+        """``prior`` is added to what one evaluation of the components shows them to read and write.
+
+        With ``trace`` nothing is evaluated: the components are ordered by it as it is.
+        """
         self.components = tuple(components)
         self.unknowns = tuple(unknowns)
         self.max_passes = max_passes
         self.tolerance = tolerance
         self.restore = restore
         unknown_ids = {id(state) for state in self.unknowns}
-        self.trace = trace_components(self.components, restore=restore, unknowns=self.unknowns)
+        if trace is not None:
+            self.trace = trace
+        else:
+            self.trace = trace_components(self.components, restore=restore, unknowns=self.unknowns)
         if prior is not None:
             self.trace.merge(prior)
         self.blocks, self.successors = build_schedule(

@@ -289,3 +289,50 @@ def test_what_a_sequence_writes_later_orders_the_model_before_it_is_read(reads, 
     # The leak opened: the level fell faster in the second half.
     assert found[-1] < np.exp(-0.1) * 0.9
     assert not reads, "the model was read, ordered again and read a second time"
+
+
+class Plant(Component):
+    """x' = u - k x, and an output y = 2 x + u."""
+
+    def __init__(self, name, network, x, u, k, x_dot=None, y=None):
+        self.setup()
+
+    def evaluate_states(self):
+        self.y.value = 2.0 * self.x.value + self.u.value
+        self.x_dot.value = self.u.value - self.k.value * self.x.value
+
+    @property
+    def dynamics(self):
+        return [(self.x, self.x_dot)]
+
+
+def follows(t, y):
+    return 0.9 - 0.3 * y
+
+
+def fed_back():
+    """A controller that sets u from the output of the step before."""
+    from fullflow import Sequence
+
+    network = Network("Fed Back")
+    x, u = State(0.2), State(0.5)
+    plant = Plant("Plant", network, x=x, u=u, k=State(0.8), y=State(0.9))
+    Sequence("Controller", network, target=u, function=follows, inputs=[plant.y])
+    network.track("u", u)
+    network.track("y", plant.y)
+    return network
+
+
+def test_a_sequence_that_is_fed_back_starts_from_the_row_python_starts_from(monkeypatch):
+    """Putting the model in its order evaluates nothing: an evaluation more would move the command on."""
+    def rows():
+        result = Transient(fed_back()).solve(dt=0.01, t_final=0.2, history="tracked")["tracked"]
+        return {name: np.asarray(track["values"], dtype=float) for name, track in result.items()}
+
+    monkeypatch.setattr(runtime, "COMPILED", False)
+    expected = rows()
+    monkeypatch.setattr(runtime, "COMPILED", True)
+    found = rows()
+    for name in expected:
+        assert found[name][0] == expected[name][0], name
+        assert found[name] == pytest.approx(expected[name], rel=1e-12, abs=1e-12)

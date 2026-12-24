@@ -781,7 +781,7 @@ def _matches(value, digest, depth=0):
                     return False
             return True
         if isinstance(value, (set, frozenset)):
-            if type(digest) is not tuple or len(digest) != 2 or type(digest[1]) is not frozenset:
+            if type(digest) is not tuple or len(digest) != 2 or type(digest[1]) is not tuple:
                 return False
             by_attributes = any(type(item) is tuple and len(item) == 4 and item[0] is _OBJECT for item in digest[1])
             return _shallow(value, depth, {} if by_attributes else None) == digest
@@ -1038,6 +1038,9 @@ class Context:
         self.branch_depth = 0
         self.constants = []             # arrays whose data the code reads
         self.constant_sources = []      # for each of them, the array of the model it is a copy of
+        # Whether the code asked for the number an object has in this process: such code is this
+        # process's own, and is not kept for another.
+        self.numbered = False
         # States made by arithmetic of States while the code was read: (the State that was made,
         # the State whose method made it, the name of the method, what it was given).
         self.formulas = []
@@ -2288,7 +2291,9 @@ def _shallow(value, depth=0, objects=None):
             return (kind, tuple((_shallow(k, depth + 1, objects), _shallow(v, depth + 1, objects))
                                 for k, v in value.items()))
         if isinstance(value, (set, frozenset)):
-            return (kind, frozenset(_shallow(item, depth + 1, objects) for item in value))
+            # In the order the set goes through its items, which code that goes through them
+            # depends on: two sets of the same items can be in two orders.
+            return (kind, tuple(_shallow(item, depth + 1, objects) for item in value))
         if isinstance(value, np.ndarray):
             return _digest(value)
         if isinstance(value, np.generic):

@@ -82,8 +82,9 @@ def _makes_formula(owner, other) -> bool:
         return False
     if _is_state(other):
         return True
-    return type(other) in (int, float, bool, np.ndarray, np.float64, np.int64) and not (
-        isinstance(other, np.ndarray) and other.dtype.kind not in "biuf")
+    # A number is what it is. An array is an object that the model can fill with other numbers,
+    # or put another in the place of: the formula would hold on to the one it was made with.
+    return type(other) in (int, float, bool, np.float64, np.int64, np.bool_)
 
 
 def _written(value, name):
@@ -604,8 +605,13 @@ class Library:
             raise Unsupported("id of a runtime value")
         if id(args[0]) in self.context.stand_ins:
             raise Unsupported("asking which object a settings object is whose numbers change between solves")
-        # No equal copy has this number.
+        # No equal copy has this number, and no other process has it for this object. FullFlow's
+        # own code asks for such numbers to find things by, and for nothing else; a model's code
+        # may work with them.
         pin(args[0])
+        frame = reader.frames[-1] if reader.frames else None
+        if not (getattr(getattr(frame, "function", None), "__module__", None) or "").startswith("fullflow."):
+            self.context.numbered = True
         return id(args[0])
 
     def _known_only(self, name, function, args):

@@ -334,19 +334,25 @@ def _compiled_in_order(cache, program):
     # What a Sequence reads and writes by what it is, where one evaluation did not show it.
     declared = _declared(program)
     if declared is not None:
-        rebuilt = _reschedule(cache, program, declared)
+        # Ordered from what is known, with nothing evaluated: an evaluation more would move on
+        # what a Sequence holds from one evaluation to the next, before the first step.
+        merged = Trace()
+        merged.merge(program.trace)
+        merged.merge(declared)
+        from .program import EvaluationProgram
+
+        rebuilt = EvaluationProgram(program.components, program.unknowns, max_passes=program.max_passes,
+                                    tolerance=program.tolerance, restore=program.restore, trace=merged)
         if _in_loops(rebuilt) <= _in_loops(program):
+            # Not where it would put components into a loop that the code may not have: the
+            # order then stays as it was, and the code shows what it needs.
             found = Trace()
             found.merge(declared)
             entry = cache.__dict__.get("_engine_evaluation")
-            if entry is not None:
+            if entry is not None and entry[1] is program:
                 cache._engine_evaluation = (entry[0], rebuilt)
-            program = rebuilt
-        elif cache.__dict__.get("_engine_evaluation", (None, None))[1] is rebuilt:
-            # It would put components into a loop that the code may not have: the order stays
-            # as it was, and the code shows what it needs.
-            cache._engine_evaluation = (cache._engine_evaluation[0], program)
             cache.__dict__.pop("_engine_structure", None)
+            program = rebuilt
     for attempt in range(4):
         try:
             return compiled_transient(cache, program, reorder=attempt < 3), found

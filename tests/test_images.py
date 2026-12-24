@@ -8,6 +8,7 @@ it. Where anything is not as it was, the model is read, and gives what it
 gives with nothing kept.
 """
 
+import collections
 import math
 import os
 import subprocess
@@ -590,3 +591,265 @@ def test_a_script_that_was_edited_between_two_runs_is_read(edit, tmp_path):
     if edit != dict(weights="(1.0, 2.0)"):
         assert edited[1] != first[1]
     assert run(tmp_path, script(**edit), seed="4") == ("taken", edited[1]) and entries_of[0] == "taken"
+
+
+# ---- What the solver finds of a model before any of its code is read -----------------------
+def faster(self):
+    """Another ``evaluate_states``: the one of ``Cell``, and a pull that is half as large again."""
+    Cell.evaluate_states(self)
+    self.rate.value = self.rate.value - 0.5 * self.pull.value
+
+
+def slower(self):
+    Cell.evaluate_states(self)
+    self.rate.value = self.rate.value + 0.25 * self.pull.value
+
+
+def twin(**body):
+    """A class named ``Twin`` in this module, made from ``Cell``: two of them are two classes of one name."""
+    return type("Twin", (Cell,), body)
+
+
+def of_kind(kind):
+    network = Network("Cell")
+    part = kind("Cell", network, level=State(1.5), drive=State(3.0))
+    network.track("level", part.level)
+    network.track("pull", part.pull)
+    return network, part
+
+
+@pytest.mark.parametrize("first, second", [
+    (dict(), dict(evaluate_states=faster)), (dict(evaluate_states=faster), dict()),
+    (dict(evaluate_states=faster), dict(evaluate_states=slower)),
+], ids=["a method that hides the one of the base class", "a method that is gone again", "another function under the name"])
+def test_a_class_of_the_same_name_with_another_method_is_another_make(first, second):
+    """Which function a class holds under ``evaluate_states`` is found by the solver, not by the read."""
+    kept, before = solve(of_kind(twin(**first))[0])
+    assert kept.image[0] == "kept"
+    other, values = solve(of_kind(twin(**second))[0])
+    assert other.image[0] != "taken", other.image
+    assert same(values, read(of_kind, twin(**second))) and not same(values, before)
+    # Each of the two finds what it kept, at its next turn.
+    again, values_again = solve(of_kind(twin(**first))[0])
+    assert again.image[0] == "taken" and same(values_again, before)
+
+
+class Bus:
+    """What one component leaves for another."""
+
+    def __init__(self):
+        self.total = 0.0
+
+
+class Writer(Component):
+    def __init__(self, name, network, x, x_dot=None):
+        self.setup()
+
+    def evaluate_states(self):
+        if self.x.value > 1.5:
+            self.bus.total = 2.0 * self.x.value
+        self.x_dot.value = 1.0
+
+    @property
+    def dynamics(self):
+        return [(self.x, self.x_dot)]
+
+
+class Reader(Component):
+    def __init__(self, name, network, y, y_dot=None):
+        self.setup()
+
+    def evaluate_states(self):
+        self.y_dot.value = -(0.1 + self.bus.total) * self.y.value
+
+    @property
+    def dynamics(self):
+        return [(self.y, self.y_dot)]
+
+
+def bus(shared):
+    network = Network("Bus")
+    writer = Writer("W", network, x=State(1.0))
+    reader = Reader("R", network, y=State(1.0))
+    writer.bus = Bus()
+    reader.bus = writer.bus if shared else Bus()
+    network.track("x", writer.x)
+    network.track("y", reader.y)
+    return network, reader
+
+
+@pytest.mark.parametrize("shared", [True, False], ids=["one object, then one each", "one each, then one object"])
+def test_an_object_two_components_share_is_not_taken_for_two_that_are_equal(shared):
+    kept, before = solve(bus(shared)[0])
+    assert kept.image[0] == "kept"
+    other, values = solve(bus(not shared)[0])
+    assert other.image[0] != "taken", other.image
+    assert same(values, read(bus, not shared)) and not same(values, before)
+
+
+class Regime:
+    pass
+
+
+LAMINAR = Regime()
+TURBULENT = Regime()
+
+
+class Flowing(Component):
+    """Falls at a rate that depends on which of two objects its regime is, once the level is below 1.2."""
+
+    def __init__(self, name, network, level, rate=None):
+        self.k = 1.0
+        self.setup()
+
+    def evaluate_states(self):
+        r = 0.5 * self.k
+        if self.level.value < 1.2:
+            if self.regime is LAMINAR:
+                r = 0.7 * self.k
+        self.rate.value = -r * self.level.value
+
+    @property
+    def dynamics(self):
+        return [(self.level, self.rate)]
+
+
+def flowing(regime, k=1.0):
+    network = Network("Flowing")
+    part = Flowing("Flowing", network, level=State(1.5))
+    part.regime, part.k = regime, k
+    network.track("level", part.level)
+    return network, part
+
+
+def test_an_object_that_code_tells_by_which_object_it_is_stays_told_so():
+    """Also where the read that is kept was not the first of its process to tell the two apart."""
+    solve(flowing(LAMINAR)[0])
+    kept, before = solve(flowing(LAMINAR, 1.1)[0])
+    assert kept.image[0] == "kept"
+    other, values = solve(flowing(TURBULENT, 1.1)[0])
+    assert other.image[0] != "taken", other.image
+    assert same(values, read(flowing, TURBULENT, 1.1)) and not same(values, before)
+
+
+class Ordered(Component):
+    """Goes through a set it holds: the order of the set decides what comes out."""
+
+    def __init__(self, name, network, level, rate=None):
+        self.kinds = {0, 8}
+        self.setup()
+
+    def evaluate_states(self):
+        total = 0.0
+        for kind in self.kinds:
+            total = 0.5 * total + kind
+        self.rate.value = -0.01 * total * self.level.value
+
+    @property
+    def dynamics(self):
+        return [(self.level, self.rate)]
+
+
+def ordered(first, second):
+    network = Network("Ordered")
+    part = Ordered("Ordered", network, level=State(1.0))
+    part.kinds = set()
+    part.kinds.add(first)
+    part.kinds.add(second)
+    network.track("level", part.level)
+    return network, part
+
+
+def test_a_set_counts_in_the_order_it_goes_through_its_items():
+    assert list(ordered(0, 8)[1].kinds) != list(ordered(8, 0)[1].kinds), "two sets of the same items in two orders"
+    kept, before = solve(ordered(0, 8)[0])
+    assert kept.image[0] == "kept"
+    other, values = solve(ordered(8, 0)[0])
+    assert other.image[0] != "taken", other.image
+    assert same(values, read(ordered, 8, 0)) and not same(values, before)
+
+
+def test_a_set_put_in_the_place_of_one_in_another_order_is_read_again():
+    """Within one process too: the two sets are equal, and the code goes through them in two orders."""
+    network, part = ordered(0, 8)
+    solver = Transient(network)
+    start = network.snapshot()
+    first = solver.solve(dt=0.02, t_final=1.0, history="tracked")["tracked"]["level"]["values"][-1]
+    network.restore(start)
+    other = set()
+    other.add(8)
+    other.add(0)
+    part.kinds = other
+    second = solver.solve(dt=0.02, t_final=1.0, history="tracked")["tracked"]["level"]["values"][-1]
+    expected = read(ordered, 8, 0)["level"][-1]
+    assert second == expected and second != first
+
+
+class Zone:
+    def __init__(self):
+        self.gain = 0.3
+
+
+class Zoned(Component):
+    """Reads the zone of its name from a dictionary that makes a zone for any name it is asked for."""
+
+    def __init__(self, name, network, level, rate=None):
+        self.zones = collections.defaultdict(Zone)
+        self.zone = "a"
+        self.setup()
+
+    def evaluate_states(self):
+        self.rate.value = -self.zones[self.zone].gain * self.level.value
+
+    @property
+    def dynamics(self):
+        return [(self.level, self.rate)]
+
+
+def zoned(name, made=()):
+    network = Network("Zoned")
+    part = Zoned("Zoned", network, level=State(1.0))
+    part.zone = name
+    for other in made:
+        part.zones[other].gain = 0.6
+    network.track("level", part.level)
+    return network, part
+
+
+def test_taking_what_was_kept_makes_nothing_in_the_model():
+    kept, before = solve(zoned("a", made=("a",))[0])
+    assert kept.image[0] == "kept"
+    network, part = zoned("b", made=("b",))
+    other, values = solve(network)
+    # No zone "a" was made in this model by looking for the one the kept model had.
+    assert sorted(part.zones) == ["b"]
+    assert same(values, read(zoned, "b", made=("b",)))
+
+
+class Tagged(Component):
+    """Works with the number that one of its objects has in this process."""
+
+    def __init__(self, name, network, level, rate=None):
+        self.marker = object()
+        self.setup()
+
+    def evaluate_states(self):
+        self.rate.value = -(0.5 + 1e-18 * id(self.marker)) * self.level.value
+
+    @property
+    def dynamics(self):
+        return [(self.level, self.rate)]
+
+
+def tagged():
+    network = Network("Tagged")
+    part = Tagged("Tagged", network, level=State(1.0))
+    network.track("level", part.level)
+    return network, part
+
+
+def test_code_that_works_with_the_number_of_an_object_is_not_kept():
+    first, _ = solve(tagged()[0])
+    assert first.image[0] == "read" and "number an object has" in first.image[1], first.image
+    again, _ = solve(tagged()[0])
+    assert again.image[0] == "read"
