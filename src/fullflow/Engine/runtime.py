@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import gc
 import sys
+import threading
 import time
 import types
 from contextlib import contextmanager
 
 from fullflow.Solvers.equations import _is_unassigned_state_error
+
+from . import interrupts
 
 
 # Scheduled single-pass evaluation with Newton on its residual. When False,
@@ -182,6 +185,34 @@ def stop_sharing(cache):
 _LARGE_BUILD = 100_000
 
 
+# The builds under way in this process, of any thread, and whether the collector was switched
+# on when the first of them began: it is switched on again where the last of them ends.
+_builds = set()
+_collector = [None]
+_builds_lock = threading.Lock()
+
+
+def _build_begins(build) -> None:
+    with _builds_lock:
+        if _collector[0] is None:
+            _collector[0] = gc.isenabled()
+        gc.disable()
+        _builds.add(build)
+
+
+def _build_ends(build) -> bool:
+    """Whether ``build`` was the last one under way, and the collector is on again."""
+    with _builds_lock:
+        _builds.discard(build)
+        if not _builds and _collector[0] is not None:
+            # Under the lock: a build that begins now sees the collector as it is left.
+            was, _collector[0] = _collector[0], None
+            if was:
+                gc.enable()
+                return True
+    return False
+
+
 @contextmanager
 def building():
     """Hold the garbage collector while code is made.
@@ -190,25 +221,31 @@ def building():
     alive until it is done; looking through them again and again for garbage
     took about a fifth of the time.
     """
-    held = gc.isenabled()
     # What a solve waits for goes ahead of the builds made on a thread of their own, from the
     # first of it to the last: none of their pieces is begun meanwhile, so that such a build
     # is waited for once at most, for the piece of work it is at.
     jit = sys.modules.get("fullflow.Engine.compiler.jit")
     front = jit.in_front() if jit is not None else None
-    entered = False
+    build, scope = object(), object()
+    entered = last = False
     try:
-        # Switched off inside the ``try``: an interrupt after any line here still switches it on again.
-        gc.disable()
+        # Ctrl-C is held back from here until everything is put back as it was, and raised
+        # then: raised between two lines of what follows, or of what the ``finally`` does, it
+        # would leave the collector off for good, or the thread of builds waiting for ever.
+        interrupts.hold(scope)
+        _build_begins(build)
         if front is not None:
             front.__enter__()
             entered = True
         yield
     finally:
-        if entered:
-            front.__exit__(None, None, None)
-        if held:
-            gc.enable()
+        try:
+            if entered:
+                front.__exit__(None, None, None)
+            last = _build_ends(build)
+        finally:
+            interrupts.release(scope)
+        if last:
             # Those objects are garbage now. After a large build everything is looked through
             # here, once, so that what stays is settled among the long-lived objects and is not
             # looked through again in the middle of a later solve. After a small one the

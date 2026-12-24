@@ -1,6 +1,7 @@
 """A first build is quick; the thorough build that replaces it gives the same numbers."""
 
 import math
+import sys
 
 import numpy as np
 import pytest
@@ -541,14 +542,9 @@ def slow_pieces(count, seconds, done):
 class Asker:
     """Stands for a compiled function that asks for its thorough build."""
 
-    def __init__(self, name="0e" * 32, lost=0.0):
+    def __init__(self, name="0e" * 32):
         self.library = type("First", (), {"name": name, "text": "text", "thorough": False})()
         self.ready = None
-        # The seconds its first build has lost so far, and the seconds its thorough build takes.
-        self.lost = lost
-
-    def cost(self):
-        return 1.0
 
     def names(self):
         return []
@@ -944,6 +940,10 @@ def exits(monkeypatch):
     # Put back as they were when the test is over.
     monkeypatch.setattr(background, "_stopped", False)
     monkeypatch.setattr(background, "_halted", False)
+    monkeypatch.setattr(background, "_ended", False)
+    # No test before this one failed, as far as a process that ends can tell: it ends well.
+    for name in ("last_exc", "last_type", "last_value", "last_traceback"):
+        monkeypatch.delattr(sys, name, raising=False)
 
     def exits():
         background._at_exit()
@@ -951,48 +951,74 @@ def exits(monkeypatch):
         del background._jobs[:]
         background._stopped = False
         background._halted = False
+        background._ended = False
         return left
 
     return exits
 
 
-def test_a_build_is_finished_at_exit_once_its_first_build_has_lost_the_time_it_takes(folder, monkeypatch, exits):
+def test_a_build_left_behind_at_exit_is_finished_at_the_next_exit(folder, monkeypatch, exits):
     done = []
     monkeypatch.setattr(jit.Library, "in_pieces", slow_pieces(4, 0.1, done))
 
-    first = Asker(lost=0.4)
+    first = Asker()
     assert background.ask(first)
     assert wait_until(lambda: len(done) >= 1)
     began = len(done)
     # The first process ends in the middle of the build: it is not waited for, and a note says so.
     assert exits() == [first.library.name] and "made" not in done and len(done) <= began + 1
     assert cache.note(background._left(background._Job(first)))["left"] is True
-    # The next process has lost more, with what the first lost, and less than the build takes: the same.
+    # The next process comes as far and ends: this once the build is finished first.
     del done[:]
-    second = Asker(lost=0.8)
+    second = Asker()
     assert background.ask(second)
     assert wait_until(lambda: len(done) >= 1)
-    began = len(done)
-    assert exits() == [second.library.name] and "made" not in done and len(done) <= began + 1
-    # With the third, what was lost has reached what the build takes: it is finished before the process ends.
-    del done[:]
-    third = Asker(lost=1.2)
-    assert background.ask(third)
-    assert wait_until(lambda: len(done) >= 1)
     assert exits() == [] and done == [0, 1, 2, 3, "made"]
-    assert third.ready.thorough
+    assert second.ready.thorough
 
 
-def test_a_build_that_was_asked_for_and_not_begun_is_finished_at_exit_too(folder, monkeypatch, exits):
+def test_a_script_that_ends_with_an_error_waits_for_no_build(folder, monkeypatch, exits):
     done = []
-    monkeypatch.setattr(jit.Library, "in_pieces", slow_pieces(3, 0.05, done))
-    # One that has lost little is under way, and behind it waits one that has lost what it takes.
-    little, much = Asker("0a" * 32, lost=0.1), Asker("0b" * 32, lost=3.0)
-    assert background.ask(little) and background.ask(much)
+    monkeypatch.setattr(jit.Library, "in_pieces", slow_pieces(4, 0.1, done))
+    first = Asker()
+    assert background.ask(first)
     assert wait_until(lambda: len(done) >= 1)
-    left = exits()
-    assert much.ready is not None and much.ready.thorough
-    assert left == [little.library.name] and little.ready is None
+    exits()
+    del done[:]
+    second = Asker()
+    assert background.ask(second)
+    assert wait_until(lambda: len(done) >= 1)
+    # As where the script was stopped, or failed: the error it ended with is there for all to see.
+    monkeypatch.setattr(sys, "last_exc", KeyboardInterrupt(), raising=False)
+    monkeypatch.setattr(sys, "last_type", KeyboardInterrupt, raising=False)
+    assert exits() == [second.library.name] and "made" not in done
+
+
+def _worker_that_ends():
+    pass
+
+
+def test_a_worker_that_multiprocessing_forks_ends_its_builds_as_any_process(folder, monkeypatch, tmp_path):
+    """Before Python 3.13 such a worker ends without the handlers of ``atexit``."""
+    import multiprocessing
+    import os
+
+    if "fork" not in multiprocessing.get_all_start_methods():
+        pytest.skip("no fork here")
+    ended = tmp_path / "ended"
+    parent = os.getpid()
+    end = background._end
+
+    def noted(stop):
+        if stop and os.getpid() != parent:
+            ended.write_text("ended")
+        return end(stop)
+
+    monkeypatch.setattr(background, "_end", noted)
+    worker = multiprocessing.get_context("fork").Process(target=_worker_that_ends)
+    worker.start()
+    worker.join(60)
+    assert worker.exitcode == 0 and ended.read_text() == "ended"
 
 
 def test_a_folder_that_may_not_be_looked_into_holds_nothing(folder, monkeypatch):
@@ -1035,34 +1061,60 @@ def test_the_count_of_builds_under_way_is_not_left_behind_by_an_interrupt(folder
     assert passed and signal.getsignal(signal.SIGINT) is signal.default_int_handler
 
 
-def test_code_that_an_earlier_run_of_a_script_ran_is_run_again(folder, monkeypatch):
-    """A script that solves once and ends: what its first builds lost is kept, and counts in its next run."""
-    asked = []
-    monkeypatch.setattr(background, "ask", lambda function: asked.append(function) or True)
-    # A build is worth asking for as soon as its first build has lost anything, once the code is run again.
-    monkeypatch.setattr(program.Function, "cost", lambda self: 0.0 if self.lost > 0.0 else math.inf)
-    monkeypatch.setattr(program, "_WITHIN", math.inf)
-    solver = Transient(swing())
-    first = solve(solver)
-    compiled = code(solver)
-    lost = {function.library.name for function in compiled.functions if function.lost > 0.0}
-    assert lost and not asked
-    # The next run: another model of the same make, whose code has not run in it yet.
-    later = Transient(swing())
-    second = solve(later)
-    assert code(later) is not compiled
-    assert asked and {function.library.name for function in asked} <= lost
-    assert same(first, second)
+def test_ctrl_c_at_any_instruction_of_a_build_leaves_the_collector_as_it_was(folder):
+    """Also between two lines of what switches the collector off and on again."""
+    import gc
+    import signal
 
+    from fullflow.Engine import runtime
 
-def test_code_that_no_earlier_run_ran_waits_for_its_second_solve(folder, monkeypatch):
-    asked = []
-    monkeypatch.setattr(background, "ask", lambda function: asked.append(function) or True)
-    monkeypatch.setattr(program.Function, "cost", lambda self: 0.0 if self.lost > 0.0 else math.inf)
-    monkeypatch.setattr(program, "_WITHIN", math.inf)
-    solve(Transient(swing()))
-    # Nothing is known of the run before: its notes are gone.
-    for note in (folder / "notes").glob("*-lost"):
-        note.unlink()
-    solve(Transient(swing()))
-    assert not asked
+    codes = {runtime._build_begins.__code__, runtime._build_ends.__code__, runtime.building.__wrapped__.__code__}
+
+    def build(at):
+        seen = [0]
+
+        def instruction(frame, event, arg):
+            # Every instruction where Python tells of each, every line where it tells of lines.
+            if event in ("opcode", "line"):
+                seen[0] += 1
+                if seen[0] == at:
+                    signal.raise_signal(signal.SIGINT)
+            return instruction
+
+        def calls(frame, event, arg):
+            if frame.f_code in codes:
+                frame.f_trace_opcodes = True
+                return instruction
+            return None
+
+        interrupted = False
+        sys.settrace(calls)
+        try:
+            with runtime.building():
+                pass
+        except KeyboardInterrupt:
+            interrupted = True
+        finally:
+            sys.settrace(None)
+        return seen[0] >= at, interrupted
+
+    assert gc.isenabled()
+    at, interrupted = 1, 0
+    while True:
+        reached, raised = build(at)
+        assert gc.isenabled() and not runtime._builds and runtime._collector[0] is None, at
+        assert not jit._sessions and signal.getsignal(signal.SIGINT) is signal.default_int_handler, at
+        if not reached:
+            break
+        assert raised, at
+        interrupted += 1
+        at += 1
+    assert interrupted > 30
+    # A collector that the script switched off stays off.
+    gc.disable()
+    try:
+        with runtime.building():
+            assert not gc.isenabled()
+        assert not gc.isenabled()
+    finally:
+        gc.enable()

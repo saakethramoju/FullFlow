@@ -110,19 +110,23 @@ def release_all(scope) -> list:
     They are for whoever held them to send again (``again``), at a point where
     their handlers can raise.
     """
-    arrived = []
+    global arrived
+    found = []
     if threading.current_thread() is not threading.main_thread():
-        return arrived
+        return found
     for number in sorted(signal.valid_signals()):
         try:
             handler = signal.getsignal(number)
             if type(handler) is _Held and handler.scope is scope:
                 signal.signal(number, handler.old)
                 if handler.signal is not None:
-                    arrived.append(number)
+                    found.append(number)
         except (ValueError, OSError, RuntimeError):
             continue
-    return arrived
+    if found:
+        # They are no longer held: whoever held them sends them again.
+        arrived = False
+    return found
 
 
 def again(number) -> None:

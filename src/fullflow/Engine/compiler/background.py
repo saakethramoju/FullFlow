@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import atexit
 import os
+import sys
 import threading
 import time
 import weakref
@@ -32,6 +33,7 @@ _thread = None
 _busy = False       # whether the thread is at work
 _halted = False     # the thread is to end after the piece it is at: a fork is about to happen
 _stopped = False    # Python exits: nothing more is built
+_ended = False      # what is done where Python exits has been done
 _arrived = []       # the signals that arrived while a fork waited for the thread, to be sent again after it
 # Seconds between two looks into the folder for code that another process is making,
 _LOOK = 0.2
@@ -39,8 +41,6 @@ _LOOK = 0.2
 _PATIENCE = 60.0
 # How many builds wait at most whose model is gone: those of a model or two; see ``_Job.wanted``.
 _LEFT_BEHIND = 16
-# The builds a process that is ending waits for; see ``_at_exit``.
-_first = []
 
 
 class _Job:
@@ -84,22 +84,6 @@ class _Job:
             # Begun: what is left of it is less than what went into it.
             return True
         return not (cache.has(self.name) or self.name in jit._recent)
-
-    def paid(self) -> bool:
-        """Whether a first build of this code has lost as much time as the build takes, in this run and the runs before.
-
-        From then on the build is worth waiting for where a process ends: all
-        the waiting that is ever done for it is less than what was lost
-        without it.
-        """
-        for function in self.there():
-            cost = getattr(function, "cost", None)
-            try:
-                if cost is not None and getattr(function, "lost", 0.0) >= cost():
-                    return True
-            except Exception:  # noqa: BLE001 - a function that cannot say counts as one that lost nothing
-                pass
-        return False
 
 
 def _few() -> None:
@@ -213,8 +197,6 @@ def _work():
                 # A build that waits for no other process goes first, and among those one whose
                 # model is there goes before one whose model is gone.
                 free = [other for other in _jobs if not other.waits] or _jobs
-                # What a process that is ending waits for goes before everything else.
-                free = [other for other in free if other in _first] or free
                 job = next((other for other in free if other.there()), free[0])
                 _busy = True
             elif _thread is threading.current_thread():
@@ -331,30 +313,42 @@ def _gone(thread) -> None:
 
 
 def _at_exit():
+    global _ended
+    if _ended:
+        # Asked by Python and by multiprocessing both, as in a worker that ends as Python ends.
+        return
+    _ended = True
     with _waiting:
-        asked = [job for job in _jobs if job.wanted()]
-    for job in asked:
+        begun = [job for job in _jobs if job.pieces is not None and job.wanted()]
+    for job in begun:
         if job.left is None:
             job.left = cache.note(_left(job)) or {}
-    # A build is waited for once its first build has lost the time it takes, over this run and
-    # the runs before it, as in a script that solves once and ends or in a study that starts
-    # a process for every sample: left again and again it would never be made, and waiting for
-    # it any sooner could cost more than it ever gives back.
-    again = [job for job in asked if job.paid() and not job.left.get("long")]
-    if again and not _stopped:
+    again = [job for job in begun if job.left.get("left") and not job.left.get("long")]
+    # Not where the script ends with an error or was stopped: whoever stopped it is not kept waiting.
+    stopped = sys.exc_info()[0] is not None \
+        or getattr(sys, "last_exc", None) is not None or getattr(sys, "last_type", None) is not None
+    if again and not _stopped and not stopped:
+        # These were begun and not made by a process that ended before this one, as by each
+        # sample of a study that starts a process for a sample. Left again, they would never be
+        # made: this once, Python waits for them, and every later process starts on them.
         until = time.monotonic() + _PATIENCE
-        with _waiting:
-            _first[:] = again
-            while any(job in _jobs for job in again) and time.monotonic() < until \
-                    and _thread is not None and _thread.is_alive():
-                _waiting.wait(0.05)
-            del _first[:]
+        scope = object()
+        try:
+            # Ctrl-C ends the wait at once. It is held back so that it cannot be raised in the
+            # middle of what follows, which lets the thread finish the piece of LLVM's work it is at.
+            interrupts.hold_all(scope)
+            with _waiting:
+                while any(job in _jobs for job in again) and time.monotonic() < until \
+                        and _thread is not None and _thread.is_alive() and not interrupts.held(scope):
+                    _waiting.wait(0.05)
+        finally:
+            _arrived.extend(interrupts.release_all(scope))
     _end(True)
     # What was claimed and is not made is for another process to make.
     for job in list(_jobs):
-        if (job.pieces is not None or job in again) and isinstance(job.left, dict) and not job.left.get("long"):
-            # Not made in the time Python waits for it, it is too long a build for the end of
-            # a process, and none waits for it again.
+        if job.pieces is not None and isinstance(job.left, dict) and not job.left.get("long"):
+            # Left once, the next process finishes it. Not made in the time Python waits for it,
+            # it is too long a build for the end of a process, and none waits for it again.
             cache.keep_note(_left(job), {"left": True, "long": job in again})
         if job.claimed:
             job.claimed = False
@@ -373,6 +367,49 @@ def _before_fork():
     # A child made in the middle of LLVM's work would wait for ever for what LLVM held.
     if not _stopped:
         _end(False)
+    _for_workers()
+
+
+class _Worker:
+    """Stands for this module among what multiprocessing does in a worker as it starts."""
+
+
+_worker = None
+_asked = None       # the process that asked multiprocessing to end its builds with it
+
+
+def _for_workers() -> None:
+    """Have a worker of multiprocessing end its builds as any process does.
+
+    Such a worker does not always end as Python ends: one that is forked leaves
+    without the handlers of ``atexit``, or with none of those its parent had. It
+    always runs what multiprocessing itself was asked to run at a worker's end.
+    """
+    global _worker
+    util = sys.modules.get("multiprocessing.util")
+    if util is None:
+        return
+    try:
+        if _worker is None:
+            _worker = _Worker()
+            # A worker forgets as it starts what it was to run at its end; this is run right after.
+            util.register_after_fork(_worker, _in_worker)
+        process = sys.modules.get("multiprocessing.process")
+        if process is not None and process.parent_process() is not None:
+            _in_worker(_worker)
+    except Exception:  # noqa: BLE001 - the worker then ends as it did, without the wait
+        pass
+
+
+def _in_worker(_) -> None:
+    global _asked
+    if _asked == os.getpid():
+        return
+    try:
+        sys.modules["multiprocessing.util"].Finalize(None, _at_exit, exitpriority=0)
+        _asked = os.getpid()
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _after_fork():
@@ -396,10 +433,10 @@ def _after_fork():
 
 def _in_child():
     """A forked child has no thread of builds: it asks again for what it needs."""
-    global _waiting, _thread, _busy, _halted
+    global _waiting, _thread, _busy, _halted, _ended
     _waiting = threading.Condition()
     _thread = None
-    _busy = _halted = False
+    _busy = _halted = _ended = False
     del _arrived[:]
     # The builds, and the claims on them, are the parent's.
     del _jobs[:]
@@ -409,5 +446,6 @@ def _in_child():
 
 
 atexit.register(_at_exit)
+_for_workers()
 if hasattr(os, "register_at_fork"):
     os.register_at_fork(before=_before_fork, after_in_parent=_after_fork, after_in_child=_in_child)

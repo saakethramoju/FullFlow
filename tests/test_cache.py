@@ -150,15 +150,88 @@ def test_old_files_go_when_the_folder_is_full(folder, monkeypatch):
     assert len([path for path in files(folder) if path.parent.name != "notes"]) <= 1
 
 
-def test_a_note_that_nothing_wrote_for_a_year_goes_with_the_old_files(folder, monkeypatch):
-    cache.keep_note("old-note", {"seconds": 1.0})
-    cache.keep_note("new-note", {"seconds": 2.0})
-    old = folder / "notes" / "old-note"
-    long_ago = old.stat().st_mtime - 2 * cache._NOTE_AGE
-    __import__("os").utime(old, (long_ago, long_ago))
+def test_notes_count_with_the_code_and_one_that_is_read_is_used(folder, monkeypatch):
+    import os
+    import time
+
+    used, unused = "a" * 64, "b" * 64 + "-order"
+    cache.keep_note(used, {"seconds": 1.0})
+    cache.keep_note(unused, {"reads": list(range(60))})
+    long_ago = time.time() - 1000.0
+    for key in (used, unused):
+        os.utime(folder / "notes" / key, (long_ago, long_ago))
+    assert cache.note(used) == {"seconds": 1.0}
+    # The notes alone bring the folder over this limit; the one not read since goes first.
+    monkeypatch.setattr(cache, "LIMIT", 200)
     monkeypatch.setattr(cache, "_pruned", False)
-    cache.save("cd" + "0" * 62, b"code")
-    assert cache.note("old-note") is None and cache.note("new-note") == {"seconds": 2.0}
+    assert cache.save("cd" + "0" * 62, b"code")
+    assert cache.note(unused) is None and cache.note(used) == {"seconds": 1.0}
+    assert cache.load("cd" + "0" * 62) == b"code"
+
+
+def test_only_what_fullflow_put_in_the_folder_is_removed(folder, monkeypatch, tmp_path_factory):
+    """A folder of kept code may be a directory that holds other things."""
+    import os
+    import time
+
+    solve()
+    code = [path for path in files(folder) if path.parent.name != "notes"]
+    assert code
+    others = [folder / "results" / "run.txt", folder / "notes" / "todo.txt", folder / "ab" / "table.csv",
+              folder / "ab" / ("0" * 64 + ".bak"), folder / "claims" / "mine.txt", folder / "top.txt"]
+    for path in others:
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("x" * 500)
+    elsewhere = tmp_path_factory.mktemp("elsewhere")
+    (elsewhere / ("c" * 64)).write_text("y" * 500)
+    try:
+        os.symlink(elsewhere, folder / "cc", target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pass
+    long_ago = time.time() - 30 * 24 * 3600.0
+    for path in others + [elsewhere / ("c" * 64)]:
+        os.utime(path, (long_ago, long_ago))
+    monkeypatch.setattr(cache, "LIMIT", 100)
+    monkeypatch.setattr(cache, "_pruned", False)
+    assert cache.save("ab" + "0" * 62, b"new code")
+    assert all(path.read_text() == "x" * 500 for path in others)
+    assert (elsewhere / ("c" * 64)).read_text() == "y" * 500
+    assert not any(path.exists() for path in code)
+    assert cache.load("ab" + "0" * 62) == b"new code"
+
+
+def test_what_a_process_that_ended_left_half_done_goes_after_an_hour(folder, monkeypatch):
+    import os
+    import time
+
+    assert cache.save("ab" + "1" * 62, b"code")
+    left = [folder / "ab" / ".new-abc", folder / "notes" / ".new-def", folder / "claims" / ("e" * 64)]
+    fresh = [folder / "ab" / ".new-ghi", folder / "claims" / ("f" * 64)]
+    for path in left + fresh:
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("half")
+    long_ago = time.time() - 2 * cache._LEFT
+    for path in left:
+        os.utime(path, (long_ago, long_ago))
+    monkeypatch.setattr(cache, "_pruned", False)
+    assert cache.save("ab" + "2" * 62, b"code")
+    assert not any(path.exists() for path in left) and all(path.exists() for path in fresh)
+
+
+def test_the_file_just_saved_stays_and_a_limit_of_nothing_keeps_nothing(folder, monkeypatch):
+    monkeypatch.setattr(cache, "LIMIT", 1500)
+    monkeypatch.setattr(cache, "_pruned", False)
+    for index in range(6):
+        key = "ab" + f"{index}" * 62
+        assert cache.save(key, bytes(1000)) and cache.load(key) == bytes(1000)
+        assert len([path for path in files(folder) if path.parent.name == "ab"]) == 1
+    # More than the folder may hold is not kept at all.
+    assert not cache.save("ab" + "9" * 62, bytes(2000)) and cache.load("ab" + "9" * 62) is None
+    monkeypatch.setattr(cache, "LIMIT", 0)
+    before = sorted(files(folder))
+    assert cache.folder() is None and not cache.save("ab" + "8" * 62, b"code")
+    monkeypatch.setattr(cache, "LIMIT", 1500)
+    assert sorted(files(folder)) == before
 
 
 def test_kept_code_is_loaded_with_its_text_where_the_engine_needs_it(folder, monkeypatch):

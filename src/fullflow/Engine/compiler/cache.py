@@ -50,8 +50,6 @@ _DIGEST = 32
 _pruned = False
 # The bytes this process saved since it last looked at how much the folder holds.
 _since = 0
-# How long a note that nothing writes again is kept, in seconds.
-_NOTE_AGE = 365 * 24 * 3600.0
 # How many programs this process loaded from the folder and saved to it.
 loaded = 0
 saved = 0
@@ -60,7 +58,7 @@ saved = 0
 def folder():
     """Where code is kept, or None when nothing is kept."""
     global _started
-    if FOLDER is False:
+    if FOLDER is False or LIMIT <= 0:
         return None
     if FOLDER is not None:
         return Path(FOLDER)
@@ -311,6 +309,10 @@ def save(key, code) -> bool:
     where = folder()
     if where is None or not code:
         return False
+    if len(code) > LIMIT:
+        # More than the folder may hold.
+        _prune(where)
+        return False
     directory = where / key[:2]
     temporary = None
     kept = False
@@ -335,7 +337,7 @@ def save(key, code) -> bool:
                 os.unlink(temporary)
             except OSError:
                 pass
-    _prune(where, len(code) if kept else 0)
+    _prune(where, len(code) if kept else 0, directory / key)
     return kept
 
 
@@ -349,10 +351,16 @@ def note(key):
     where = folder()
     if where is None:
         return None
+    path = where / "notes" / key
     try:
-        found = json.loads((where / "notes" / key).read_text())
+        found = json.loads(path.read_text())
     except (OSError, ValueError, RecursionError):
         return None
+    try:
+        # Read is used: the notes go with the code, the ones used longest ago first.
+        os.utime(path)
+    except OSError:
+        pass
     return found if isinstance(found, dict) else None
 
 
@@ -361,7 +369,11 @@ def number(record, name):
     value = record.get(name)
     if type(value) not in (int, float) or not 0.0 <= value < math.inf:
         return None
-    return float(value)
+    try:
+        return float(value)
+    except OverflowError:
+        # A whole number of more digits than a float holds.
+        return None
 
 
 def keep_note(key, record):
@@ -400,57 +412,92 @@ def remove(key):
         pass
 
 
-def _prune(where, added=0):
+_HEX = frozenset("0123456789abcdef")
+# How long a file that was being written, or a word that some code is being made, may lie
+# untouched before it counts as left behind by a process that ended, in seconds.
+_LEFT = 3600.0
+
+
+def _code_named(name) -> bool:
+    """Whether ``name`` is one that kept code is given: 64 letters of 0-9a-f."""
+    return len(name) == 64 and _HEX.issuperset(name)
+
+
+def _note_named(name) -> bool:
+    """Whether ``name`` is one that a note is given: 40 to 64 such letters, and a word after a dash or none."""
+    head, _, word = name.partition("-")
+    return 40 <= len(head) <= 64 and _HEX.issuperset(head) and (word.isalpha() if word else "-" not in name)
+
+
+def _listed(directory):
+    """What the folder ``directory`` itself holds: nothing where it is a link, or cannot be read."""
+    try:
+        if os.path.islink(directory) or not os.path.isdir(directory):
+            return []
+        with os.scandir(directory) as entries:
+            return list(entries)
+    except OSError:
+        return []
+
+
+def _prune(where, added=0, newest=None):
     """Remove the files used longest ago when the folder is over its limit.
 
     The folder is looked at with the first file a process saves, and again
     whenever the process has saved an eighth of the limit since: a study over
-    many models in one process stays near the limit too.
+    many models in one process stays near the limit too. Only what FullFlow
+    put there is counted and removed: kept code, by its name, in the folders
+    named by its first two letters, and the notes. Whatever else the folder
+    holds is left as it is. The file ``newest``, the one just saved, stays.
     """
     global _pruned, _since
     _since += added
     if _pruned and _since < LIMIT // 8:
         return
     _pruned, _since = True, 0
+    now = time.time()
     files = []
-    try:
-        # The code lies in folders named by the first two letters of its name. Notes are a few
-        # numbers each and count for nothing here: one goes when nothing has written it for a year.
-        directories = [directory for directory in where.iterdir() if directory.name not in ("notes", "claims")]
-        old = time.time() - _NOTE_AGE
-        for path in (where / "notes").iterdir() if (where / "notes").is_dir() else ():
-            try:
-                if path.stat().st_mtime < old:
-                    path.unlink()
-            except OSError:
-                pass
-    except OSError:
-        return
-    for directory in directories:
-        try:
-            paths = list(directory.iterdir()) if directory.is_dir() else ()
-        except OSError:
+    for directory in _listed(where):
+        kind = directory.name
+        if kind not in ("notes", "claims") and not (len(kind) == 2 and _HEX.issuperset(kind)):
             continue
-        for path in paths:
+        for entry in _listed(directory.path):
             try:
-                status = path.stat()
+                if not entry.is_file(follow_symlinks=False):
+                    continue
+                status = entry.stat(follow_symlinks=False)
             except OSError:
                 # Another process removed it meanwhile.
                 continue
-            files.append((status.st_mtime, status.st_size, path))
+            if kind == "claims" or entry.name.startswith(".new-"):
+                # A word that code is being made, or a file half written: left behind by a
+                # process that ended once nothing has touched it for this long.
+                if (_code_named(entry.name) or entry.name.startswith(".new-")) and now - status.st_mtime > _LEFT:
+                    _unlink(entry.path)
+                continue
+            if not (_note_named(entry.name) if kind == "notes" else _code_named(entry.name)):
+                continue
+            files.append((status.st_mtime_ns, status.st_size, entry.path))
     total = sum(size for _, size, _ in files)
     if total <= LIMIT:
         return
-    for _, size, path in sorted(files, key=lambda found: found[0]):
-        try:
-            path.unlink()
-        except FileNotFoundError:
-            pass
-        except OSError:
+    newest = None if newest is None else str(newest)
+    for _, size, path in sorted(files):
+        if path == newest:
             continue
+        # Gone already, or one that may not be removed: either way it is no reason to remove
+        # more of the others.
+        _unlink(path)
         total -= size
         if total <= LIMIT // 2:
             break
+
+
+def _unlink(path) -> None:
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
 
 
 # ---- Whole programs ---------------------------------------------------------------------
