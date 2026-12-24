@@ -440,3 +440,133 @@ def test_numbers_kept_as_32_bit_floats_keep_their_code_in_any_units(early, size)
     assert compiled == pytest.approx(python, rel=1e-6)
     rows = steady.rows_for(network)
     assert rows.compiled is not None and rows.choice is not False
+
+
+class Split(Component):
+    """Flows through two openings from one pressure, which settles where they add up to the supply."""
+
+    def __init__(self, name, network, supply, pressure, openings, flows=None):
+        self.setup()
+
+    def evaluate_states(self):
+        pressure = self.pressure.value
+        self.flows.value = np.array([opening * math.sqrt(max(pressure, 0.0)) for opening in self.openings.value])
+
+    @property
+    def balances(self):
+        return [(self.pressure, float(np.sum(self.flows.value)) - self.supply.value)]
+
+
+def split():
+    network = Network("Split")
+    part = Split("Split", network, supply=State(3.0), pressure=State(1.0), openings=State(np.array([0.5, 1.0])))
+    return network, part
+
+
+@pytest.fixture
+def looks(monkeypatch):
+    """One entry for each time a network is looked through anew for a steady solve."""
+    from fullflow.Solvers.steady_state import runtime as views
+
+    made = []
+    real = views.RuntimeCache.refresh
+
+    def counting(self):
+        made.append(1)
+        real(self)
+
+    monkeypatch.setattr(views.RuntimeCache, "refresh", counting)
+    return made
+
+
+def study(network, part, supplies, start):
+    found = []
+    for supply in supplies:
+        network.restore(start)
+        part.supply.value = supply
+        SteadyState(network).solve(verbose=False)
+        found.append((float(part.pressure.value), part.flows.value.copy()))
+    return found
+
+
+def test_a_study_takes_over_what_the_last_solve_found_of_its_network(looks, monkeypatch):
+    supplies = [3.0, 4.5, 6.0, 1.5, 2.25, 9.0]
+    network, part = split()
+    start = network.snapshot()
+    found = study(network, part, supplies, start)
+    for supply, (pressure, flows) in zip(supplies, found):
+        assert pressure == pytest.approx((supply / 1.5) ** 2, rel=1e-6)
+        assert float(np.sum(flows)) == pytest.approx(supply, rel=1e-6)
+    # The network was looked through at the first solve; the later ones took over what was found.
+    assert 1 <= len(looks) <= 2
+    # And the numbers are the ones of a study that looks through its network at every solve, twice.
+    from fullflow.Solvers.steady_state import runtime as views
+
+    del looks[:]
+    monkeypatch.setattr(views.RuntimeCache, "again", lambda self: None)
+    network, part = split()
+    plain = study(network, part, supplies, network.snapshot())
+    assert len(looks) == 2 * len(supplies)
+    assert all(a[0] == b[0] and np.array_equal(a[1], b[1]) for a, b in zip(found, plain))
+
+
+def test_a_state_in_the_place_of_another_has_the_network_looked_through(looks):
+    network, part = split()
+    start = network.snapshot()
+    study(network, part, [3.0, 4.5, 6.0], start)
+    seen = len(looks)
+    # The component is given another State to read its supply from.
+    network.restore(start)
+    part.supply = State(12.0)
+    SteadyState(network).solve(verbose=False)
+    assert len(looks) > seen
+    assert float(part.pressure.value) == pytest.approx((12.0 / 1.5) ** 2, rel=1e-6)
+
+
+def test_a_component_under_another_name_is_labeled_by_it(looks):
+    network, part = split()
+    start = network.snapshot()
+    study(network, part, [3.0, 4.5, 6.0], start)
+    seen = len(looks)
+    network.restore(start)
+    part.name = "Divider"
+    solver = SteadyState(network)
+    solver.solve(verbose=False)
+    assert len(looks) > seen
+    assert any("Divider" in label for label in solver._cache().iteration_labels)
+
+
+def test_a_network_whose_formulas_are_bound_anew_is_solved_as_before(looks):
+    """It holds other objects after every restore: it is looked through at each solve, and gives the same numbers."""
+    network, parts, component = orifices()
+    start = network.snapshot()
+    first = solve(network)
+    for _ in range(8):
+        network.restore(start)
+        assert np.array_equal(solve(network), first)
+    assert len(looks) >= 9
+
+
+def test_a_network_that_always_holds_other_objects_is_asked_only_now_and_then(monkeypatch):
+    from fullflow.Solvers.steady_state import runtime as views
+
+    asked, count = [], [0]
+    real = views.RuntimeCache.again
+
+    def asking(self):
+        asked.append(1)
+        return real(self)
+
+    def other_links(self):
+        # As if something were given another object to hold at every look.
+        count[0] += 1
+        return (count[0],)
+
+    monkeypatch.setattr(views.RuntimeCache, "again", asking)
+    monkeypatch.setattr(views.RuntimeCache, "_links", other_links)
+    network, part = split()
+    start = network.snapshot()
+    found = study(network, part, [3.0] * 40, start)
+    assert all(pressure == pytest.approx(4.0, rel=1e-6) for pressure, _ in found)
+    # Eighty caches were made; the question was put to the first few and to every sixteenth after.
+    assert len(asked) <= 6 + 80 // 16 + 1

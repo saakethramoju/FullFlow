@@ -22,7 +22,7 @@ from fullflow.System.State import (
 )
 from fullflow.Solvers.runtime_metadata import RuntimeMetadata
 from fullflow.Solvers.balance_filtering import filter_user_balances
-from fullflow.Exceptions import SolverSetupError
+from fullflow.Exceptions import FullFlowConfigurationError, SolverSetupError
 from fullflow.Solvers.equations import (
     _balance_entries,
     _dynamic_entries,
@@ -31,6 +31,10 @@ from fullflow.Solvers.equations import (
     evaluate_components_for_equation_discovery,
     validate_group_ownership,
 )
+
+
+# How many ways of holding its objects are remembered of a network that was looked through.
+_KEPT_LINKS = 4
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,6 +60,8 @@ class RuntimeCache(RuntimeMetadata):
     def refresh(self) -> None:
         """Rebuild all cached lists, labels, and validation checks."""
         self.network.validate_component_references()
+        # Which objects the network holds as it is now, before its components are evaluated.
+        links = self._links()
         self.component_list = tuple(self.network.component_list)
         self.active_component_list = tuple(
             component
@@ -98,6 +104,102 @@ class RuntimeCache(RuntimeMetadata):
         # Track derived states for fixed-point convergence checks.
         self.state_refs = self._collect_state_refs()
         self.version = self.network.version
+        # What the next cache of this network compares with, to take over what was found here:
+        # the network as it was given, and as evaluating its components left it. A study that
+        # restores a snapshot before each solve moves between these two.
+        self._links_seen = [links]
+        after = self._links()
+        if after != links:
+            self._links_seen.append(after)
+        self._names_seen = tuple(getattr(owner, "name", None) for owner in self.component_list + self.balance_list)
+        # The lists above were made with no Sensor balance in force.
+        self._built_for = (set(), set())
+
+    # What ``refresh`` finds by looking through everything the network reaches.
+    _FOUND = ("component_list", "active_component_list", "balance_list", "ignored_balance_list",
+              "component_dynamic_items", "component_balance_items", "balance_items", "component_items",
+              "iteration_items", "iteration_variables", "iteration_labels", "state_refs", "version",
+              "_links_seen", "_names_seen")
+
+    def again(self):
+        """A new cache of the same network with what this one found, or None where the network is looked through anew.
+
+        A study solves one network again and again. While no component, balance
+        or State has been given another object to hold, and the components
+        declare the equations they declared, looking through the network finds
+        what it found: the States it reaches, the unknowns in their order, and
+        their labels. The components are still evaluated once, as for a new
+        cache, since they may make their equations as they are evaluated.
+        """
+        network = self.network
+        if not self.is_current() or self._built_for != (set(), set()):
+            return None
+        components = tuple(network.component_list)
+        active = tuple(component for component in components if component.active_in_solver("steady"))
+        balances, ignored = filter_user_balances(network.balance_list, self.ignore_balances)
+
+        def same(found, kept):
+            return len(found) == len(kept) and all(a is b for a, b in zip(found, kept))
+
+        if not (same(components, self.component_list) and same(active, self.active_component_list)
+                and same(balances, self.balance_list) and same(ignored, self.ignored_balance_list)):
+            return None
+        if tuple(getattr(owner, "name", None) for owner in components + tuple(balances)) != self._names_seen:
+            return None
+        if self._links() not in self._links_seen:
+            return None
+        try:
+            evaluate_components_for_equation_discovery(active, solve_mode="steady")
+            validate_group_ownership(self.active_component_list + self.balance_list)
+        except FullFlowConfigurationError:
+            # Whatever is wrong is said by the cache that looks through the network.
+            return None
+        if self._links() not in self._links_seen:
+            # Evaluating gave something another object to hold than it did before.
+            return None
+        unknowns = (
+            ([equation.variable for component in active for equation in component_dynamics(component)],
+             self.component_dynamic_items),
+            ([equation.variable for component in active
+              for equation in self._component_balance_equations(component)], self.component_balance_items),
+            ([equation.variable for balance in balances for equation in balance_object_equations(balance)],
+             self.balance_items),
+        )
+        for found, items in unknowns:
+            if len(found) != len(items) or any(state is not item.state for state, item in zip(found, items)):
+                return None
+        new = RuntimeCache.__new__(RuntimeCache)
+        new.network = network
+        new.ignore_balances = self.ignore_balances
+        new._active_sensor_balance_owner_ids = set()
+        new._direct_sensor_balance_owner_ids = set()
+        for name in self._FOUND:
+            setattr(new, name, getattr(self, name))
+        new.iteration_ids = set(self.iteration_ids)
+        new.pre_evaluation_callables = tuple(component.pre_evaluation for component in active)
+        new.evaluate_state_callables = tuple(component.evaluate_states for component in active)
+        new._built_for = (set(), set())
+        new._links_seen = list(self._links_seen)
+        return new
+
+    def found_again(self, before) -> None:
+        """Take note that looking through the network found what the cache ``before`` had found.
+
+        The network then holds other objects than ``before`` had seen it hold,
+        and they lead to the same States and the same unknowns: either way of
+        holding them is known from now on, up to a few.
+        """
+        def same(found, kept):
+            return len(found) == len(kept) and all(a is b for a, b in zip(found, kept))
+
+        if (before.__dict__.get("_built_for") == (set(), set()) and self._built_for == (set(), set())
+                and same(self.component_list, before.component_list)
+                and same(self.balance_list, before.balance_list)
+                and same(self.iteration_variables, before.iteration_variables)
+                and same(self.state_refs, before.state_refs)
+                and self.iteration_labels == before.iteration_labels):
+            seen = [links for links in before._links_seen if links not in self._links_seen] + self._links_seen
+            self._links_seen = seen[-_KEPT_LINKS:]
 
     def configure_sensor_balances(self, time_value: float, *, stop_on_missing: bool = True) -> None:
         """Freeze the active Sensor-balance set for one steady solve."""
@@ -106,7 +208,11 @@ class RuntimeCache(RuntimeMetadata):
         )
         self._active_sensor_balance_owner_ids = active_ids
         self._direct_sensor_balance_owner_ids = direct_ids
+        if (active_ids, direct_ids) == self.__dict__.get("_built_for"):
+            # The lists were made for these very Sensor balances: they are the lists to use.
+            return
         self._rebuild_iteration_metadata()
+        self._built_for = (set(active_ids), set(direct_ids))
 
     def _rebuild_iteration_metadata(self) -> None:
         """Rebuild algebraic and iteration lists after sensor activation changes."""

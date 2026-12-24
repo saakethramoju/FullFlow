@@ -28,7 +28,6 @@ from fullflow.System.State import (
 from fullflow.Solvers.runtime_metadata import RuntimeMetadata
 
 # Values that hold no other object.
-_PLAIN_LINKS = frozenset((float, int, bool, str, bytes, type(None), np.float64, np.bool_, np.int64))
 from fullflow.Solvers.balance_filtering import filter_user_balances
 from fullflow.Exceptions import FullFlowConfigurationError, SolverSetupError
 from fullflow.Solvers.equations import (
@@ -260,63 +259,6 @@ class TransientRuntimeCache(RuntimeMetadata):
             self._sensor_balance_configured = False
         # With no Sensor balance in force the lists just checked are the ones to use again.
         return True
-
-    def _links(self) -> tuple:
-        """Which objects every component, balance and State holds, by identity.
-
-        Numbers and text are left out: they change no reference. Two equal
-        results mean that walking the network finds the same States and
-        Components as before.
-        """
-        tokens = []
-        add = tokens.append
-        seen = set()
-        plain = _PLAIN_LINKS
-
-        def walk(value, depth):
-            kind = type(value)
-            if kind in plain:
-                return
-            if kind is State:
-                add(id(value))
-                if id(value) in seen:
-                    return
-                seen.add(id(value))
-                if value._expr is not None:
-                    add(id(value._expr))
-                elif type(value._value) not in plain:
-                    walk(value._value, depth + 1)
-                return
-            if depth > 8:
-                add(id(value))
-            elif kind is dict:
-                add(len(value))
-                for key, item in value.items():
-                    walk(key, depth + 1)
-                    walk(item, depth + 1)
-            elif kind is list or kind is tuple or kind is set or kind is frozenset:
-                add(len(value))
-                for item in value:
-                    walk(item, depth + 1)
-            elif kind is np.ndarray:
-                if value.dtype.hasobject:
-                    for item in value.flat:
-                        walk(item, depth + 1)
-            elif isinstance(value, StateArray):
-                add(id(value))
-                for member in value._members.flat:
-                    walk(member, depth + 1)
-            else:
-                add(id(value))
-
-        network = self.network
-        for owner in (*network.component_list, *network.balance_list):
-            add(id(owner))
-            for value in owner.__dict__.values():
-                walk(value, 0)
-        add(id(network.time))
-        add(network.version)
-        return tuple(tokens)
 
     def configure_sensor_balances(self, time_value: float, *, stop_on_missing: bool = True) -> None:
         """Freeze the active Sensor-balance set for one nonlinear solve."""

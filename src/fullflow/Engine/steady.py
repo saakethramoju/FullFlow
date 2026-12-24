@@ -83,6 +83,9 @@ class SteadyRows:
 
     def __init__(self):
         self.compiled = None        # the compiled rows, once made
+        self.cache = None           # the last cache of the network, whose findings the next one takes over
+        self.asked = 0              # caches made of the network so far,
+        self.missed = 0             # and how many in a row could not take over what the one before had found
         self.program = None         # the schedule they were made from
         self.schedule = None        # the schedule the last solve ended with
         self.structure = None       # what the network was made of at its last solve

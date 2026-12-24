@@ -31,6 +31,12 @@ _SOLVER_SETTINGS = {
 }
 
 
+# How many caches in a row could not take over what the one before had found, after which
+# the question is asked only at every so many-th cache.
+_MISSES = 6
+_NOW_AND_THEN = 16
+
+
 class SteadyState:
     """Steady-state, static-evaluation, and quasi-steady solver front end."""
 
@@ -131,11 +137,35 @@ class SteadyState:
         return self.solve(*args, **kwargs)
 
     def _refresh_runtime_cache(self) -> RuntimeCache:
-        """Force a fresh runtime view of the current network."""
-        self._runtime_cache = RuntimeCache(
-            self.network,
-            ignore_balances=self._ignore_balances,
-        )
+        """A fresh runtime view of the current network.
+
+        Where the network was solved before and nothing it reaches has been
+        given another object since, the view takes over what the last one
+        found by looking through the network; see ``RuntimeCache.again``.
+        """
+        from fullflow.Engine.steady import rows_for
+
+        kept = rows_for(self.network)
+        before = kept.cache
+        cache = None
+        fits = before is not None and before.network is self.network \
+            and before.ignore_balances == self._ignore_balances
+        # A network that holds other objects at every solve, as one whose components bind a
+        # formula anew after each restore, is asked only now and then: asking costs a walk.
+        kept.asked += 1
+        ask = fits and (kept.missed < _MISSES or kept.asked % _NOW_AND_THEN == 0)
+        if ask:
+            cache = before.again()
+            kept.missed = 0 if cache is not None else kept.missed + 1
+        if cache is None:
+            cache = RuntimeCache(
+                self.network,
+                ignore_balances=self._ignore_balances,
+            )
+            if ask:
+                cache.found_again(before)
+        kept.cache = cache
+        self._runtime_cache = cache
         return self._runtime_cache
 
     def _cache(self) -> RuntimeCache:
