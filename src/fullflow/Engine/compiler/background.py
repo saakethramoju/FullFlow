@@ -39,6 +39,8 @@ _LOOK = 0.2
 _PATIENCE = 60.0
 # How many builds wait at most whose model is gone: those of a model or two; see ``_Job.wanted``.
 _LEFT_BEHIND = 16
+# The builds a process that is ending waits for; see ``_at_exit``.
+_first = []
 
 
 class _Job:
@@ -82,6 +84,22 @@ class _Job:
             # Begun: what is left of it is less than what went into it.
             return True
         return not (cache.has(self.name) or self.name in jit._recent)
+
+    def paid(self) -> bool:
+        """Whether a first build of this code has lost as much time as the build takes, in this run and the runs before.
+
+        From then on the build is worth waiting for where a process ends: all
+        the waiting that is ever done for it is less than what was lost
+        without it.
+        """
+        for function in self.there():
+            cost = getattr(function, "cost", None)
+            try:
+                if cost is not None and getattr(function, "lost", 0.0) >= cost():
+                    return True
+            except Exception:  # noqa: BLE001 - a function that cannot say counts as one that lost nothing
+                pass
+        return False
 
 
 def _few() -> None:
@@ -195,6 +213,8 @@ def _work():
                 # A build that waits for no other process goes first, and among those one whose
                 # model is there goes before one whose model is gone.
                 free = [other for other in _jobs if not other.waits] or _jobs
+                # What a process that is ending waits for goes before everything else.
+                free = [other for other in free if other in _first] or free
                 job = next((other for other in free if other.there()), free[0])
                 _busy = True
             elif _thread is threading.current_thread():
@@ -312,26 +332,29 @@ def _gone(thread) -> None:
 
 def _at_exit():
     with _waiting:
-        begun = [job for job in _jobs if job.pieces is not None and job.wanted()]
-    for job in begun:
+        asked = [job for job in _jobs if job.wanted()]
+    for job in asked:
         if job.left is None:
             job.left = cache.note(_left(job)) or {}
-    again = [job for job in begun if job.left.get("left") and not job.left.get("long")]
+    # A build is waited for once its first build has lost the time it takes, over this run and
+    # the runs before it, as in a script that solves once and ends or in a study that starts
+    # a process for every sample: left again and again it would never be made, and waiting for
+    # it any sooner could cost more than it ever gives back.
+    again = [job for job in asked if job.paid() and not job.left.get("long")]
     if again and not _stopped:
-        # These were begun and not made by a process that ended before this one, as by each
-        # sample of a study that starts a process for a sample. Left again, they would never be
-        # made: this once, Python waits for them, and every later process starts on them.
         until = time.monotonic() + _PATIENCE
         with _waiting:
+            _first[:] = again
             while any(job in _jobs for job in again) and time.monotonic() < until \
                     and _thread is not None and _thread.is_alive():
                 _waiting.wait(0.05)
+            del _first[:]
     _end(True)
     # What was claimed and is not made is for another process to make.
     for job in list(_jobs):
-        if job.pieces is not None and isinstance(job.left, dict) and not job.left.get("long"):
-            # Left once, the next process finishes it. Not made in the time Python waits for it,
-            # it is too long a build for the end of a process, and none waits for it again.
+        if (job.pieces is not None or job in again) and isinstance(job.left, dict) and not job.left.get("long"):
+            # Not made in the time Python waits for it, it is too long a build for the end of
+            # a process, and none waits for it again.
             cache.keep_note(_left(job), {"left": True, "long": job in again})
         if job.claimed:
             job.claimed = False

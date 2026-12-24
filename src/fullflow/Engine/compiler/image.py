@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import array
 import collections
+import ctypes
 import functools
 import hashlib
 import json
@@ -330,16 +331,22 @@ class Ways:
     def followed(cls, rows, roots):
         """The objects that the ways of ``rows`` lead to from ``roots``, of the classes they had."""
         ways = cls()
+        ways.follow(rows, roots)
+        return ways
+
+    def follow(self, rows, roots):
+        """Go the ways of ``rows`` from ``roots`` and from the objects found so far, numbering on from them."""
         named = dict(roots)
-        for number, (parent, step, kind) in enumerate(rows):
+        for parent, step, kind in rows:
+            number = len(self.objects)
             try:
                 if parent < 0:
                     value = _start(step, named)
                 elif step[0] == "kid":
                     # Under the number that the object has in this process.
-                    value = ways.objects[parent][id(ways.objects[step[1]])]
+                    value = self.objects[parent][id(self.objects[step[1]])]
                 else:
-                    value = _step(ways.objects[parent], step)
+                    value = _step(self.objects[parent], step)
             except Unkept:
                 raise
             except Exception as error:
@@ -347,14 +354,31 @@ class Ways:
             if _kind(value) != kind:
                 raise Unkept(f"a {_kind(value)} where a {kind} was")
             if not isinstance(value, (tuple, frozenset, str, bytes, np.dtype)):
-                other = ways.numbers.get(id(value))
+                other = self.numbers.get(id(value))
                 if other is not None:
                     # Two objects before, one now: the code kept them apart.
                     raise Unkept(f"one {kind} where two were")
-                ways.numbers[id(value)] = number
-            ways.rows.append([parent, step, kind])
-            ways.objects.append(value)
-        return ways
+                self.numbers[id(value)] = number
+            self.rows.append([parent, step, kind])
+            self.objects.append(value)
+
+    def more(self, roots):
+        """Number what further ``roots`` lead to, after the objects found so far."""
+        first = len(self.objects)
+        for name, root in roots:
+            if root is not None:
+                self._give(root, -1, ["r", name])
+        for number in range(first, len(self.objects)):
+            self._inside(number)
+
+    def back(self, count):
+        """Forget the objects numbered ``count`` and above."""
+        for number in range(count, len(self.objects)):
+            if self.numbers.get(id(self.objects[number])) == number:
+                del self.numbers[id(self.objects[number])]
+        del self.objects[count:], self.rows[count:]
+        self._of_class = {kind: number for kind, number in self._of_class.items() if number < count}
+        self._waiting = {number for number in self._waiting if number < count}
 
 
 def _held_as(held, function):
@@ -633,10 +657,12 @@ def _rate_value(value, ways):
     return mark(value, ways)
 
 
-def describe(compiled, contexts, ways, slots, text):
+def describe(compiled, contexts, ways, slots, text, before=None):
     """What the read that made ``contexts`` left behind, as a dictionary of plain values.
 
-    ``slots`` are the keys of the slots it made, in their order.
+    ``slots`` are the keys of the slots it made, in their order. ``before`` is
+    how far the layout had grown where the read began in a layout that held
+    something already: what is written down is then what the read added.
     """
     layout = compiled.layout
     if layout.outside or layout.outside_list or layout.network_readers:
@@ -645,8 +671,11 @@ def describe(compiled, contexts, ways, slots, text):
         raise Unkept("a component that runs in Python")
     if compiled.cache.__dict__.get("_varying_attributes") or compiled.cache.__dict__.get("_widened"):
         raise Unkept("values that are read as the code runs")
+    if any(context.varying_reads for context in contexts):
+        raise Unkept("values that are read as the code runs")
     ways.learn(contexts)
-    place = {key: index for index, key in enumerate(slots)}
+    # A slot is named by its place among all the slots of the layout, in the order they were made.
+    place = {key: index for index, key in enumerate(layout.slots)}
     kept_slots = []
     logged = set(layout.slot_log)
     for key in slots:
@@ -660,13 +689,9 @@ def describe(compiled, contexts, ways, slots, text):
                            slot.buffer, slot.offset, key in logged, key in layout.soft, key in layout.any_number])
 
     def spot(key):
-        """A slot by its place among the ones of this read, or by its owner and name."""
-        if key in place:
-            return place[key]
-        slot = layout.slots.get(key)
-        if slot is None:
+        if key not in place:
             raise Unkept("a place in the buffers that is gone")
-        return [_owner(slot.owner, ways), _name(slot.owner, slot.name, ways)]
+        return place[key]
 
     guards = []
     for context in contexts:
@@ -704,13 +729,19 @@ def describe(compiled, contexts, ways, slots, text):
                                               for part in key[1:]]])
         return kept
 
+    written, writes, views = layout.written_log, layout.writes.items(), list(layout.views.values())
+    if before is not None:
+        written = written[before.written:]
+        writes = [(key, count - before.writes.get(key, 0)) for key, count in writes
+                  if count != before.writes.get(key, 0)]
+        views = views[before.views:]
     record = {
         "version": VERSION,
         "ways": ways.rows,
         "slots": kept_slots,
-        "written": [spot(key) for key in layout.written_log if key in place or key in layout.slots],
-        "writes": [[spot(key), count] for key, count in layout.writes.items()],
-        "views": [[ways.number(view.owner), view.name] for view in layout.views.values()],
+        "written": [spot(key) for key in written if key in place],
+        "writes": [[spot(key), count] for key, count in writes],
+        "views": [[ways.number(view.owner), view.name] for view in views],
         "sizes": dict(layout.sizes),
         "guards": guards,
         "known": [keys(context.known_reads, context) for context in contexts],
@@ -1011,6 +1042,7 @@ def keep_rows(compiled, context, text, pinned):
     before = compiled.image[1] if compiled.image is not None else None
     if cache.save(key, data):
         compiled.image = ("kept", key, before)
+        _begin(compiled, ways, data)
     else:
         compiled.image = ("read", "the folder of kept code takes nothing")
 
@@ -1061,6 +1093,7 @@ def take_rows(compiled):
         compiled.image = ("failed", f"{type(error).__name__}: {error}"[:_REASON])
         return None
     compiled.image = ("taken", key)
+    _begin(compiled, fitted[0].ways, data)
     return context
 
 
@@ -1238,3 +1271,357 @@ def _apply_rows(compiled, record, text, taken, guards, slots, sizes, written, wr
         cx.pin(value)
     compiled.plain = function
     return context
+
+
+# ---- The entries of a program --------------------------------------------------------------
+# An entry is read into the layout the rows and the entries before it left, and is kept for
+# that layout: under a name made from everything that was kept or taken before it, in its
+# order, so that the slots it found there are the slots it finds again, at their places.
+def _layout_now(layout):
+    """How far ``layout`` has grown."""
+    return [len(layout.slots), sorted(layout.sizes.items()), len(layout.written_log), sum(layout.writes.values()),
+            len(layout.views), len(layout.soft), len(layout.any_number), len(layout.slot_log)]
+
+
+def _laid_out(layout, before, now):
+    """What ``layout`` grew by since ``before``, as text that is the same in every run; None where it cannot be told.
+
+    Slots are told by their name, kind, shape and place, which is all that code
+    read later needs of them: it finds them where they lie. Anything else that
+    changed, a view of an optional number or which slots only entries use, is
+    not told, and what follows is then read at every run.
+    """
+    if before[4:7] != now[4:7] or len(layout.slots) < before[0] or len(layout.written_log) < before[2]:
+        return None
+    logged = set(layout.slot_log)
+    place = {key: index for index, key in enumerate(layout.slots)}
+    slots = []
+    for key in list(layout.slots)[before[0]:]:
+        slot = layout.slots[key]
+        if not isinstance(slot.name, str) or _NUMBERED.match(slot.name):
+            return None
+        slots.append([slot.name, slot.kind, list(slot.shape), slot.buffer, slot.offset, key in logged])
+    written = []
+    for key in layout.written_log[before[2]:]:
+        if key not in place:
+            return None
+        written.append(place[key])
+    try:
+        return json.dumps([slots, written, now[1], now[3]], separators=(",", ":"))
+    except (TypeError, ValueError):
+        return None
+
+
+def _begin(compiled, ways, data):
+    """From here on the entries of ``compiled`` are kept and taken: its rows are the ones ``data`` describes."""
+    compiled._kept = [ways, hashlib.sha256(data).hexdigest(), _layout_now(compiled.layout)]
+
+
+def _went_on(compiled, data):
+    kept = compiled._kept
+    kept[1] = hashlib.sha256((kept[1] + hashlib.sha256(data).hexdigest()).encode()).hexdigest()
+    kept[2] = _layout_now(compiled.layout)
+
+
+class Before:
+    """How far a program had come before an entry was read into it."""
+
+    __slots__ = ("count", "written", "writes", "views", "branches", "pinned")
+
+    def __init__(self, compiled):
+        layout = compiled.layout
+        self.count = len(layout.slots)
+        self.written = len(layout.written_log)
+        self.writes = dict(layout.writes)
+        self.views = len(layout.views)
+        self.branches = len(compiled.python_branches)
+        self.pinned = pinned_now()
+
+
+def _shape(value, depth=0):
+    """What an argument of an entry looks like, without the objects it is made of: for the name of what is kept."""
+    kind = type(value)
+    if value is None or kind is bool or kind is int or kind is str:
+        return value
+    if kind is float:
+        return value.hex()
+    if isinstance(value, (tuple, list)):
+        if depth > 2 or len(value) > 64:
+            return [kind.__name__, len(value)]
+        return [kind.__name__, [_shape(item, depth + 1) for item in value]]
+    if isinstance(value, np.ndarray):
+        return ["array", value.dtype.str, list(value.shape)]
+    if isinstance(value, State):
+        return ["State", [str(label) for label in value.labels[:2]]]
+    if isinstance(value, Component):
+        return [_kind(value), str(getattr(value, "name", ""))]
+    return _kind(value)
+
+
+def _entry_roots(compiled, arguments):
+    """Where the reading of an entry starts from: what it is given, and the rates of the network as they are now."""
+    from fullflow.Solvers import rates
+
+    network = getattr(compiled.cache, "network", None)
+    context = rates.context_for(network) if network is not None else None
+    nodes = list(context.nodes) if context is not None else []
+    # A rate that was bound after the rows were read is reached from here, with what it is the rate of.
+    return [("arguments", list(arguments)), ("nodes", nodes), ("sources", [node.source for node in nodes])]
+
+
+def entry_key(compiled, function, arguments):
+    """The name under which an entry of ``compiled`` is kept, or None where entries are not kept."""
+    kept = getattr(compiled, "_kept", None)
+    compiled.__dict__.pop("_unfit", None)
+    if not ENABLED or kept is None:
+        return None
+    layout = compiled.layout
+    now = _layout_now(layout)
+    if now != kept[2]:
+        # The layout grew between two entries, as where the solver lays out the arrays of its
+        # step loop: what was added becomes part of the name of everything that comes after it.
+        added = _laid_out(layout, kept[2], now)
+        if added is None:
+            compiled._kept = None
+            return None
+        kept[1] = hashlib.sha256((kept[1] + added).encode()).hexdigest()
+        kept[2] = now
+    if layout.outside or layout.outside_list or layout.network_readers or compiled.python_steps \
+            or compiled.load_steps or compiled.unreadable or compiled.cache.__dict__.get("_varying_attributes") \
+            or compiled.cache.__dict__.get("_widened"):
+        return None
+    try:
+        made = json.dumps(["entry", VERSION, kept[1], getattr(function, "__module__", "?"),
+                           getattr(function, "__qualname__", "?"), [_shape(value) for value in arguments]],
+                          separators=(",", ":"))
+    except (TypeError, ValueError):
+        return None
+    return hashlib.sha256(made.encode()).hexdigest()
+
+
+def _note(compiled, function, status, why=None):
+    """Write down what became of one entry: with why what was kept did not fit, where it was read for that."""
+    why = why if why is not None else compiled.__dict__.pop("_unfit", None)
+    compiled.__dict__.pop("_unfit", None)
+    compiled.entry_images.append((getattr(function, "__name__", "?"), status, None if why is None else str(why)[:_REASON]))
+
+
+def keep_entry(compiled, key, function, arguments, context, compiled_function, text, before):
+    """Keep what reading one entry of ``compiled`` added to it. Not keeping it is no error."""
+    kept = compiled._kept
+    if kept is None:
+        return
+    ways = kept[0]
+    base = len(ways.rows)
+    try:
+        if text is None or compiled_function.python:
+            raise Unkept("code that calls back into Python")
+        layout = compiled.layout
+        ways.more(_entry_roots(compiled, arguments))
+        slots = list(layout.slots)[before.count:]
+        record = describe(compiled, [context], ways, slots, text, before)
+        constants, blobs = _constants(context, ways)
+        record["constants"] = constants
+        links = []
+        for name, address in context.links.items():
+            if name.startswith(("lapack_", "special_")):
+                links.append([name])
+                continue
+            callee = next((other for other in compiled.functions
+                           if ctypes.cast(other.call, ctypes.c_void_p).value == address), None)
+            if callee is None:
+                raise Unkept(f"nothing found that {name} calls")
+            links.append([name, ways.number(callee)])
+        record["entry"] = {
+            "base": base, "count": before.count, "kind": compiled_function.kind, "links": links,
+            "arguments": mark(ways.objects[base], ways),
+            "branches": [str(why) for why in compiled.python_branches[before.branches:]],
+        }
+        record["pinned"] = [ways.number(found) for found in _newly_pinned(before.pinned)]
+        data = pack(record, text, blobs)
+    except Unkept as why:
+        compiled._kept = None
+        _note(compiled, function, "read", f"not kept: {why}")
+        return
+    except Exception as error:  # noqa: BLE001 - whatever cannot be written down is read again at the next run
+        compiled._kept = None
+        _note(compiled, function, "read", f"not kept: {type(error).__name__}: {error}")
+        return
+    if cache.save(key, data):
+        _went_on(compiled, data)
+        _note(compiled, function, "kept")
+    else:
+        compiled._kept = None
+        _note(compiled, function, "read", "the folder of kept code takes nothing")
+
+
+def take_entry(compiled, key, function, arguments):
+    """The entry of ``compiled`` that an earlier run kept as ``key``, put in place; None where it is read."""
+    data = cache.load(key)
+    found = unpack(data) if data is not None else None
+    if found is None:
+        return None
+    record, text, blobs = found
+    ways = compiled._kept[0]
+    base = len(ways.rows)
+    try:
+        fitted = _fit_entry(compiled, record, blobs, arguments)
+        # What can go wrong with the code goes wrong before anything of the program is changed.
+        library_code = jit.Library(text, quick=True)
+        compiled._link(library_code, fitted["constants"], fitted["links"], False, fitted["tables"])
+    except Unkept as why:
+        ways.back(base)
+        compiled._unfit = str(why)
+        return None
+    except Exception as error:  # noqa: BLE001 - nothing was changed yet: the entry is read
+        ways.back(base)
+        compiled._unfit = f"{type(error).__name__}: {error}"
+        return None
+    made = _apply_entry(compiled, record, library_code, fitted)
+    _went_on(compiled, data)
+    _note(compiled, function, "taken")
+    return made
+
+
+def _fit_entry(compiled, record, blobs, arguments):
+    """Everything of the kept entry ``record`` made for the program at hand, with nothing of it put in place yet."""
+    from .library import _lapack, _special_address
+    from .program import Function
+
+    entry = record.get("entry")
+    layout = compiled.layout
+    ways = compiled._kept[0]
+    if not isinstance(entry, dict) or entry["base"] != len(ways.rows) or entry["count"] != len(layout.slots):
+        raise Unkept("an entry of a program that had come another way")
+    ways.follow(record["ways"][entry["base"]:], _entry_roots(compiled, arguments))
+    if not _same_mark(mark(ways.objects[entry["base"]], ways), entry["arguments"]):
+        raise Unkept("other arguments")
+    taken = Taken(compiled, record, ways)
+    guards = {}
+    for kept in record["guards"][0]:
+        key, guard = taken.guard(kept)
+        if key in guards:
+            raise Unkept("two assumptions about one thing")
+        guards[key] = guard
+    # The slots it made, after the ones that were there.
+    slots, sizes = [], dict(layout.sizes)
+    places = list(layout.slots)
+    seen = set(places)
+    for how, name, kind, shape, buffer, offset, logged, _, any_number in record["slots"]:
+        owner = taken.owner(how)
+        name = taken.name(name)
+        key = (id(owner), name)
+        if key in seen or buffer not in sizes or offset != sizes[buffer]:
+            raise Unkept("slots that do not lie as they lay")
+        seen.add(key)
+        slot = Slot(buffer, offset, kind, tuple(shape), owner, name)
+        sizes[buffer] = offset + slot.size
+        slots.append((key, slot, logged, any_number))
+        places.append(key)
+    if any(sizes[buffer] != record["sizes"].get(buffer, -1) for buffer in sizes):
+        raise Unkept("buffers of another size")
+    written = [places[kept] for kept in record["written"]]
+    writes = [(places[kept], int(count)) for kept, count in record["writes"]]
+    views = [taken.owner(["OptionalNumber", number, name]) for number, name in record["views"]]
+    tables = []
+    for how, name, index in record["tables"][0]:
+        owner = taken.owner(how)
+        index = unmark(index, ways)
+        value = getattr(owner, name)
+        if index is not None:
+            value = cx.item_of(value, index)
+        if not cx.lies_ready(value):
+            raise Unkept("a table that no longer lies ready to be read")
+        tables.append((owner, name, index, value))
+    links = {}
+    for name, *callee in entry["links"]:
+        if name.startswith("lapack_"):
+            address = _lapack(name[len("lapack_"):])
+        elif name.startswith("special_"):
+            routine, _, count = name[len("special_"):].rpartition("_")
+            address = _special_address(routine, int(count))
+        else:
+            called = ways.objects[callee[0]]
+            if not isinstance(called, Function) or not any(called is other for other in compiled.functions):
+                raise Unkept(f"nothing to link {name} with")
+            address = ctypes.cast(called.call, ctypes.c_void_p).value
+        if not address:
+            raise Unkept(f"nothing to link {name} with")
+        links[name] = address
+    constants = []
+    for kept in record["constants"]:
+        if kept[0] == "way":
+            source = ways.objects[kept[1]]
+            if not isinstance(source, np.ndarray) or source.dtype.kind not in "biuf" \
+                    or _array_digest(source) != kept[2]:
+                raise Unkept("an array with other numbers than the code carries")
+            numbers = np.array(source, dtype=float, order="C", copy=True)
+            numbers.setflags(write=False)
+        else:
+            numbers = blobs[kept[1]]
+        constants.append(numbers)
+
+    def keys(found):
+        return {(id(ways.objects[number]),) + tuple(taken.part(part) for part in tail) for number, tail in found}
+
+    return {
+        "guards": guards, "slots": slots, "sizes": sizes, "written": written, "writes": writes, "views": views,
+        "tables": tables, "links": links, "constants": constants, "known": keys(record["known"][0]),
+        "source": keys(record["source"][0]), "pinned": [ways.objects[number] for number in record.get("pinned", ())],
+        "kind": entry["kind"], "branches": entry["branches"], "in_place": bool(record["in_place"][0]),
+    }
+
+
+def _apply_entry(compiled, record, library_code, fitted):
+    """Put what ``_fit_entry`` made in place, as reading the entry would have left it."""
+    from .program import Function
+
+    layout = compiled.layout
+    for key, slot, logged, any_number in fitted["slots"]:
+        layout.slots[key] = slot
+        layout.owners[id(slot.owner)] = slot.owner
+        if logged:
+            layout.slot_log.append(key)
+        # Slots that only an entry uses; see ``Layout.soft``.
+        layout.soft.add(key)
+        if any_number:
+            layout.any_number.add(key)
+    layout.sizes.update(fitted["sizes"])
+    for key in fitted["written"]:
+        if key not in layout.written:
+            layout.written.add(key)
+            layout.written_log.append(key)
+    for key, count in fitted["writes"]:
+        layout.writes[key] = layout.writes.get(key, 0) + count
+    for view in fitted["views"]:
+        layout.views[(id(view.owner), view.name)] = view
+    tables, guards = fitted["tables"], fitted["guards"]
+    context = Context(layout, {})
+    context.fixed = compiled.fixed
+    context.unreadable = compiled.unreadable
+    context.marks = compiled.cache.__dict__.get("_varying_attributes") or {}
+    context.widened = compiled.cache.__dict__.get("_widened") or {}
+    context.varying = context.marks or None
+    context.in_place = fitted["in_place"]
+    context.guards = guards
+    context.known_reads = fitted["known"]
+    context.source_reads = fitted["source"]
+    context.constants = fitted["constants"]
+    context.tables = list(tables)
+    context._table_places = {(id(owner), name, index): place for place, (owner, name, index, _) in enumerate(tables)}
+    context.links = dict(fitted["links"])
+    context.release()
+    function = compiled._made(Function(library_code, "run", fitted["constants"], fitted["links"], False, tables,
+                                       fitted["kind"]))
+    for place, (owner, name, index, _) in enumerate(tables):
+        key = (id(owner), name, index)
+        readers = compiled.table_readers.setdefault(key, [])
+        readers.append((function, place))
+        guards[key + ("table",)].owner.readers = readers
+    compiled.python_branches.extend(fitted["branches"])
+    for value in fitted["pinned"]:
+        cx.pin(value)
+    compiled._allocate()
+    compiled.entry_contexts.append(context)
+    return function
+

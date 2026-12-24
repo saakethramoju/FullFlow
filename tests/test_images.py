@@ -66,13 +66,16 @@ class Cell(Component):
         return [(self.level, self.rate)]
 
 
-def cell(law=None, drive=None, level=None):
+def cell(law=None, drive=None, level=None, tracked=("level", "pull"), slope=False):
     network = Network("Cell")
     level = State(1.5) if level is None else level
     part = Cell("Cell", network, level=level, drive=State(3.0) if drive is None else drive)
     part.law = law
-    network.track("level", part.level)
-    network.track("pull", part.pull)
+    for name in tracked:
+        network.track(name, getattr(part, name))
+    if slope:
+        # The rate of a formula, which only what is kept at each step reads.
+        network.track("slope", (2.0 * level).derivative)
     return network, part
 
 
@@ -196,15 +199,92 @@ def text_of_a_read(network):
     return texts[0]
 
 
+def entries(compiled):
+    """What became of each entry of the step loop that was asked for: taken, kept or read."""
+    return [status for _, status, _ in compiled.entry_images]
+
+
 @pytest.mark.parametrize("kind", list(MODELS))
 def test_a_model_of_the_same_make_takes_what_was_kept(kind):
     make = MODELS[kind]
     first, values = solve(make()[0])
     assert first.image[0] == "kept", first.image
+    assert entries(first) and set(entries(first)) == {"kept"}, first.entry_images
     again, values_again = solve(make()[0])
     assert again.image == ("taken", first.image[1])
+    # The entries of the step loop with the rows: nothing of the model was read.
+    assert entries(again) == ["taken"] * len(entries(first)), again.entry_images
     assert same(values, values_again)
     assert same(values, read(make))
+
+
+def test_what_a_solve_keeps_at_each_step_decides_which_entries_are_taken():
+    first, _ = solve(cell()[0])
+    other, values = solve(cell(tracked=("level",))[0])
+    # The rows are the same model. What follows another choice of tracked values is read, and kept beside.
+    assert other.image[0] == "taken"
+    assert "taken" in entries(other) and "kept" in entries(other) and "read" not in entries(other)
+    assert same(values, read(cell, tracked=("level",)))
+    third, values_again = solve(cell(tracked=("level",))[0])
+    assert set(entries(third)) == {"taken"} and same(values, values_again)
+    # And the first choice still finds what it kept.
+    fourth, _ = solve(cell()[0])
+    assert set(entries(fourth)) == {"taken"}
+
+
+def test_a_rate_that_is_tracked_after_the_rows_were_kept_is_reached():
+    solve(cell()[0])
+    with_rate, values = solve(cell(slope=True)[0])
+    assert with_rate.image[0] == "taken"
+    assert "kept" in entries(with_rate) and "read" not in entries(with_rate), with_rate.entry_images
+    assert same(values, read(cell, slope=True))
+    again, values_again = solve(cell(slope=True)[0])
+    assert set(entries(again)) == {"taken"} and same(values, values_again)
+
+
+class Geared(Component):
+    """A level that falls at a rate set by two States the component holds in a list, which have no name."""
+
+    def __init__(self, name, network, level, rate=None):
+        self.gears = [State(0.5), State(2.0)]
+        self.setup()
+
+    def evaluate_states(self):
+        self.rate.value = -(self.gears[0].value + self.gears[1].value) * self.level.value
+
+    @property
+    def dynamics(self):
+        return [(self.level, self.rate)]
+
+
+def geared(which):
+    network = Network("Geared")
+    part = Geared("Geared", network, level=State(1.0))
+    network.track("level", part.level)
+    network.track("gear", part.gears[which])
+    return network, part
+
+
+def test_an_entry_given_another_state_of_the_model_is_read():
+    """Two States without a name look the same from outside: which of them a solve tracks is compared."""
+    first, before = solve(geared(0)[0])
+    assert set(entries(first)) == {"kept"}
+    other, values = solve(geared(1)[0])
+    assert other.image[0] == "taken" and "read" not in entries(other)
+    assert ("record_all", "kept", "other arguments") in other.entry_images
+    assert same(values, read(geared, 1)) and not same(values, before)
+    assert values["gear"][-1] == 2.0 and before["gear"][-1] == 0.5
+
+
+@pytest.mark.parametrize("name", ["a number", "a number in a table", "a function where there was none"])
+def test_the_entries_of_a_model_that_holds_something_else_are_its_own(name):
+    change = CHANGES[name]
+    solve(cell()[0])
+    other, values = solve(changed(change)[0])
+    assert other.image[0] != "taken" and "taken" not in entries(other)
+    again, values_again = solve(changed(change)[0])
+    assert again.image[0] == "taken" and set(entries(again)) == {"taken"}
+    assert same(values, values_again) and same(values, read(changed, change))
 
 
 @pytest.mark.parametrize("kind", list(MODELS))
@@ -444,6 +524,7 @@ network.track("level", part.level)
 solver = Transient(network)
 result = solver.solve(dt=0.02, t_final=1.0, history="tracked")
 compiled = solver._cache()._compiled_transient[1]
+print(" ".join(sorted(set(status for _, status, _ in compiled.entry_images))) or "none")
 print(compiled.image[0] if compiled.image else "read")
 print(" ".join(float(x).hex() for name in ("position", "level")
                for x in np.ravel(np.asarray(result["tracked"][name]["values"], dtype=float)[-1])))
@@ -469,7 +550,12 @@ def run(folder, text, level="1.0", seed="0", images=True):
     done = subprocess.run(command, cwd=folder, env=environment, capture_output=True, text=True, timeout=300)
     assert done.returncode == 0, done.stderr[-2000:]
     lines = done.stdout.strip().splitlines()
+    entries_of[0] = lines[-3]
     return lines[-2], lines[-1]
+
+
+# What became of the entries of the step loop in the last ``run``.
+entries_of = [None]
 
 
 def script(gain="0.5", weights="[1.0, 2.0]", extra=""):
@@ -478,9 +564,11 @@ def script(gain="0.5", weights="[1.0, 2.0]", extra=""):
 
 def test_a_later_run_of_a_script_takes_what_the_first_kept(tmp_path):
     first = run(tmp_path, script(), seed="1")
+    assert entries_of[0] == "kept"
     again = run(tmp_path, script(), seed="2")
+    assert entries_of[0] == "taken"
     third = run(tmp_path, script(), seed="3")
-    assert (first[0], again[0], third[0]) == ("kept", "taken", "taken")
+    assert (first[0], again[0], third[0]) == ("kept", "taken", "taken") and entries_of[0] == "taken"
     assert first[1] == again[1] == third[1]
     # Another number in a State is the same code, and another answer.
     other = run(tmp_path, script(), level="2.0", seed="4")
@@ -501,4 +589,4 @@ def test_a_script_that_was_edited_between_two_runs_is_read(edit, tmp_path):
     assert edited[1] == run(plain, script(**edit), seed="3", images=False)[1]
     if edit != dict(weights="(1.0, 2.0)"):
         assert edited[1] != first[1]
-    assert run(tmp_path, script(**edit), seed="4") == ("taken", edited[1])
+    assert run(tmp_path, script(**edit), seed="4") == ("taken", edited[1]) and entries_of[0] == "taken"

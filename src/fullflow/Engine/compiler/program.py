@@ -48,6 +48,8 @@ _SOON = 0.1
 # In the middle of a first solve the build must also be expected to take no more than this
 # share of the time the solve still has to go.
 _OUTLASTS = 0.5
+# What first builds lost is written down again for the next run when it has grown by this factor.
+_NOTED = 1.25
 # Where no thread can make it, it is made between two calls of the code once the first
 # build has lost all of that time: it is then likely to run as long again, and the build
 # pays for itself. This is the share of the time it runs that a thorough build would save,
@@ -216,6 +218,8 @@ class Function:
         # False where that cannot be done. ``ready`` is that build once it is made.
         self.asked = None
         self.ready = None
+        # Whether what earlier runs of this code lost was added to ``lost``; see ``CompiledTransient._before``.
+        self.carried = False
         self.call = library.function(name, ctypes.c_int32, ctypes.c_void_p)
         self.keep = keep
         # What the code calls by name and where each is, and whether it calls back into Python:
@@ -321,6 +325,8 @@ class CompiledTransient:
         self._watch = {}            # step index -> (what it may read, what it may write, the slots it is given)
         self._has_run = False       # whether the code ran,
         self._again = False         # and whether a solve started after that: the code is run again
+        self._lost_before = None    # what its first builds lost in earlier runs, by the name of each; see ``_before``
+        self._lost_kept = None      # and what this run last wrote of that
         # A steady solve has no steps in time: its cache keeps no storage equations.
         self.steady = not hasattr(cache, "transient_items")
         # Consistency rows: integrated States held at references, as ConsistencySolver solves them.
@@ -341,6 +347,10 @@ class CompiledTransient:
         self.fixed = self._fixed_states()
         # What became of what an earlier run kept: ("taken", name), ("kept", name) or ("read", why).
         self.image = None
+        # The same for each entry that was asked for: (the function, "taken", "kept" or "read", why).
+        self.entry_images = []
+        # What the entries are kept under and taken by, while everything before them was; see ``image``.
+        self._kept = None
         self._text = None
         pinned = image.pinned_now() if kept else None
         plain_context = image.take_rows(self) if kept else None
@@ -560,9 +570,8 @@ class CompiledTransient:
     def _finish(self, module, code, context, kept=None, kind="entry"):
         code.finish()
         text = str(module)
-        if kind == "rows":
-            # For whoever keeps what this read left behind; see ``image``.
-            self._text = text
+        # For whoever keeps what this read left behind; see ``image``.
+        self._text = text
         python = "python_step" in module.globals
         _scrap(module)
         code.release()
@@ -609,7 +618,8 @@ class CompiledTransient:
         What is to be asked for is then asked for at the first ``ran``, so that the
         solve's own builds wait for no other.
         """
-        self._again = self._has_run
+        # Code that an earlier run of the script ran on its first builds is run again as well.
+        self._again = self._has_run or bool(self._before())
         self._look(None if builds or not self._again else _SOON)
 
     def ran(self, ending=False, left=None):
@@ -620,10 +630,48 @@ class CompiledTransient:
         if the solve is likely to outlast it: a script that solves once is not
         to wait, when it ends, for a build it has no more use for.
         """
-        self._look(None if ending else _SOON if self._again else _WITHIN, None if self._again else left)
+        # Code that an earlier run of the script ran on its first builds is run again as well,
+        # also in a first solve, which no ``starts`` came before.
+        again = self._again or bool(self._before())
+        self._look(None if ending else _SOON if again else _WITHIN, None if again else left)
         if ending:
+            self._keep_lost()
             # Builds that only models that are gone still wait for are let go of, beyond a few.
             background.tidy()
+
+    def _before(self):
+        """What the first builds of this code lost in earlier runs of the script, by the name of each.
+
+        A script that solves once and ends never runs its code again in one
+        process, so none of its solves would ask for the faster code. What each
+        run lost is kept in a note, and counts in the next run as if it had
+        been lost there: the second run of the script asks as a second solve
+        does, and the faster code is made beside its solve.
+        """
+        found = self._lost_before
+        if found is None:
+            plain = getattr(self, "plain", None)
+            note = cache.note(f"{plain.library.name[:40]}-lost") if plain is not None else None
+            found = {}
+            for name in (note or {}):
+                seconds = cache.number(note, name)
+                if seconds:
+                    found[name] = seconds
+            self._lost_before = found
+        return found
+
+    def _keep_lost(self):
+        """Keep what the first builds have lost so far, for the next run of the script."""
+        plain = getattr(self, "plain", None)
+        if plain is None:
+            return
+        lost = {function.library.name[:40]: float(function.lost) for function in self.functions
+                if not function.library.thorough and function.lost > 0.0}
+        total = sum(lost.values())
+        # Not at every solve of a study: when a quarter more was lost than the note says.
+        if lost and total >= _NOTED * (self._lost_kept or 0.0):
+            self._lost_kept = total
+            cache.keep_note(f"{plain.library.name[:40]}-lost", lost)
 
     def _look(self, share, left=None):
         """Count what the first builds lost since the last call, and take up their thorough builds.
@@ -645,6 +693,9 @@ class CompiledTransient:
             library = function.library
             if library.thorough:
                 continue
+            if not function.carried:
+                function.carried = True
+                function.lost += self._before().get(library.name[:40], 0.0)
             if function.asked == process:
                 built = background.taken(function)
                 if built is None:
@@ -823,6 +874,14 @@ class CompiledTransient:
             compiled = self._kept_entry(kept)
             if compiled is not None:
                 return compiled
+        # What an earlier run kept of reading this entry into this program, where it fits.
+        name = image.entry_key(self, function, arguments) if kept is None else None
+        came = None
+        if name is not None:
+            compiled = image.take_entry(self, name, function, arguments)
+            if compiled is not None:
+                return compiled
+            came = image.Before(self)
         # What events change is read when the code runs, so the code still fits after
         # an event, and so is what was seen to change between solves; code that needs
         # them fixed reads them fixed.
@@ -859,6 +918,9 @@ class CompiledTransient:
                 break
             attempt += 1
         self.entry_contexts.append(context)
+        text, self._text = self._text, None
+        if came is not None and self._kept is not None:
+            image.keep_entry(self, name, function, arguments, context, compiled, text, came)
         return compiled
 
     def call_entry(self, entry):
@@ -934,7 +996,9 @@ class CompiledTransient:
 
     def _build(self, width, tangent_slots=None):
         module, code, context = self._read(width, tangent_slots)
-        return self._finish(module, code, context, kind="rows"), context
+        function = self._finish(module, code, context, kind="rows")
+        self._text = None
+        return function, context
 
     def _read(self, width, tangent_slots=None):
         """Read every step into a new module; (module, code, context), not yet machine code."""

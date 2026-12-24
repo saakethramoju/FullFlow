@@ -541,9 +541,14 @@ def slow_pieces(count, seconds, done):
 class Asker:
     """Stands for a compiled function that asks for its thorough build."""
 
-    def __init__(self, name="0e" * 32):
+    def __init__(self, name="0e" * 32, lost=0.0):
         self.library = type("First", (), {"name": name, "text": "text", "thorough": False})()
         self.ready = None
+        # The seconds its first build has lost so far, and the seconds its thorough build takes.
+        self.lost = lost
+
+    def cost(self):
+        return 1.0
 
     def names(self):
         return []
@@ -933,33 +938,61 @@ def test_builds_that_only_models_that_are_gone_wait_for_are_few(folder, monkeypa
     assert background.wait()
 
 
-def test_a_build_left_behind_at_exit_is_finished_at_the_next_exit(folder, monkeypatch):
-    done = []
-    monkeypatch.setattr(jit.Library, "in_pieces", slow_pieces(4, 0.1, done))
+@pytest.fixture
+def exits(monkeypatch):
+    """What Python does with the thread when it exits, and what the next process starts with."""
+    # Put back as they were when the test is over.
+    monkeypatch.setattr(background, "_stopped", False)
+    monkeypatch.setattr(background, "_halted", False)
 
     def exits():
-        """What Python does with the thread when it exits, and what the next process starts with."""
         background._at_exit()
         left = [job.name for job in background._jobs]
         del background._jobs[:]
-        monkeypatch.setattr(background, "_stopped", False)
-        monkeypatch.setattr(background, "_halted", False)
+        background._stopped = False
+        background._halted = False
         return left
 
-    first = Asker()
+    return exits
+
+
+def test_a_build_is_finished_at_exit_once_its_first_build_has_lost_the_time_it_takes(folder, monkeypatch, exits):
+    done = []
+    monkeypatch.setattr(jit.Library, "in_pieces", slow_pieces(4, 0.1, done))
+
+    first = Asker(lost=0.4)
     assert background.ask(first)
     assert wait_until(lambda: len(done) >= 1)
     began = len(done)
     # The first process ends in the middle of the build: it is not waited for, and a note says so.
     assert exits() == [first.library.name] and "made" not in done and len(done) <= began + 1
     assert cache.note(background._left(background._Job(first)))["left"] is True
-    # The next process comes as far and ends: this once the build is finished first.
+    # The next process has lost more, with what the first lost, and less than the build takes: the same.
     del done[:]
-    second = Asker()
+    second = Asker(lost=0.8)
     assert background.ask(second)
     assert wait_until(lambda: len(done) >= 1)
+    began = len(done)
+    assert exits() == [second.library.name] and "made" not in done and len(done) <= began + 1
+    # With the third, what was lost has reached what the build takes: it is finished before the process ends.
+    del done[:]
+    third = Asker(lost=1.2)
+    assert background.ask(third)
+    assert wait_until(lambda: len(done) >= 1)
     assert exits() == [] and done == [0, 1, 2, 3, "made"]
-    assert second.ready.thorough
+    assert third.ready.thorough
+
+
+def test_a_build_that_was_asked_for_and_not_begun_is_finished_at_exit_too(folder, monkeypatch, exits):
+    done = []
+    monkeypatch.setattr(jit.Library, "in_pieces", slow_pieces(3, 0.05, done))
+    # One that has lost little is under way, and behind it waits one that has lost what it takes.
+    little, much = Asker("0a" * 32, lost=0.1), Asker("0b" * 32, lost=3.0)
+    assert background.ask(little) and background.ask(much)
+    assert wait_until(lambda: len(done) >= 1)
+    left = exits()
+    assert much.ready is not None and much.ready.thorough
+    assert left == [little.library.name] and little.ready is None
 
 
 def test_a_folder_that_may_not_be_looked_into_holds_nothing(folder, monkeypatch):
@@ -1000,3 +1033,36 @@ def test_the_count_of_builds_under_way_is_not_left_behind_by_an_interrupt(folder
         finally:
             interrupts.release(outer)
     assert passed and signal.getsignal(signal.SIGINT) is signal.default_int_handler
+
+
+def test_code_that_an_earlier_run_of_a_script_ran_is_run_again(folder, monkeypatch):
+    """A script that solves once and ends: what its first builds lost is kept, and counts in its next run."""
+    asked = []
+    monkeypatch.setattr(background, "ask", lambda function: asked.append(function) or True)
+    # A build is worth asking for as soon as its first build has lost anything, once the code is run again.
+    monkeypatch.setattr(program.Function, "cost", lambda self: 0.0 if self.lost > 0.0 else math.inf)
+    monkeypatch.setattr(program, "_WITHIN", math.inf)
+    solver = Transient(swing())
+    first = solve(solver)
+    compiled = code(solver)
+    lost = {function.library.name for function in compiled.functions if function.lost > 0.0}
+    assert lost and not asked
+    # The next run: another model of the same make, whose code has not run in it yet.
+    later = Transient(swing())
+    second = solve(later)
+    assert code(later) is not compiled
+    assert asked and {function.library.name for function in asked} <= lost
+    assert same(first, second)
+
+
+def test_code_that_no_earlier_run_ran_waits_for_its_second_solve(folder, monkeypatch):
+    asked = []
+    monkeypatch.setattr(background, "ask", lambda function: asked.append(function) or True)
+    monkeypatch.setattr(program.Function, "cost", lambda self: 0.0 if self.lost > 0.0 else math.inf)
+    monkeypatch.setattr(program, "_WITHIN", math.inf)
+    solve(Transient(swing()))
+    # Nothing is known of the run before: its notes are gone.
+    for note in (folder / "notes").glob("*-lost"):
+        note.unlink()
+    solve(Transient(swing()))
+    assert not asked
