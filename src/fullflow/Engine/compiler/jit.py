@@ -225,6 +225,21 @@ def new_module(name):
     return module
 
 
+_empty = None
+# The name of the one function every program has.
+ENTRY = "run"
+# Whether kept machine code is loaded without its program text; see ``Library._build``.
+_bare = True
+
+
+def _nothing() -> str:
+    """The text of a module that holds nothing, for the machine this runs on."""
+    global _empty
+    if _empty is None:
+        _empty = str(new_module("fullflow"))
+    return _empty
+
+
 def identity():
     """What, besides its text, decides the machine code of a program."""
     global _machine_name
@@ -290,7 +305,11 @@ class Library:
         tm = machine(3 if self.thorough else _TIDY_LEVEL if self.tidy else 0)
         started = time.perf_counter()
         yield
-        parsed = llvm.parse_assembly(text)
+        # Machine code that is kept needs no program text: the engine is given a module with
+        # nothing in it and takes the kept code in its place. Parsing the text was most of
+        # what loading kept code took.
+        bare = kept is not None and _bare
+        parsed = llvm.parse_assembly(_nothing() if bare else text)
         if kept is None:
             parsed.verify()
             yield
@@ -307,6 +326,17 @@ class Library:
         # The engine asks for finished code before it compiles, and hands over what it compiled.
         self.engine.set_object_cache(lambda _, code: made.append(bytes(code)), lambda _: kept)
         self.engine.finalize_object()
+        if bare and not self.engine.get_function_address(ENTRY):
+            # The engine of this system finds nothing in kept code that comes without its text:
+            # the text is parsed, as it always was, here and from now on.
+            if f'@"{ENTRY}"' in text or f"@{ENTRY}(" in text:
+                globals()["_bare"] = False
+            self.module = llvm.parse_assembly(text)
+            # An engine keeps the machine it was made with for itself: the new one gets another.
+            again = machine(3 if self.thorough else _TIDY_LEVEL if self.tidy else 0)
+            self.engine = llvm.create_mcjit_compiler(self.module, again)
+            self.engine.set_object_cache(lambda _, code: None, lambda _: kept)
+            self.engine.finalize_object()
         if kept is None and made:
             if not cache.save(key, made[0]) and self.thorough:
                 _remember(key, made[0])

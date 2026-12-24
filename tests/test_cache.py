@@ -147,7 +147,55 @@ def test_old_files_go_when_the_folder_is_full(folder, monkeypatch):
     monkeypatch.setattr(cache, "LIMIT", 1)
     monkeypatch.setattr(cache, "_pruned", False)
     cache.save("ab" + "0" * 62, b"new code")
-    assert len(files(folder)) <= 1
+    assert len([path for path in files(folder) if path.parent.name != "notes"]) <= 1
+
+
+def test_a_note_that_nothing_wrote_for_a_year_goes_with_the_old_files(folder, monkeypatch):
+    cache.keep_note("old-note", {"seconds": 1.0})
+    cache.keep_note("new-note", {"seconds": 2.0})
+    old = folder / "notes" / "old-note"
+    long_ago = old.stat().st_mtime - 2 * cache._NOTE_AGE
+    __import__("os").utime(old, (long_ago, long_ago))
+    monkeypatch.setattr(cache, "_pruned", False)
+    cache.save("cd" + "0" * 62, b"code")
+    assert cache.note("old-note") is None and cache.note("new-note") == {"seconds": 2.0}
+
+
+def test_kept_code_is_loaded_with_its_text_where_the_engine_needs_it(folder, monkeypatch):
+    """Kept machine code is loaded without parsing its program text. Where an engine finds nothing that way, it is parsed."""
+    import llvmlite.binding as llvm
+
+    from fullflow.Engine.compiler import jit
+
+    first = solve()
+    real = llvm.ExecutionEngine.get_function_address
+    asked = []
+
+    def nothing_once(self, name):
+        asked.append(name)
+        return 0 if len(asked) == 1 else real(self, name)
+
+    monkeypatch.setattr(jit, "_bare", True)
+    monkeypatch.setattr(llvm.ExecutionEngine, "get_function_address", nothing_once)
+    loaded = cache.loaded
+    again = solve()
+    assert cache.loaded > loaded and asked
+    assert np.array_equal(first[0], again[0])
+    # From then on the text is parsed at once.
+    assert jit._bare is False
+
+
+def test_a_process_that_goes_on_saving_stays_near_the_limit(folder, monkeypatch):
+    """The folder is looked at again whenever a process has saved an eighth of the limit."""
+    limit = 64 * 1024
+    monkeypatch.setattr(cache, "LIMIT", limit)
+    monkeypatch.setattr(cache, "_pruned", False)
+    monkeypatch.setattr(cache, "_since", 0)
+    most = 0
+    for index in range(300):
+        assert cache.save(f"{index:064x}"[::-1], bytes(1024))
+        most = max(most, sum(path.stat().st_size for path in files(folder)))
+    assert limit // 2 <= most <= limit + limit // 4
 
 
 def test_packed_program_comes_back_whole():

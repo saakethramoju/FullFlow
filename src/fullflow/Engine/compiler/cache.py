@@ -48,6 +48,10 @@ _AHEAD = 5.0
 _MARK = b"fullflow code 1\n"
 _DIGEST = 32
 _pruned = False
+# The bytes this process saved since it last looked at how much the folder holds.
+_since = 0
+# How long a note that nothing writes again is kept, in seconds.
+_NOTE_AGE = 365 * 24 * 3600.0
 # How many programs this process loaded from the folder and saved to it.
 loaded = 0
 saved = 0
@@ -331,7 +335,7 @@ def save(key, code) -> bool:
                 os.unlink(temporary)
             except OSError:
                 pass
-    _prune(where)
+    _prune(where, len(code) if kept else 0)
     return kept
 
 
@@ -396,30 +400,57 @@ def remove(key):
         pass
 
 
-def _prune(where):
-    """Once per process, remove the files used longest ago when the folder is over its limit."""
-    global _pruned
-    if _pruned:
+def _prune(where, added=0):
+    """Remove the files used longest ago when the folder is over its limit.
+
+    The folder is looked at with the first file a process saves, and again
+    whenever the process has saved an eighth of the limit since: a study over
+    many models in one process stays near the limit too.
+    """
+    global _pruned, _since
+    _since += added
+    if _pruned and _since < LIMIT // 8:
         return
-    _pruned = True
+    _pruned, _since = True, 0
+    files = []
     try:
-        files = []
-        for directory in where.iterdir():
-            if not directory.is_dir():
-                continue
-            for path in directory.iterdir():
-                status = path.stat()
-                files.append((status.st_mtime, status.st_size, path))
-        total = sum(size for _, size, _ in files)
-        if total <= LIMIT:
-            return
-        for _, size, path in sorted(files):
-            path.unlink()
-            total -= size
-            if total <= LIMIT // 2:
-                break
+        # The code lies in folders named by the first two letters of its name. Notes are a few
+        # numbers each and count for nothing here: one goes when nothing has written it for a year.
+        directories = [directory for directory in where.iterdir() if directory.name not in ("notes", "claims")]
+        old = time.time() - _NOTE_AGE
+        for path in (where / "notes").iterdir() if (where / "notes").is_dir() else ():
+            try:
+                if path.stat().st_mtime < old:
+                    path.unlink()
+            except OSError:
+                pass
     except OSError:
-        pass
+        return
+    for directory in directories:
+        try:
+            paths = list(directory.iterdir()) if directory.is_dir() else ()
+        except OSError:
+            continue
+        for path in paths:
+            try:
+                status = path.stat()
+            except OSError:
+                # Another process removed it meanwhile.
+                continue
+            files.append((status.st_mtime, status.st_size, path))
+    total = sum(size for _, size, _ in files)
+    if total <= LIMIT:
+        return
+    for _, size, path in sorted(files, key=lambda found: found[0]):
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError:
+            continue
+        total -= size
+        if total <= LIMIT // 2:
+            break
 
 
 # ---- Whole programs ---------------------------------------------------------------------
