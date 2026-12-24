@@ -209,10 +209,15 @@ def building():
             front.__exit__(None, None, None)
         if held:
             gc.enable()
-            # Those objects are garbage now. Freed here, they are looked through once and
-            # not again in the middle of a later solve. After a large build what stays is
-            # settled among the long-lived objects at once, for the same reason.
-            gc.collect(2 if gc.get_count()[0] > _LARGE_BUILD else 0)
+            # Those objects are garbage now. After a large build everything is looked through
+            # here, once, so that what stays is settled among the long-lived objects and is not
+            # looked through again in the middle of a later solve. After a small one the
+            # collector is left to itself: it frees them at the next object that is made, and
+            # counts that among its own collections. A collection of the youngest objects asked
+            # for here would be counted as none of its own, and in a study that makes a model
+            # for every sample the older objects, the models it has dropped, would never be freed.
+            if gc.get_count()[0] > _LARGE_BUILD:
+                gc.collect()
 
 
 def forget_sources() -> None:

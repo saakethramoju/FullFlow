@@ -274,3 +274,21 @@ def test_linearizing_between_two_solves_makes_no_code_again(monkeypatch):
     for other in matrices[1:]:
         for name in ("A", "B", "C", "D"):
             assert np.array_equal(getattr(matrices[0], name), getattr(other, name))
+
+
+def test_a_study_that_makes_a_model_for_every_sample_frees_the_models_it_dropped():
+    """The models hold themselves in rings of references, which only Python's collector frees; it is left to."""
+    import gc
+    import weakref
+
+    assert gc.isenabled()
+    dropped = []
+    for sample in range(80):
+        network, x = models.decay()
+        x.value = 1.0 + 0.01 * sample
+        Transient(network).solve(dt=0.1, t_final=1.0)
+        dropped.append(weakref.ref(network))
+        del network, x
+    assert gc.isenabled()
+    # Before, every one of them was still there.
+    assert sum(found() is not None for found in dropped) < 40
