@@ -1037,6 +1037,7 @@ class Context:
         self.array_writes = 0
         self.branch_depth = 0
         self.constants = []             # arrays whose data the code reads
+        self.constant_sources = []      # for each of them, the array of the model it is a copy of
         self.tables = []                # (owner, name, index, array) of arrays read where they lie
         self._table_places = {}
         self.links = {}                 # routine name -> address, set when the code is loaded
@@ -1894,6 +1895,7 @@ class Context:
         code = reader.code
         index = len(self.constants)
         self.constants.append(data)
+        self.constant_sources.append(value)
         pointer = self.constant_pointer(code, index)
         dtype = {"b": "b", "i": "i", "u": "i", "f": "f"}[kind]
         return Array(dtype, value.shape, pointer, None, readonly=True)

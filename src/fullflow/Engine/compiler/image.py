@@ -1,0 +1,1240 @@
+"""What reading a model leaves behind, kept between runs so that a later run need not read the model again.
+
+Reading the code of a model takes most of the time before a first step: every
+component is gone through as Python would run it, and the program text that
+comes out is made into machine code. The machine code is kept in the folder of
+kept code under the digest of the program text, so a later run loads it; but to
+know the program text, the model had to be read again.
+
+Here the rest is kept too: where each value lies in the buffers, what the code
+took as fixed, the tables it reads where they lie and the numbers it carries.
+A later run that builds the same model is given all of that without reading.
+
+"The same model" is decided as it is inside one process, where code is used
+again for as long as everything it took as fixed still holds. Each object the
+reading touched is named by the way to it from where the reading started: an
+attribute of a component, an item of a list, a name in a module. A later run
+goes the same ways in its own model, and what it finds there has to be of the
+same class, has to be another object wherever it was another object before,
+and has to hold what the code took as fixed, value by value. One difference,
+and the model is read as before. The functions the code was read from are
+compared by what they do, so an edit that changes no code changes nothing here
+and any other edit is seen.
+
+What cannot be named or compared this way is not kept, and the model is read
+at every run, as before there was any of this.
+"""
+
+from __future__ import annotations
+
+import array
+import collections
+import functools
+import hashlib
+import json
+import operator
+import re
+import struct
+import sys
+import types
+import zlib
+
+import numpy as np
+
+from fullflow.System.Component import Component
+from fullflow.System.State import State
+
+from . import cache, jit
+from . import context as cx
+from .context import (Absent, Context, Field, Guard, ItemKinds, NumberKind, OptionalNumber, Own, Path, Slot,
+                      TableShape, _MISSING, _Namespace, _digest, _shallow, check)
+from .rates import RateView
+
+# Bumped whenever what is kept changes its form: what an older FullFlow kept is then read past.
+VERSION = 1
+# False reads every model as before there were images.
+ENABLED = True
+# How many characters of a reason are kept for whoever asks why a model was read.
+_REASON = 200
+
+# What a read counts by value: the same number or name is the same wherever it lies.
+_VALUES = (type(None), bool, int, float, str, bytes, complex)
+# Flags of a code object that say where in a file it was compiled; see ``reader._same_code``.
+_PLACE = 0x8000000 | 0x20000 | 0x40000 | 0x80000 | 0x100000 | 0x200000 | 0x400000 | 0x1000000
+# No object lies this near the start of the memory of a process on any system, so a whole
+# number below it under which a dictionary holds something is no number of an object.
+_NO_OBJECT = 65536
+# Kinds of dictionary views: what one shows changes with its dictionary.
+_VIEWS = (type({}.keys()), type({}.values()), type({}.items()))
+# What is program text and is found by its name: a way to one of these through the attribute
+# that holds it would say nothing, since whatever lies there now would be the one meant.
+_NAMED = (type, types.ModuleType, types.BuiltinFunctionType, np.ufunc, functools._lru_cache_wrapper)
+# The steps that lead to something by its name or its class, whatever an attribute holds now.
+_SURE = ("r", "n", "m", "g", "dtype", "type", "mro", "own")
+# What a class holds in the place of a plain attribute, made by the interpreter itself.
+_DESCRIPTORS = (types.GetSetDescriptorType, types.MemberDescriptorType, types.MethodDescriptorType,
+                types.WrapperDescriptorType, types.ClassMethodDescriptorType)
+# Names that a view of the rates makes from the number of an object; see ``rates.RateView``.
+_PREFIXES = ("case", "mode", "known", "history", "accepted")
+_NUMBERED = re.compile(r"^(case|mode|known|history|accepted)_(\d+)$")
+
+
+class Unkept(Exception):
+    """What a read left behind cannot be kept, or what was kept does not fit the model at hand."""
+
+
+def _is_named(value) -> bool:
+    return isinstance(value, _NAMED) or type(value).__name__ == "_ArrayFunctionDispatcher"
+
+
+def _kind(value) -> str:
+    """The class of ``value`` by where it is defined."""
+    kind = type(value)
+    return f"{getattr(kind, '__module__', '?')}.{getattr(kind, '__qualname__', kind.__name__)}"
+
+
+def code_digest(code) -> str:
+    """A digest of what a code object does, wherever in a file it was compiled."""
+    digest = hashlib.blake2b(digest_size=16)
+
+    def add(code):
+        for part in (code.co_code, repr(code.co_names), repr(code.co_varnames), repr(code.co_freevars),
+                     repr(code.co_cellvars), repr((code.co_argcount, code.co_posonlyargcount, code.co_kwonlyargcount,
+                                                   code.co_flags | _PLACE)),
+                     getattr(code, "co_exceptiontable", b"")):
+            digest.update(part if isinstance(part, bytes) else part.encode())
+            digest.update(b"\0")
+        for item in code.co_consts:
+            if isinstance(item, types.CodeType):
+                digest.update(b"code(")
+                add(item)
+                digest.update(b")")
+            else:
+                digest.update(f"{type(item).__name__}:{item!r}\0".encode())
+
+    add(code)
+    return digest.hexdigest()
+
+
+def _array_digest(array) -> str:
+    data = np.ascontiguousarray(array)
+    return hashlib.blake2b(data.view(np.uint8), digest_size=16).hexdigest()
+
+
+def _inner(owner):
+    """The object of the model that an owner of a slot or of an assumption stands for."""
+    if type(owner) is _Namespace:
+        return owner.namespace
+    if type(owner) in (Own, Absent, NumberKind, ItemKinds, TableShape, OptionalNumber):
+        return owner.owner
+    return owner
+
+
+def _small(key) -> bool:
+    """Whether ``key`` is a whole number too small to be the number of an object in any process."""
+    return type(key) is int and -_NO_OBJECT < key < _NO_OBJECT
+
+
+def _plain_key(key, depth=0) -> bool:
+    """Whether a key says the same in every process: a name, a small number, or a tuple of such."""
+    if type(key) is str or key is None or type(key) is bool or _small(key):
+        return True
+    if type(key) is tuple and depth < 4:
+        return all(_plain_key(item, depth + 1) for item in key)
+    return False
+
+
+def _listed(key):
+    """A tuple of plain keys as lists, as a file holds it."""
+    return [_listed(item) if type(item) is tuple else item for item in key]
+
+
+def _tupled(key):
+    """The tuple that ``_listed`` wrote."""
+    return tuple(_tupled(item) if type(item) is list else item for item in key)
+
+
+class Ways:
+    """The objects a read touched, each with the way to it from where the read started.
+
+    A way is the number of the object it leads on from and one step: an
+    attribute, an item, a name. The objects are numbered in the order they
+    were found, so that each way leads on from an object with a lower number.
+    """
+
+    def __init__(self, roots=()):
+        self.numbers = {}       # id(object) -> its number
+        self.rows = []          # [the number it is reached from or -1, the step, its class]
+        self.objects = []
+        self._waiting = set()   # dictionaries with keys that may be the numbers of objects not yet found
+        self._of_class = {}     # id(class) -> the number of an object of it
+        for name, root in roots:
+            if root is not None:
+                self._give(root, -1, ["r", name])
+        for number in range(len(self.objects)):
+            self._inside(number)
+
+    # ---- Finding the ways, where a read is kept ---------------------------------------------
+    def _give(self, value, parent, step):
+        """Number ``value`` if it has no number yet; its number where it was given one here, else None."""
+        if isinstance(value, _VALUES) or isinstance(value, (np.generic, types.CodeType)) or id(value) in self.numbers:
+            return None
+        if step[0] not in _SURE and (_is_named(value) or isinstance(value, (property, staticmethod, classmethod)
+                                                                    + _DESCRIPTORS)):
+            # Found by its name, or told by what it is made of: not by where it lies.
+            return None
+        number = len(self.objects)
+        self.numbers[id(value)] = number
+        self.rows.append([parent, step, _kind(value)])
+        self.objects.append(value)
+        # An object leads to its class, where the class is not found by its name.
+        self._of_class.setdefault(id(type(value)), number)
+        return number
+
+    def _inside(self, number, depth=0):
+        """Number what lies inside object ``number`` where the way there needs no assumption."""
+        value = self.objects[number]
+        found = []
+        if isinstance(value, (tuple, list)):
+            found = [(item, ["i", index]) for index, item in enumerate(value)]
+        elif isinstance(value, dict):
+            # By name, by a small number, or by a tuple of such. A large number is the number of an
+            # object in this process: what lies under it is reached once that object has a way to it.
+            for key, item in value.items():
+                if type(key) is str or _small(key):
+                    found.append((item, ["k", key]))
+                elif type(key) is tuple and _plain_key(key):
+                    found.append((item, ["kt", _listed(key)]))
+                elif type(key) is int and key in self.numbers:
+                    found.append((item, ["kid", self.numbers[key]]))
+                elif type(key) is int:
+                    self._waiting.add(number)
+        elif isinstance(value, np.ndarray):
+            if value.dtype.hasobject and value.size <= 65536:
+                found = [(item, ["flat", index]) for index, item in enumerate(value.flat)]
+        elif getattr(type(value), "_fullflow_state_array", False):
+            # The States of a group, as the group itself lists them.
+            found = [(value._flat_members, ["a", "_flat_members"])]
+        elif isinstance(value, types.MethodType):
+            found = [(value.__self__, ["a", "__self__"]), (value.__func__, ["a", "__func__"])]
+        elif isinstance(value, types.FunctionType):
+            found = [(cell, ["c", index]) for index, cell in enumerate(value.__closure__ or ())]
+        for item, step in found:
+            given = self._give(item, number, step)
+            if given is not None and depth < 8:
+                self._inside(given, depth + 1)
+
+    def _by_name(self, value):
+        """Number a module, a class, a function or a kind of number that is found by its name; its number or None."""
+        step = None
+        try:
+            if isinstance(value, types.ModuleType):
+                if sys.modules.get(value.__name__) is value:
+                    step = ["m", value.__name__]
+            elif isinstance(value, dict):
+                name = value.get("__name__")
+                if isinstance(name, str) and getattr(sys.modules.get(name), "__dict__", None) is value:
+                    step = ["g", name]
+            elif isinstance(value, np.dtype):
+                if np.dtype(value.str) is value:
+                    step = ["dtype", value.str]
+            else:
+                # A property is found under the name of the function it reads with.
+                named = value.fget if isinstance(value, property) else value
+                module = getattr(named, "__module__", None)
+                name = getattr(named, "__qualname__", None)
+                if isinstance(module, str) and isinstance(name, str) and "<locals>" not in name:
+                    found = _named(module, name)
+                    if found is value:
+                        step = ["n", module, name]
+                    else:
+                        # The function behind a property, or the one a wrapper stands for.
+                        for part in ("fget", "fset", "fdel", "__wrapped__", "func"):
+                            if getattr(found, part, None) is value:
+                                step = ["n", module, name, part]
+                                break
+        except Exception:
+            step = None
+        parent = -1
+        if step is None and isinstance(value, type):
+            # A class that its module no longer has under its name, as where an object of it took
+            # the name: the class of an object that was found, or one that such a class is made from.
+            if id(value) in self._of_class:
+                parent, step = self._of_class[id(value)], ["type"]
+            else:
+                for number, other in enumerate(self.objects):
+                    if isinstance(other, type) and value in other.__mro__:
+                        parent, step = number, ["mro", other.__mro__.index(value)]
+                        break
+        if step is None and isinstance(value, (types.FunctionType, property)):
+            # A function or a property that a class holds, where the class is not found by its name either.
+            name = getattr(value.fget if isinstance(value, property) else value, "__name__", None)
+            for number in list(self._of_class.values()) if name is not None else ():
+                for klass in type(self.objects[number]).__mro__:
+                    part = _held_as(klass.__dict__.get(name), value)
+                    if part is not None:
+                        holder = self._by_name(klass)
+                        if holder is not None:
+                            parent, step = holder, ["own", name] + ([part] if part else [])
+                        break
+                if step is not None:
+                    break
+        if step is None:
+            return None
+        number = self._give(value, parent, step)
+        if number is not None and step[0] not in ("m", "g"):
+            # Not into a module: what it holds under its names is found when the code is seen to have read it.
+            self._inside(number)
+        return self.numbers.get(id(value))
+
+    def learn(self, contexts):
+        """Number what the assumptions of ``contexts`` lead to, until nothing new is found."""
+        for _ in range(64):
+            before = len(self.objects)
+            for context in contexts:
+                for guard in context.guards.values():
+                    owner = _inner(guard.owner)
+                    number = self.numbers.get(id(owner))
+                    if number is None:
+                        number = self._by_name(owner)
+                        if number is None:
+                            continue
+                    wrapped = type(guard.owner) in (Own, Absent, NumberKind, ItemKinds, TableShape) \
+                        or isinstance(guard.owner, RateView)
+                    value = guard.value
+                    if wrapped or isinstance(value, _VALUES) or value is _MISSING:
+                        continue
+                    if id(value) not in self.numbers and self._by_name(value) is None:
+                        # What the attribute holds is reached through it.
+                        step = ["k", guard.name] if type(guard.owner) is _Namespace else ["a", guard.name]
+                        given = self._give(value, number, step)
+                        if given is not None:
+                            self._inside(given)
+            for number in sorted(self._waiting):
+                self._waiting.discard(number)
+                self._inside(number)
+            if len(self.objects) == before:
+                return
+
+    def number(self, value) -> int:
+        """The number of ``value``."""
+        number = self.numbers.get(id(value))
+        if number is None:
+            number = self._by_name(value)
+        if number is None:
+            raise Unkept(f"no way to a {_kind(value)}")
+        return number
+
+    # ---- Going the ways, where a read is taken up again -------------------------------------
+    @classmethod
+    def followed(cls, rows, roots):
+        """The objects that the ways of ``rows`` lead to from ``roots``, of the classes they had."""
+        ways = cls()
+        named = dict(roots)
+        for number, (parent, step, kind) in enumerate(rows):
+            try:
+                if parent < 0:
+                    value = _start(step, named)
+                elif step[0] == "kid":
+                    # Under the number that the object has in this process.
+                    value = ways.objects[parent][id(ways.objects[step[1]])]
+                else:
+                    value = _step(ways.objects[parent], step)
+            except Unkept:
+                raise
+            except Exception as error:
+                raise Unkept(f"the way {step} leads nowhere ({type(error).__name__})") from None
+            if _kind(value) != kind:
+                raise Unkept(f"a {_kind(value)} where a {kind} was")
+            if not isinstance(value, (tuple, frozenset, str, bytes, np.dtype)):
+                other = ways.numbers.get(id(value))
+                if other is not None:
+                    # Two objects before, one now: the code kept them apart.
+                    raise Unkept(f"one {kind} where two were")
+                ways.numbers[id(value)] = number
+            ways.rows.append([parent, step, kind])
+            ways.objects.append(value)
+        return ways
+
+
+def _held_as(held, function):
+    """How a class holds ``function`` under a name: "" as it is, the part of a property, or None if it does not."""
+    if isinstance(held, (staticmethod, classmethod)):
+        held = held.__func__
+    if held is function:
+        return ""
+    for part in ("fget", "fset", "fdel", "__wrapped__", "func"):
+        if held is not None and getattr(held, part, None) is function:
+            return part
+    return None
+
+
+def _named(module, name):
+    """What ``module`` has under the dotted ``name``; a function as its class holds it."""
+    found = sys.modules.get(module)
+    if found is None:
+        return None
+    for part in name.split("."):
+        if isinstance(found, type):
+            held = None
+            for klass in found.__mro__:
+                if part in klass.__dict__:
+                    held = klass.__dict__[part]
+                    break
+            if isinstance(held, (staticmethod, classmethod)):
+                held = held.__func__
+            found = held if held is not None else getattr(found, part, None)
+        else:
+            found = getattr(found, part, None)
+        if found is None:
+            return None
+    return found
+
+
+def _start(step, roots):
+    kind = step[0]
+    if kind == "r":
+        if step[1] not in roots or roots[step[1]] is None:
+            raise Unkept(f"nothing to start from under {step[1]}")
+        return roots[step[1]]
+    if kind == "m":
+        return sys.modules[step[1]]
+    if kind == "g":
+        return sys.modules[step[1]].__dict__
+    if kind == "dtype":
+        return np.dtype(step[1])
+    if kind == "n":
+        found = _named(step[1], step[2])
+        if found is not None and len(step) > 3:
+            found = getattr(found, step[3], None)
+        if found is None:
+            raise Unkept(f"no {step[1]}.{step[2]}")
+        return found
+    raise Unkept(f"no start of the kind {kind}")
+
+
+def _step(value, step):
+    kind = step[0]
+    if kind == "a":
+        return getattr(value, step[1])
+    if kind == "i":
+        if not isinstance(value, (tuple, list)):
+            raise Unkept("no list to take an item of")
+        return value[step[1]]
+    if kind == "k":
+        if not isinstance(value, dict):
+            raise Unkept("no dictionary to take an item of")
+        return value[step[1]]
+    if kind == "kt":
+        if not isinstance(value, dict):
+            raise Unkept("no dictionary to take an item of")
+        return value[_tupled(step[1])]
+    if kind == "kid":
+        raise Unkept("a step that needs the objects found so far")
+    if kind == "c":
+        return value.__closure__[step[1]]
+    if kind == "own":
+        held = value.__dict__[step[1]]
+        if isinstance(held, (staticmethod, classmethod)):
+            held = held.__func__
+        return getattr(held, step[2]) if len(step) > 2 else held
+    if kind == "type":
+        return type(value)
+    if kind == "mro":
+        return value.__mro__[step[1]]
+    if kind == "flat":
+        if not isinstance(value, np.ndarray) or not value.dtype.hasobject:
+            raise Unkept("no array of objects to take an item of")
+        return value.flat[step[1]]
+    raise Unkept(f"no step of the kind {kind}")
+
+
+# ---- What a value is, written so that another process can compare ----------------------------
+def mark(value, ways, depth=0):
+    """``value`` as numbers, names and lists that say the same in every process.
+
+    A number or a name by itself, an array by a digest of its numbers, a code
+    object by a digest of what it does, a list by its items, and any other
+    object by its number among the objects the read touched.
+    """
+    if value is _MISSING:
+        return ["missing"]
+    kind = type(value)
+    if value is None or kind is bool or kind is str:
+        return ["l", value]
+    if kind is int:
+        if not _small(value) and value in ways.numbers:
+            # The number of an object in this process, as a signature made of such numbers holds it.
+            return ["id", ways.numbers[value]]
+        return ["l", value] if -2**53 < value < 2**53 else ["I", str(value)]
+    if kind is float:
+        return ["f", value.hex()]
+    if kind is bytes:
+        return ["b", value.hex()]
+    if kind is complex:
+        return ["x", value.real.hex(), value.imag.hex()]
+    if depth > 12:
+        raise Unkept("a value that holds too much inside itself")
+    if kind is Field:
+        return ["F", str.__str__(value)]
+    if kind is Path:
+        return ["P", [mark(item, ways, depth + 1) for item in value]]
+    if isinstance(value, np.ndarray):
+        if value.dtype.hasobject:
+            if value.size > 65536:
+                raise Unkept("a large array of objects")
+            return ["N", list(value.shape), [mark(item, ways, depth + 1) for item in value.flat]]
+        return ["n", value.dtype.str, list(value.shape), _array_digest(value)]
+    if isinstance(value, np.generic):
+        return ["g", value.dtype.str, value.tobytes().hex()]
+    if isinstance(value, np.dtype):
+        return ["dt", value.str]
+    if isinstance(value, types.CodeType):
+        return ["c", code_digest(value)]
+    # What holds other values counts by what it holds, item by item, whatever class it is of: the
+    # code read the items from it as it lay there, with nothing assumed of each by itself.
+    held = None
+    if isinstance(value, (tuple, list, collections.deque)):
+        held = [mark(item, ways, depth + 1) for item in value]
+        if isinstance(value, collections.deque):
+            held = [value.maxlen, held]
+    elif isinstance(value, (dict, types.MappingProxyType)):
+        held = [[_key(key, ways, depth), mark(item, ways, depth + 1)] for key, item in value.items()]
+    elif isinstance(value, (set, frozenset)):
+        held = sorted(json.dumps(mark(item, ways, depth + 1)) for item in value)
+    elif isinstance(value, _VIEWS):
+        held = [mark(item, ways, depth + 1) for item in value]
+    elif isinstance(value, array.array):
+        held = [value.typecode, hashlib.blake2b(value.tobytes(), digest_size=16).hexdigest()]
+    elif isinstance(value, bytearray):
+        held = bytes(value).hex()
+    elif isinstance(value, range):
+        held = [value.start, value.stop, value.step]
+    elif isinstance(value, slice):
+        held = [mark(part, ways, depth + 1) for part in (value.start, value.stop, value.step)]
+    if held is not None:
+        if kind is tuple:
+            return ["t", held]
+        if kind is list:
+            return ["L", held]
+        if kind is dict:
+            return ["D", held]
+        return ["C", _kind(value), held]
+    if isinstance(value, (int, float, str, bytes)):
+        # A number or a name of a class of its own, as a truth value of NumPy's or a unit.
+        raise Unkept(f"a {_kind(value)}")
+    if isinstance(value, types.MethodType):
+        return ["M", mark(value.__func__, ways, depth + 1), mark(value.__self__, ways, depth + 1)]
+    if isinstance(value, functools.partial):
+        return ["partial", mark(value.func, ways, depth + 1), mark(value.args, ways, depth + 1),
+                mark(value.keywords, ways, depth + 1)]
+    if isinstance(value, property):
+        return ["property"] + [mark(part, ways, depth + 1) for part in (value.fget, value.fset, value.fdel)]
+    if isinstance(value, (staticmethod, classmethod)):
+        return [type(value).__name__, mark(value.__func__, ways, depth + 1)]
+    if isinstance(value, _DESCRIPTORS):
+        return ["descriptor", type(value).__name__, _kind_of(getattr(value, "__objclass__", None)),
+                getattr(value, "__name__", "")]
+    if isinstance(value, (types.MethodWrapperType, types.BuiltinMethodType)) \
+            and not isinstance(getattr(value, "__self__", None), (types.ModuleType, type(None))):
+        # A method of a built-in kind, bound to its object.
+        return ["bound", value.__name__, mark(value.__self__, ways, depth + 1)]
+    if isinstance(value, operator.itemgetter):
+        return ["itemgetter", repr(value)]
+    if _is_named(value):
+        number = ways._by_name(value)
+        if number is None or ways.rows[number][1][0] not in _SURE:
+            raise Unkept(f"a {_kind(value)} that is not found by its name")
+        return ["o", number]
+    # Anything else is an object that is told from others by which object it is: the one at the
+    # end of its way. What the code read of it, it assumed attribute by attribute, and its
+    # class is looked at where the way is gone again.
+    if not (isinstance(value, (State, Component, types.FunctionType, types.CellType))
+            or type(value).__module__.startswith("fullflow.") or cx._fields(value) is not None):
+        raise Unkept(f"a {_kind(value)}, which is not told by its attributes")
+    number = ways.numbers.get(id(value))
+    if number is None:
+        number = ways._by_name(value)
+    if number is None:
+        raise Unkept(f"a {_kind(value)} that nothing leads to")
+    return ["o", number]
+
+
+def _kind_of(kind) -> str:
+    return f"{getattr(kind, '__module__', '?')}.{getattr(kind, '__qualname__', '?')}"
+
+
+def _code_mark(function):
+    """What a function does and where it is from: the code is read with the names of its own module."""
+    return ["code", code_digest(function.__code__), str(function.__module__), str(function.__qualname__),
+            str(function.__globals__.get("__name__"))]
+
+
+def _key(key, ways, depth):
+    """``mark`` for the key of a dictionary: a large whole number is the number of an object in this process."""
+    if type(key) is int and not _small(key):
+        number = ways.numbers.get(key)
+        if number is not None:
+            return ["id", number]
+        if not -2**31 < key < 2**31:
+            raise Unkept("a dictionary with a large number for a key")
+    return mark(key, ways, depth + 1)
+
+
+def _same_mark(a, b) -> bool:
+    return json.dumps(a) == json.dumps(b)
+
+
+# ---- Keeping a read ------------------------------------------------------------------------
+def _owner(owner, ways):
+    """How to get the owner of a slot or of an assumption again."""
+    kind = type(owner)
+    if kind is _Namespace:
+        return ["ns", ways.number(owner.namespace)]
+    if kind is Own:
+        return ["Own", ways.number(owner.owner), owner.name]
+    if kind is Absent:
+        return ["Absent", ways.number(owner.owner), owner.name]
+    if kind is NumberKind:
+        return ["NumberKind", ways.number(owner.owner), owner.name]
+    if kind is ItemKinds:
+        return ["ItemKinds", ways.number(owner.owner), owner.name]
+    if kind is TableShape:
+        return ["TableShape", ways.number(owner.owner), owner.name, mark(owner.index, ways)]
+    if kind is OptionalNumber:
+        return ["OptionalNumber", ways.number(owner.owner), owner.name]
+    if kind.__module__.startswith("fullflow.Engine.compiler.context"):
+        raise Unkept(f"an owner of the kind {kind.__name__}")
+    return ["o", ways.number(owner)]
+
+
+def _name(owner, name, ways):
+    """A name as it is, or the object whose number a view of the rates made it from."""
+    if isinstance(owner, RateView):
+        found = _NUMBERED.match(name)
+        if found is not None:
+            number = ways.numbers.get(int(found.group(2)))
+            if number is None:
+                raise Unkept("a rate of something that nothing leads to")
+            return [found.group(1), number]
+    return name
+
+
+def _rate_value(value, ways):
+    """What a view of the rates gave, with the numbers of objects in it named by the objects."""
+    if type(value) is tuple:
+        items = []
+        for item in value:
+            if type(item) is int and item in ways.numbers:
+                items.append(["id", ways.numbers[item]])
+            else:
+                items.append(mark(item, ways))
+        return ["rate", items]
+    return mark(value, ways)
+
+
+def describe(compiled, contexts, ways, slots, text):
+    """What the read that made ``contexts`` left behind, as a dictionary of plain values.
+
+    ``slots`` are the keys of the slots it made, in their order.
+    """
+    layout = compiled.layout
+    if layout.outside or layout.outside_list or layout.network_readers:
+        raise Unkept("a function that runs in Python")
+    if compiled.python_steps or compiled.load_steps:
+        raise Unkept("a component that runs in Python")
+    if compiled.cache.__dict__.get("_varying_attributes") or compiled.cache.__dict__.get("_widened"):
+        raise Unkept("values that are read as the code runs")
+    ways.learn(contexts)
+    place = {key: index for index, key in enumerate(slots)}
+    kept_slots = []
+    logged = set(layout.slot_log)
+    for key in slots:
+        slot = layout.slots[key]
+        try:
+            how = _owner(slot.owner, ways)
+        except Unkept as why:
+            labels = getattr(slot.owner, "labels", ())
+            raise Unkept(f"{why}, which holds {slot.name} in the buffers ({', '.join(labels[:2])})") from None
+        kept_slots.append([how, _name(slot.owner, slot.name, ways), slot.kind, list(slot.shape),
+                           slot.buffer, slot.offset, key in logged, key in layout.soft, key in layout.any_number])
+
+    def spot(key):
+        """A slot by its place among the ones of this read, or by its owner and name."""
+        if key in place:
+            return place[key]
+        slot = layout.slots.get(key)
+        if slot is None:
+            raise Unkept("a place in the buffers that is gone")
+        return [_owner(slot.owner, ways), _name(slot.owner, slot.name, ways)]
+
+    guards = []
+    for context in contexts:
+        found = []
+        for key, guard in context.guards.items():
+            owner = guard.owner
+            if isinstance(owner, RateView):
+                value = _rate_value(guard.value, ways)
+            elif guard.name == "__code__" and isinstance(owner, types.FunctionType):
+                value = _code_mark(owner)
+            else:
+                try:
+                    value = mark(guard.value, ways)
+                except Unkept as why:
+                    raise Unkept(f"{why} under {guard.name} of a {_kind(_inner(owner))}") from None
+            try:
+                tail = [_name(owner, part, ways) if type(part) is str else mark(part, ways) for part in key[1:]]
+                found.append([tail, _owner(owner, ways), _name(owner, guard.name, ways), value,
+                              guard.digest is not None])
+            except Unkept as why:
+                raise Unkept(f"{why}, which holds {guard.name}") from None
+        guards.append(found)
+
+    def keys(found, context):
+        """Keys of attributes, each with the object it is an attribute of."""
+        kept = []
+        for key in found:
+            guard = context.guards.get(key)
+            owner = _inner(guard.owner) if guard is not None else layout.owners.get(key[0])
+            if owner is None or id(owner) != key[0]:
+                owner = next((other for other in ways.objects if id(other) == key[0]), None)
+            if owner is None:
+                raise Unkept("an attribute of something that nothing leads to")
+            kept.append([ways.number(owner), [_name(owner, part, ways) if type(part) is str else mark(part, ways)
+                                              for part in key[1:]]])
+        return kept
+
+    record = {
+        "version": VERSION,
+        "ways": ways.rows,
+        "slots": kept_slots,
+        "written": [spot(key) for key in layout.written_log if key in place or key in layout.slots],
+        "writes": [[spot(key), count] for key, count in layout.writes.items()],
+        "views": [[ways.number(view.owner), view.name] for view in layout.views.values()],
+        "sizes": dict(layout.sizes),
+        "guards": guards,
+        "known": [keys(context.known_reads, context) for context in contexts],
+        "source": [keys(context.source_reads, context) for context in contexts],
+        "tables": [[[_owner(owner, ways), name, mark(index, ways)] for owner, name, index, _ in context.tables]
+                   for context in contexts],
+        "links": [list(context.links) for context in contexts],
+        "constants": [len(context.constants) for context in contexts],
+        "in_place": [bool(context.in_place) for context in contexts],
+        "text": len(text),
+    }
+    return record
+
+
+def pack(record, text, constants) -> bytes:
+    """A record, the program text and the arrays the code carries, as bytes."""
+    parts = [zlib.compress(text.encode(), 1)] + [np.ascontiguousarray(data, dtype=float).tobytes() for data in constants]
+    head = json.dumps({"record": record, "shapes": [list(data.shape) for data in constants],
+                       "sizes": [len(part) for part in parts]}, separators=(",", ":")).encode()
+    return struct.pack("<I", len(head)) + head + b"".join(parts)
+
+
+def unpack(data):
+    """(record, text, constants) from ``pack``; None when the bytes are not what it wrote."""
+    try:
+        (size,) = struct.unpack_from("<I", data)
+        head = json.loads(data[4:4 + size])
+        position = 4 + size
+        parts = []
+        for length in head["sizes"]:
+            parts.append(data[position:position + length])
+            position += length
+        if position != len(data) or len(parts) != len(head["shapes"]) + 1:
+            return None
+        record = head["record"]
+        if not isinstance(record, dict) or record.get("version") != VERSION:
+            return None
+        text = zlib.decompress(parts[0]).decode()
+        constants = []
+        for shape, part in zip(head["shapes"], parts[1:]):
+            array = np.frombuffer(part, dtype=float).reshape(shape).copy()
+            array.setflags(write=False)
+            constants.append(array)
+        return record, text, constants
+    except (ValueError, KeyError, TypeError, struct.error, zlib.error, UnicodeDecodeError, RecursionError):
+        return None
+
+
+# ---- Taking a read up again ----------------------------------------------------------------
+class Taken:
+    """A kept read, fitted to the model at hand: everything is looked at first, and only then is anything changed."""
+
+    def __init__(self, compiled, record, ways):
+        self.compiled = compiled
+        self.record = record
+        self.ways = ways
+        self.layout = compiled.layout
+        self._owners = {}
+
+    def owner(self, how):
+        """The owner of a slot or of an assumption that ``how`` says how to get."""
+        key = json.dumps(how)
+        found = self._owners.get(key)
+        if found is not None:
+            return found
+        kind = how[0]
+        inner = self.ways.objects[how[1]]
+        if kind == "o":
+            found = inner
+        elif kind == "ns":
+            found = _Namespace(inner)
+        elif kind == "Own":
+            found = Own(inner, how[2])
+        elif kind == "Absent":
+            found = Absent(inner, how[2])
+        elif kind == "NumberKind":
+            found = NumberKind(inner, how[2])
+        elif kind == "ItemKinds":
+            found = ItemKinds(inner, how[2])
+        elif kind == "TableShape":
+            found = TableShape(inner, how[2], unmark(how[3], self.ways))
+        elif kind == "OptionalNumber":
+            views = self.layout.views
+            found = views.get((id(inner), how[2]))
+            if found is None:
+                found = OptionalNumber(inner, how[2])
+        else:
+            raise Unkept(f"no owner of the kind {kind}")
+        self._owners[key] = found
+        return found
+
+    def name(self, name):
+        if isinstance(name, list):
+            return f"{name[0]}_{id(self.ways.objects[name[1]])}"
+        return name
+
+    def part(self, kept):
+        """One part of a key after its first: a name, a numbered name, or a value."""
+        if isinstance(kept, str):
+            return kept
+        if len(kept) == 2 and isinstance(kept[0], str) and isinstance(kept[1], int) and kept[0] in _PREFIXES:
+            return self.name(kept)
+        return unmark(kept, self.ways)
+
+    def guard(self, kept):
+        """The assumption ``kept`` says, made on the model at hand; ``Unkept`` where it does not hold there."""
+        tail, how, name, value, digested = kept
+        owner = self.owner(how)
+        name = self.name(name)
+        inner = _inner(owner)
+        key = (id(inner),) + tuple(self.part(part) for part in tail)
+        try:
+            now = owner.get(name) if type(owner) is _Namespace else getattr(owner, name, _MISSING)
+        except Exception as error:
+            raise Unkept(f"{name} cannot be asked for ({type(error).__name__})") from None
+        if value[0] == "o":
+            # An object: the one that its own way leads to, or one that stands for it.
+            guard = Guard(owner, name, self.ways.objects[value[1]], None)
+            if not _holds(guard):
+                raise Unkept(f"another object under {name} of a {_kind(inner)}")
+            return key, guard
+        if value[0] == "rate":
+            expected = tuple(id(self.ways.objects[item[1]]) if item[0] == "id" else unmark(item, self.ways)
+                             for item in value[1])
+            guard = Guard(owner, name, expected, None)
+            if not _holds(guard):
+                raise Unkept(f"another rate under {name}")
+            return key, guard
+        try:
+            found = _code_mark(owner) if value[0] == "code" else mark(now, self.ways)
+        except Unkept:
+            raise Unkept(f"another kind of value under {name} of a {_kind(inner)}") from None
+        if not _same_mark(found, value):
+            raise Unkept(f"another value under {name} of a {_kind(inner)}")
+        digest = None
+        if digested:
+            # Made as reading makes it; see ``Context._guard``.
+            if isinstance(now, np.ndarray):
+                digest = _digest(now)
+            else:
+                digest = _shallow(now, 0, {} if isinstance(owner, State) else None)
+        return key, Guard(owner, name, now, digest)
+
+
+def _holds(guard) -> bool:
+    try:
+        return bool(check(guard))
+    except Exception:
+        return False
+
+
+def unmark(kept, ways):
+    """The value that ``mark`` wrote down, for the kinds that a key or a table's place is made of."""
+    kind = kept[0]
+    if kind == "l":
+        return kept[1]
+    if kind == "I":
+        return int(kept[1])
+    if kind == "f":
+        return float.fromhex(kept[1])
+    if kind == "b":
+        return bytes.fromhex(kept[1])
+    if kind == "F":
+        return Field(kept[1])
+    if kind == "P":
+        return Path(unmark(item, ways) for item in kept[1])
+    if kind == "t":
+        return tuple(unmark(item, ways) for item in kept[1])
+    if kind == "o":
+        return ways.objects[kept[1]]
+    if kind == "missing":
+        return _MISSING
+    raise Unkept(f"no value of the kind {kind} to make again")
+
+
+# ---- The rows of a model -------------------------------------------------------------------
+_stamped = None
+
+
+def _stamp() -> str:
+    """A mark of FullFlow's own files as they are now: another one after any of them was changed."""
+    global _stamped
+    if _stamped is None:
+        import os
+
+        import fullflow
+
+        found = []
+        top = os.path.dirname(os.path.abspath(fullflow.__file__))
+        for folder, _, files in os.walk(top):
+            for name in files:
+                if name.endswith(".py"):
+                    try:
+                        status = os.stat(os.path.join(folder, name))
+                    except OSError:
+                        continue
+                    found.append((os.path.relpath(os.path.join(folder, name), top), status.st_size, status.st_mtime_ns))
+        _stamped = hashlib.sha256(repr(sorted(found)).encode()).hexdigest()
+    return _stamped
+
+
+def rows_key(compiled):
+    """The name under which the rows of a model of this make are kept, or None where none are."""
+    if not ENABLED or compiled.steady or cache.folder() is None:
+        return None
+    try:
+        import scipy
+
+        program, held = compiled.program, compiled.cache
+        make = [[_kind(component) for component in block.components] + [bool(block.cyclic)] for block in program.blocks]
+        parts = ["rows", VERSION, _stamp(), jit.identity(), list(sys.version_info[:3]), np.__version__,
+                 scipy.__version__, bool(compiled.fold_numbers), len(compiled.unknowns), make,
+                 str(getattr(getattr(held, "network", None), "name", ""))]
+        return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
+    except Exception:
+        return None
+
+
+def _roots(compiled):
+    """Where the reading of the rows of ``compiled`` starts from, by name."""
+    from fullflow.Solvers import rates
+
+    from .rates import rate_view
+
+    held, program = compiled.cache, compiled.program
+    network = getattr(held, "network", None)
+    context = rates.context_for(network) if network is not None else None
+    return [
+        ("cache", held), ("network", network),
+        ("components", [list(block.components) for block in program.blocks]),
+        ("blocks", [program._namespace.get(f"b{number}") if block.cyclic else None
+                    for number, block in enumerate(program.blocks)]),
+        ("unknowns", list(compiled.unknowns)),
+        ("inputs", compiled.consistency_inputs),
+        ("items", list(getattr(held, "transient_items", ()))),
+        ("rates", context), ("view", rate_view(context) if context is not None else None),
+        ("nodes", list(context.nodes) if context is not None else []),
+        # What each derivative is taken of: a formula has no other name.
+        ("sources", [node.source for node in context.nodes] if context is not None else []),
+    ]
+
+
+def _constants(context, ways):
+    """Each array the code carries: the array of the model it is a copy of, or the numbers themselves."""
+    kept, blobs = [], []
+    sources = getattr(context, "constant_sources", None) or [None] * len(context.constants)
+    for data, source in zip(context.constants, sources):
+        number = ways.numbers.get(id(source)) if source is not None else None
+        if number is not None and source.shape == data.shape and source.dtype.kind in "biuf":
+            kept.append(["way", number, _array_digest(source)])
+        else:
+            kept.append(["blob", len(blobs)])
+            blobs.append(data)
+    return kept, blobs
+
+
+def keep_rows(compiled, context, text, pinned):
+    """Keep what reading the rows of ``compiled`` left behind. Not keeping it is no error.
+
+    ``pinned`` are the numbers of the objects that were told from others by which
+    object they are before the rows were read; see ``context.pin``.
+    """
+    key = rows_key(compiled)
+    if key is None:
+        return
+    try:
+        from . import drivers
+
+        ways = Ways(_roots(compiled))
+        layout = compiled.layout
+        slots = list(layout.slots)
+        record = describe(compiled, [context], ways, slots, text)
+        place = {slot_key: index for index, slot_key in enumerate(slots)}
+        steps = {id(step[2][0]): index for index, step in enumerate(compiled.steps) if step[1] is drivers.cyclic}
+        constants, blobs = _constants(context, ways)
+        record["constants"] = constants
+        record["program"] = {
+            "rows": compiled.rows, "unknowns": len(compiled.unknowns), "steps": len(compiled.steps),
+            "fold": bool(compiled.fold_numbers), "fixed": len(compiled.fixed),
+            "step_writes": [[index, sorted(place[k] for k in found)] for index, found in compiled.step_writes.items()],
+            "step_io": [[index, sorted(place[k] for k in reads), sorted(place[k] for k in writes)]
+                        for index, (reads, writes) in compiled.step_io.items()],
+            "step_sure": [[index, sorted(place[k] for k in found)] for index, found in compiled.step_sure.items()],
+            "consistency": [compiled.consistency_rows, compiled.consistency_reason],
+            "orders": [[steps[block], None if order is None else list(order)]
+                       for block, order in compiled._orders.items()],
+            "branches": [str(why) for why in compiled.python_branches],
+        }
+        record["pinned"] = [ways.number(found) for found in _newly_pinned(pinned)]
+        data = pack(record, text, blobs)
+    except Unkept as why:
+        compiled.image = ("read", f"not kept: {why}"[:_REASON])
+        return
+    except Exception as error:  # noqa: BLE001 - whatever cannot be written down is read again at the next run
+        compiled.image = ("read", f"not kept: {type(error).__name__}: {error}"[:_REASON])
+        return
+    # With why what was kept before did not fit, where there was something.
+    before = compiled.image[1] if compiled.image is not None else None
+    if cache.save(key, data):
+        compiled.image = ("kept", key, before)
+    else:
+        compiled.image = ("read", "the folder of kept code takes nothing")
+
+
+def pinned_now():
+    """What ``_newly_pinned`` compares with: the objects told from others by which object they are, so far."""
+    return set(cx._pinned)
+
+
+def _newly_pinned(before):
+    found = []
+    for key, held in list(cx._pinned.items()):
+        if key in before:
+            continue
+        value = held() if isinstance(held, cx.weakref.ReferenceType) else held
+        if value is not None:
+            found.append(value)
+    return found
+
+
+def take_rows(compiled):
+    """The context of the rows of ``compiled`` from what an earlier run kept, with the program made ready.
+
+    None where there is nothing kept, or where what is kept does not fit the
+    model: the rows are then read. Nothing of ``compiled`` is changed before
+    everything was seen to fit.
+    """
+    key = rows_key(compiled)
+    if key is None:
+        return None
+    data = cache.load(key)
+    found = unpack(data) if data is not None else None
+    if found is None:
+        return None
+    record, text, blobs = found
+    try:
+        fitted = _fit_rows(compiled, record, blobs)
+    except Unkept as why:
+        compiled.image = ("read", str(why)[:_REASON])
+        return None
+    except Exception as error:  # noqa: BLE001 - nothing was changed yet: the rows are read
+        compiled.image = ("read", f"{type(error).__name__}: {error}"[:_REASON])
+        return None
+    try:
+        context = _apply_rows(compiled, record, text, *fitted)
+    except Exception as error:  # noqa: BLE001
+        # Half done: the caller starts again from an empty layout, and reads.
+        compiled.image = ("failed", f"{type(error).__name__}: {error}"[:_REASON])
+        return None
+    compiled.image = ("taken", key)
+    return context
+
+
+def _fit_rows(compiled, record, blobs):
+    """Everything of ``record`` made for the model at hand, with nothing of it put in place yet."""
+    from fullflow.Engine.runtime import solver_hooks
+
+    from .library import _lapack, _special_address
+
+    program = record["program"]
+    layout = compiled.layout
+    if (program["rows"] is None or program["unknowns"] != len(compiled.unknowns)
+            or program["steps"] != len(compiled.steps) or program["fold"] != bool(compiled.fold_numbers)):
+        raise Unkept("another number of unknowns or of steps")
+    if layout.slots or any(layout.sizes.values()) or compiled.python_steps:
+        raise Unkept("a layout that is in use")
+    if compiled.cache.__dict__.get("_varying_attributes") or compiled.cache.__dict__.get("_widened") \
+            or compiled.unreadable:
+        raise Unkept("values that are read as the code runs")
+    if record["in_place"] != [bool(solver_hooks(compiled.cache))]:
+        raise Unkept("another answer to whether tables are read where they lie")
+    ways = Ways.followed(record["ways"], _roots(compiled))
+    taken = Taken(compiled, record, ways)
+    # The assumptions, each made on the model at hand.
+    guards = {}
+    for kept in record["guards"][0]:
+        key, guard = taken.guard(kept)
+        if key in guards:
+            raise Unkept("two assumptions about one thing")
+        guards[key] = guard
+    # The slots, where they lay.
+    slots, sizes = [], dict.fromkeys(layout.sizes, 0)
+    seen = set()
+    for how, name, kind, shape, buffer, offset, logged, soft, any_number in record["slots"]:
+        owner = taken.owner(how)
+        name = taken.name(name)
+        key = (id(owner), name)
+        if key in seen or buffer not in sizes or offset < sizes[buffer]:
+            raise Unkept("slots that do not lie as they lay")
+        seen.add(key)
+        slot = Slot(buffer, offset, kind, tuple(shape), owner, name)
+        sizes[buffer] = offset + slot.size
+        slots.append((key, slot, logged, soft, any_number))
+    if any(sizes[buffer] > record["sizes"].get(buffer, -1) for buffer in sizes):
+        raise Unkept("buffers of another size")
+    places = [key for key, *_ in slots]
+
+    def spot(kept):
+        if isinstance(kept, int):
+            return places[kept]
+        owner = taken.owner(kept[0])
+        key = (id(owner), taken.name(kept[1]))
+        if key not in seen:
+            raise Unkept("a place in the buffers that is not there")
+        return key
+
+    written = [spot(kept) for kept in record["written"]]
+    writes = [(spot(kept), int(count)) for kept, count in record["writes"]]
+    views = [taken.owner(["OptionalNumber", number, name]) for number, name in record["views"]]
+    # States the code took as fixed, less the ones it turned out to write.
+    stored = {key[0] for key in written if key[1] == "_value"}
+    if len(compiled.fixed - stored) != program["fixed"]:
+        raise Unkept("another number of States that nothing changes")
+    # Tables, links and the arrays the code carries.
+    tables = []
+    for how, name, index in record["tables"][0]:
+        owner = taken.owner(how)
+        index = unmark(index, ways)
+        value = getattr(owner, name)
+        if index is not None:
+            value = cx.item_of(value, index)
+        if not cx.lies_ready(value):
+            raise Unkept("a table that no longer lies ready to be read")
+        tables.append((owner, name, index, value))
+    links = {}
+    for name in record["links"][0]:
+        if name.startswith("lapack_"):
+            address = _lapack(name[len("lapack_"):])
+        elif name.startswith("special_"):
+            routine, _, count = name[len("special_"):].rpartition("_")
+            address = _special_address(routine, int(count))
+        else:
+            address = None
+        if not address:
+            raise Unkept(f"nothing to link {name} with")
+        links[name] = address
+    constants = []
+    for kept in record["constants"]:
+        if kept[0] == "way":
+            source = ways.objects[kept[1]]
+            if not isinstance(source, np.ndarray) or source.dtype.kind not in "biuf" \
+                    or _array_digest(source) != kept[2]:
+                raise Unkept("an array with other numbers than the code carries")
+            data = np.array(source, dtype=float, order="C", copy=True)
+            data.setflags(write=False)
+        else:
+            data = blobs[kept[1]]
+        constants.append(data)
+
+    def keys(found):
+        return {(id(ways.objects[number]),) + tuple(taken.part(part) for part in tail) for number, tail in found}
+
+    known, source = keys(record["known"][0]), keys(record["source"][0])
+    pinned = [ways.objects[number] for number in record.get("pinned", ())]
+    return taken, guards, slots, sizes, written, writes, views, tables, links, constants, known, source, pinned, places
+
+
+def _apply_rows(compiled, record, text, taken, guards, slots, sizes, written, writes, views, tables, links,
+                constants, known, source, pinned, places):
+    """Put what ``_fit_rows`` made in place: the layout, the context, the code and what the program knows of its steps."""
+    from . import drivers
+    from .program import Function
+
+    layout = compiled.layout
+    program = record["program"]
+    for key, slot, logged, soft, any_number in slots:
+        layout.slots[key] = slot
+        layout.owners[id(slot.owner)] = slot.owner
+        if logged:
+            layout.slot_log.append(key)
+        if soft:
+            layout.soft.add(key)
+        if any_number:
+            layout.any_number.add(key)
+    for buffer in layout.sizes:
+        layout.sizes[buffer] = max(sizes[buffer], int(record["sizes"].get(buffer, 0)))
+    for key in written:
+        if key not in layout.written:
+            layout.written.add(key)
+            layout.written_log.append(key)
+    for key, count in writes:
+        layout.writes[key] = count
+    for view in views:
+        layout.views[(id(view.owner), view.name)] = view
+    context = Context(layout, {})
+    context.fixed = compiled.fixed
+    context.unreadable = compiled.unreadable
+    context.marks = compiled.cache.__dict__.get("_varying_attributes") or {}
+    context.widened = compiled.cache.__dict__.get("_widened") or {}
+    context.varying = context.marks or None
+    context.in_place = bool(record["in_place"][0])
+    context.guards = guards
+    context.known_reads = known
+    context.source_reads = source
+    context.constants = constants
+    context.tables = list(tables)
+    context._table_places = {(id(owner), name, index): place for place, (owner, name, index, _) in enumerate(tables)}
+    context.links = dict(links)
+    context.release()
+    # The code: the kept machine code of this very text, or made from the text where that is gone.
+    library_code = jit.Library(text, quick=True, tidy=True)
+    compiled._link(library_code, constants, links, False, tables)
+    function = compiled._made(Function(library_code, "run", constants, links, False, tables, "rows"))
+    for place, (owner, name, index, _) in enumerate(tables):
+        key = (id(owner), name, index)
+        readers = compiled.table_readers.setdefault(key, [])
+        readers.append((function, place))
+        guards[key + ("table",)].owner.readers = readers
+    # What the program knows of its steps.
+    stored = {key[0] for key in layout.written if key[1] == "_value"}
+    compiled.fixed -= stored
+    compiled.rows = program["rows"]
+    for index, found in program["step_writes"]:
+        compiled.step_writes[index] = {places[k] for k in found}
+    for index, reads, stores in program["step_io"]:
+        compiled.step_io[index] = ({places[k] for k in reads}, {places[k] for k in stores})
+    for index, found in program["step_sure"]:
+        compiled.step_sure[index] = frozenset(places[k] for k in found)
+    compiled.consistency_rows, compiled.consistency_reason = program["consistency"]
+    compiled.consistency_compared = False
+    for index, order in program["orders"]:
+        compiled._orders[id(compiled.steps[index][2][0])] = None if order is None else tuple(order)
+    compiled.python_branches.extend(program["branches"])
+    for value in pinned:
+        cx.pin(value)
+    compiled.plain = function
+    return context

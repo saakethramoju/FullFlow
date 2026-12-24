@@ -22,7 +22,7 @@ from fullflow.Solvers.linearization import checkpoints
 from fullflow.System.Component import Component
 from fullflow.System.State import State
 
-from . import background, cache, jit
+from . import background, cache, image, jit
 from .context import (_MISSING, Context, ItemKinds, Layout, NumberKind, Own, TableShape, _Namespace, check,
                       number_kind, put, value_kind)
 from .emit import DP, I32, I64, Array, Emitter, Scalar, Unsupported, scrap
@@ -260,11 +260,13 @@ class CompiledTransient:
     # Network snapshots need not look inside.
     _holds_no_states = True
 
-    def __init__(self, cache, program, reorder=False, fold_numbers=False):
+    def __init__(self, cache, program, reorder=False, fold_numbers=False, kept=True):
         """``reorder`` stops with ``ScheduleMissed`` as soon as the steps show a better order.
 
         ``fold_numbers`` makes the numbers of input States part of the code, for a
-        model that cannot be compiled with them read as it runs.
+        model that cannot be compiled with them read as it runs. With ``kept``,
+        what an earlier run kept of reading this model is taken in place of reading
+        it, where it fits; see ``image``.
         """
         self.fold_numbers = fold_numbers
         self.cache = cache
@@ -337,32 +339,50 @@ class CompiledTransient:
         self.jacobian_cost = 2 * -(-len(self.unknowns) // self.lanes)
         started = time.perf_counter()
         self.fixed = self._fixed_states()
-        read = self._read(0)
-        while self._read_by_python():
-            self._discard(read)
-            read = self._read(0)
-        written = {key[0] for key in self.layout.written if key[1] == "_value"}
-        rebuild = bool(read[2].known_reads & self.layout.written) or bool(self.fixed & written)
-        self.fixed -= written
-        self.load_steps = self._fixed_python_steps()
-        if rebuild or self.load_steps:
-            # An attribute was read as fixed before the code was seen to change it,
-            # or Python steps move out of the iteration.
-            self._discard(read)
-            read = self._read(0)
-        # A step read before a later one turned out to run in Python may have taken as fixed a
-        # name or an object which that one gives a State: it is read again, and runs in Python too.
-        while not self.unreadable.keys().isdisjoint(read[2].guards):
-            self._discard(read)
-            read = self._read(0)
-        if reorder:
-            try:
+        # What became of what an earlier run kept: ("taken", name), ("kept", name) or ("read", why).
+        self.image = None
+        self._text = None
+        pinned = image.pinned_now() if kept else None
+        plain_context = image.take_rows(self) if kept else None
+        if plain_context is None and self.image is not None and self.image[0] == "failed":
+            # What was kept went wrong half way into its place: begun again, and read.
+            failed = self.image
+            self.__init__(cache, program, reorder, fold_numbers, kept=False)
+            self.image = failed
+            return
+        if plain_context is not None:
+            if reorder:
                 self._reorder()
-            except ScheduleMissed:
+        else:
+            read = self._read(0)
+            while self._read_by_python():
                 self._discard(read)
-                raise
-        plain_context = read[2]
-        self.plain = self._finish(*read, kind="rows")
+                read = self._read(0)
+            written = {key[0] for key in self.layout.written if key[1] == "_value"}
+            rebuild = bool(read[2].known_reads & self.layout.written) or bool(self.fixed & written)
+            self.fixed -= written
+            self.load_steps = self._fixed_python_steps()
+            if rebuild or self.load_steps:
+                # An attribute was read as fixed before the code was seen to change it,
+                # or Python steps move out of the iteration.
+                self._discard(read)
+                read = self._read(0)
+            # A step read before a later one turned out to run in Python may have taken as fixed a
+            # name or an object which that one gives a State: it is read again, and runs in Python too.
+            while not self.unreadable.keys().isdisjoint(read[2].guards):
+                self._discard(read)
+                read = self._read(0)
+            if reorder:
+                try:
+                    self._reorder()
+                except ScheduleMissed:
+                    self._discard(read)
+                    raise
+            plain_context = read[2]
+            self.plain = self._finish(*read, kind="rows")
+            if kept:
+                image.keep_rows(self, plain_context, self._text, pinned)
+            self._text = None
         self._local.clear()
         self._derivative = None
         self.tangent_ranges = ()
@@ -540,6 +560,9 @@ class CompiledTransient:
     def _finish(self, module, code, context, kept=None, kind="entry"):
         code.finish()
         text = str(module)
+        if kind == "rows":
+            # For whoever keeps what this read left behind; see ``image``.
+            self._text = text
         python = "python_step" in module.globals
         _scrap(module)
         code.release()
