@@ -1,15 +1,49 @@
 from __future__ import annotations
 
+import builtins
 import inspect
 import sys
+import typing
 from collections.abc import Mapping
 from functools import wraps
-from typing import TYPE_CHECKING, Any
+from types import UnionType
+from typing import TYPE_CHECKING, Annotated, Any, Union, get_args, get_origin
 
 from .State import State, label_state_refs
+from .StateArray import StateArray
 
 if TYPE_CHECKING:
     from fullflow.System import Network
+
+try:
+    # Names that are only there for type checking are then left as they are written
+    from annotationlib import Format
+    _ANNOTATIONS = {"annotation_format": Format.FORWARDREF}
+except ImportError:
+    _ANNOTATIONS = {}
+
+
+class _Unknown:
+    """A name in an annotation that cannot be found, such as one imported for type checking only."""
+
+    def __class_getitem__(cls, item):
+        return cls
+
+
+class _AnnotationNames:
+    """Names for an annotation kept as text: the module's own, then FullFlow's and typing's."""
+
+    def __init__(self, namespace: dict[str, Any]) -> None:
+        self.namespace = namespace
+
+    def __getitem__(self, name: str) -> Any:
+        if name in self.namespace:
+            return self.namespace[name]
+        if hasattr(builtins, name):
+            return getattr(builtins, name)
+        if name == "StateArray":
+            return StateArray
+        return getattr(typing, name, _Unknown)
 
 
 class Component:
@@ -18,7 +52,7 @@ class Component:
     TRANSIENT_ONLY = False
 
     _iteration_variable_names: tuple[str, ...] = ()
-    _fullflow_setup_cache: tuple[tuple[str, ...], dict[str, Any]] | None = None
+    _fullflow_setup_cache: tuple[tuple[str, ...], dict[str, Any], dict[str, tuple | None]] | None = None
 
     def __init_subclass__(cls, **kwargs) -> None:
         super().__init_subclass__(**kwargs)
@@ -41,15 +75,50 @@ class Component:
     def __init__(self, name: str, network: Network) -> None:
         self.setup()
 
+    @staticmethod
+    def _array_annotation(annotation: Any, namespace: dict[str, Any]) -> tuple | None:
+        """Size of an input written as a StateArray, in a tuple. The size is None when none is written."""
+        text = annotation if isinstance(annotation, str) else getattr(annotation, "__forward_arg__", None)
+        if isinstance(text, str):
+            # Annotations are text in a file that starts with `from __future__ import annotations`
+            if "StateArray" not in text:
+                return None
+            try:
+                annotation = eval(text, namespace, _AnnotationNames(namespace))
+            except Exception:
+                return None
+            if isinstance(annotation, str):
+                # Written in quotes as well
+                return None if annotation == text else Component._array_annotation(annotation, namespace)
+
+        origin = get_origin(annotation)
+        if annotation is StateArray:
+            return (None,)
+        if origin is StateArray:
+            size = get_args(annotation)
+            if not all(type(length) is int and length >= 0 for length in size):
+                raise TypeError("has a size that is not whole numbers. Write it as StateArray[3] or StateArray[3, 3].")
+            return (size,)
+        if origin is Annotated:
+            return Component._array_annotation(get_args(annotation)[0], namespace)
+        if origin in (Union, UnionType):
+            for choice in get_args(annotation):
+                array = Component._array_annotation(choice, namespace)
+                if array is not None:
+                    return array
+        return None
+
     @classmethod
-    def _setup_parameters(cls) -> tuple[tuple[str, ...], dict[str, Any]]:
+    def _setup_parameters(cls) -> tuple[tuple[str, ...], dict[str, Any], dict[str, tuple | None]]:
         cache = cls.__dict__.get("_fullflow_setup_cache")
         if cache is not None:
             return cache
 
-        signature = inspect.signature(cls.__init__)
+        signature = inspect.signature(cls.__init__, **_ANNOTATIONS)
         names: list[str] = []
         defaults: dict[str, Any] = {}
+        arrays: dict[str, tuple | None] = {}
+        namespace = getattr(inspect.unwrap(cls.__init__), "__globals__", {})
 
         for name, parameter in signature.parameters.items():
             if name in {"self", "name", "network"}:
@@ -65,7 +134,14 @@ class Component:
             if parameter.default is not inspect.Parameter.empty:
                 defaults[name] = parameter.default
 
-        cache = (tuple(names), defaults)
+            try:
+                array = cls._array_annotation(parameter.annotation, namespace)
+            except TypeError as exc:
+                raise TypeError(f"{cls.__name__}: {name} {exc}") from exc
+            if array is not None:
+                arrays[name] = array[0]
+
+        cache = (tuple(names), defaults, arrays)
         cls._fullflow_setup_cache = cache
         return cache
 
@@ -85,7 +161,7 @@ class Component:
 
         self.initialize_component(name, network)
 
-        parameters, defaults = self._setup_parameters()
+        parameters, defaults, arrays = self._setup_parameters()
         for attr_name in parameters:
             if attr_name not in local_vars:
                 continue
@@ -95,8 +171,20 @@ class Component:
                 attr_name in defaults
                 and value is defaults[attr_name]
             )
+            if attr_name in arrays:
+                shape = arrays[attr_name]
+                # Left out with no size written, it stays one empty State
+                if value is not None or shape is not None:
+                    try:
+                        value = StateArray.from_input(value, shape)
+                    except (TypeError, ValueError) as exc:
+                        error = TypeError if isinstance(exc, TypeError) else ValueError
+                        raise error(f"{self.name}: {attr_name} {exc}") from exc
             attribute = self.initialize_attribute(value, is_default_value)
             label_state_refs(attribute, f"{self.name}:{attr_name}")
+            if isinstance(local_vars[attr_name], State) and attribute is not local_vars[attr_name]:
+                # A State that is followed is named in messages as it was before
+                local_vars[attr_name].add_label(f"{self.name}:{attr_name}")
             setattr(self, attr_name, attribute)
 
     @staticmethod

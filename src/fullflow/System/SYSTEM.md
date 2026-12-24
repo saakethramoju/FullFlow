@@ -101,6 +101,8 @@ assert cells.value[2] == 300.0
 
 shared = StateArray([pressure_a, pressure_b])
 assert shared[0] is pressure_a
+
+axis = StateArray([0.0, 0.0, 1.0])  # plain numbers become new States
 ```
 
 After accepted transient steps, `StateArray.previous` and
@@ -193,6 +195,40 @@ class MyComponent(Component):
 ```
 
 The call to `self.setup()` reads the constructor arguments, stores them on the component, converts simple values to `State` objects where appropriate, and registers the component with the network.
+
+An input that is written as a `StateArray` is always a `StateArray`, however it is given:
+
+```python
+class Thruster(Component):
+    def __init__(
+        self,
+        name: str,
+        network: Network,
+        thrust: State,
+        direction: StateArray[3] = (0.0, 0.0, 1.0),
+        position: StateArray[3] = (0.0, 0.0, 0.0),
+        force: StateArray[3] = None,
+        moment: StateArray[3] = None,
+    ):
+        self.setup()
+```
+
+| Input is written as | `self.x` is |
+| --- | --- |
+| `StateArray[3]` or `StateArray[3, 3]` | Always a `StateArray` of that size |
+| `StateArray` | A `StateArray` with the size of what is given. Left out, it is one empty `State`, like any other input |
+| Anything else, such as `State`, `float` or `list[Component]` | One `State`, or the Component itself |
+
+| Given | Becomes |
+| --- | --- |
+| Numbers, in a tuple, a list or a NumPy array | A new `State` for each number |
+| A list with States in it | Those same States, and a new one for each number |
+| A `StateArray` | The same object, so it stays connected |
+| One `State` holding an array, or an expression such as `2 * velocity` | States that follow it |
+| Nothing, where a size is written | Empty States for `evaluate_states()` to fill |
+| The wrong size, or one empty `State` | An error with the name of the component and the input |
+
+An input that follows a `State` or an expression can only be read, so give an output a `StateArray` or leave it out. Use plain numbers for a default, not a `State` or a `StateArray`: Python makes a default once, and every component would share it.
 
 An existing Component can be passed into another Component's constructor. It
 remains a direct reference to the registered object, not a State or a copy. Both

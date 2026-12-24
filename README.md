@@ -275,6 +275,7 @@ assert np.allclose(velocity.value, [1.0, 2.0, 3.0])
 
 velocity.value = [4.0, 5.0, 6.0]  # updates vx, vy, and vz
 cells = StateArray.full((8,), 293.15)  # creates eight separate scalar States
+axis = StateArray([0.0, 0.0, 1.0])     # plain numbers become new States
 mean_temperature = cells.mean()  # live derived State
 ```
 
@@ -636,9 +637,11 @@ class MyComponent(Component):
    views through `as_state()`,
 7. preserves references to existing Components without copying or wrapping
    them in a `State`,
-8. wraps other values, including strings, booleans, numeric constants, and
+8. makes a `StateArray` of every input that is written as one, as described in
+   [Inputs written as a `StateArray`](#inputs-written-as-a-statearray),
+9. wraps other values, including strings, booleans, numeric constants, and
    `None`, in `State` objects,
-9. attaches diagnostic labels such as `Component Name:attribute`.
+10. attaches diagnostic labels such as `Component Name:attribute`.
 
 Therefore:
 
@@ -668,6 +671,64 @@ Initialize internal flags, caches, or residual placeholders before
 `self.setup()` when they are not constructor arguments. Ordinary constructor
 arguments should not be manually copied to attributes; `self.setup()` does that
 work.
+
+#### Inputs written as a `StateArray`
+
+Write an input as a `StateArray` in the constructor, and `self.setup()` makes it
+one however it is given. The body of the constructor stays `self.setup()`.
+
+```python
+class Thruster(Component):
+    def __init__(
+        self,
+        name: str,
+        network: Network,
+        thrust: State,
+        direction: StateArray[3] = (0.0, 0.0, 1.0),
+        position: StateArray[3] = (0.0, 0.0, 0.0),
+        alignment: StateArray[3, 3] = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)),
+        force: StateArray[3] = None,
+        moment: StateArray[3] = None,
+    ):
+        self.setup()
+
+    def evaluate_states(self):
+        self.force.value = self.thrust.value * (self.alignment.value @ self.direction.value)
+        self.moment.value = np.cross(self.position.value, self.force.value)
+```
+
+| Input is written as | `self.x` is |
+| --- | --- |
+| `StateArray[3]` or `StateArray[3, 3]` | Always a `StateArray` of that size |
+| `StateArray` | A `StateArray` with the size of what is given. Left out, it is one empty `State`, like any other input |
+| Anything else, such as `State`, `float` or `list[Component]` | As in the list above |
+
+For an input that is written as a `StateArray`:
+
+| Given | Becomes |
+| --- | --- |
+| Numbers, in a tuple, a list or a NumPy array | A new `State` for each number |
+| A list with States in it | Those same States, and a new one for each number |
+| A `StateArray` | The same object, so it stays connected |
+| One `State` holding an array, or an expression such as `2 * velocity` | States that follow it |
+| Nothing, where a size is written | Empty States for `evaluate_states()` to fill |
+| The wrong size, or one empty `State` | An error with the name of the component and the input |
+
+So `self.force[0]` is always a `State`. It can be tracked, connected or set by
+itself, also before it has a value.
+
+Three things to know:
+
+- An input that follows a `State` or an expression can only be read. Give an
+  output a `StateArray`, or leave it out.
+- Do not use a `State` or a `StateArray` as a default, such as
+  `offset: StateArray[3] = StateArray.full(3, 0.0)`. Python makes a default
+  once, so every component would share it. Use plain numbers, such as
+  `(0.0, 0.0, 0.0)`.
+- `StateArray | None`, `Optional[StateArray[3]]` and
+  `Annotated[StateArray[3], "m"]` are read the same way, also in a file that
+  starts with `from __future__ import annotations`. A list or a dict of
+  StateArrays, such as `list[StateArray]`, is kept as it is given.
 
 Do not replace a connected output state during evaluation:
 

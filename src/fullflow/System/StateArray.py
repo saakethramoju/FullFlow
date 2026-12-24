@@ -2,6 +2,7 @@
 
 import operator
 import weakref
+from types import GenericAlias
 
 import numpy as np
 
@@ -22,14 +23,21 @@ class StateArray:
     _fullflow_state_array = True
     __array_priority__ = 1000
 
+    # StateArray[3] and StateArray[3, 3] give the size of a constructor input
+    __class_getitem__ = classmethod(GenericAlias)
+
     def __init__(self, members):
         def unpack(value):
+            if isinstance(value, np.generic) or (isinstance(value, np.ndarray) and value.ndim == 0):
+                value = value.item()
             if isinstance(value, State):
                 return (), [value]
             if isinstance(value, StateArray):
                 return value.shape, list(value._members.flat)
+            if isinstance(value, (int, float)):
+                return (), [State(value)]
             if not isinstance(value, (list, tuple, np.ndarray)):
-                raise TypeError("StateArray members must be scalar States.")
+                raise TypeError("StateArray members must be numbers or scalar States.")
             children = [unpack(child) for child in value]
             shape = children[0][0] if children else ()
             if any(child_shape != shape for child_shape, _ in children):
@@ -58,6 +66,57 @@ class StateArray:
         for index in np.ndindex(array.shape):
             array[index] = State(value)
         return cls(array)
+
+    @classmethod
+    def from_input(cls, value, shape=None):
+        """Make a StateArray from anything a constructor input can be given."""
+        if shape is not None:
+            shape = (shape,) if isinstance(shape, int) else tuple(shape)
+
+        if value is None:
+            if shape is None:
+                raise TypeError("needs a value, or a size such as StateArray[3].")
+            members = np.empty(shape, dtype=object)
+            for index in np.ndindex(shape):
+                members[index] = State()
+            return cls(members)
+
+        as_state = getattr(type(value), "as_state", None)
+        if callable(as_state) and not isinstance(value, (State, StateArray)):
+            value = as_state(value)
+
+        if is_state_like(value) and not isinstance(value, StateArray):
+            # One State that holds an array, or an expression such as 2 * velocity: follow it
+            try:
+                given = np.shape(value.value)
+            except UnassignedStateError:
+                given = None
+            if given is None:
+                if shape is None:
+                    raise TypeError("needs a size, such as StateArray[3], to follow a State with no value yet.")
+                if not getattr(value, "is_derived", True):
+                    raise TypeError("was given one empty State. Give it a StateArray, or leave it out.")
+            elif shape is None:
+                shape = given
+            elif given != shape:
+                raise ValueError(f"has to have the shape {shape}, and was given {given}.")
+            try:
+                return cls.from_input(None, shape).derive_from(value)
+            except (TypeError, ValueError) as exc:
+                error = TypeError if isinstance(exc, TypeError) else ValueError
+                raise error(f"cannot follow what it was given. {exc}") from exc
+
+        if isinstance(value, StateArray):
+            array = value
+        else:
+            try:
+                array = cls(value)
+            except (TypeError, ValueError) as exc:
+                error = TypeError if isinstance(exc, TypeError) else ValueError
+                raise error(f"cannot be made into a StateArray. {exc}") from exc
+        if shape is not None and array.shape != shape:
+            raise ValueError(f"has to have the shape {shape}, and was given {array.shape}.")
+        return array
 
     @property
     def shape(self):
@@ -129,7 +188,10 @@ class StateArray:
         assignments = {}
         for state, number in zip(self._members.flat, values.flat):
             if state.is_derived:
-                raise AttributeError("Cannot assign to derived StateArray members.")
+                raise AttributeError(
+                    f"Cannot assign to derived StateArray members: {state._diagnostic_name()} "
+                    "follows a State or an expression, and can only be read."
+                )
             state._validate_bounds(float(number))
             previous = assignments.get(state)
             if previous is not None and previous != number:
