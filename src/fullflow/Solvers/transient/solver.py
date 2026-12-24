@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from typing import Any
 import math
-import sys
 import time
 import warnings
 
@@ -56,20 +55,6 @@ class _StartingPoint:
         if rates is not None:
             rates.invalidate()
 
-
-
-def _go_first() -> None:
-    """``jit.go_first`` where the compiler is loaded."""
-    jit = sys.modules.get("fullflow.Engine.compiler.jit")
-    if jit is not None:
-        jit.go_first()
-
-
-def _go_on() -> None:
-    """``jit.go_on`` where the compiler is loaded."""
-    jit = sys.modules.get("fullflow.Engine.compiler.jit")
-    if jit is not None:
-        jit.go_on()
 
 class Transient:
     """Backward-Euler transient solver for FullFlow networks."""
@@ -317,8 +302,6 @@ class Transient:
         context = rates.prepare(self.network, self._runtime_cache, self._rate_dt)
         self._given = rate_readers(self.network)
         self.step_solver.nominal_dt = self._rate_dt
-        # What this builds goes ahead of the builds made beside the solves, as one piece of work.
-        _go_first()
         try:
             switches, reused = self._initialize_consistent(
                 settings, state_settings, ignore_balances, statistics=statistics,
@@ -330,7 +313,6 @@ class Transient:
                 self._initialize_rates(context, self._cache(), switches, settings, state_settings)
                 self._read_again(context, self._cache(), switches, settings, state_settings)
         finally:
-            _go_on()
             from fullflow.Engine.runtime import forget_sources, stop_sharing
 
             # The caller may change an array in place before the solve: nothing stays shared.
@@ -806,8 +788,6 @@ class Transient:
         began = time.perf_counter()
         finished = False
         self._run = None
-        # What this solve builds before its first step goes ahead of the builds made beside the solves.
-        _go_first()
         try:
             result = self._advance(*args, **kwargs)
             finished = True
@@ -816,7 +796,6 @@ class Transient:
             self._keep_failed(error)
             raise
         finally:
-            _go_on()
             if finished and self._runtime_cache is not None:
                 worth_of(self.network).ended(self._runtime_cache, time.perf_counter() - began,
                                              self._compiled_code() is not None)
@@ -1057,8 +1036,6 @@ class Transient:
 
         while float(self.network.time.value) < t_final:
             if general_step:
-                # The solve has taken a step: what it builds from here on is a build like any other.
-                _go_on()
                 # Steps taken one at a time also run compiled code, and this is where it can be replaced.
                 compiled = self._compiled_code()
                 if compiled is not None and compiled.quick:

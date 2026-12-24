@@ -192,8 +192,8 @@ def building():
     held = gc.isenabled()
     gc.disable()
     # What a solve waits for goes ahead of the builds made on a thread of their own, from the
-    # first of it to the last: such a build is then waited for once at most, for the piece
-    # of work it is at.
+    # first of it to the last: none of their pieces is begun meanwhile, so that such a build
+    # is waited for once at most, for the piece of work it is at.
     jit = sys.modules.get("fullflow.Engine.compiler.jit")
     front = jit.in_front() if jit is not None else None
     if front is not None:

@@ -575,7 +575,8 @@ def test_a_build_goes_on_after_a_fork_where_it_stopped(folder, monkeypatch):
     assert background.wait()
     # Each piece was made once: the build was not begun again.
     assert done == [0, 1, 2, 3, "made"] and asker.ready.thorough
-    assert background.taken(asker) is not None and asker.ready is None
+    # It stays with whoever asked until it is put in place.
+    assert background.taken(asker) is asker.ready
 
 
 def test_an_interrupt_while_a_fork_waits_for_the_thread_is_given_after_the_fork(folder, monkeypatch):
@@ -620,6 +621,10 @@ def test_a_claim_of_a_process_that_is_gone_is_taken_over(folder, monkeypatch):
     assert cache.claim(name)
     assert path.read_text().split()[0] == str(os.getpid())
     # This process's own word holds while it is said again.
+    assert not cache.claim(name)
+    # One under its number that it does not hold was left by an earlier process of that number.
+    cache._mine.discard(name)
+    assert cache.claim(name) and name in cache._mine
     assert not cache.claim(name)
     old = time.time() - 2.0 * cache._CLAIMED
     os.utime(path, (old, old))
@@ -668,34 +673,199 @@ def test_a_first_solve_asks_for_no_build_it_would_not_outlast(folder, monkeypatc
     assert asked
 
 
-def test_what_a_solve_builds_goes_ahead_only_until_its_steps_begin(folder):
+def test_the_thread_begins_no_piece_while_a_solve_makes_its_code(folder, monkeypatch):
+    import time
+
+    done = []
+    monkeypatch.setattr(jit.Library, "in_pieces", slow_pieces(3, 0.01, done))
+    monkeypatch.setattr(jit, "_MOMENT", 0.1)
+    asker = Asker()
+    with jit.in_front():
+        assert background.ask(asker)
+        time.sleep(0.15)
+        # A solve is making its code: the thread waits, and is not held by any lock.
+        assert not done and jit._sessions == 1
+    time.sleep(0.03)
+    # Nor a moment after: the solve makes more code a few thousandths of a second later.
+    assert not done
+    assert background.wait()
+    assert done == [0, 1, 2, "made"] and jit._sessions == 0
+
+
+def test_solves_in_two_threads_do_not_wait_for_each_other(folder):
     import threading
 
-    solver = Transient(swing())
-    held = []
-    real = program.CompiledTransient.ran
+    barrier = threading.Barrier(2, timeout=20.0)
+    met = []
 
-    def free():
-        got = jit._front.acquire(blocking=False)
-        if got:
-            jit._front.release()
-        return got
+    class Meeting(Swing):
+        """Waits, at its first evaluation, for the other thread's solve to come as far."""
 
-    def look():
-        result = []
-        thread = threading.Thread(target=lambda: result.append(free()))
+        def evaluate_states(self):
+            if not self.waited:
+                self.waited = True
+                barrier.wait()
+                met.append(threading.current_thread().name)
+            Swing.evaluate_states(self)
+
+    def build():
+        network = Network("Swing")
+        angle, speed, push = State(0.4), State(0.0), State(0.0)
+        Sequence("Push", network, target=push, times=[0.0, 0.5, 1.2], values=[0.0, 2.0, -1.0])
+        part = Meeting("Swing", network, angle=angle, speed=speed, push=push)
+        part.waited = False
+        network.track("angle", angle)
+        network.track("speed", speed)
+        return network
+
+    # The compiler is loaded, and code is made, before the two meet.
+    alone = solve(Transient(swing()))
+    found, failed = {}, []
+
+    def run(name):
+        try:
+            found[name] = solve(Transient(build()))
+        except BaseException as error:  # noqa: BLE001
+            failed.append(error)
+
+    threads = [threading.Thread(target=run, args=(name,), name=name) for name in ("first", "second")]
+    for thread in threads:
         thread.start()
-        thread.join()
-        return result[0]
+    for thread in threads:
+        thread.join(60.0)
+    assert not failed and not any(thread.is_alive() for thread in threads)
+    assert sorted(met) == ["first", "second"]
+    assert same(found["first"], alone) and same(found["second"], alone)
+    assert jit._sessions == 0
 
-    def ran(self, ending=False, left=None):
-        held.append(look())
-        return real(self, ending, left)
 
-    program.CompiledTransient.ran = ran
-    try:
+def test_the_build_of_a_model_that_is_gone_is_kept_for_the_next_of_its_make(folder, monkeypatch):
+    import gc
+
+    monkeypatch.setattr(program.Function, "cost", lambda self: 0.0)
+
+    def sample():
+        network = swing()
+        solver = Transient(network)
+        start = network.snapshot()
+        first = solve(solver)
+        network.restore(start)
+        second = solve(solver)
+        names = [function.library.name for function in code(solver).functions]
+        return first, second, names, code(solver).quick
+
+    first, second, names, quick = sample()
+    assert quick and same(first, second)
+    gc.collect()
+    # The model is gone; its builds are made all the same, once, and kept in the folder.
+    assert background.wait()
+    assert not background._jobs and all(cache.has(name) for name in names)
+    # The next model of the same make starts on them.
+    solver = Transient(swing())
+    assert same(first, solve(solver)) and not code(solver).quick
+
+
+def test_an_interrupt_before_a_finished_build_is_put_in_place_does_not_lose_it(folder, monkeypatch):
+    monkeypatch.setattr(program.Function, "cost", lambda self: 0.0)
+    network = swing()
+    solver = Transient(network)
+    start = network.snapshot()
+    first = solve(solver)
+    network.restore(start)
+    solve(solver)
+    assert background.wait()
+    compiled = code(solver)
+    ready = [function for function in compiled.functions if function.ready]
+    assert ready
+    real = program.CompiledTransient._link
+    stopped = []
+
+    def link(self, *arguments, **named):
+        if not stopped:
+            stopped.append(1)
+            raise KeyboardInterrupt
+        return real(self, *arguments, **named)
+
+    monkeypatch.setattr(program.CompiledTransient, "_link", link)
+    network.restore(start)
+    with pytest.raises(KeyboardInterrupt):
         solve(solver)
+    # Nothing was put in place, and nothing was lost.
+    assert all(function.ready for function in ready) and compiled.quick
+    network.restore(start)
+    assert same(first, solve(solver))
+    assert not any(function.ready for function in compiled.functions)
+    assert all(function.library.thorough for function in ready) and consistent(compiled)
+
+
+def test_an_interrupt_as_the_replaced_code_is_let_go_of_is_the_interrupt(folder, monkeypatch):
+    network = swing()
+    solver = Transient(network)
+    start = network.snapshot()
+    first = solve(solver)
+    compiled = code(solver)
+    real = background.let_go
+    stopped = []
+
+    def let_go(libraries):
+        if not stopped:
+            stopped.append(len(libraries))
+            raise KeyboardInterrupt
+        return real(libraries)
+
+    monkeypatch.setattr(background, "let_go", let_go)
+    with pytest.raises(KeyboardInterrupt):
+        compiled.build_thoroughly()
+    assert stopped and stopped[0] > 0
+    assert compiled._moving is None and not compiled._replaced and not compiled.quick and consistent(compiled)
+    network.restore(start)
+    assert same(first, solve(solver))
+
+
+def test_what_a_signal_raised_while_a_fork_waited_is_raised_after_it(folder, monkeypatch):
+    import time
+
+    class Late(TimeoutError):
+        pass
+
+    error = Late("the time is up", 7)
+    error.limit = 3.0
+    monkeypatch.setattr(background, "_interrupted", error)
+    with pytest.raises(TimeoutError) as caught:
+        background._after_fork()
+        time.sleep(2.0)
+    # An error of the same kind, by the same name, with what the first one held.
+    assert isinstance(caught.value, Late) and type(caught.value).__name__ == "Late"
+    assert caught.value.args == ("the time is up", 7) and caught.value.limit == 3.0
+    assert background._interrupted is None
+
+
+@pytest.mark.skipif(not __import__("os").path.exists("/proc/self/stat") or not hasattr(__import__("os"), "fork"),
+                    reason="the system does not tell")
+def test_a_process_that_ended_and_was_not_waited_for_holds_no_claim(folder):
+    import os
+    import time
+
+    child = os.fork()
+    if child == 0:
+        os._exit(0)
+    try:
+        until = time.monotonic() + 5.0
+        while cache._status(child) is not None and cache._status(child)[0] != "Z" and time.monotonic() < until:
+            time.sleep(0.005)
+        # It has ended and is still listed, since nobody has waited for it.
+        assert cache._status(child)[0] == "Z"
+        assert not cache.running(child) and cache.running(os.getpid())
     finally:
-        program.CompiledTransient.ran = real
-    # While the steps are taken, and after the solve, the thread of builds can go on.
-    assert held and all(held) and look()
+        os.waitpid(child, 0)
+    assert not cache.running(child)
+    # A claim says when its process began: another one with the same number is not it.
+    name = "0c" * 32
+    path = folder / "claims" / name
+    assert cache.claim(name)
+    words = path.read_text().split()
+    assert words[0] == str(os.getpid()) and words[2] == cache._began(os.getpid())
+    cache._mine.discard(name)
+    path.write_text(f"{os.getppid()} {words[1]} 1")
+    assert cache.running(os.getppid()) and cache.claim(name)
+    cache.release(name)

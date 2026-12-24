@@ -20,54 +20,47 @@ from . import cache
 
 _ready = False
 _machine_name = None
-# A build that a solve waits for goes ahead of the builds made on a thread of their own:
-# whatever makes code for a solve holds this from start to end, and they pass through it
-# between two pieces of LLVM's work.
-_front = threading.RLock()
+# A build that a solve waits for goes ahead of the builds made on a thread of their own. No
+# lock says so: a solve reads the model's own code while it makes its code, and a lock held
+# over that could be waited for by whatever that code waits for. The thread only looks at
+# how many such builds are under way, in any thread, and begins no piece of LLVM's work
+# while there is one, nor for a moment after the last: a solve makes its code in several
+# places before its first step, a few thousandths of a second apart.
+_sessions = 0
+_back_until = 0.0
+_MOMENT = 0.3
+_counting = threading.Lock()
 # Thorough code made in this process and not kept in a folder: its name -> the machine code,
 # for the next program of the same text, and how many bytes of it are held at most.
 _recent = {}
 _RECENT_BYTES = 8 << 20
 
 
-def let_pass() -> None:
-    """Wait until no build that a solve waits for is under way."""
-    with _front:
-        pass
+def let_pass(stopped) -> bool:
+    """Wait until no build that a solve waits for is under way, or was a moment ago.
+
+    False when ``stopped()`` came true first: whoever waits is to end.
+    """
+    while not stopped():
+        if _sessions <= 0 and time.monotonic() >= _back_until:
+            return True
+        time.sleep(0.01)
+    return False
 
 
 @contextmanager
 def in_front():
-    """What is built inside goes ahead of the builds made on a thread of their own, as one piece of work."""
-    with _front:
+    """What is built inside goes ahead of the builds made on a thread of their own."""
+    global _sessions, _back_until
+    with _counting:
+        _sessions += 1
+    try:
         yield
+    finally:
+        with _counting:
+            _sessions = max(_sessions - 1, 0)
+            _back_until = time.monotonic() + _MOMENT
 
-
-_first = threading.local()
-
-
-def go_first() -> None:
-    """What this thread builds from here on goes ahead of the builds made on a thread of their own, until ``go_on``.
-
-    A solve makes its code in several places before it takes its first step. Held
-    over all of them, a build on the other thread is waited for once at most,
-    for the piece of work it is at.
-    """
-    if not getattr(_first, "goes", False):
-        _front.acquire()
-        _first.goes = _front
-
-
-def go_on() -> None:
-    """The builds made on a thread of their own may go on."""
-    held = getattr(_first, "goes", False)
-    if held:
-        _first.goes = False
-        try:
-            held.release()
-        except RuntimeError:
-            # A forked child has other locks than the ones its parent held.
-            pass
 
 # The first build of a program is a quick one: next to no time goes into making the code
 # fast, so a script that runs once does not wait for speed it will not use. The thorough
@@ -251,7 +244,7 @@ class Library:
         makes that first build a tidy one.
         """
         text = module if isinstance(module, str) else str(module)
-        with _front:
+        with in_front():
             for _ in self._build(text, speed, quick, tidy):
                 pass
 

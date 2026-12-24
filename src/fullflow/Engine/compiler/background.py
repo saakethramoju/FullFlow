@@ -35,6 +35,8 @@ _interrupted = None     # what stopped the wait for the thread before a fork, to
 _LOOK = 0.2
 # and the longest Python waits, when it exits or forks, for LLVM to finish the piece it is at.
 _PATIENCE = 60.0
+# How many builds wait at most whose model is gone; see ``_Job.wanted``.
+_LEFT_BEHIND = 4
 
 
 class _Job:
@@ -56,9 +58,28 @@ class _Job:
         self.waits = False
 
     def wanted(self) -> bool:
-        """Whether whoever asked is still there, and still on its first build."""
+        """Whether the build is still to be made.
+
+        Not where whoever asked has its thorough build from elsewhere. Where the
+        model that asked is gone, the build is made all the same, for the next
+        model of the same make and the next run of the script, which take it
+        from where it is kept: a study that makes its model anew for each sample
+        would otherwise never come to its faster code. It is made once, and only
+        a few such builds wait at a time.
+        """
         function = self.asker()
-        return function is not None and not function.library.thorough
+        if function is not None:
+            return not function.library.thorough
+        if self.pieces is not None:
+            # Begun: what is left of it is less than what went into it.
+            return True
+        if cache.has(self.name) or self.name in jit._recent:
+            return False
+        jobs = list(_jobs)
+        behind = [job for job in jobs if job.asker() is None and job.pieces is None]
+        if self in behind and behind.index(self) >= _LEFT_BEHIND:
+            return False
+        return not any(job is not self and job.name == self.name for job in jobs)
 
 
 def ask(function) -> bool:
@@ -92,11 +113,12 @@ def _start() -> bool:
 
 
 def taken(function):
-    """The thorough build asked for ``function``: a Library once it is made, False where it failed, else None."""
-    made = function.ready
-    if made is not None:
-        function.ready = None
-    return made
+    """The thorough build asked for ``function``: a Library once it is made, False where it failed, else None.
+
+    It stays with the function until it is in the place of the first build: an
+    interrupt between the two leaves it to be taken again.
+    """
+    return function.ready
 
 
 def let_go(libraries) -> None:
@@ -131,7 +153,8 @@ def _work():
             _waiting.notify_all()
             job = None
             if _jobs and not (_halted or _stopped):
-                job = _jobs[0]
+                # A model that is there goes before one that is gone.
+                job = next((other for other in _jobs if other.asker() is not None), _jobs[0])
                 _busy = True
             elif _thread is threading.current_thread():
                 # Nothing to do, or nothing may be done now: the thread ends, and another is started
@@ -155,8 +178,9 @@ def _work():
                         # when all wait for another process, the folder is looked into again shortly.
                         job.waits = True
                         with _waiting:
-                            if _jobs and _jobs[0] is job:
-                                _jobs.append(_jobs.pop(0))
+                            if job in _jobs:
+                                _jobs.remove(job)
+                                _jobs.append(job)
                             if all(other.waits for other in _jobs) and not (_halted or _stopped):
                                 _waiting.wait(_LOOK)
                         continue
@@ -164,7 +188,8 @@ def _work():
                 # Loaded where the folder has it by now, built and saved where it has not.
                 job.library, job.pieces = jit.Library.in_pieces(job.text, job.names)
             # A build that a solve waits for goes first.
-            jit.let_pass()
+            if not jit.let_pass(_ends):
+                continue
             try:
                 next(job.pieces)
             except StopIteration:
@@ -177,6 +202,10 @@ def _work():
             made = False
         if made is not None:
             _finish(job, made)
+
+
+def _ends() -> bool:
+    return _halted or _stopped
 
 
 def _finish(job, made) -> None:
@@ -233,6 +262,11 @@ def _gone(thread) -> None:
 def _at_exit():
     global _interrupted
     _end(True)
+    # What was claimed and is not made is for another process to make.
+    for job in list(_jobs):
+        if job.claimed:
+            job.claimed = False
+            cache.release(job.name)
     error, _interrupted = _interrupted, None
     if error is not None:
         raise error
@@ -251,19 +285,42 @@ def _after_fork():
         if _jobs and not _stopped:
             _start()
     error, _interrupted = _interrupted, None
-    if isinstance(error, KeyboardInterrupt):
-        # Ctrl-C arrived while the fork waited for the thread. Python only prints what a step
-        # of a fork raises, so it is given to the main thread a moment after the fork is over.
-        import _thread as threads
-
+    if error is not None:
+        # Ctrl-C, or what a signal raised, arrived while the fork waited for the thread. Python
+        # only prints what a step of a fork raises, so it is given to the thread that forked a
+        # moment after the fork is over.
         try:
-            later = threading.Timer(0.01, threads.interrupt_main)
+            later = threading.Timer(0.01, _give, [threading.get_ident(), error])
             later.daemon = True
             later.start()
         except RuntimeError:
-            pass
-    elif error is not None:
-        raise error
+            raise error from None
+
+
+def _give(thread, error) -> None:
+    """Raise ``error`` in the thread with the number ``thread``, as what interrupted it would have."""
+    if isinstance(error, KeyboardInterrupt) and thread == threading.main_thread().ident:
+        import _thread as threads
+
+        threads.interrupt_main()
+        return
+    import ctypes
+
+    kind = type(error)
+
+    def as_it_was(self, *arguments):
+        self.args = error.args
+        self.__dict__.update(getattr(error, "__dict__", {}))
+
+    try:
+        # Python raises a kind of error in another thread, not an error: one of the same
+        # kind, by the same name, that takes what the first one held.
+        again = type(kind.__name__, (kind,), {"__init__": as_it_was, "__module__": kind.__module__,
+                                              "__qualname__": kind.__qualname__})
+        again()
+    except Exception:
+        again = kind
+    ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(thread), ctypes.py_object(again))
 
 
 def _in_child():
@@ -276,7 +333,8 @@ def _in_child():
     # The builds, and the claims on them, are the parent's.
     del _jobs[:]
     del _let_go[:]
-    jit._front = threading.RLock()
+    cache._mine.clear()
+    jit._sessions, jit._back_until = 0, 0.0
 
 
 atexit.register(_at_exit)

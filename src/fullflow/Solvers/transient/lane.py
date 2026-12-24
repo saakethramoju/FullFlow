@@ -674,10 +674,6 @@ class Lane:
         steps = []
         saved = None
         stop_tolerance = None
-        # The steps begin: what is built from here on is a build like any other.
-        from fullflow.Engine.compiler import jit
-
-        jit.go_on()
         while True:
             # The step the general loop would take, if it is plain.
             current = t
@@ -943,10 +939,7 @@ class Lane:
                 return 0
         by_special = False
         held = 0
-        # The steps begin: what is built from here on is a build like any other.
-        from fullflow.Engine.compiler import jit
-
-        jit.go_on()
+        # The steps begin here, for how long they still take; see ``Transient.left``.
         self.solver.began(t)
         while True:
             if compiled.quick:

@@ -565,7 +565,7 @@ class CompiledTransient:
         the seconds the solve still has to go, none is asked for that would take
         more than ``_OUTLASTS`` of them.
         """
-        if self._moving:
+        if self._moving or self._replaced:
             self._settle()
         if self._timed:
             self._count()
@@ -582,7 +582,7 @@ class CompiledTransient:
                 if built is not False:
                     made[function] = built
                     continue
-                function.asked = False
+                function.asked, function.ready = False, None
             if function.asked is not False and share is not None and function.lost >= share * function.cost() \
                     and (left is None or function.cost() <= _OUTLASTS * left):
                 if background.ask(function):
@@ -648,7 +648,8 @@ class CompiledTransient:
         for function in self.functions if functions is None else functions:
             if function.library.thorough:
                 continue
-            library_code = made.get(function) or jit.Library(function.library.text)
+            # One made on the thread stays with its function until it is in place.
+            library_code = made.get(function) or function.ready or jit.Library(function.library.text)
             self._link(library_code, function.keep, function.links, function.python, function.tables)
             call = library_code.function(function.name, ctypes.c_int32, ctypes.c_void_p)
             ready.append((function, library_code, call, ctypes.cast(function.call, ctypes.c_void_p).value))
@@ -663,7 +664,7 @@ class CompiledTransient:
         that calls one of them is pointed there, and what an interrupt left undone
         is done before the interrupt goes on its way.
         """
-        if not self._moving:
+        if not self._moving and not self._replaced:
             return
         try:
             self._move()
@@ -673,24 +674,25 @@ class CompiledTransient:
 
     def _move(self):
         moving = self._moving
-        moved = {before: ctypes.cast(call, ctypes.c_void_p).value for _, _, call, before in moving}
-        for function, library_code, call, _ in moving:
-            if function.library is not library_code:
-                self._replaced.append(function.library)
-                function.library = library_code
-            function.call = call
-            function.ready = None
-            # The new code is timed anew.
-            function.shortest, function.lost, function.asked = math.inf, 0.0, None
-        # Code that calls a replaced function does so by its address. The code is pointed there
-        # before that is written down: what an interrupt leaves between the two is done again.
-        for function in self.functions:
-            for name, address in function.links.items():
-                if address in moved:
-                    function.library.set_pointer(name, moved[address])
-                    function.links[name] = moved[address]
-        self.quick = not all(function.library.thorough for function in self.functions)
-        self._moving = None
+        if moving:
+            moved = {before: ctypes.cast(call, ctypes.c_void_p).value for _, _, call, before in moving}
+            for function, library_code, call, _ in moving:
+                if function.library is not library_code:
+                    self._replaced.append(function.library)
+                    function.library = library_code
+                function.call = call
+                function.ready = None
+                # The new code is timed anew.
+                function.shortest, function.lost, function.asked = math.inf, 0.0, None
+            # Code that calls a replaced function does so by its address. The code is pointed there
+            # before that is written down: what an interrupt leaves between the two is done again.
+            for function in self.functions:
+                for name, address in function.links.items():
+                    if address in moved:
+                        function.library.set_pointer(name, moved[address])
+                        function.links[name] = moved[address]
+            self.quick = not all(function.library.thorough for function in self.functions)
+            self._moving = None
         # The old code is let go of where that holds up no solve.
         replaced, self._replaced = self._replaced, []
         background.let_go(replaced)

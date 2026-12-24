@@ -120,16 +120,18 @@ def claim(key):
             os.write(handle, _me().encode())
         finally:
             os.close(handle)
+        _mine.add(key)
         return True
     except FileExistsError:
         try:
             age = time.time() - path.stat().st_mtime
-            if -_AHEAD <= age <= _CLAIMED and _at_work(path):
+            if -_AHEAD <= age <= _CLAIMED and _at_work(path, key):
                 return False
             # Left by a process that ended: this one takes it over.
             path.write_text(_me())
         except OSError:
             pass
+        _mine.add(key)
         return True
     except OSError:
         # Nothing can be written here, so nothing is to be gained by waiting for another.
@@ -149,6 +151,7 @@ def renew(key):
 
 def release(key):
     """Take back what ``claim`` said."""
+    _mine.discard(key)
     where = folder()
     if where is None:
         return
@@ -158,9 +161,13 @@ def release(key):
         pass
 
 
+# The claims this process holds.
+_mine = set()
+
+
 def _me():
-    """This process, as a claim names it: its number and its computer."""
-    return f"{os.getpid()} {_computer()}"
+    """This process, as a claim names it: its number, its computer and, where the system tells, when it began."""
+    return f"{os.getpid()} {_computer()} {_began(os.getpid())}".rstrip()
 
 
 def _computer():
@@ -169,7 +176,7 @@ def _computer():
         try:
             import socket
 
-            _host = socket.gethostname() or "?"
+            _host = socket.gethostname().replace(" ", "_") or "?"
         except Exception:
             _host = "?"
     return _host
@@ -178,21 +185,47 @@ def _computer():
 _host = None
 
 
-def _at_work(path) -> bool:
+def _status(number):
+    """(the state, when it began) of the process ``number`` as Linux tells it, or None."""
+    try:
+        with open(f"/proc/{number}/stat", "rb") as file:
+            text = file.read().decode("ascii", "replace")
+    except OSError:
+        return None
+    # The name of the program stands in brackets and may hold anything; the rest are plain words.
+    words = text[text.rfind(")") + 1:].split()
+    if len(words) < 20:
+        return None
+    return words[0], words[19]
+
+
+def _began(number) -> str:
+    """When the process ``number`` began, as far as the system tells; the same for as long as it runs."""
+    found = _status(number)
+    return found[1] if found is not None else ""
+
+
+def _at_work(path, key) -> bool:
     """Whether the process that wrote the claim at ``path`` may still be at work.
 
     Only a process of this computer can be looked for. One that is gone, as a
-    worker that was ended in the middle of a build is, left the claim behind.
+    worker that was ended in the middle of a build is, left the claim behind,
+    and so did an earlier process that had the number this one has now.
     """
     try:
-        words = path.read_text().split(None, 1)
+        words = path.read_text().split()
         number = int(words[0])
     except (OSError, ValueError, IndexError):
         # Written this moment, or by something else: its age decides.
         return True
-    if len(words) < 2 or words[1].strip() != _computer():
+    if len(words) < 2 or words[1] != _computer():
         return True
-    return running(number)
+    if number == os.getpid():
+        return key in _mine
+    if not running(number):
+        return False
+    # Another process may have that number by now.
+    return len(words) < 3 or words[2] == _began(number)
 
 
 def running(number) -> bool:
@@ -231,7 +264,9 @@ def running(number) -> bool:
     except OSError:
         # It is there and belongs to someone else.
         return True
-    return True
+    # One that has ended and waits for its parent to take note of it runs no more.
+    found = _status(number)
+    return found is None or found[0] != "Z"
 
 
 def load(key):
