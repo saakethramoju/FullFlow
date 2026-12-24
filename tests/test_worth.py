@@ -234,6 +234,44 @@ def test_runs_of_a_script_go_back_to_python_where_compiled_code_was_no_faster(mo
     close(first, found)
 
 
+def test_a_run_that_made_its_code_once_more_does_not_say_how_long_later_runs_take(monkeypatch):
+    """After a new FullFlow, or with an emptied folder of code, one run makes again what the runs before loaded."""
+    from fullflow.Engine.compiler import cache as kept
+
+    first, solve = runs_until_both_ways_are_timed(monkeypatch)
+    real = worth.Worth.ended
+
+    def made_again(self, cache, seconds, compiled):
+        # As if this run had saved code: it made what it could not load.
+        kept.saved += 1
+        real(self, cache, seconds, compiled)
+
+    def timed_before(record, seconds):
+        """Write into the note that a run on loaded code took ``seconds``, which no run here takes."""
+        kept.keep_note(record.mark, dict(record.note, compiled=seconds))
+
+    found, has_code, record = run_of_a_script(models.oscillator, **solve)
+    timed_before(record, 0.0123)
+    monkeypatch.setattr(worth.Worth, "ended", made_again)
+    found, has_code, record = run_of_a_script(models.oscillator, **solve)
+    assert has_code and record.started == "compiled"
+    # Its time is not taken for the time of a run on compiled code.
+    assert record.note["again"] == 1.0 and record.note["compiled"] == 0.0123
+    monkeypatch.setattr(worth.Worth, "ended", real)
+    found, has_code, record = run_of_a_script(models.oscillator, **solve)
+    # The next run loads the code: its time is, and the run before is forgotten.
+    assert has_code and record.started == "compiled" and "again" not in record.note
+    assert record.note["compiled"] == COMPILED
+    close(first, found)
+    # A script whose every run makes its code again is timed by such runs, from the second of them on.
+    timed_before(record, 0.0123)
+    monkeypatch.setattr(worth.Worth, "ended", made_again)
+    found, has_code, record = run_of_a_script(models.oscillator, **solve)
+    assert record.note["again"] == 1.0 and record.note["compiled"] == 0.0123
+    found, has_code, record = run_of_a_script(models.oscillator, **solve)
+    assert record.note["again"] == 2.0 and record.note["compiled"] == COMPILED
+
+
 def test_a_solve_much_longer_than_the_one_that_was_timed_gets_code_again(monkeypatch):
     first, solve = runs_until_both_ways_are_timed(monkeypatch)
     monkeypatch.setattr(worth, "_FASTER", 0.0)

@@ -47,7 +47,7 @@ def _times(kept, found):
     another tool wrote under this name, only means that the runs are timed again.
     """
     note = {}
-    for name in ("python", "compiled", "spent"):
+    for name in ("python", "compiled", "spent", "again"):
         value = kept.number(found, name)
         if value is not None:
             note[name] = value
@@ -215,10 +215,17 @@ class Worth:
             note["spent"] = max(note.get("spent", 0.0), self.cost)
             note.pop("python", None)
         elif compiled:
-            if kept.saved == self.kept_before or note.get("made"):
-                # The code was loaded from disk, as it will be at later runs; or it was made
-                # again although an earlier run made it, which later runs will do too.
+            if kept.saved == self.kept_before:
+                # The code was loaded from disk, as it will be at later runs.
                 note["compiled"] = seconds
+                note.pop("again", None)
+            elif note.get("made"):
+                # It was made again although an earlier run made it. Once, that is what a new
+                # FullFlow or a model that was edited asks for, and says nothing of the runs to
+                # come; twice in a row, it is what the runs of this script do.
+                note["again"] = note.get("again", 0.0) + 1.0
+                if note["again"] >= 2.0:
+                    note["compiled"] = seconds
             note["made"] = True
         if note != self.note:
             self.note = note
