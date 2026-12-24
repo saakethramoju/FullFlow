@@ -740,6 +740,35 @@ self.mass_flow.value = calculated_mass_flow
 self.mass_flow = State(calculated_mass_flow)
 ```
 
+### Printing a Component
+
+`print(component)` writes a table with the name, the kind and the value of each
+attribute, and its bounds where it has any:
+
+```text
+                           Component Main Line (Pipe)
+
+  Attribute          Kind               Value                        Bounds
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  upstream           Component          Tank A (Tank)
+  pressure           State              2.5e+06                      0 to 1e+07
+  mass_flow          State              empty                        at least 0
+  position           StateArray[3]      [0, 0, 1.2]
+  inertia            StateArray[3, 3]   [[120.5,     0,     0],
+                                         [    0, 120.5,     0],
+                                         [    0,     0,  3.25]]
+  wall_temperature   StateArray[40]     min 280, max 320, mean 300
+  velocity           State, derived     empty
+```
+
+The rows are the attributes that a result holds for the component. Its name,
+its network, names that start with an underscore and
+`ignored_export_attributes` are left out. `empty` is a State with no value yet,
+and `derived` one that follows an expression. A large array is written as its
+smallest, largest and mean values. In a terminal the table is in color and as
+wide as the terminal; anywhere else, such as in a log file, it is plain text.
+`rich.print(component)` prints the same table.
+
 ### Referencing other Components
 
 A custom Component can receive an existing Component directly through its

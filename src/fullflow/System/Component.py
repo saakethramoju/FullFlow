@@ -300,39 +300,29 @@ class Component:
         """Additional attributes to include in solution exports."""
         return {}
 
-    @staticmethod
-    def _format_value(value: Any) -> Any:
-        if isinstance(value, Component):
-            return f"<{type(value).__name__}: {value.name}>"
-        if isinstance(value, State):
-            if not value.is_assigned:
-                return "<uninitialized>"
-            return Component._format_value(value.value)
-
-        if isinstance(value, list):
-            return [Component._format_value(item) for item in tuple(value)]
-
-        if isinstance(value, tuple):
-            return tuple(Component._format_value(item) for item in value)
-
-        if isinstance(value, dict):
-            return {
-                key: Component._format_value(item)
-                for key, item in tuple(value.items())
-            }
-
-        return value
+    def _printed_attributes(self) -> dict[str, Any]:
+        """The attributes that print() writes out: the ones a result holds for the component."""
+        hidden = {"name", "network"} | self.ignored_export_attributes
+        printed = dict(self.__dict__)
+        for name, value in dict(self.export_attributes).items():
+            printed.setdefault(str(name), value)
+        return {
+            name: value for name, value in printed.items()
+            if not name.startswith("_") and name not in hidden
+        }
 
     def __str__(self) -> str:
-        skip_attrs = {"network"} | self.ignored_export_attributes
-        lines = [f"Component {self.name} ({self.__class__.__name__})"]
+        from .Display import text
 
-        for attr, value in tuple(self.__dict__.items()):
-            if attr in skip_attrs:
-                continue
-            lines.append(f"    {attr}: {self._format_value(value)}")
+        return text(self)
 
-        return "\n".join(lines)
+    def __rich__(self):
+        from rich.text import Text
+
+        from .Display import table
+
+        # A component that writes itself out its own way is printed that way
+        return table(self) if type(self).__str__ is Component.__str__ else Text(str(self))
 
     def __repr__(self) -> str:
         return f"{self.__class__.__name__}(name={self.name!r})"

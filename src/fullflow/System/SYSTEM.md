@@ -230,6 +230,8 @@ class Thruster(Component):
 
 An input that follows a `State` or an expression can only be read, so give an output a `StateArray` or leave it out. Use plain numbers for a default, not a `State` or a `StateArray`: Python makes a default once, and every component would share it.
 
+`print(component)` writes a table with the name, the kind and the value of each attribute that a result holds for the component, and its bounds where it has any. In a terminal the table is in color; anywhere else, such as in a log file, it is plain text. `rich.print(component)` prints the same table.
+
 An existing Component can be passed into another Component's constructor. It
 remains a direct reference to the registered object, not a State or a copy. Both
 Components must belong to the same Network. References can also be stored in

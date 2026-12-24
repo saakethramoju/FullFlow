@@ -1903,6 +1903,24 @@ class Lookup(Component, Generic[T]):
             print()
             print(doc)
 
+    def _printed_attributes(self) -> dict[str, Any]:
+        """What it calls, what it calls it with, and what comes out."""
+        printed: dict[str, Any] = {"function": self.callable}
+        for index, value in enumerate(self.args):
+            printed[f"input {index + 1}"] = value
+        printed.update(self.kwargs)
+        names = tuple(self._declared_output_names) or tuple(self._output_states)
+        for name in names:
+            printed.setdefault(name, LookupAttribute(self, name))
+        if not names:
+            printed.setdefault("output", State._derived(self._whole_output))
+        return printed
+
+    def _whole_output(self) -> Any:
+        if not self._is_evaluating:
+            self.evaluate_states()
+        return self.output.value
+
     @property
     def ignored_export_attributes(self) -> set[str]:
         return super().ignored_export_attributes | {
