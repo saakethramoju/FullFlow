@@ -135,8 +135,9 @@ def python_notes(cache) -> list:
             notes.append(("The step loop", str(cache._plain_steps_reason)))
     else:
         special = lane.special
-        if special is None and lane.special_reason:
-            notes.append(("Steps with a switch or a command", str(lane.special_reason)))
+        if special is None and lane.special_reason and (lane.sequences or lane.sampled or lane.events or lane.sensors):
+            # Only a Sequence or a Sensor makes such a step.
+            notes.append(("Steps with a switch or a command", f"taken by the general solver: {lane.special_reason}"))
         for reason, count in (special.leaves.items() if special is not None else ()):
             notes.append((f"{count} step{'s' if count != 1 else ''}", f"taken by the general solver: {reason}"))
     return notes

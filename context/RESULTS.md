@@ -482,6 +482,23 @@ Two scripts of the seventh review, and what they found beside the many faults th
 - Of a note, only numbers that are finite and not negative are taken as times (`cache.number`, `worth._times`), and whatever cannot be read as the order or the changes of a model is no note.
 - All thirty cases of the two scripts pass. `tests/test_cache.py` and `tests/test_worth.py`: 28 new cases; 9 of the 15 with notes fail on the code before, and the one with files that changed places ends its process there.
 
+## Large models
+
+A model of groups of ten cells, each cell a State with an equation of its own and a rate that is a State too (the owner's example; 2,000 steps, Python 3.14). Above 512 States with a history the compiled step loop was given up before; the sizes below are all past that:
+
+| Groups | Unknowns | States with a history | First solve, with the code made | Repeat | In Python | Repeat against Python |
+| --- | --- | --- | --- | --- | --- | --- |
+| 26 | 260 | 520 | 0.8 s | 0.23 s | 3.4 s | 15x |
+| 100 | 1,000 | 2,000 | 2.3 s | 0.37 s (0.51 s on the first build) | 12.3 s | 33x |
+| 300 | 3,000 | 6,000 | 7.5 s | 0.85 s (1.5 s on the first build) | 37 s | 44x |
+
+Nothing is listed under "Evaluated in Python" at any of them, and the tracked values are the ones of the solve in Python to nine digits. With 200 unknowns the same model runs in the compiled step loop: 0.15 s a repeat.
+
+- Before this, a repeat with 1,000 unknowns took 7.5 s on compiled rows: the matrix was dense, made with one evaluation for each unknown, and copied at every step. It is sparse now, made with ten evaluations here.
+- A first solve of a large model is mostly the making of its code: reading 300 components takes 3 s, and their machine code 1.5 s. Rows whose program text is longer than 3 MB get the quick first build, where LLVM's time for the tidy one grows faster than the model (7 s for these 300 components: a first solve of 13.3 s); the faster code is made beside the solves of a study, and the repeats in brackets are the ones before it is there. The making of code is not yet proportional to the model; see `PROGRESS.md`.
+
+Tests: `tests/test_large.py` (12, two of them slow): a model with 680 States and twenty unknowns in the compiled step loop, with what every State held one and two steps ago as in Python; the cells at 260, 1,000 and 3,000 unknowns; a located switch, rates, a Sensor and `accuracy` on a model of 260; a loop of 600 turns inside a component, which is still left to Python; and `previous` before the first step.
+
 ## Maps
 
 One evaluation of a Map with four outputs:

@@ -58,7 +58,7 @@ class _Job:
         self.claimed = False
         # Whether another process was found to be making the same code at the last look.
         self.waits = False
-        # Whether a process ended before with this build begun and not made; see ``_at_exit``.
+        # What the note says of a process that ended before with this build begun and not made; see ``_at_exit``.
         self.left = None
 
     def there(self) -> list:
@@ -315,8 +315,8 @@ def _at_exit():
         begun = [job for job in _jobs if job.pieces is not None and job.wanted()]
     for job in begun:
         if job.left is None:
-            job.left = bool((cache.note(_left(job)) or {}).get("left"))
-    again = [job for job in begun if job.left]
+            job.left = cache.note(_left(job)) or {}
+    again = [job for job in begun if job.left.get("left") and not job.left.get("long")]
     if again and not _stopped:
         # These were begun and not made by a process that ended before this one, as by each
         # sample of a study that starts a process for a sample. Left again, they would never be
@@ -329,8 +329,10 @@ def _at_exit():
     _end(True)
     # What was claimed and is not made is for another process to make.
     for job in list(_jobs):
-        if job.pieces is not None and not job.left:
-            cache.keep_note(_left(job), {"left": True})
+        if job.pieces is not None and isinstance(job.left, dict) and not job.left.get("long"):
+            # Left once, the next process finishes it. Not made in the time Python waits for it,
+            # it is too long a build for the end of a process, and none waits for it again.
+            cache.keep_note(_left(job), {"left": True, "long": job in again})
         if job.claimed:
             job.claimed = False
             cache.release(job.name)

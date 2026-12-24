@@ -1401,9 +1401,23 @@ class TransientStepSolve:
         if compiled is None or self._compiled_stale:
             return None
         # Only a compiled program gets here, so the compiler is installed.
+        from fullflow.Engine.newton import DENSE_LIMIT, NewtonFailure
         from fullflow.Solvers.transient.lane import EXACT
 
-        if EXACT and not compiled.differences:
+        colored = self._compiled_colored(cache, compiled, len(r)) if len(x) > DENSE_LIMIT else None
+        if colored is not None:
+            # A large system: one evaluation for each group of unknowns that share no row, and
+            # a matrix that keeps only the entries a row can have.
+            before = self.work_statistics["residual_calls"]
+            try:
+                jacobian = colored.build(compiled.residual, x, r, cache.lower_bound_array(),
+                                         cache.upper_bound_array(), shorter=shorter)
+            except NewtonFailure:
+                jacobian = None
+            self.work_statistics["residual_calls"] = before + len(colored.colors)
+            if jacobian is not None and compiled.residual(x) is None:
+                jacobian = None
+        elif EXACT and not compiled.differences:
             result = compiled.jacobian(x)
             jacobian = None if result is None else result[1]
         else:
@@ -1418,6 +1432,33 @@ class TransientStepSolve:
         self._compiled_last = True
         self.engine_statistics["compiled_jacobians"] += 1
         return jacobian
+
+    def _compiled_colored(self, cache, compiled, rows):
+        """Which unknowns of a large system share no row, for the matrix of compiled rows; None where not known.
+
+        Worked out from what each component and each row was seen to read, with
+        the network at a point it holds: it is left as it was.
+        """
+        from fullflow.Engine.newton import ColoredJacobian
+        from fullflow.Engine.structure import jacobian_structure
+
+        entry = cache.__dict__.get("_compiled_transient")
+        if entry is None or entry[1] is not compiled:
+            return None
+        key = (id(cache), getattr(cache, "version", None), entry[0],
+               tuple(id(state) for state in cache.iteration_variables), rows)
+        found = self.__dict__.get("_compiled_colors")
+        if found is None or found[0] != key:
+            snapshot = cache.snapshot_mutable_states()
+            try:
+                pattern = jacobian_structure(cache, entry[0], rows)
+            except Exception:
+                pattern = None
+            finally:
+                restore_states(cache, snapshot)
+            colored = ColoredJacobian(pattern, len(cache.iteration_variables), rows) if pattern is not None else None
+            found = self._compiled_colors = (key, colored)
+        return found[1]
 
     def _engine_rescaled(self, cache, model, x, r, dt, key):
         """The stored Jacobian moved to a new step size without residual evaluations.

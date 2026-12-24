@@ -663,6 +663,15 @@ _COMPARE_LLVM = {ast.Lt: "<", ast.LtE: "<=", ast.Gt: ">", ast.GtE: ">=", ast.Eq:
 UNROLL_LOOPS = 8
 # Loops that must be unrolled may run at most this many times.
 MAX_UNROLL = 512
+# The solver's own functions go through the parts of a model, however many there are.
+_OWN = ("fullflow.Engine.", "fullflow.Solvers.")
+
+
+def most(frame):
+    """How many times a loop of the function that ``frame`` reads may be written out."""
+    if (getattr(frame.function, "__module__", None) or "").startswith(_OWN):
+        return math.inf
+    return MAX_UNROLL
 
 
 def conditional(error):
@@ -1373,7 +1382,7 @@ class Reader:
             self.runtime_for(node, frame, *count)
             return
         items = self.iterate(iterable)
-        if len(items) > MAX_UNROLL:
+        if len(items) > most(frame):
             raise Unsupported("loop too long to unroll")
         self.unrolled_loop(node, frame, items)
 
@@ -1386,8 +1395,9 @@ class Reader:
         try:
             ended = True
             try:
+                limit = most(frame)
                 for turn, item in enumerate(items):
-                    if turn >= MAX_UNROLL:
+                    if turn >= limit:
                         raise Unsupported("loop too long to unroll")
                     self.assign(node.target, item, frame)
                     target.continues = []
@@ -1465,7 +1475,7 @@ class Reader:
             if not known:
                 raise Unsupported("loop needs known indices")
             items = range(start, stop, step)
-            if len(items) > MAX_UNROLL:
+            if len(items) > most(frame):
                 raise Unsupported("loop too long to unroll")
             self.unrolled_loop(node, frame, [element(self, i) for i in items])
 
@@ -2059,15 +2069,16 @@ class Reader:
                 start, stop, step, element = count
                 if runtime(start) or runtime(stop) or runtime(step):
                     raise Unsupported("comprehension over a runtime range")
-                if len(range(start, stop, step)) > MAX_UNROLL:
+                if len(range(start, stop, step)) > most(frame):
                     raise Unsupported("comprehension too long")
                 items = (element(self, i) for i in range(start, stop, step))
             else:
                 items = self.lazily(iterable)
-                if type(iterable) is not LocalOnce and len(items) > MAX_UNROLL:
+                if type(iterable) is not LocalOnce and len(items) > most(frame):
                     raise Unsupported("comprehension too long")
+            limit = most(frame)
             for turn, item in enumerate(items):
-                if turn >= MAX_UNROLL:
+                if turn >= limit:
                     raise Unsupported("comprehension too long")
                 self.assign(generator.target, item, inner)
                 keep = True

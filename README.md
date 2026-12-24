@@ -425,7 +425,11 @@ state_array.second_previous
 ```
 
 For `StateArray`, history is returned as a NumPy array with the same shape as
-`.value`. History is unavailable until the required accepted steps exist.
+`.value`. Before the first accepted step, `previous` is the State's own value,
+the one the run starts from, so a component that reads `self.x.previous` needs
+no separate path for the start of a run. A State with no value yet has no
+`previous` either, and `second_previous` is unavailable until two steps were
+accepted.
 
 Component authors normally do not call `store_previous()` themselves. The
 transient solver advances history only after a timestep has passed the residual

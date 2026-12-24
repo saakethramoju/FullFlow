@@ -81,6 +81,10 @@ QUICK = True
 # which registers are given out with care.
 _TIDY_PASSES = ("sroa", "instruction_combine", "simplify_cfg")
 _TIDY_LEVEL = 1
+# The rows of a very large model get a quick first build all the same: machine code of tidied
+# code takes LLVM longer than in proportion to its length, twice as long as everything else
+# of a first solve for a model of three thousand unknowns. The length is that of the program text.
+_TIDY_SIZE = 3_000_000
 
 
 # Compiled code calls the C library's math routines by names of its own. An optimizer that
@@ -278,7 +282,7 @@ class Library:
         if kept is None:
             kept = _recent.get(key)
         self.thorough = kept is not None or not (quick and QUICK)
-        self.tidy = not self.thorough and tidy and bool(tidies())
+        self.tidy = not self.thorough and tidy and len(text) <= _TIDY_SIZE and bool(tidies())
         self.text, self.seconds, self.size = None, None, len(text)
         first_key = cache.name(text, f"{identity()}|{'tidy' if self.tidy else 'quick'}")
         if not self.thorough:

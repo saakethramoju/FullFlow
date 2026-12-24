@@ -318,8 +318,7 @@ def accept_step(clock, events, states, rates, nodes, sequences, sensors, tracked
     time_value = clock.value
     for sequence in events:
         event_holds(sequence, time_value)
-    for state in states:
-        shift_history(state)
+    shift_histories(states)
     # Every rate is read before any is stored: the rate of a rate reads the one below it.
     found = []
     for node in nodes:
@@ -370,6 +369,16 @@ def event_holds(sequence, time_value):
 def shift_history(state):
     """``State.store_previous`` for a State with a number or numeric array."""
     state.store_previous()
+
+
+def shift_histories(states):
+    """``shift_history`` for every State, in their order.
+
+    Compiled code moves the numbers that lie in the buffers with one loop over
+    where they lie, however many States a model has.
+    """
+    for state in states:
+        shift_history(state)
 
 
 def measure_rate(context, node):

@@ -105,6 +105,8 @@ assert shared[0] is pressure_a
 axis = StateArray([0.0, 0.0, 1.0])  # plain numbers become new States
 ```
 
+Before the first accepted step, `previous` of a State or a `StateArray` is its
+own value, the one the run starts from.
 After accepted transient steps, `StateArray.previous` and
 `StateArray.second_previous` return same-shaped numerical history arrays,
 mirroring the history properties of individual States.

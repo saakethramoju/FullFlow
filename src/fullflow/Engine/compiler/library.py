@@ -513,6 +513,7 @@ class Library:
         h[tables.table] = lambda r, a, k: self.context.table(r, *a)
         h[setattr] = lambda r, a, k: self.builtin_setattr(r, a)
         h[drivers.shift_history] = self.shift_history
+        h[drivers.shift_histories] = self.shift_histories
         h[drivers.measure_rate] = self.measure_rate
         h[drivers.keep_rate] = self.keep_rate
         h[drivers.restart_rate] = self.restart_rate
@@ -2412,6 +2413,84 @@ class Library:
         self.context.layout.write(previous)
         self.context.layout.write(second)
         return None
+
+    def shift_histories(self, reader, args, kwargs):
+        """``shift_history`` of every State in ``args[0]``, in their order.
+
+        A State that holds a number or an array of numbers in the buffers has its
+        history moved as memory: what its value, its previous value and the one
+        before occupy is copied, run by run, in one loop over a table of where they
+        lie. The code is then as long for six thousand States as for sixty. A State
+        that follows a formula, or holds what is not in the buffers, is written out
+        by itself where it comes in the order, as before.
+        """
+        from fullflow.System.State import State
+
+        layout = self.context.layout
+        runs = []
+
+        def flush():
+            if runs:
+                self._move_histories(reader, runs)
+                del runs[:]
+
+        for state in self.iterate_states(reader, args[0]):
+            slot = layout.find(state, "_value") if type(state) is State and state._expr is None else None
+            if slot is None or slot.buffer != "values" or id(state) in layout.outside_outputs:
+                flush()
+                self.shift_history(reader, [state], {})
+                continue
+            # The code is made for a State that holds a number of its own, as its other readers have it.
+            if reader.attribute(state, "_expr") is not None:
+                raise Unsupported("a State that follows a formula while its history is moved")
+            found = (slot.kind, slot.shape)
+            previous = self._history_slot(reader, state, "_previous", found)
+            second = self._history_slot(reader, state, "_second_previous", found)
+            if previous.buffer != "previous" or second.buffer != "second":
+                flush()
+                self.shift_history(reader, [state], {})
+                continue
+            last = runs[-1] if runs else None
+            if last is not None and (last[0] + last[3], last[1] + last[3], last[2] + last[3]) == (
+                    slot.offset, previous.offset, second.offset):
+                last[3] += slot.size
+            else:
+                runs.append([slot.offset, previous.offset, second.offset, slot.size])
+            layout.write(previous)
+            layout.write(second)
+        flush()
+        return None
+
+    @staticmethod
+    def iterate_states(reader, states):
+        return states if isinstance(states, (list, tuple)) else reader.iterate(states)
+
+    def _move_histories(self, reader, runs):
+        """Copy ``previous`` to ``second`` and ``values`` to ``previous`` for each (value, previous, second, count)."""
+        code = reader.code
+        b = code.builder
+        values, previous, second = (self.context.buffers[name][0] for name in ("values", "previous", "second"))
+        bytes_ = ir.IntType(8).as_pointer()
+        copy = code.intrinsic("llvm.memcpy", [bytes_, bytes_, I64])
+
+        def move(target, source, count):
+            b.call(copy, [b.bitcast(target, bytes_), b.bitcast(source, bytes_), count, I1(0)])
+
+        if len(runs) <= 4:
+            for value, before, older, count in runs:
+                move(b.gep(second, [I64(older)]), b.gep(previous, [I64(before)]), I64(8 * count))
+                move(b.gep(previous, [I64(before)]), b.gep(values, [I64(value)]), I64(8 * count))
+            return
+        table = self.context.index_table(code, [number for run in runs for number in run])
+
+        def body(index):
+            first = b.mul(index, I64(4)) if isinstance(index, ir.Value) else I64(4 * index)
+            value, before, older, count = (b.load(b.gep(table, [b.add(first, I64(k))])) for k in range(4))
+            size = b.mul(count, I64(8))
+            move(b.gep(second, [older]), b.gep(previous, [before]), size)
+            move(b.gep(previous, [before]), b.gep(values, [value]), size)
+
+        code.count_loop(len(runs), body)
 
     def end_trial(self, reader, args, kwargs):
         """From here on, derivatives read the rates stored at the accepted point."""

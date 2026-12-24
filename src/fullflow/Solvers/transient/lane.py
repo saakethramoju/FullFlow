@@ -22,7 +22,7 @@ from fullflow.Engine.compiler.context import RUNTIME_ATTRIBUTES
 from fullflow.Solvers.linearization.checkpoints import _copy
 from fullflow.Solvers.state_copy import copy_state_value, field_names
 from fullflow.Engine import shared_arrays
-from fullflow.Engine.newton import SINGLE_ITERATIONS
+from fullflow.Engine.newton import DENSE_LIMIT, SINGLE_ITERATIONS
 from fullflow.System.State import State, is_state_like
 
 from .blocks import StepBlock, TrackedBlock, derived_states, record_sources, slot_value
@@ -78,6 +78,10 @@ def _ever_active(sequence, entry, time_value):
 
 class _Holder:
     """Plain attributes that compiled code keeps in slots."""
+
+
+# The most unknowns the compiled step loop takes: its matrices are dense.
+STEPPER_LIMIT = DENSE_LIMIT
 
 
 class _NoLane(Exception):
@@ -261,6 +265,10 @@ class Lane:
         self.step = step
         self.controls = self._control_layout()
         self.switches = switches
+        # Above the size of a dense matrix: the unknowns that share no row, for the matrix of a step.
+        self.step_colors = None
+        if len(compiled.unknowns) > DENSE_LIMIT:
+            self.step_colors = step._compiled_colored(cache, compiled, compiled.rows)
         self.stepper = None
         self.stepper_reason = None
         self.attempt = self.settler = None
@@ -293,7 +301,8 @@ class Lane:
                 self.stepper_reason = str(failure)
             if self.special is not None and (self.attempt is None
                                              or (self.settler is None and not self.settle_trivial)):
-                self.special, self.special_reason = None, self.attempt_reason or "no compiled consistency solve"
+                self.special, self.special_reason = None, (
+                    self.attempt_reason or self.stepper_reason or "no compiled consistency solve")
 
     def get(self, name):
         """A copy of the step loop's array ``name``."""
@@ -316,8 +325,12 @@ class Lane:
 
         compiled, layout = self.compiled, self.compiled.layout
         n, m = len(compiled.unknowns), compiled.rows
-        if n != m or n == 0 or n > DENSE_LIMIT:
-            raise _NoLane("the step matrix is not square and dense")
+        if n > STEPPER_LIMIT:
+            # Its matrices are dense. A larger system has its steps taken on the compiled rows
+            # with matrices that keep only the entries a row can have.
+            raise _NoLane(f"more than {STEPPER_LIMIT} unknowns")
+        if n != m or n == 0:
+            raise _NoLane("the step matrix is not square")
         reason = compiled.python_in_loop()
         if reason is not None:
             raise _NoLane(reason)
@@ -737,7 +750,18 @@ class Lane:
                     if abs(dt - model.dt) <= 0.3 * model.dt:
                         return model, False
                     raise NewtonFailure("the step size moved")
-                if EXACT:
+                if self.step_colors is not None:
+                    # A large system: one evaluation for each group of unknowns that share no row.
+                    try:
+                        found = self.step_colors.build(compiled.residual, x, r, lower, upper)
+                    except NewtonFailure:
+                        found = None
+                    if found is not None and compiled.residual(x) is None:
+                        found = None
+                    result = None if found is None else (r, found)
+                    calls[0] += len(self.step_colors.colors)
+                    work["residual_calls"] += len(self.step_colors.colors)
+                elif EXACT:
                     result = compiled.jacobian(x)
                 else:
                     # The differences the compiled loop takes; their evaluations count as the step's.
@@ -766,7 +790,7 @@ class Lane:
             try:
                 x, r, iterations, builds = newton_solve(
                     fun, start, rtol=rtol, lower=lower, upper=upper, model_getter=model_getter,
-                    rebuild_cost=compiled.jacobian_cost)
+                    rebuild_cost=compiled.jacobian_cost if self.step_colors is None else len(self.step_colors.colors))
             except NewtonFailure:
                 work["residual_calls"], work["newton_jacobian_builds"], engine["compiled_jacobians"] = counts
                 model, scale_step = model_before, scale_before

@@ -433,14 +433,32 @@ class State(StateValueOperations):
 
     @property
     def previous(self) -> Any:
-        """Value from the most recently accepted transient step."""
+        """Value from the most recently accepted transient step; the State's own value before the first one."""
         if self._previous is None:
-            raise ValueError(
-                f"State {self._diagnostic_name()} has no previous. "
-                "Transient history has not been initialized."
-            )
+            return self._before_history()
 
         return self._previous
+
+    def _before_history(self) -> Any:
+        """What ``previous`` is while no step was accepted yet: the value the run starts from."""
+        if self._expr is None:
+            if self._value is not None:
+                return self._value
+        else:
+            from fullflow.Engine import trace
+
+            # Read past what is followed: a value of the step before is no input of this evaluation.
+            trace._stack.append(trace._Frame())
+            try:
+                return self.value
+            except UnassignedStateError:
+                pass
+            finally:
+                trace._stack.pop()
+        raise ValueError(
+            f"State {self._diagnostic_name()} has no previous. "
+            "Transient history has not been initialized."
+        )
 
     @property
     def second_previous(self) -> Any:
