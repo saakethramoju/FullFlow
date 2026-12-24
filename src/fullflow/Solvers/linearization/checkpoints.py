@@ -39,6 +39,7 @@ _KEPT_ONCE = (deque, array.array, bytearray)
 # What a restore fills where it lies. Each keeps nothing but its items (and the default of a defaultdict).
 _FILLED = frozenset((np.ndarray, list, dict, OrderedDict, defaultdict, Counter, set, deque, array.array, bytearray))
 _FOREIGN_MODULES = ('numpy', 'scipy', 'fullplot', 'builtins')
+_SOLVER_MODULES = ('fullflow.Solvers.', 'fullflow.Engine.', 'fullflow.Exports.')
 # Values of the standard library that never change once made: kept as they are, like a number.
 _FIXED_MODULES = frozenset(('pathlib', 'pathlib_abc', 'datetime', 'decimal', '_decimal', '_pydecimal', 'fractions',
                             'uuid', 'ipaddress', 'zoneinfo', 're', 'enum'))
@@ -397,6 +398,10 @@ def captured(network, array_cache=None, lookups=True, roots=None) -> list:
                         visit(item, depth + 1)
             return
         if depth and getattr(kind, '__module__', '').startswith(_FOREIGN_MODULES):
+            return
+        if depth and getattr(kind, '__module__', '').startswith(_SOLVER_MODULES):
+            # A solver, a result or a writer that a component holds: it is not part of the model,
+            # and what it keeps changes as the solver works.
             return
         if depth and any(getattr(base, '__module__', '').split('.')[0] in _FIXED_MODULES
                          for base in kind.__mro__[:-1]):

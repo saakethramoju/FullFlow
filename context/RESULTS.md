@@ -401,7 +401,7 @@ After every call the network gets back everything the call changed, also what it
 
 Where a stretch of steps ends, at each run of plain steps and at each single step, everything the code took as fixed is checked, and a stretch that fails any of this is put back as if it had not been tried: the buffers, what the loop holds of its matrix and its last steps, what a single step did outside the buffers, and what the component changed. Python then takes that stretch and finds what changed.
 
-The step loop does without the model, and says why in the table "Evaluated in Python", where the component reads what a State held before the step or a rate of change; gives a State, or keeps for itself, what is not a number; changes, from call to call, a list, a dictionary, an array or another object that it holds or reaches (a number it keeps is carried in the buffers, whether it starts as a whole number, a truth value or a fraction); or reads what a `Sequence`, a `Sensor`, a `Lookup` or a `Map` keeps. Not seen: a large table or list, beyond what is compared after every call, that is changed and changed back within one stretch of steps.
+The step loop takes such a component as a function of numbers. It does without the model, and says why in the table "Evaluated in Python", where the component reads what a State held before the step or a rate of change; gives a State, or keeps for itself, what is not a number (a name, a function, a State, another component); changes a number that other components read from an object, a module or a class; changes, from call to call, a list, a dictionary, an array or another object, wherever in the model it is kept (a number it keeps in its own attributes is carried in the buffers, whether it starts as a whole number, a truth value or a fraction); holds what a `Sensor` keeps between steps; or reads what a `Sequence`, a `Sensor`, a `Lookup` or a `Map` keeps. Not seen: what only a module, a function or an object outside the model holds, which the solver's own steps do not put back either, and a large table or list that is changed and changed back within one stretch of steps.
 
 Measured on the private vehicle model, a flight with located switches, with one line that code cannot read put into one of its aerodynamic components (Python 3.14):
 
@@ -409,11 +409,11 @@ Measured on the private vehicle model, a flight with located switches, with one 
 | --- | --- | --- |
 | Every component compiled | 22x | 157x |
 | One component in Python, before | 1.7x | 1.9x |
-| One component in Python, now | 8.7x | 22x |
+| One component in Python, now | 7.2x | 17x |
 
-The first solves are those of a first run ever, with the code made in them. The first and the last row were measured one after the other (5.0.1: 48.1 s and 53.6 s; every component compiled: 2.15 s and 0.34 s; one in Python: 5.5 s and 2.42 s); the row between them is from the day the step loop first took such a model. What is added is that component's own time in Python, at every evaluation of the rows: the repeat takes 7 times as long as with every component compiled. Of its 2.42 s, 0.3 s is the check of everything the code took as fixed where a stretch of steps ends (a thousandth of a second each, for 4,400 values and 5 MB of tables, at 156 single steps and 56 runs of plain steps), and 0.3 s is what is looked at after each of the 20,000 calls. Its tracked values are within 1e-7 of the largest value of each track of the model with every component compiled; a repeat gives the first solve's numbers.
+The first solves are those of a first run ever, with the code made in them. The last row is from the eleventh review below, against the times of 5.0.1 and of the model with every component compiled that were measured with the tenth; the row above it is from the day the step loop first took such a model. What is added is that component's own time in Python, at every evaluation of the rows: the repeat takes 9 times as long as with every component compiled. About a sixth of it is what is checked where a stretch of steps ends (everything the code took as fixed, and the copy of what the model's components hold), and about a tenth is what is looked at after each call. Its tracked values are within 1e-7 of the largest value of each track of the model with every component compiled; a repeat gives the first solve's numbers.
 
-Tests: `tests/test_python_steps.py` (98): a model with one component in Python gives the numbers of the same model compiled, to the last digit, with and without a located switch, with every history, with `accuracy`, in a study and after `initialize()`; the time and the step size the component reads; a component that takes another way later; one that reads the step before, a rate, what is not a number, a list it appends to; numbers on a shared object in both directions; an error of the component; a number it remembers; and the cases of the ninth review below.
+Tests: `tests/test_python_steps.py` (109): a model with one component in Python gives the numbers of the same model compiled, to the last digit, with and without a located switch, with every history, with `accuracy`, in a study and after `initialize()`; the time and the step size the component reads; a component that takes another way later; one that reads the step before, a rate, what is not a number, a list it appends to; numbers on a shared object in both directions; an error of the component; a number it remembers; and the cases of the ninth review below.
 
 The ninth review looked at this loop with eleven scripts, each against the same model solved in Python. All eleven gave wrong numbers or another outcome, and all give Python's now:
 
@@ -447,6 +447,24 @@ The tenth review looked again, with eleven more scripts. Eight gave wrong number
 | Full history with `accuracy=`: the step size a component shows in its saved values | the step's, where Python shows none after a consistency solve (also with every component compiled, and before the step loop took such models) | none |
 
 Three more that the ninth review did not have were found on the way: a number the component leaves in its module, on its class or in another module that its module names (as above); an array a State is given as whole numbers on some calls and as fractions on others; and a tracked value that is a truth value at the start and a fraction later.
+
+The eleventh review brought eleven more scripts, ten with wrong numbers. They were mended by taking less into the step loop, not more: a component in Python is taken as a function of numbers, and what does more is left to the general solver, with the reason said. All give Python's numbers now, with the scripts of the two reviews before:
+
+| Case | Before | Now |
+| --- | --- | --- |
+| A function, a class, a State or a component that the component keeps as what to use from now on | put back after every call and so lost, with nothing said | the loop does without the model |
+| A number the component keeps on an object that a compiled component reads too | not put back with a step that the loop took again (tracks 2 % off), and missing at a saved time that `linearize(times=...)` goes back to | the same |
+| A call that goes beyond its trace and appends to a list on the way | the number was put back and the list was not: the entry was there twice | compared and put back however the call ends |
+| A latch on an object in a State, or on another component's object reached through a helper, a list, the module, a weak reference or a bound method | stayed tripped after a try that was not kept (tracks 5e-3 off) | everything the solver's own steps put back is compared where a stretch ends |
+| A function, a class or a State on a shared object, another name for one in the module, or what a function keeps for its arguments, changed for two steps and back | every step between was taken with the old one (tracks 41 % off) | looked at after every call |
+| A number of another component read through the dictionary of its attributes | the one from the start of the stretch (tracks 11 to 41 % off) | given before each call |
+| What a Sensor's condition keeps, read from the condition itself | the same | the loop does without the model |
+| On the general solver: a State given once for each new time | not given again when the step was begun again on a new order of the components: it kept its old value | the plain attributes go back with the States |
+| `accuracy=` with such a State | the levels of one, two and three substeps combined into one that no call gave | not combined |
+| A component that holds the solver | refused as changing what it holds, and then 15 times Python's time: every checkpoint copied the solver | the solver is not part of the model: kept in the loop |
+| Ctrl-C while llvmlite frees code that was replaced | lost in about 2 of 100 | held back until the code is freed |
+
+The eighth of these was older than the step loop for such models, and is right now on every route.
 
 Not done: a component in Python is called at every evaluation of the rows, also where the values it reads have not changed, as in most columns of a matrix. Keeping what it gave for the values it was last given would save its calls for the columns that do not reach it. Rates and the step before could be given to it from the buffers as its values are.
 
@@ -777,7 +795,7 @@ First builds by where the time goes, for the private vehicle model's own flight 
 
 A whole study on a first run ever, from the start of `initialize()` to the end of its last solve, takes 0.57 of the time before with two solves, 0.69 with five, 0.78 with ten and 0.93 with thirty. A small study of that model in four processes takes 0.83 of the time before on a first run ever and 1.02 on later runs; one flight with the step table, statistics and a file, as a whole script, 0.94 and 0.84. The examples' first solves, over four passes each: every saved value is the same as before, but for one example whose first solve sits at the line between Python and compiled code and took the other side in one pass (`28reaction_control`, see "When code is made"); the sums of the first solves moved with the machine, by as much as the examples that never run compiled code did. With llvmlite 0.44, which has not all three passes under its new pass manager, its older one runs them.
 
-Tests: `tests/test_quick.py` (34): which part gets which first build, builds taken up from the thread, no build asked for where a solve ends, a build that fails on the thread, a process without threads, a fork and an exit in the middle of a build, one process making what several want, and the cases of the ninth review below.
+Tests: `tests/test_quick.py` (39): which part gets which first build, builds taken up from the thread, no build asked for where a solve ends, a build that fails on the thread, a process without threads, a fork and an exit in the middle of a build, one process making what several want, and the cases of the ninth review below.
 
 The ninth review looked at the thread with nine scripts. None gave a wrong number; what they found, and what is so now:
 
@@ -794,6 +812,20 @@ The ninth review looked at the thread with nine scripts. None gave a wrong numbe
 | A track that holds a complex number at the steps Python takes | written from columns it was another dataset than from rows | left to the rows |
 
 The tenth review found nine more, again with no wrong number, three of them made by the mending of the ninth: a solve's own builds were put ahead of the thread with a lock held from the start of the solve to its first step, and the model's own code runs in that stretch. Two solves in two threads could then wait for each other for ever, and a fork or the end of the process in that stretch waited a minute for the thread. No lock says it now: the thread looks at how many builds of solves are under way and begins no piece while there is one, nor for three tenths of a second after. The others: a study that makes its model anew for each sample never came to its faster code, since the build was given up with the model (it is made all the same now, once, and the next model of the make starts on it); Ctrl-C at the last two lines of putting a build in place came out as a `TypeError`, and between taking a build and putting it in place lost the build for good (it stays with its function until it is in place); what a signal raised while a fork waited for the thread, other than Ctrl-C, was lost (it is raised in the thread that forked, a moment after the fork); the claim of a process that had ended and was not yet waited for by its parent, or of an earlier process with the same number, held the others up for twenty seconds (a claim says when its process began, and one that has ended holds none).
+
+The eleventh review found nine more in the same places, none with a wrong number:
+
+| Case | Before | Now |
+| --- | --- | --- |
+| A study over models of many makes | the builds of models that were gone all waited and were all made, long after the study | sixteen wait at most, the newest; the others are let go of |
+| A model made anew while the build of the one before it is under way | the thread went round with a whole processor for twenty seconds, and the build stood still | one build for one piece of code, whoever asks |
+| What a signal handler raises while a fork waits for the thread | raised later as another error of the same name, without what it held (an exit status, an error number), twice for Ctrl-C with a handler of the script's own, or not at all | the signals are held back for the wait and sent again after the fork: the handler runs once, where it can raise, also while the script waits for its child |
+| Solves in two threads with a component in Python | every model that was solved stayed in a list for good, and Ctrl-C could end the other thread's solve | no list: Ctrl-C is held back while such code runs, and raised in the main thread when it has returned |
+| Another library's hook for what Python cannot raise | forgotten, or still called after it was taken out | FullFlow has no such hook |
+| Ctrl-C right after one of three calls (a count, the garbage collector's switch) | no thorough builds, or no garbage collector, for the rest of the process | each is undone by the `finally` it stands in |
+| A study that starts a process for each sample | every process began the build and gave it up when it ended: never on thorough code | the second process that would give it up finishes it first, once |
+| A folder that may not be looked into, on Python 3.11 to 3.13 | every build on the thread failed | such a folder holds nothing |
+
 
 Still so: a script whose only solve is stopped early, just after a build was begun in the middle of it, waits for that piece of LLVM's work when it ends, 0.13 to 0.16 s in the review's script. And a model of another make whose first solve begins while the thread is in the middle of a piece of LLVM's work waits for that piece, once, since LLVM lets one thread in at a time. That is up to a second after a model as large as the review's (a chain of 300 cells in one function; 1.26 s where 0.31 s is the solve alone), and nothing for a script with one model.
 

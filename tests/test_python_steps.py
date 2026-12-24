@@ -801,9 +801,10 @@ def test_a_number_that_a_component_in_python_changes_for_a_while_is_seen(where, 
     assert 20 < int(np.sum(doubled)) < len(doubled) - 20
     assert bool(doubled[-1]) == (t_final == 1.5)
     assert close(tracks, reference, 1e-6)
-    # Python took the steps at which the gain first changed; the code made then reads the gain as
-    # it runs, and the loop went on.
-    assert code(solver).python_steps and loop(solver) is not None and code(solver).unwatched is None
+    # A number that a component in Python gives on an object the others read is a memory that
+    # steps taken on the buffers do not put back: the step loop leaves the model to the solver's
+    # own steps, and says why.
+    assert code(solver).python_steps and "changes a number (" in code(solver).unwatched
     # The module, the class and the other module end with the gain of the last point.
     assert (GAIN, Switched.gain, SETTINGS.gain) == tuple(
         (2.0 if t_final == 1.5 else 1.0) if place == where else 1.0 for place in ("module", "class", "another module"))
@@ -1498,7 +1499,7 @@ def test_a_number_left_for_code_may_become_a_fraction(where, truth):
     gains = set(np.round(reference["reading"][plenty] / force[plenty], 6).tolist())
     assert gains == ({0.0, 1.0, 2.5} if truth else {1.0, 2.0, 2.5})
     assert close(tracks, reference, 1e-6)
-    assert loop(solver) is not None and code(solver).unwatched is None
+    assert "changes a number (" in code(solver).unwatched
     assert close(general(stepped(where, truth)), reference, 1e-6)
 
 
@@ -1696,6 +1697,7 @@ def test_a_large_table_a_component_only_reads_is_compared_where_a_stretch_of_ste
 
 
 def test_ctrl_c_that_arrives_between_two_calls_of_the_component_stops_the_solve():
+    import signal
     import sys
 
     from fullflow.Engine.compiler import program
@@ -1704,11 +1706,12 @@ def test_ctrl_c_that_arrives_between_two_calls_of_the_component_stops_the_solve(
     sent = []
 
     def call(frame, event, argument):
-        # As Ctrl-C that arrived while compiled code ran: raised at the first line Python runs next.
+        # Ctrl-C that arrives while compiled code runs: Python looks at it at the first line it
+        # runs next, which is in the call back, where nothing could catch what it raised.
         if frame.f_code is target and event == "call":
             sent.append(1)
             if len(sent) == 40:
-                raise KeyboardInterrupt
+                signal.raise_signal(signal.SIGINT)
         return None
 
     network = cart(spring=Spring)
@@ -1719,7 +1722,9 @@ def test_ctrl_c_that_arrives_between_two_calls_of_the_component_stops_the_solve(
             solver.solve(dt=0.01, t_final=1.5, history="tracked", verbose=False)
     finally:
         sys.settrace(None)
-    assert len(sent) >= 40
+    # The code stopped at the next call back: the interrupt was not left waiting for the stretch to end.
+    assert 40 <= len(sent) <= 42
+    assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
     # The network is at a point the solver gave it, and the solve can be taken up again.
     _, rest = solve(network, solver=solver, t_final=1.0)
     assert rest["time"][-1] == pytest.approx(1.0)
@@ -1825,3 +1830,283 @@ def test_a_number_of_a_class_read_through_what_inherits_it_stays_the_class_s(how
     assert 20 < doubled(reference) < len(reference["x"]) - 20
     assert doubled(tracks) == doubled(reference)
     assert close(tracks, reference, 1e-6)
+
+
+# ---------------------------------------------------------------------------
+# What the step loop takes a component in Python for: a function of numbers
+# ---------------------------------------------------------------------------
+
+
+def strong_law(x):
+    return 1.5 * x
+
+
+def weak_law(x):
+    return x
+
+
+class Lawful(Spring):
+    """Keeps which law to use as a function, once the cart has been on the left."""
+
+    def evaluate_states(self):
+        random.random()
+        x, v = self.x.value, self.v.value
+        if x < 0.0:
+            self.law = strong_law
+        law = getattr(self, "law", weak_law)
+        self.force.value = self.push.value - self.stiffness.value * law(x) - self.damping.value * v * abs(v)
+
+
+def test_a_function_that_a_component_in_python_keeps_is_not_lost():
+    solver, tracks = solve(cart(spring=Lawful, event=True))
+    assert close(tracks, in_python(cart(spring=Lawful, event=True)), 1e-7)
+    # Nothing carries a function from one call on the buffers to the next: the loop says so.
+    assert "gives itself a function" in code(solver).unwatched
+
+
+class Journal(Spring):
+    """Writes each new time down once, and notes it in a number the first trace does not show."""
+
+    def evaluate_states(self):
+        random.random()
+        now = self.network.time.value
+        if now > getattr(self, "last", 0.0):
+            self.last = now
+            self.__dict__.setdefault("times", []).append(now)
+        x, v = self.x.value, self.v.value
+        self.force.value = self.push.value - self.stiffness.value * x - self.damping.value * v * abs(v)
+
+
+def test_a_call_that_goes_beyond_its_trace_leaves_nothing_behind_in_a_list():
+    network = cart(spring=Journal)
+    solver, tracks = solve(network)
+    part = next(component for component in network.component_list if component.name == "Spring")
+    reference = cart(spring=Journal)
+    assert close(tracks, in_python(reference), 1e-7)
+    other = next(component for component in reference.component_list if component.name == "Spring")
+    # Each time once, as in Python: the first call on the buffers wrote one down and was not kept.
+    assert part.times == other.times and len(part.times) == len(set(part.times))
+
+
+class Latch:
+    def __init__(self):
+        self.tripped = False
+
+
+WIDE = {}
+
+
+class Tripwire(Spring):
+    """Trips a latch on an object that belongs to the meter, and reaches it through the module."""
+
+    def evaluate_states(self):
+        random.random()
+        x, v = self.x.value, self.v.value
+        latch = WIDE["meter"].latch
+        if x < -0.0501:
+            latch.tripped = True
+        self.force.value = (self.push.value + (3.0 if latch.tripped else 0.0) - self.stiffness.value * x
+                            - self.damping.value * v * abs(v))
+
+
+def tripwire():
+    network = cart(spring=Tripwire, event=True)
+    meter = next(component for component in network.component_list if component.name == "Meter")
+    meter.latch = Latch()
+    WIDE["meter"] = meter
+    return network
+
+
+def test_what_a_component_in_python_changes_on_another_ones_object_is_put_back_with_a_step():
+    solver, tracks = solve(tripwire())
+    # The latch trips in a step that is not kept. The solver's own steps put it back: so does the loop.
+    assert close(tracks, in_python(tripwire()), 1e-7)
+    assert "changes, from one call to the next" in code(solver).unwatched
+
+
+class Rack:
+    def __init__(self):
+        self.law = weak_law
+
+
+def double_law(x):
+    return 2.0 * x
+
+
+class Chooser(Spring):
+    """Gives the shelf another law for the steps in which the cart is near the middle."""
+
+    def evaluate_states(self):
+        random.random()
+        x, v = self.x.value, self.v.value
+        self.shelf.law = double_law if abs(x) < 0.012 else weak_law
+        self.force.value = self.push.value - self.stiffness.value * x - self.damping.value * v * abs(v)
+
+
+class Applied(Component):
+    """Compiled: reads the law to use from the shelf."""
+
+    def __init__(self, name, network, force, reading=None):
+        self.setup()
+
+    def evaluate_states(self):
+        self.reading.value = self.shelf.law(self.force.value)
+
+
+def choosing():
+    shelf = Rack()
+    network = cart(spring=Chooser, event=True)
+    part = next(component for component in network.component_list if component.name == "Spring")
+    reader = Applied("Applied", network, force=part.force)
+    # The one object, held by both as it is.
+    part.shelf = reader.shelf = shelf
+    network.track("reading", reader.reading)
+    return network
+
+
+def test_a_function_swapped_for_two_steps_is_seen():
+    solver, tracks = solve(choosing())
+    reference = in_python(choosing())
+    doubled = np.abs(reference["reading"] - 2.0 * reference["force"]) < 1e-9 * (1.0 + np.abs(reference["force"]))
+    # The law is the other one for a few rows at each passage, and back before a stretch of steps ends.
+    assert 0 < int(np.sum(doubled)) < 12
+    assert close(tracks, reference, 1e-6)
+
+
+class Speedometer(Component):
+    """Compiled: leaves the speed in a plain attribute."""
+
+    def __init__(self, name, network, v):
+        self.speed = 0.0
+        self.setup()
+
+    def evaluate_states(self):
+        self.speed = abs(self.v.value)
+
+
+class Peeking(Spring):
+    """Reads the gauge's speed through the dictionary of its attributes, which nothing follows."""
+
+    def __init__(self, name, network, x, v, push, stiffness, damping, force=None, gauge=None):
+        self.setup()
+
+    def evaluate_states(self):
+        random.random()
+        x, v = self.x.value, self.v.value
+        speed = vars(self.gauge)["speed"]
+        self.force.value = self.push.value - self.stiffness.value * x - self.damping.value * v * speed
+
+
+def peeking(event):
+    network = Network("Cart")
+    x, v, push = State(0.3), State(0.0), State(0.0)
+    if event:
+        Sequence("Push", network, target=push, inputs=[x, push], event=True, function=pushed)
+    else:
+        Sequence("Push", network, target=push, times=[0.0, 0.4, 0.9], values=[0.0, 5.0, -2.0])
+    gauge = Speedometer("Speedometer", network, v=v)
+    part = Peeking("Spring", network, x=x, v=v, push=push, stiffness=State(40.0), damping=State(0.8), gauge=gauge)
+    Cart("Cart", network, x=x, v=v, force=part.force, mass=State(2.0))
+    for name, value in (("x", x), ("v", v), ("force", part.force)):
+        network.track(name, value)
+    return network
+
+
+@pytest.mark.parametrize("event", [False, True])
+def test_a_number_read_past_what_is_followed_is_the_one_of_the_step(event):
+    solver, tracks = solve(peeking(event))
+    assert code(solver).python_steps and loop(solver) is not None and code(solver).unwatched is None
+    assert close(tracks, in_python(peeking(event)), 1e-7)
+
+
+class Stepwise(Spring):
+    """A filter moved on once for each new time, its level given to a State in that branch only."""
+
+    def __init__(self, name, network, x, v, push, stiffness, damping, force=None, level=None, old=False):
+        self.setup()
+        self.last = 0.0
+        self.kept = 0.3
+        self.seen = 0.3
+
+    def evaluate_states(self):
+        random.random()
+        now = self.network.time.value
+        if now > self.last:
+            # Moved on with the x of the last call at the time before, which is a solved one.
+            self.last = now
+            self.kept = 0.9 * self.kept + 0.1 * self.seen
+            self.level.value = self.kept
+        x, v = self.x.value, self.v.value
+        self.seen = x
+        before = self.x.previous if self.old.value and now > 0.0 else 0.0
+        self.force.value = self.push.value - self.stiffness.value * x - self.damping.value * v * abs(v) + 0.0 * before
+
+
+def stepwise(old):
+    level = State(0.3)
+    network = cart(spring=Stepwise, level=level, old=old)
+    network.track("level", level)
+    return network
+
+
+@pytest.mark.parametrize("old", [False, True])
+def test_a_state_given_once_for_each_new_time_holds_what_it_was_given(old):
+    # With ``old`` the component also reads what a State held a step ago: the loop leaves the
+    # model to the solver's own steps, which begin a step again where the order of the
+    # components changed under it, from what the components held when it began.
+    solver, tracks = solve(stepwise(old))
+    reference = in_python(stepwise(old))
+    assert float(np.max(np.abs(reference["level"] - 0.3))) > 1e-3
+    assert close(tracks, reference, 1e-7)
+    assert close(general(stepwise(old)), reference, 1e-7)
+
+
+def test_accuracy_leaves_a_state_as_the_component_in_python_gave_it():
+    solver, tracks = solve(stepwise(False), t_final=0.3, accuracy=1e-6)
+    reference = in_python(stepwise(False), t_final=0.3, accuracy=1e-6)
+    # Not the levels of one, two and three substeps combined into one that no call gave.
+    assert float(np.max(np.abs(tracks["level"][2:] - reference["level"][2:]))) <= 1e-9
+
+
+class Keeping(Spring):
+    """Only holds the solver, as to ask it for its statistics when the run is over."""
+
+
+def test_a_component_that_holds_the_solver_stays_in_the_step_loop():
+    network = cart(spring=Keeping, event=True)
+    part = next(component for component in network.component_list if component.name == "Spring")
+    solver = Transient(network)
+    part.solver = solver
+    solver, tracks = solve(network, solver=solver)
+    assert loop(solver) is not None and code(solver).unwatched is None
+    assert close(tracks, in_python(cart(spring=Keeping, event=True)), 1e-7)
+
+
+class Listed(Spring):
+    """Trips a latch that lies in a list that a State holds."""
+
+    def __init__(self, name, network, x, v, push, stiffness, damping, force=None, memo=None):
+        self.setup()
+
+    def evaluate_states(self):
+        random.random()
+        x, v = self.x.value, self.v.value
+        latch = self.memo.value[0]
+        if x < -0.0501:
+            latch.tripped = True
+        self.force.value = (self.push.value + (3.0 if latch.tripped else 0.0) - self.stiffness.value * x
+                            - self.damping.value * v * abs(v))
+
+
+def listed():
+    network = cart(spring=Listed, event=True)
+    part = next(component for component in network.component_list if component.name == "Spring")
+    part.memo.value = [Latch()]
+    return network
+
+
+def test_an_object_in_a_list_that_a_state_holds_is_put_back_with_a_step():
+    solver, tracks = solve(listed())
+    # The copy of the list holds a copy of the object, as the solver's own copy of a State does.
+    assert close(tracks, in_python(listed()), 1e-7)
+    assert "changes, from one call to the next" in code(solver).unwatched

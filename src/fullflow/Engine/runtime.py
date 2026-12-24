@@ -190,18 +190,21 @@ def building():
     took about a fifth of the time.
     """
     held = gc.isenabled()
-    gc.disable()
     # What a solve waits for goes ahead of the builds made on a thread of their own, from the
     # first of it to the last: none of their pieces is begun meanwhile, so that such a build
     # is waited for once at most, for the piece of work it is at.
     jit = sys.modules.get("fullflow.Engine.compiler.jit")
     front = jit.in_front() if jit is not None else None
-    if front is not None:
-        front.__enter__()
+    entered = False
     try:
+        # Switched off inside the ``try``: an interrupt after any line here still switches it on again.
+        gc.disable()
+        if front is not None:
+            front.__enter__()
+            entered = True
         yield
     finally:
-        if front is not None:
+        if entered:
             front.__exit__(None, None, None)
         if held:
             gc.enable()

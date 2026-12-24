@@ -1691,6 +1691,17 @@ class TransientStepSolve:
             return None
         accepted_snapshot = cache.snapshot_mutable_states()
         accepted_time = float(self.network.time.value)
+        # What the components keep in plain attributes, where compiled rows call some of them in
+        # Python: a step that is begun again on other code, or handed on, starts from what they
+        # held, as it does from what the States held.
+        entry = cache.__dict__.get("_compiled_transient")
+        program = entry[1] if entry is not None else None
+        kept = None
+        if program is not None and program.python_steps:
+            # A Lookup keeps what goes with its result, and is brought back with it.
+            parts = [component for index in program.python_steps for component in program._step_components(index)
+                     if not hasattr(type(component), "_result_moved")]
+            kept = captured(self.network, roots=parts) if parts else None
         started = time.perf_counter()
         handed_over = False
         tried, handed = False, 0
@@ -1816,6 +1827,8 @@ class TransientStepSolve:
                 changed = retrace(cache, points)
                 cache.clear_sequence_command_pending()
                 restore_states(cache, accepted_snapshot)
+                if kept is not None:
+                    put_back(kept)
                 self.network.time.value = accepted_time
                 handed_over = True
                 if changed:
@@ -1849,6 +1862,8 @@ class TransientStepSolve:
             self._engine_jacobian = None
             cache.clear_sequence_command_pending()
             restore_states(cache, accepted_snapshot)
+            if kept is not None:
+                put_back(kept)
             self.network.time.value = accepted_time
             raise
         finally:

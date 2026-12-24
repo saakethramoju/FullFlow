@@ -99,7 +99,11 @@ def _begin(where):
 def has(key):
     """Whether code is saved as ``key``."""
     where = folder()
-    return where is not None and (where / key[:2] / key).is_file()
+    try:
+        return where is not None and (where / key[:2] / key).is_file()
+    except OSError:
+        # A folder that may not be looked into holds nothing for this process.
+        return False
 
 
 def claim(key):

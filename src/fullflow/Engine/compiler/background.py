@@ -21,6 +21,8 @@ import threading
 import time
 import weakref
 
+from fullflow.Engine import interrupts
+
 from . import cache, jit
 
 _waiting = threading.Condition()
@@ -30,24 +32,24 @@ _thread = None
 _busy = False       # whether the thread is at work
 _halted = False     # the thread is to end after the piece it is at: a fork is about to happen
 _stopped = False    # Python exits: nothing more is built
-_interrupted = None     # what stopped the wait for the thread before a fork, to go on its way after it
+_arrived = []       # the signals that arrived while a fork waited for the thread, to be sent again after it
 # Seconds between two looks into the folder for code that another process is making,
 _LOOK = 0.2
 # and the longest Python waits, when it exits or forks, for LLVM to finish the piece it is at.
 _PATIENCE = 60.0
-# How many builds wait at most whose model is gone; see ``_Job.wanted``.
-_LEFT_BEHIND = 4
+# How many builds wait at most whose model is gone: those of a model or two; see ``_Job.wanted``.
+_LEFT_BEHIND = 16
 
 
 class _Job:
-    """The thorough build one compiled function asked for."""
+    """The thorough build of one piece of code, for every compiled function that asked for it."""
 
-    __slots__ = ("asker", "name", "text", "names", "library", "pieces", "claimed", "waits")
+    __slots__ = ("askers", "name", "text", "names", "library", "pieces", "claimed", "waits", "left")
 
     def __init__(self, function):
         library = function.library
-        # The function is not kept alive by its build: a model that is gone needs none.
-        self.asker = weakref.ref(function)
+        # A function is not kept alive by its build: a model that is gone needs none.
+        self.askers = [weakref.ref(function)]
         self.name = library.name
         self.text = library.text
         self.names = function.names()
@@ -56,30 +58,57 @@ class _Job:
         self.claimed = False
         # Whether another process was found to be making the same code at the last look.
         self.waits = False
+        # Whether a process ended before with this build begun and not made; see ``_at_exit``.
+        self.left = None
+
+    def there(self) -> list:
+        """The functions that asked and are still there."""
+        return [function for function in (asker() for asker in self.askers) if function is not None]
 
     def wanted(self) -> bool:
         """Whether the build is still to be made.
 
-        Not where whoever asked has its thorough build from elsewhere. Where the
-        model that asked is gone, the build is made all the same, for the next
-        model of the same make and the next run of the script, which take it
+        Not where everyone who asked has a thorough build from elsewhere. Where
+        the models that asked are gone, the build is made all the same, for the
+        next model of the same make and the next run of the script, which take it
         from where it is kept: a study that makes its model anew for each sample
-        would otherwise never come to its faster code. It is made once, and only
-        a few such builds wait at a time.
+        would otherwise never come to its faster code. Only a few such builds
+        wait at a time (``_few``).
         """
-        function = self.asker()
-        if function is not None:
-            return not function.library.thorough
+        there = self.there()
+        if there:
+            return any(not function.library.thorough for function in there)
         if self.pieces is not None:
             # Begun: what is left of it is less than what went into it.
             return True
-        if cache.has(self.name) or self.name in jit._recent:
-            return False
-        jobs = list(_jobs)
-        behind = [job for job in jobs if job.asker() is None and job.pieces is None]
-        if self in behind and behind.index(self) >= _LEFT_BEHIND:
-            return False
-        return not any(job is not self and job.name == self.name for job in jobs)
+        return not (cache.has(self.name) or self.name in jit._recent)
+
+
+def _few() -> None:
+    """Take out the oldest builds that nobody waits for, beyond a few; called with ``_waiting`` held.
+
+    Those that were not begun go first. What a begun one holds of LLVM's is left
+    for the thread to clear away.
+    """
+    behind = [job for job in _jobs if not job.there()]
+    extra = len(behind) - _LEFT_BEHIND
+    if extra <= 0:
+        return
+    for job in sorted(behind, key=lambda job: job.pieces is not None)[:extra]:
+        _jobs.remove(job)
+        if job.claimed:
+            job.claimed = False
+            cache.release(job.name)
+        if job.pieces is not None:
+            _let_go.extend((job.pieces, job.library))
+        job.library = job.pieces = None
+
+
+def tidy() -> None:
+    """Let go of builds that only models that are gone asked for, beyond a few."""
+    with _waiting:
+        if _jobs:
+            _few()
 
 
 def ask(function) -> bool:
@@ -91,9 +120,18 @@ def ask(function) -> bool:
         if _stopped:
             return False
         function.ready = None
-        _jobs.append(_Job(function))
+        name = function.library.name
+        job = next((other for other in _jobs if other.name == name), None)
+        if job is not None:
+            # The same code as a build that waits or is under way: that build is for this one too.
+            job.askers.append(weakref.ref(function))
+        else:
+            job = _Job(function)
+            _jobs.append(job)
+        _few()
         if not _start():
-            _jobs.pop()
+            if job in _jobs and len(job.askers) == 1:
+                _jobs.remove(job)
             return False
     return True
 
@@ -152,9 +190,12 @@ def _work():
             _busy = False
             _waiting.notify_all()
             job = None
+            _few()
             if _jobs and not (_halted or _stopped):
-                # A model that is there goes before one that is gone.
-                job = next((other for other in _jobs if other.asker() is not None), _jobs[0])
+                # A build that waits for no other process goes first, and among those one whose
+                # model is there goes before one whose model is gone.
+                free = [other for other in _jobs if not other.waits] or _jobs
+                job = next((other for other in free if other.there()), free[0])
                 _busy = True
             elif _thread is threading.current_thread():
                 # Nothing to do, or nothing may be done now: the thread ends, and another is started
@@ -164,12 +205,12 @@ def _work():
         del unused
         if job is None:
             return
-        if not job.wanted():
-            # Its model is gone, or has its thorough build from elsewhere.
-            _finish(job, None)
-            continue
         made = None
         try:
+            if not job.wanted():
+                # Its models are gone, or have their thorough builds from elsewhere.
+                _finish(job, None)
+                continue
             if job.pieces is None:
                 if not cache.has(job.name):
                     job.claimed = cache.claim(job.name)
@@ -216,15 +257,22 @@ def _finish(job, made) -> None:
     with _waiting:
         if job in _jobs:
             _jobs.remove(job)
-        function = job.asker()
-        if function is not None and made is not None and not function.library.thorough:
-            function.ready = made
+        if made is not None:
+            for function in job.there():
+                if not function.library.thorough:
+                    function.ready = made
     job.library = job.pieces = None
 
 
 def _end(stop) -> None:
-    """Let the thread finish the piece of work it is at, and end."""
-    global _halted, _stopped, _interrupted
+    """Let the thread finish the piece of work it is at, and end.
+
+    A fork or an exit in the middle of LLVM's work would leave what LLVM held
+    locked for ever, so the wait is not cut short: the signals that Python
+    handles are held back for it, and those that arrived are noted in
+    ``_arrived``, to be sent again when their handlers can raise.
+    """
+    global _halted, _stopped
     with _waiting:
         _halted = True
         _stopped = _stopped or stop
@@ -232,17 +280,20 @@ def _end(stop) -> None:
         _waiting.notify_all()
     if thread is None or thread is threading.current_thread():
         return
-    until = time.monotonic() + _PATIENCE
-    while thread.is_alive():
-        left = until - time.monotonic()
-        if left <= 0.0:
-            break
-        try:
-            thread.join(min(left, 0.25))
-        except BaseException as error:  # noqa: BLE001
-            # Ctrl-C, or what a signal raises: the wait goes on, since a fork or an exit in the
-            # middle of LLVM's work would leave what LLVM held locked for ever. It goes on its way after.
-            _interrupted = error
+    scope = object()
+    try:
+        interrupts.hold_all(scope)
+        until = time.monotonic() + _PATIENCE
+        while thread.is_alive():
+            left = until - time.monotonic()
+            if left <= 0.0:
+                break
+            try:
+                thread.join(min(left, 0.25))
+            except BaseException:  # noqa: BLE001 - what another thread raised in this one: the wait goes on
+                pass
+    finally:
+        _arrived.extend(interrupts.release_all(scope))
     _gone(thread)
 
 
@@ -260,16 +311,37 @@ def _gone(thread) -> None:
 
 
 def _at_exit():
-    global _interrupted
+    with _waiting:
+        begun = [job for job in _jobs if job.pieces is not None and job.wanted()]
+    for job in begun:
+        if job.left is None:
+            job.left = bool((cache.note(_left(job)) or {}).get("left"))
+    again = [job for job in begun if job.left]
+    if again and not _stopped:
+        # These were begun and not made by a process that ended before this one, as by each
+        # sample of a study that starts a process for a sample. Left again, they would never be
+        # made: this once, Python waits for them, and every later process starts on them.
+        until = time.monotonic() + _PATIENCE
+        with _waiting:
+            while any(job in _jobs for job in again) and time.monotonic() < until \
+                    and _thread is not None and _thread.is_alive():
+                _waiting.wait(0.05)
     _end(True)
     # What was claimed and is not made is for another process to make.
     for job in list(_jobs):
+        if job.pieces is not None and not job.left:
+            cache.keep_note(_left(job), {"left": True})
         if job.claimed:
             job.claimed = False
             cache.release(job.name)
-    error, _interrupted = _interrupted, None
-    if error is not None:
-        raise error
+    arrived, _arrived[:] = _arrived[:], []
+    for number in arrived:
+        interrupts.again(number)
+
+
+def _left(job) -> str:
+    """The name of the note that says a process ended with the build of ``job`` begun."""
+    return f"{job.name[:40]}-left"
 
 
 def _before_fork():
@@ -279,62 +351,36 @@ def _before_fork():
 
 
 def _after_fork():
-    global _halted, _interrupted
+    global _halted
     with _waiting:
         _halted = False
         if _jobs and not _stopped:
             _start()
-    error, _interrupted = _interrupted, None
-    if error is not None:
-        # Ctrl-C, or what a signal raised, arrived while the fork waited for the thread. Python
-        # only prints what a step of a fork raises, so it is given to the thread that forked a
-        # moment after the fork is over.
+    arrived, _arrived[:] = _arrived[:], []
+    for number in arrived:
+        # A signal that arrived while the fork waited for the thread. Python only prints what a
+        # step of a fork raises, so it is sent again a moment after the fork is over: its handler
+        # then runs once, where it can raise, also while the script waits for its child.
         try:
-            later = threading.Timer(0.01, _give, [threading.get_ident(), error])
+            later = threading.Timer(0.01, interrupts.again, [number])
             later.daemon = True
             later.start()
         except RuntimeError:
-            raise error from None
-
-
-def _give(thread, error) -> None:
-    """Raise ``error`` in the thread with the number ``thread``, as what interrupted it would have."""
-    if isinstance(error, KeyboardInterrupt) and thread == threading.main_thread().ident:
-        import _thread as threads
-
-        threads.interrupt_main()
-        return
-    import ctypes
-
-    kind = type(error)
-
-    def as_it_was(self, *arguments):
-        self.args = error.args
-        self.__dict__.update(getattr(error, "__dict__", {}))
-
-    try:
-        # Python raises a kind of error in another thread, not an error: one of the same
-        # kind, by the same name, that takes what the first one held.
-        again = type(kind.__name__, (kind,), {"__init__": as_it_was, "__module__": kind.__module__,
-                                              "__qualname__": kind.__qualname__})
-        again()
-    except Exception:
-        again = kind
-    ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(thread), ctypes.py_object(again))
+            interrupts.again(number)
 
 
 def _in_child():
     """A forked child has no thread of builds: it asks again for what it needs."""
-    global _waiting, _thread, _busy, _halted, _interrupted
+    global _waiting, _thread, _busy, _halted
     _waiting = threading.Condition()
     _thread = None
     _busy = _halted = False
-    _interrupted = None
+    del _arrived[:]
     # The builds, and the claims on them, are the parent's.
     del _jobs[:]
     del _let_go[:]
     cache._mine.clear()
-    jit._sessions, jit._back_until = 0, 0.0
+    jit._sessions, jit._back_until = set(), 0.0
 
 
 atexit.register(_at_exit)

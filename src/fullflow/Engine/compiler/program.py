@@ -16,6 +16,7 @@ from contextlib import contextmanager
 
 import numpy as np
 
+from fullflow.Engine import interrupts
 from fullflow.Engine import trace as tracing
 from fullflow.Solvers.linearization import checkpoints
 from fullflow.System.Component import Component
@@ -91,49 +92,6 @@ class CompileFailure(Exception):
 
 class _Missed(Exception):
     """A step in Python did not keep to what its trace showed, while the buffers were ahead of the network."""
-
-
-# The compiled programs whose code is running now and can call back into Python, the innermost last.
-_calling = []
-# What stood in ``sys.unraisablehook`` before ``_unraisable`` was put there.
-_before = None
-_inside = False
-
-
-def _unraisable(unraisable):
-    """Keep an interrupt that Python could not raise where compiled code called back into it.
-
-    Ctrl-C that arrives while compiled code runs is raised at the first line
-    Python runs next, which is the first line of the call back. Nothing can
-    catch it there, and the code that called takes no error: Python would print
-    it and go on. It is kept, and raised when the compiled code has returned.
-    """
-    global _inside
-    error = unraisable.exc_value
-    frame = getattr(unraisable.exc_traceback, "tb_frame", None)
-    if _calling and error is not None and getattr(frame, "f_code", None) is CompiledTransient._run_python_step.__code__:
-        compiled = _calling[-1]
-        compiled.python_error = error
-        if compiled._stopped is None and not isinstance(error, Exception):
-            compiled._stopped = error
-        return
-    before = _before if _before is not None and _before is not _unraisable else sys.__unraisablehook__
-    if _inside:
-        # Another hook, put in front of this one, passed it on to the one it had found: this one.
-        before = sys.__unraisablehook__
-    _inside = True
-    try:
-        before(unraisable)
-    finally:
-        _inside = False
-
-
-def _watch_unraisable():
-    """See that ``_unraisable`` is asked about what Python cannot raise."""
-    global _before
-    if sys.unraisablehook is not _unraisable:
-        _before = sys.unraisablehook
-        sys.unraisablehook = _unraisable
 
 
 class ScheduleMissed(Exception):
@@ -640,6 +598,9 @@ class CompiledTransient:
         to wait, when it ends, for a build it has no more use for.
         """
         self._look(None if ending else _SOON if self._again else _WITHIN, None if self._again else left)
+        if ending:
+            # Builds that only models that are gone still wait for are let go of, beyond a few.
+            background.tidy()
 
     def _look(self, share, left=None):
         """Count what the first builds lost since the last call, and take up their thorough builds.
@@ -752,11 +713,18 @@ class CompiledTransient:
         """
         if not self._moving and not self._replaced:
             return
+        # Ctrl-C waits until the old code is thrown away: an interrupt cannot leave the function
+        # in which llvmlite frees it, and would be lost there.
+        scope = object()
         try:
-            self._move()
-        except BaseException:
-            self._move()
-            raise
+            interrupts.hold(scope)
+            try:
+                self._move()
+            except BaseException:
+                self._move()
+                raise
+        finally:
+            interrupts.release(scope)
 
     def _move(self):
         moving = self._moving
@@ -876,12 +844,14 @@ class CompiledTransient:
 
     def _call(self, function):
         """The status ``function`` stops with."""
-        back = bool(self.python_steps or self.layout.outside_list)
+        if not (self.python_steps or self.layout.outside_list):
+            return self._timed_call(function)
+        # Code that calls back into Python. Ctrl-C that arrives while it runs would be raised at
+        # the first line of the call back, where nothing can catch it and the code that called
+        # takes no error: it is held back, the next call back stops the code, and the handler
+        # is given the interrupt when the code has returned.
         try:
-            if back:
-                # Code that calls back into Python: an interrupt met there is kept; see ``_unraisable``.
-                _watch_unraisable()
-                _calling.append(self)
+            interrupts.hold(self)
             if self.python_steps and (function.kind == "loop" or (function.kind == "rows" and self._adrift())):
                 # A step loop takes its steps on the buffers, and rows asked for at another time
                 # than the network's are part of such steps: the buffers are ahead of the network,
@@ -890,8 +860,7 @@ class CompiledTransient:
             else:
                 status = self._timed_call(function)
         finally:
-            if back and _calling and _calling[-1] is self:
-                _calling.pop()
+            interrupts.release(self)
         if self._stopped is not None:
             self._go_on()
         return status
@@ -1458,13 +1427,18 @@ class CompiledTransient:
     def _run_python_step(self, index, address):
         """Run step ``index`` in Python for the compiled code that called; 1 where it ran, 0 where it did not.
 
-        The code that called takes no error. Where one leaves this function all
-        the same, as an interrupt does that arrives before its first line, the
-        code is given 0, and ``_unraisable`` keeps the error.
+        The code that called takes no error. Ctrl-C is held back while it runs
+        (``_call``): once one has arrived, no further step is run, so that the
+        code stops and the interrupt is given.
         """
-        self._in_python += 1
+        entered = False
         began = time.perf_counter()
         try:
+            self._in_python += 1
+            entered = True
+            if interrupts.arrived and interrupts.held(self):
+                self.python_error = KeyboardInterrupt()
+                return 0
             if index >= outside.FIRST:
                 number, row = divmod(index - outside.FIRST, outside.ROWS)
                 self.layout.outside_list[number].fill(self.layout, self.buffers, row)
@@ -1483,7 +1457,8 @@ class CompiledTransient:
             self.python_error = self._stopped = error
             return 0
         finally:
-            self._in_python -= 1
+            if entered:
+                self._in_python -= 1
             self._python_seconds += time.perf_counter() - began
 
     def _python_inputs(self, index):
@@ -1591,6 +1566,9 @@ class CompiledTransient:
             component = components[0]
             if trace.rate_reads.get(id(component)):
                 return f"{component.name} runs in Python and reads a rate of change"
+            if self._holds_condition(component, SensorCondition):
+                # Read from the object itself, past everything that is followed.
+                return f"{component.name} runs in Python and holds what a Sensor keeps between steps"
             numbers = {(id(slot.owner), slot.name) for slot in self.python_io[index][1]}
             if any(key not in numbers for key in self.python_writes[index]):
                 # The loop keeps numbers: what every State held at the step before, what a full
@@ -1615,6 +1593,28 @@ class CompiledTransient:
             return "the components cannot be put in one fixed order"
         return None
 
+    def _holds_condition(self, component, kind) -> bool:
+        """Whether ``component`` holds an object of ``kind``; asked at every step, and looked up once for each make of it."""
+        known = self.__dict__.setdefault("_condition_holders", {})
+        found = known.get(id(component))
+        count = len(vars(component))
+        if found is None or found[0] != count:
+            found = known[id(component)] = (count, any(isinstance(held, kind) for held in self._holds(component)))
+        return found[1]
+
+    @staticmethod
+    def _holds(component):
+        """What ``component`` holds in its attributes, and in the lists, tuples and dictionaries among them."""
+        found = []
+        for value in list(vars(component).values()):
+            if isinstance(value, dict):
+                found.extend(value.values())
+            elif isinstance(value, (list, tuple, set, frozenset, collections.deque)):
+                found.extend(value)
+            else:
+                found.append(value)
+        return found
+
     def kept_fixed(self):
         """Whether a stretch of steps on the buffers can be kept, as far as the steps in Python go.
 
@@ -1628,7 +1628,7 @@ class CompiledTransient:
         if not self.python_steps:
             return True
         held = self._held
-        return self.assumptions_hold(True) and (held is None or self._as_held(held[1]))
+        return self.assumptions_hold(True) and (held is None or (self._as_held(held[1]) and self._as_held(held[3])))
 
     def synced(self):
         """The buffers were given what the network holds, or the network what they hold.
@@ -1650,12 +1650,30 @@ class CompiledTransient:
         Looked at are what the component holds itself, what another component
         holds that it holds, and what a State holds that it reads and that is
         not a number. What is small is compared after every call of the
-        component, the rest where a stretch of steps ends (``kept_fixed``).
+        component, the rest where a stretch of steps ends (``kept_fixed``), and
+        with it, as the last of the four, everything else that the solver's own
+        steps put back: what the other components hold and what any State holds
+        that is not a number. A component reaches those through a module, a
+        function or an object that is not followed.
         The numbers a component gives itself are not among what changes: the
         buffers hold them, and each call leaves the component as it found it.
         """
         from fullflow.Solvers.linearization.checkpoints import _copy, captured
-        from fullflow.Solvers.state_copy import _SCALAR_TYPES
+        from fullflow.Solvers.state_copy import _SCALAR_TYPES, copy_state_value
+
+        def kept(value):
+            """A copy of what a State holds: an object of the model's own as the solver's own steps copy it."""
+            copied = _copy(value)
+            if copied is value:
+                # What cannot change is kept as it is; an object of the model's own is copied.
+                if isinstance(getattr(value, "__dict__", None), dict) \
+                        and not isinstance(value, (type, types.ModuleType, types.FunctionType)):
+                    return copy_state_value(value)
+                return value
+            if type(value) is np.ndarray and not value.dtype.hasobject:
+                return copied
+            # A list or a dictionary, with copies of the objects in it.
+            return copy_state_value(value)
         from fullflow.System.Component import Component
         from fullflow.System.State import State
         from .context import RUNTIME_ATTRIBUTES
@@ -1697,9 +1715,28 @@ class CompiledTransient:
             for state in states.values():
                 if (id(state), "_value") not in slots:
                     value = state._value
-                    entries.append((state, {"_value": value if type(value) in _SCALAR_TYPES else _copy(value)}))
+                    entries.append((state, {"_value": value if type(value) in _SCALAR_TYPES else kept(value)}))
+            reached = {id(holder) for holder, _ in entries}
+            # Large arrays that are as they were at the last copy are not copied again.
+            arrays = (self.__dict__.get("_beyond_arrays") or {}, {})
+            network = getattr(self.cache, "network", None)
+            # The model's own components: a Sequence, a Sensor, a Lookup or a Map keeps what the
+            # solver itself changes as it goes.
+            others = [component for component in getattr(network, "component_list", ())
+                      if id(component) not in seen and not type(component).__module__.startswith("fullflow.")]
+            beyond = [(holder, {name: value for name, value in attributes.items()
+                                if (id(holder), name) not in slots and name not in RUNTIME_ATTRIBUTES})
+                      for holder, attributes in captured(network, arrays, roots=others)
+                      if id(holder) not in reached]
+            self._beyond_arrays = arrays[1]
+            for state in getattr(self.cache, "all_state_refs", None) or ():
+                if id(state) not in reached and (id(state), "_value") not in slots and state._expr is None:
+                    value = state._value
+                    if type(value) not in _SCALAR_TYPES and type(value) is not np.ndarray:
+                        beyond.append((state, {"_value": kept(value)}))
+            beyond = [(holder, attributes) for holder, attributes in beyond if attributes]
         except Exception:
-            entries = []
+            entries, beyond = [], []
             if self.unwatched is None:
                 self.unwatched = "a component that runs in Python holds what cannot be copied"
         small, large, room = [], [], _SMALL
@@ -1717,7 +1754,8 @@ class CompiledTransient:
             if far:
                 large.append((holder, far))
         # The small ones once more in a row, as they are gone through after every call.
-        return small, large, [(holder, name, value) for holder, attributes in small for name, value in attributes.items()]
+        return (small, large, [(holder, name, value) for holder, attributes in small for name, value in attributes.items()],
+                beyond, [(component, frozenset(vars(component))) for component in roots[:len(set(map(id, steps)))]])
 
     def _as_held(self, entries) -> bool:
         """Whether the steps in Python hold what ``entries`` has of them; what they do not is put back.
@@ -1741,7 +1779,7 @@ class CompiledTransient:
             return True
         held = self._held
         try:
-            checkpoints.put_back(entries if held is None else held[0] + held[1])
+            checkpoints.put_back(entries if held is None else held[0] + held[1] + held[3])
         except Exception:
             pass
         if self.unwatched is None:
@@ -1796,11 +1834,24 @@ class CompiledTransient:
                 return True
             if isinstance(owner, types.ModuleType):
                 return of_the_model(owner.__name__)
-            if isinstance(owner, type):
+            if isinstance(owner, (type, types.FunctionType)):
                 return of_the_model(getattr(owner, "__module__", None) or "")
             if isinstance(owner, _PROGRAM):
                 return False
             return of_the_model(type(owner).__module__ or "")
+
+        def chosen(owner, guard):
+            """Whether a function, a class or a State is kept under this name as a choice.
+
+            A module and a class hold what they are made of under its own name.
+            Under another name, and on any other object, it is what the model
+            is to use, which a step in Python may change.
+            """
+            if isinstance(guard.value, types.ModuleType):
+                return False
+            if type(owner) is _Namespace or isinstance(owner, (types.ModuleType, type)):
+                return getattr(guard.value, "__name__", None) != guard.name
+            return True
 
         def data(value):
             """Whether ``value`` is something a model works with, not what it is made of."""
@@ -1822,13 +1873,18 @@ class CompiledTransient:
                 seen.add(key)
                 if not near(inner):
                     continue
+                if isinstance(inner, types.FunctionType):
+                    # What a function keeps for the arguments it is not given.
+                    if guard.name in ("__defaults__", "__kwdefaults__") and guard.value is not None and not wrapped:
+                        groups.setdefault(id(source), (source, False, []))[2].append(guard)
+                    continue
                 if guard.digest is not None:
                     # A list or a dictionary counts by what it holds: looked at here while it is small.
                     if type(guard.value) is not np.ndarray and _weight(guard.value) <= _SMALL_GUARD:
                         slow.append(guard)
                 elif wrapped:
                     slow.append(guard)
-                elif not data(guard.value):
+                elif not data(guard.value) and not chosen(inner, guard):
                     continue
                 elif type(guard.value) is float and guard.value != guard.value:
                     slow.append(guard)
@@ -1888,17 +1944,16 @@ class CompiledTransient:
             return False
 
     def remembered(self):
-        """Keys of the numbers the steps in Python keep from one call to the next, outside the States.
+        """Keys of the numbers the steps in Python give: what they may keep from one call to the next.
 
-        The plain attributes they give themselves, and the numbers on objects of
-        the model's own that they are handed and that are read back after them.
+        The States and the plain attributes they give, and the numbers on objects
+        of the model's own that they are handed.
         """
-        from fullflow.System.State import State
-
         found = set()
         for index in self.python_steps:
-            found.update((id(slot.owner), slot.name) for slot in self.python_io[index][1]
-                         if not isinstance(slot.owner, State))
+            # A State too: one that a component gives at some of its calls only keeps what it was
+            # last given, and one that it gives at every call is given again where it counts.
+            found.update((id(slot.owner), slot.name) for slot in self.python_io[index][1])
             found.update((id(slot.owner), slot.name) for slot in self._watching(index)[4])
         return found
 
@@ -1972,6 +2027,13 @@ class CompiledTransient:
                     own.extend((id(member), "_value") for member in members
                                if isinstance(member, State) and member._expr is None
                                and (id(member), "_value") in slots)
+            # The plain numbers of a component it holds may be read past what is followed, as
+            # through the dictionary of its attributes.
+            others = {id(value) for part in self._step_components(index) for value in self._holds(part)
+                      if isinstance(value, Component)}
+            if others:
+                own.extend(key for key, slot in slots.items() if key[0] in others and slot.buffer != "work"
+                           and slot.owner is not None and id(slot.owner) == key[0] and slot.name == key[1])
             taken = set(given)
             for key in loose + own:
                 if key not in taken:
@@ -2002,6 +2064,7 @@ class CompiledTransient:
         gives = self.python_io[index][1]
         held = [(slot, getattr(slot.owner, slot.name, None)) for slot in map(slots.get, given)]
         frame = None
+        as_it_was = True
         try:
             self.layout.scatter(self.buffers, given)
             # What each was handed, to see afterwards what was given another value past what is followed.
@@ -2011,15 +2074,22 @@ class CompiledTransient:
             except BaseException as error:
                 frame = getattr(error, "watched", None)
                 raise
+            if frame.unkept is not None:
+                name = ", ".join(component.name for component in self._step_components(index))
+                self.unwatched = (f"{name} runs in Python and gives itself a function, a State or a component "
+                                  f"({frame.unkept.lstrip('_')})")
+                raise _Missed(self.unwatched)
             self._unfollowed(frame, looked, handed)
             self._kept_to(index, frame, reads, writes)
-            # A step in Python can also give another value to what the code reads as it runs.
-            others = self._read_as_it_runs() + loose
             self._same_kinds(index, gives)
+            # The numbers that the other components read from objects of the model's own are theirs
+            # to give. A step in Python that gives one of them keeps something there that the
+            # steps taken on the buffers do not put back where they are not kept.
+            others = self._read_as_it_runs() + loose
             if others:
                 self._same_kinds(index, others, False)
+                self._left_alone(index, others)
             self.layout.gather_slots(self.buffers, gives)
-            self.layout.gather_slots(self.buffers, others)
         finally:
             for owner, name, value in (list(frame.before.values()) if frame is not None and frame.before else ()):
                 # What it wrote, also beyond its trace and on its way to an error.
@@ -2035,19 +2105,63 @@ class CompiledTransient:
                     put(slot.owner, slot.name, value, (id(slot.owner), slot.name) in written)
                 except (AttributeError, TypeError):
                     pass
-        # What nothing followed: what it holds or reaches that it changed, and what the other
-        # components read from the objects, the modules and the classes of the model.
+            # Looked at whatever way the call ended: also on its way to an error, or to a step
+            # that Python takes, the network gets back what the call changed.
+            as_it_was = self._as_it_was()
+        if not as_it_was:
+            raise _Missed(self.unwatched)
+
+    def _as_it_was(self) -> bool:
+        """Whether the last step in Python changed nothing that is not followed; what it changed is put back.
+
+        That is what it holds or reaches, and what the other components read from
+        the objects, the modules and the classes of the model.
+        """
         held = self._held
+        kept = True
         if held is not None:
             absent = checkpoints._ABSENT
             for holder, name, value in held[2]:
-                if getattr(holder, name, absent) is not value:
+                now = getattr(holder, name, absent)
+                if now is not value and not (type(value) is np.ndarray and type(now) is np.ndarray
+                                             and now.shape == value.shape and now.dtype == value.dtype
+                                             and np.array_equal(now, value, equal_nan=value.dtype.kind == "f")):
                     # Another object under the name: it may hold the same.
-                    if not self._as_held(held[0]):
-                        raise _Missed(self.unwatched)
+                    kept = self._as_held(held[0])
                     break
-        if not self._near_holds():
-            raise _Missed(self.unwatched)
+            for component, names in held[4]:
+                attributes = vars(component)
+                if len(attributes) != len(names) or attributes.keys() != names:
+                    # A name it added past what is followed, as through the dictionary of its
+                    # attributes: nothing would carry it, and it is taken away again.
+                    for name in [name for name in attributes if name not in names]:
+                        attributes.pop(name, None)
+                    kept = self._as_held(held[0] + held[1]) and False
+                    if self.unwatched is None:
+                        self.unwatched = ("a component that runs in Python gives itself another attribute "
+                                          "from one call to the next")
+        return self._near_holds() and kept
+
+    def _left_alone(self, index, slots):
+        """Stop with ``_Missed`` where step ``index`` gave a number that the other components read from an object."""
+        buffers = self.buffers
+        for slot in slots:
+            value = getattr(slot.owner, slot.name, None)
+            try:
+                if slot.shape:
+                    source = buffers[slot.buffer][slot.offset:slot.offset + slot.size]
+                    same = np.array_equal(np.asarray(value, dtype=float).ravel(), source, equal_nan=True)
+                else:
+                    held = float(buffers[slot.buffer][slot.offset])
+                    now = float(value)
+                    same = now == held or (now != now and held != held)
+            except (TypeError, ValueError):
+                same = False
+            if not same:
+                name = ", ".join(component.name for component in self._step_components(index))
+                self.unwatched = (f"{name} runs in Python and changes a number ({slot.name.lstrip('_')}) that other "
+                                  "components read from an object, a module or a class")
+                raise _Missed(self.unwatched)
 
     def _unfollowed(self, frame, looked, handed):
         """Add to ``frame`` what the call gave a value past what is followed.

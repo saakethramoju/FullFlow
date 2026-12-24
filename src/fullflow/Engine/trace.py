@@ -24,7 +24,7 @@ from fullflow.Engine.expressions import ScalarExpression
 
 
 class _Frame:
-    __slots__ = ("reads", "writes", "owner", "rate_reads", "history", "before")
+    __slots__ = ("reads", "writes", "owner", "rate_reads", "history", "before", "unkept")
 
     def __init__(self, owner=None):
         self.reads = set()
@@ -37,6 +37,8 @@ class _Frame:
         self.history = False
         # For a watched call: what each State and attribute held before its first write in the call.
         self.before = None
+        # For a watched call: an attribute that was given a function, a State or a component.
+        self.unkept = None
 
 
 class Trace:
@@ -112,6 +114,11 @@ def _component_setattr(self, name, value):
             key = _attribute(self, name)
             if key is not None:
                 owner.writes.add(key)
+        elif owner.before is not None and owner.unkept is None \
+                and object.__getattribute__(self, "__dict__").get(name, _ABSENT) is not value:
+            # What it is to use from now on, kept as a function, a State or a component: nothing
+            # carries that from one watched call to the next.
+            owner.unkept = name
     object.__setattr__(self, name, value)
 
 

@@ -592,12 +592,14 @@ def test_an_interrupt_while_a_fork_waits_for_the_thread_is_given_after_the_fork(
     threading.Timer(0.05, signal.raise_signal, [signal.SIGINT]).start()
     # The wait is not cut short: the fork must not happen in the middle of the piece.
     background._before_fork()
-    assert background._thread is None and isinstance(background._interrupted, KeyboardInterrupt)
+    # It was held back, and the handler of Ctrl-C is the one that was there before.
+    assert background._thread is None and background._arrived == [signal.SIGINT]
+    assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
     assert not background._halted or background._jobs
     with pytest.raises(KeyboardInterrupt):
         background._after_fork()
         time.sleep(2.0)
-    assert background._interrupted is None
+    assert background._arrived == []
     assert background.wait()
     assert done == [0, 1, "made"] and background.taken(asker).thorough
 
@@ -684,12 +686,12 @@ def test_the_thread_begins_no_piece_while_a_solve_makes_its_code(folder, monkeyp
         assert background.ask(asker)
         time.sleep(0.15)
         # A solve is making its code: the thread waits, and is not held by any lock.
-        assert not done and jit._sessions == 1
+        assert not done and len(jit._sessions) == 1
     time.sleep(0.03)
     # Nor a moment after: the solve makes more code a few thousandths of a second later.
     assert not done
     assert background.wait()
-    assert done == [0, 1, 2, "made"] and jit._sessions == 0
+    assert done == [0, 1, 2, "made"] and not jit._sessions
 
 
 def test_solves_in_two_threads_do_not_wait_for_each_other(folder):
@@ -736,7 +738,7 @@ def test_solves_in_two_threads_do_not_wait_for_each_other(folder):
     assert not failed and not any(thread.is_alive() for thread in threads)
     assert sorted(met) == ["first", "second"]
     assert same(found["first"], alone) and same(found["second"], alone)
-    assert jit._sessions == 0
+    assert not jit._sessions
 
 
 def test_the_build_of_a_model_that_is_gone_is_kept_for_the_next_of_its_make(folder, monkeypatch):
@@ -822,22 +824,44 @@ def test_an_interrupt_as_the_replaced_code_is_let_go_of_is_the_interrupt(folder,
     assert same(first, solve(solver))
 
 
-def test_what_a_signal_raised_while_a_fork_waited_is_raised_after_it(folder, monkeypatch):
+@pytest.mark.skipif(not hasattr(__import__("signal"), "SIGUSR1"), reason="needs a signal of the script's own")
+def test_what_a_handler_raises_while_a_fork_waits_is_raised_after_it_once_and_as_it_is(folder, monkeypatch):
+    import signal
+    import threading
     import time
 
     class Late(TimeoutError):
-        pass
+        __slots__ = ("limit",)
 
-    error = Late("the time is up", 7)
+    error = Late(110, "the time is up")
     error.limit = 3.0
-    monkeypatch.setattr(background, "_interrupted", error)
-    with pytest.raises(TimeoutError) as caught:
-        background._after_fork()
-        time.sleep(2.0)
-    # An error of the same kind, by the same name, with what the first one held.
-    assert isinstance(caught.value, Late) and type(caught.value).__name__ == "Late"
-    assert caught.value.args == ("the time is up", 7) and caught.value.limit == 3.0
-    assert background._interrupted is None
+    ran = []
+
+    def handler(number, frame):
+        ran.append(number)
+        raise error
+
+    before = signal.signal(signal.SIGUSR1, handler)
+    try:
+        done = []
+        monkeypatch.setattr(jit.Library, "in_pieces", slow_pieces(2, 0.3, done))
+        asker = Asker()
+        assert background.ask(asker)
+        assert wait_until(lambda: len(done) >= 1)
+        threading.Timer(0.05, signal.raise_signal, [signal.SIGUSR1]).start()
+        background._before_fork()
+        # The handler has not run: what it raises in a step of a fork has nowhere to go.
+        assert not ran and background._arrived == [signal.SIGUSR1]
+        assert signal.getsignal(signal.SIGUSR1) is handler
+        with pytest.raises(TimeoutError) as caught:
+            background._after_fork()
+            time.sleep(2.0)
+        # The very error, with all it holds, and the handler ran once.
+        assert caught.value is error and caught.value.errno == 110 and caught.value.limit == 3.0
+        assert ran == [signal.SIGUSR1] and background._arrived == []
+        assert background.wait()
+    finally:
+        signal.signal(signal.SIGUSR1, before)
 
 
 @pytest.mark.skipif(not __import__("os").path.exists("/proc/self/stat") or not hasattr(__import__("os"), "fork"),
@@ -869,3 +893,110 @@ def test_a_process_that_ended_and_was_not_waited_for_holds_no_claim(folder):
     path.write_text(f"{os.getppid()} {words[1]} 1")
     assert cache.running(os.getppid()) and cache.claim(name)
     cache.release(name)
+
+
+def test_one_build_is_made_for_two_models_of_the_same_make(folder, monkeypatch):
+    done = []
+    monkeypatch.setattr(jit.Library, "in_pieces", slow_pieces(3, 0.05, done))
+    first, second = Asker(), Asker()
+    assert background.ask(first)
+    assert wait_until(lambda: len(done) >= 1)
+    # The same code is asked for while its build is under way: no second build, and no claim
+    # on the code against this very process.
+    assert background.ask(second) and len(background._jobs) == 1
+    assert background.wait()
+    assert done == [0, 1, 2, "made"]
+    assert first.ready is second.ready and first.ready.thorough
+
+
+def test_builds_that_only_models_that_are_gone_wait_for_are_few(folder, monkeypatch):
+    import gc
+
+    done = []
+    monkeypatch.setattr(jit.Library, "in_pieces", slow_pieces(2, 0.2, done))
+    kept = Asker("aa" * 32)
+    assert background.ask(kept)
+    assert wait_until(lambda: len(done) >= 1)
+    count = background._LEFT_BEHIND + 12
+    askers = [Asker(f"{index:02x}" * 32) for index in range(count)]
+    for asker in askers:
+        assert background.ask(asker)
+    del askers, asker
+    gc.collect()
+    background.tidy()
+    # The build of a model that is there stays, with a few of those that nobody waits for.
+    names = [job.name for job in background._jobs]
+    assert "aa" * 32 in names and len(names) <= background._LEFT_BEHIND + 1
+    # The newest of them are the ones that stay.
+    assert f"{count - 1:02x}" * 32 in names and "00" * 32 not in names
+    monkeypatch.setattr(jit.Library, "in_pieces", slow_pieces(1, 0.0, done))
+    assert background.wait()
+
+
+def test_a_build_left_behind_at_exit_is_finished_at_the_next_exit(folder, monkeypatch):
+    done = []
+    monkeypatch.setattr(jit.Library, "in_pieces", slow_pieces(4, 0.1, done))
+
+    def exits():
+        """What Python does with the thread when it exits, and what the next process starts with."""
+        background._at_exit()
+        left = [job.name for job in background._jobs]
+        del background._jobs[:]
+        monkeypatch.setattr(background, "_stopped", False)
+        monkeypatch.setattr(background, "_halted", False)
+        return left
+
+    first = Asker()
+    assert background.ask(first)
+    assert wait_until(lambda: len(done) >= 1)
+    began = len(done)
+    # The first process ends in the middle of the build: it is not waited for, and a note says so.
+    assert exits() == [first.library.name] and "made" not in done and len(done) <= began + 1
+    assert cache.note(background._left(background._Job(first)))["left"] is True
+    # The next process comes as far and ends: this once the build is finished first.
+    del done[:]
+    second = Asker()
+    assert background.ask(second)
+    assert wait_until(lambda: len(done) >= 1)
+    assert exits() == [] and done == [0, 1, 2, 3, "made"]
+    assert second.ready.thorough
+
+
+def test_a_folder_that_may_not_be_looked_into_holds_nothing(folder, monkeypatch):
+    import pathlib
+
+    def refused(self):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(pathlib.Path, "is_file", refused)
+    assert cache.has("0e" * 32) is False
+
+
+def test_the_count_of_builds_under_way_is_not_left_behind_by_an_interrupt(folder):
+    import signal
+
+    from fullflow.Engine import interrupts
+
+    # Ctrl-C while something is built is held back until it is built, and then given.
+    with pytest.raises(KeyboardInterrupt):
+        with jit.in_front():
+            signal.raise_signal(signal.SIGINT)
+            assert len(jit._sessions) == 1
+            reached = True
+    assert reached and not jit._sessions
+    assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
+    # One held back inside another is the outer one's to give.
+    outer, inner = object(), object()
+    with pytest.raises(KeyboardInterrupt):
+        try:
+            interrupts.hold(outer)
+            try:
+                interrupts.hold(inner)
+                signal.raise_signal(signal.SIGINT)
+            finally:
+                interrupts.release(inner)
+            assert interrupts.held(outer)
+            passed = True
+        finally:
+            interrupts.release(outer)
+    assert passed and signal.getsignal(signal.SIGINT) is signal.default_int_handler

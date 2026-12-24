@@ -15,6 +15,8 @@ except (ImportError, OSError):  # Missing wheel or native library.
     llvm = None
     ir = None
 
+from fullflow.Engine import interrupts
+
 from . import cache
 
 
@@ -26,10 +28,9 @@ _machine_name = None
 # how many such builds are under way, in any thread, and begins no piece of LLVM's work
 # while there is one, nor for a moment after the last: a solve makes its code in several
 # places before its first step, a few thousandths of a second apart.
-_sessions = 0
+_sessions = set()
 _back_until = 0.0
 _MOMENT = 0.3
-_counting = threading.Lock()
 # Thorough code made in this process and not kept in a folder: its name -> the machine code,
 # for the next program of the same text, and how many bytes of it are held at most.
 _recent = {}
@@ -42,7 +43,7 @@ def let_pass(stopped) -> bool:
     False when ``stopped()`` came true first: whoever waits is to end.
     """
     while not stopped():
-        if _sessions <= 0 and time.monotonic() >= _back_until:
+        if not _sessions and time.monotonic() >= _back_until:
             return True
         time.sleep(0.01)
     return False
@@ -50,16 +51,22 @@ def let_pass(stopped) -> bool:
 
 @contextmanager
 def in_front():
-    """What is built inside goes ahead of the builds made on a thread of their own."""
-    global _sessions, _back_until
-    with _counting:
-        _sessions += 1
+    """What is built inside goes ahead of the builds made on a thread of their own.
+
+    Ctrl-C is held back until it is built: llvmlite frees what a build used in
+    functions that an interrupt cannot leave, where Python would print it and go on.
+    """
+    global _back_until
+    session = object()
     try:
+        interrupts.hold(session)
+        # Added and taken out in one step each: an error between two lines leaves no session behind.
+        _sessions.add(session)
         yield
     finally:
-        with _counting:
-            _sessions = max(_sessions - 1, 0)
-            _back_until = time.monotonic() + _MOMENT
+        _sessions.discard(session)
+        _back_until = time.monotonic() + _MOMENT
+        interrupts.release(session)
 
 
 # The first build of a program is a quick one: next to no time goes into making the code
