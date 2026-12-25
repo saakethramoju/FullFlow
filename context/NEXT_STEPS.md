@@ -32,6 +32,8 @@ Do not estimate hours. The time that earlier sessions took is the only guide.
 
 **When something else turns up.** A wrong number is fixed right away. Anything else goes under "Open".
 
+**A general solver.** FullFlow solves any network, and the private flights are one use of it. Judge every item, from item 5 on, on FullFlow's own examples as well as on the private flights: measure both, and report both. Add nothing that is tailored only to a flight model. Where "Done when" names the private flights, the examples and `vehicle.py` are measured beside them.
+
 **What users see.** The list is approved, and so is every form that `TODO.md` shows. Where it shows none, propose one with a short before-and-after example, and work on the parts that do not depend on it until the owner answers.
 
 
@@ -74,6 +76,8 @@ The computer this is done on has no internet. Everything that was needed so far 
 
 Items 1 to 4 and 29 are wrong numbers, and 5 to 11 are the owner's first goal: fast first solves and fast repeated solves. The aim for the private flights is still 300 to 500 times 5.0.1.
 
+The owner decided that the wrong number with `accuracy` that is open in `PROGRESS.md` waits for item 25. Item 8 makes the steps of `accuracy` faster and leaves the steps it accepts as they are.
+
 
 ## After 6.0.0
 
@@ -98,7 +102,7 @@ For the version after it, in this order. The owner approved these too, and can m
 | 22 | Models that call other packages | | FullFlow's own share is 50 times faster than 5.0.1, and it makes no more outside calls than 5.0.1 | |
 | 23 | The other four programs in C, and the gap to them | | All five are compared, and FullFlow takes at most twice the time of the C program, or a measured reason is written down for each | |
 | 24 | What is left on the arithmetic: SIMD, a step matrix in two parts, reusing the place in a table | core | Each one tried once and measured on the private flights and `vehicle.py`. The ones that gain are kept | |
-| 25 | Whether another method, such as Radau or ESDIRK, does better for `accuracy` | core | Compared for the same actual error on five models, and used if it is at least a third faster | |
+| 25 | Whether another method, such as Radau or ESDIRK, does better for `accuracy`. With it, the step that is accepted on three rows that agree and are all off: the first entry under "Open" in `PROGRESS.md` | core | Compared for the same actual error on five models, and used if it is at least a third faster. | |
 | 26 | Whole scripts: imports, building a network, saving and printing | | Each part measured, and the largest one that FullFlow decides takes half the time | |
 
 
@@ -125,5 +129,6 @@ Finish with an honest assessment: how close FullFlow is to its practical limit, 
 - Rewrite part of the backend where measurements show that a better and more general one is worth it, however much work went into the old one. Take out the old path afterwards.
 - Never loosen a tolerance, skip a check or save fewer points to gain speed. Say so openly where something became slower.
 - Only `Sensor`, `Sequence`, `Lookup` and `Map` may be treated specially. Custom components get the same speed.
+- FullFlow is a general solver. Nothing goes in that only a flight model needs, and every item is judged on the examples as well as on the private flights.
 - Treat the private repository as read-only. Keep its names, revisions, code, maps, data and detailed results out of this one, its history included. Write only "a private vehicle model", speedups and relative differences here, and give the owner the details privately.
 - Write down only what was measured, with the median of at least three runs.
