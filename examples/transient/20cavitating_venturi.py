@@ -306,20 +306,20 @@ ox_line_length = 2.0
 # The venturi throats are intentionally smaller than the fully-open injector
 # effective areas. That lets the example transition from noncavitating to
 # cavitating as injector demand rises.
-fuel_venturi_throat_diameter = 0.22 / 39.37
-ox_venturi_throat_diameter = 0.31 / 39.37
+fuel_venturi_throat_diameter = 0.10938 / 39.37
+ox_venturi_throat_diameter = 0.15413 / 39.37
 
 fuel_venturi_throat_area = (math.pi / 4.0) * fuel_venturi_throat_diameter**2
 ox_venturi_throat_area = (math.pi / 4.0) * ox_venturi_throat_diameter**2
 
 # The simple CavitatingVenturi component switches equations at incipient
-# cavitation.  Choosing the cavitating Cd to match the noncavitating branch at
-# the critical downstream pressure avoids an artificial mass-flow jump during
-# the steady initialization and makes the transient cavitation onset easier to
+# cavitation. With only the cavitating Cd given, it chooses the noncavitating
+# one so that the two branches give the same flow at the critical downstream
+# pressure. The flow then has no jump there, which keeps the steady
+# initialization smooth and makes the transient cavitation onset easier to
 # read.
 venturi_pressure_recovery_factor = 0.85
-venturi_noncavitating_cd = 0.60
-venturi_cavitating_cd = venturi_noncavitating_cd * (1.0 - venturi_pressure_recovery_factor)**0.5
+venturi_cavitating_cd = 0.94
 
 # Small but finite liquid volumes. Increasing these volumes slows the pressure
 # response; decreasing them makes the transient stiffer and faster.
@@ -508,7 +508,6 @@ FuelVenturi = CavitatingVenturi(
     vapor_pressure=FuelSource.saturation_pressure,
     pressure_recovery_factor=venturi_pressure_recovery_factor,
     cavitating_discharge_coefficient=venturi_cavitating_cd,
-    noncavitating_discharge_coefficient=venturi_noncavitating_cd,
     mass_flow=fuel_venturi_mass_flow,
 )
 
@@ -522,7 +521,6 @@ OxVenturi = CavitatingVenturi(
     vapor_pressure=OxSource.saturation_pressure,
     pressure_recovery_factor=venturi_pressure_recovery_factor,
     cavitating_discharge_coefficient=venturi_cavitating_cd,
-    noncavitating_discharge_coefficient=venturi_noncavitating_cd,
     mass_flow=ox_venturi_mass_flow,
 )
 

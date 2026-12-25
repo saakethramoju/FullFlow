@@ -17,7 +17,11 @@ class FlowTube(Component):
     """Finite-length flow branch with friction, gravity, and fluid inertia.
 
     Use it when transient flow acceleration or distributed pipe effects matter more
-    than a simple quasi-steady restriction model."""
+    than a simple quasi-steady restriction model. Friction is worked out with the
+    density on the side the flow comes from: ``downstream_density`` where the flow
+    goes back and that density is given. ``downstream_static_enthalpy`` is for a tube
+    in which the flow can go back: ``total_enthalpy`` is then that of the downstream
+    side while it does. Without it, the stream has the upstream enthalpy either way."""
 
     def __init__(
         self,
@@ -40,6 +44,7 @@ class FlowTube(Component):
         total_enthalpy: State | None = None,
         normal_shock: State | bool | None = False,
         shock_mach_number: State | None = 0.0,
+        downstream_static_enthalpy: State | None = None,
     ):
         self.setup()
 
@@ -73,12 +78,20 @@ class FlowTube(Component):
                 dh = self.height_change.value
                 gravity = rho1 * g * dh * A
 
+            # The side the flow comes from, which is the downstream one where it goes back.
+            rho_from = rho1
+            if mdot < 0.0 and self.downstream_density.is_assigned:
+                rho_from = self.downstream_density.value
+
             if self.friction_factor.is_assigned:
                 f = self.friction_factor.value
-                Kf = f * L / (2.0 * rho1 * D * A**2)
+                Kf = f * L / (2.0 * rho_from * D * A**2)
                 friction = Kf * mdot * abs(mdot) * A
 
-            if self.upstream_static_enthalpy.is_assigned:
+            if mdot < 0.0 and self.downstream_static_enthalpy.is_assigned:
+                h2 = self.downstream_static_enthalpy.value
+                self.total_enthalpy.value = h2 + 0.5 * (mdot / (rho_from * A))**2
+            elif self.upstream_static_enthalpy.is_assigned:
                 h1 = self.upstream_static_enthalpy.value
                 self.total_enthalpy.value = h1 + 0.5 * u1**2
 
@@ -363,7 +376,14 @@ class CavitatingVenturi(Component):
     """Liquid restriction that limits flow when throat pressure reaches vapor pressure.
 
     Use it for cavitating venturis and liquid flow-control devices designed to become
-    insensitive to downstream pressure after cavitation begins."""
+    insensitive to downstream pressure after cavitation begins.
+
+    ``cavitating_discharge_coefficient`` is for the pressure drop from upstream to the
+    throat, and ``noncavitating_discharge_coefficient`` is for the whole pressure drop,
+    from upstream to downstream. Left out, the second is
+    ``cavitating_discharge_coefficient / sqrt(1 - pressure_recovery_factor)``, with
+    which the flow is the same on both sides of the pressure where cavitation starts.
+    With a coefficient of your own that does not fit the other so, the flow jumps there."""
 
     def __init__(
         self,
@@ -376,7 +396,7 @@ class CavitatingVenturi(Component):
         vapor_pressure: State,
         pressure_recovery_factor: float = 0.85,
         cavitating_discharge_coefficient: float = 0.94,
-        noncavitating_discharge_coefficient: float = 0.6,
+        noncavitating_discharge_coefficient: float | None = None,
         mass_flow: State | None = None,
         is_cavitating: bool = False,
     ):
@@ -390,7 +410,13 @@ class CavitatingVenturi(Component):
         Pvap = self.vapor_pressure.value
         R = self.pressure_recovery_factor.value
         Cd_cav = self.cavitating_discharge_coefficient.value
-        Cd_noncav = self.noncavitating_discharge_coefficient.value
+        if self.noncavitating_discharge_coefficient.is_assigned:
+            Cd_noncav = self.noncavitating_discharge_coefficient.value
+        elif R < 1.0:
+            # The pressure drop to the throat is (P1 - P2) / (1 - R) until it cavitates.
+            Cd_noncav = Cd_cav / math.sqrt(1.0 - R)
+        else:
+            Cd_noncav = Cd_cav
 
         dP = P1 - P2
         sign = np.sign(dP)

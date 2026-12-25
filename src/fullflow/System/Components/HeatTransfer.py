@@ -44,7 +44,8 @@ class Radiation(Component):
 
     Use it for radiation between two surfaces with known areas, emissivities, and view
     factor. It assumes gray, diffuse surfaces and a non-participating medium between
-    them."""
+    them. ``stefan_boltzmann_constant`` is in W/m^2-K^4 unless you give it in the
+    units of your model."""
 
     SIGMA = 5.670374419e-8  # W/m^2-K^4
 
@@ -60,6 +61,7 @@ class Radiation(Component):
         radiative_area2: float | None = None,
         view_factor12: float = 1.0,
         heat_rate: State | None = None,
+        stefan_boltzmann_constant: State | float = SIGMA,
     ):
         self.setup()
 
@@ -80,14 +82,20 @@ class Radiation(Component):
 
         denominator = (1.0 - eps1) / (eps1 * A1) + 1.0 / (A1 * F12) + (1.0 - eps2) / (eps2 * A2)
 
-        self.heat_rate.value = self.SIGMA * (T2**4 - T1**4) / denominator
+        self.heat_rate.value = self.stefan_boltzmann_constant.value * (T2**4 - T1**4) / denominator
 
 
 class AmbientRadiation(Component):
     """Radiation exchange between a surface and a large ambient enclosure.
 
     Use it when a surface radiates to surroundings much larger than itself, such as
-    space or a test cell. For exchange between two finite surfaces use ``Radiation``."""
+    space or a test cell. For exchange between two finite surfaces use ``Radiation``.
+
+    The emissivity of a large enclosure does not matter, so leave ``ambient_emissivity``
+    at 1 for one. With a value below 1 the formula is that of two equal surfaces that
+    face each other closely, such as two large parallel plates.
+    ``stefan_boltzmann_constant`` is in W/m^2-K^4 unless you give it in the units of
+    your model."""
 
     SIGMA = 5.670374419e-8  # W/m^2-K^4
 
@@ -101,6 +109,7 @@ class AmbientRadiation(Component):
         radiative_area: State | float,
         ambient_emissivity: State | float = 1.0,
         heat_rate: State | None = None,
+        stefan_boltzmann_constant: State | float = SIGMA,
     ):
         self.setup()
 
@@ -115,7 +124,7 @@ class AmbientRadiation(Component):
 
         denominator = 1.0 / eps_s + 1.0 / eps_amb - 1.0
 
-        self.heat_rate.value = self.SIGMA * A * (Tamb**4 - Ts**4) / denominator
+        self.heat_rate.value = self.stefan_boltzmann_constant.value * A * (Tamb**4 - Ts**4) / denominator
 
 
 class Convection(Component):

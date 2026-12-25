@@ -198,7 +198,6 @@ FuelInlet = CavitatingVenturi(
     vapor_pressure=FuelSource.saturation_pressure,
     pressure_recovery_factor=0.85,
     cavitating_discharge_coefficient=0.94,
-    noncavitating_discharge_coefficient=0.6,
     mass_flow=fuel_inlet_mass_flow,
 )
 

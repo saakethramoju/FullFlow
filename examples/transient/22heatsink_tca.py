@@ -905,7 +905,7 @@ if __name__ == "__main__":
             temperature=air_film_temperature,
         )
 
-        AirNaturalConvection = NaturalConvection(
+        AirNaturalConvection = VerticalPlateConvection(
             f"{station_name} Outer Wall Air Natural Convection",
             Heatsink,
             wall_temperature=WallNode3.temperature,

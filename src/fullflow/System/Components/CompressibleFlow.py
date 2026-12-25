@@ -15,7 +15,13 @@ class CompressibleOrifice(Component):
     """Ideal-gas restriction that supports both subcritical and choked flow.
 
     Use it for short gas valves, injectors, and orifices where storage, wall friction,
-    and detailed nozzle geometry are secondary to the effective flow area."""
+    and detailed nozzle geometry are secondary to the effective flow area.
+
+    The three ``downstream_...`` inputs are for an orifice through which gas can flow
+    back. While it does, the flow is worked out with ``downstream_total_temperature``,
+    and ``total_enthalpy`` is that of the downstream side, from
+    ``downstream_static_enthalpy`` and ``downstream_static_temperature``. Without
+    them, flow that goes back is treated as gas of the upstream side."""
 
     def __init__(
         self,
@@ -32,7 +38,10 @@ class CompressibleOrifice(Component):
         upstream_static_temperature: State | None = None,
         total_enthalpy: State | None = None,
         mass_flow: State | None = None,
-        choked: State | None = None
+        choked: State | None = None,
+        downstream_total_temperature: State | None = None,
+        downstream_static_enthalpy: State | None = None,
+        downstream_static_temperature: State | None = None,
     ):
         self.setup()
 
@@ -49,10 +58,19 @@ class CompressibleOrifice(Component):
         CdA = Cd * A
         cp = g * R / (g - 1.0)
 
-        if self.upstream_static_enthalpy.is_assigned and self.upstream_static_temperature.is_assigned:
+        # Gas that flows back comes from the downstream side, with the temperature it has there.
+        back = P2 > P1
+        if back and self.downstream_total_temperature.is_assigned:
+            T0 = self.downstream_total_temperature.value
+
+        if back and self.downstream_static_enthalpy.is_assigned and self.downstream_static_temperature.is_assigned:
+            h_static = self.downstream_static_enthalpy.value
+            T_static = self.downstream_static_temperature.value
+            self.total_enthalpy.value = h_static + cp * (T0 - T_static)
+        elif self.upstream_static_enthalpy.is_assigned and self.upstream_static_temperature.is_assigned:
             h_static = self.upstream_static_enthalpy.value
             T_static = self.upstream_static_temperature.value
-            self.total_enthalpy.value = h_static + cp * (T0 - T_static)
+            self.total_enthalpy.value = h_static + cp * (self.upstream_total_temperature.value - T_static)
 
         flow_sign = 1.0 if P1 > P2 else -1.0
         Po = max(P1, P2)
@@ -121,7 +139,15 @@ class IsentropicDiffuser(Component):
 
         T2 = T1 * (P2 / P1) ** ((g - 1.0) / g)
         C = (A1 * P1 * math.sqrt(T2)) / (A2 * P2 * math.sqrt(T1))
-        M1 = math.sqrt((T2 - T1) / (0.5 * (g - 1.0) * (T1 - T2 * C**2)))
+        rise = T2 - T1
+        room = 0.5 * (g - 1.0) * (T1 - T2 * C**2)
+        if room == 0.0 or rise / room < 0.0:
+            raise ValueError(
+                f"{self.name}: no flow without losses goes from a pressure of {P1} at an area of {A1} "
+                f"to a pressure of {P2} at an area of {A2}. Where the passage widens the pressure "
+                "rises, and where it narrows the pressure falls."
+            )
+        M1 = math.sqrt(rise / room)
         M2 = C * M1
         a1 = math.sqrt(g * R * T1)
         u1 = M1 * a1

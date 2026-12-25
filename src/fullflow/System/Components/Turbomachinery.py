@@ -83,7 +83,8 @@ class GasTurbine(Component):
         self.mass_flow.value = mdot
         self.shaft_power.value = shaft_power
 
-        actual_total_enthalpy_change = shaft_power / mdot
+        # With no flow the gas that is there keeps its enthalpy.
+        actual_total_enthalpy_change = shaft_power / mdot if mdot != 0.0 else 0.0
 
         if self.upstream_total_enthalpy.is_assigned:
             ho_in = self.upstream_total_enthalpy.value
@@ -92,11 +93,14 @@ class GasTurbine(Component):
 
         if self.ideal_total_enthalpy_change.is_assigned:
             ideal_total_enthalpy_change = self.ideal_total_enthalpy_change.value
-            self.efficiency.value = actual_total_enthalpy_change / ideal_total_enthalpy_change
         else:
             cp = g * R / (g - 1.0)
             ideal_total_enthalpy_change = cp * To * (1.0 - (Pout / Po) ** ((g - 1.0) / g))
+        # With no flow, or no pressure to expand from, there is nothing to compare the work with.
+        if mdot != 0.0 and ideal_total_enthalpy_change != 0.0:
             self.efficiency.value = actual_total_enthalpy_change / ideal_total_enthalpy_change
+        else:
+            self.efficiency.value = 0.0
 
 
 class ConstantDensityPump(Component):
@@ -154,9 +158,10 @@ class ConstantDensityPump(Component):
             self.efficiency.value = eta
             self.shaft_power.value = shaft_power
 
-            if self.upstream_total_enthalpy.is_assigned and abs(mdot) > 1e-12:
+            if self.upstream_total_enthalpy.is_assigned:
                 ho_in = self.upstream_total_enthalpy.value
-                dho = shaft_power / mdot
+                # At rest the fluid leaves as it came in.
+                dho = shaft_power / mdot if abs(mdot) > 1e-12 else 0.0
                 ho_out = ho_in + dho
                 self.discharge_total_enthalpy.value = ho_out
 
@@ -233,9 +238,11 @@ class PolytropicPump(Component):
             self.efficiency.value = eta
             self.shaft_power.value = shaft_power
 
-            if self.upstream_total_enthalpy.is_assigned and abs(eta) > 1e-12:
+            if self.upstream_total_enthalpy.is_assigned:
                 ho_in = self.upstream_total_enthalpy.value
-                dho = H_specific / eta
+                # The power of the shaft goes into the fluid, with or without head. At rest
+                # the fluid leaves as it came in.
+                dho = shaft_power / mdot if abs(mdot) > 1e-12 else 0.0
                 ho_out = ho_in + dho
                 self.discharge_total_enthalpy.value = ho_out
 

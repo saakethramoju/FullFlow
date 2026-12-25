@@ -2527,11 +2527,11 @@ For HDF5 layout and export options beyond linearization, see
 
 | Component | Purpose | Main solver behavior |
 | --- | --- | --- |
-| `FlowTube` | Finite-length flow path with pressure, friction, gravity, inertia, and optional compressible diagnostics. | Exposes a momentum residual; transient mode can integrate mass flow. |
+| `FlowTube` | Finite-length flow path with pressure, friction, gravity, inertia, and optional compressible diagnostics. Friction uses the density of the side the flow comes from, and with `downstream_static_enthalpy` a flow that goes back carries the downstream enthalpy. | Exposes a momentum residual; transient mode can integrate mass flow. |
 | `AdiabaticFlow` | Simple adiabatic gas branch using total enthalpy conservation. | Computes mass flow/total enthalpy diagnostics. |
-| `DarcyWeisbach` | Incompressible pipe/duct branch using Darcy friction factor. | Algebraic pressure-loss relation or dynamic flow-inertia relation when effective area is supplied. |
+| `DarcyWeisbach` | Incompressible pipe/duct branch using Darcy friction factor. | Flow inertia is always part of it: a steady solve finds the flow at which the pressures and the losses are in balance, and a transient integrates the flow. |
 | `DischargeCoefficient` | Reversible incompressible CdA/orifice relation. | Computes signed mass flow; optional length enables inertia. |
-| `CavitatingVenturi` | Liquid venturi with cavitating and noncavitating regimes. | Computes mass flow and cavitation flag. |
+| `CavitatingVenturi` | Liquid venturi with cavitating and noncavitating regimes. Give the cavitating discharge coefficient alone, and the flow has no jump where cavitation starts. | Computes mass flow and cavitation flag. |
 | `SeriesCdA` | Equivalent effective area for series restrictions. | Algebraic effective-area helper. |
 | `ParallelCdA` | Equivalent effective area for parallel restrictions. | Algebraic effective-area helper. |
 | `RectanglePoiseuille` | Laminar Poiseuille number for rectangular ducts. | Geometry helper. |
@@ -2543,7 +2543,7 @@ For HDF5 layout and export options beyond linearization, see
 
 | Component | Purpose | Main outputs |
 | --- | --- | --- |
-| `CompressibleOrifice` | Ideal-gas compressible orifice with choked-flow detection. | `mass_flow`, `choked`, optional total enthalpy. |
+| `CompressibleOrifice` | Ideal-gas compressible orifice with choked-flow detection. With the `downstream_...` inputs, gas that flows back has the temperature and the enthalpy of the downstream side. | `mass_flow`, `choked`, optional total enthalpy. |
 | `IsentropicDiffuser` | Ideal-gas area-change relation between two static states. | `mass_flow`, Mach numbers, downstream temperature, total enthalpy. |
 | `IsentropicNozzle` | Ideal-gas nozzle with choking and normal-shock diagnostics. | `mass_flow`, exit Mach, exit pressure, exit temperature, exit velocity, shock flags. |
 
@@ -2560,9 +2560,9 @@ For HDF5 layout and export options beyond linearization, see
 | Component | Purpose |
 | --- | --- |
 | `Conduction` | `kA/L` heat transfer between two temperature states. |
-| `Convection` | `hA(T_surface - T_fluid)` convective heat rate. |
-| `Radiation` | Diffuse-gray radiation exchange between two surfaces. |
-| `AmbientRadiation` | Radiation between a surface and large ambient enclosure. |
+| `Convection` | `hA(T_fluid - T_surface)` convective heat rate: positive when heat goes into the surface. |
+| `Radiation` | Diffuse-gray radiation exchange between two surfaces. `stefan_boltzmann_constant` is in W/m^2-K^4 unless you give it in other units. |
+| `AmbientRadiation` | Radiation between a surface and large ambient enclosure. `stefan_boltzmann_constant` as in `Radiation`. |
 | `TemperatureRecoveryFactor` | Laminar or turbulent recovery factor from Prandtl number. |
 | `AdiabaticWallTemperature` | Compressible adiabatic wall temperature. |
 | `EckertReferenceTemperature` | Eckert reference/film temperature for gas-side properties. |
@@ -2571,14 +2571,30 @@ For HDF5 layout and export options beyond linearization, see
 
 | Component | Purpose |
 | --- | --- |
-| `Gnielinski` | Turbulent internal-flow convection coefficient. |
-| `Petukhov` | Turbulent forced-convection coefficient. |
-| `SiederTate` | Turbulent coefficient with wall/bulk viscosity correction. |
-| `DittusBoelter` | Simple turbulent pipe-flow coefficient. |
+| `Gnielinski` | Internal-flow convection coefficient with a friction factor. |
+| `Petukhov` | Forced-convection coefficient with a friction factor, for strongly turbulent flow. |
+| `SiederTate` | Pipe-flow coefficient with wall/bulk viscosity correction. |
+| `DittusBoelter` | Simple pipe-flow coefficient. `fluid_is_heated` chooses the exponent of the Prandtl number: 0.4 for a fluid that is heated, 0.3 for one that is cooled. |
 | `Miropolskii` | Film-boiling/two-phase convection helper. |
-| `Bartz` | Rocket thrust-chamber/nozzle gas-side coefficient. |
-| `NaturalConvection` | Generic natural-convection coefficient from dimensionless groups. |
-| `ChurchillChu` | Churchill-Chu natural-convection correlation. |
+| `Bartz` | Rocket thrust-chamber/nozzle gas-side coefficient. `hydraulic_diameter` is the local diameter; a `throat_converging_radius` needs `throat_diameter` too. |
+| `VerticalPlateConvection` | Natural convection at a vertical plate, by the correlation of Churchill and Chu. The characteristic length is the height. |
+| `HorizontalPlateConvection` | Natural convection at a horizontal plate. `faces_up` says which side is exposed, and the characteristic length is the area divided by the perimeter. |
+
+The four pipe correlations hold for turbulent flow. Below a Reynolds number of
+2,300 they give `laminar_nusselt_number` instead, 3.66 unless you give another,
+and between 2,300 and 4,000 a straight line from that to the correlation. So a
+pipe that starts or ends with no flow has a coefficient that is small and never
+negative:
+
+```python
+Cooling = Gnielinski(
+    "Cooling", Net,
+    mass_flow=coolant_flow, hydraulic_diameter=0.004, friction_factor=Friction.friction_factor,
+    fluid_conductivity=Coolant.conductivity, fluid_specific_heat=Coolant.specific_heat_cp,
+    fluid_dynamic_viscosity=Coolant.dynamic_viscosity, cross_sectional_area=channel_area,
+    laminar_nusselt_number=4.36,        # an even heat flux; 3.66 is for a wall at one temperature
+)
+```
 
 ### Friction-factor correlations
 
@@ -2593,10 +2609,10 @@ For HDF5 layout and export options beyond linearization, see
 | Component | Purpose | Main solver behavior |
 | --- | --- | --- |
 | `Rotor` | Rotor speed dynamic from net torque and inertia. | Steady torque balance or transient speed integration. |
-| `GasTurbine` | Simple turbine flow, shaft power, efficiency, and enthalpy change. | Algebraic output component. |
+| `GasTurbine` | Simple turbine flow, shaft power, efficiency, and enthalpy change. With no flow the efficiency is 0 and the gas keeps its enthalpy. | Algebraic output component. |
 | `ConstantDensityPump` | Pump pressure rise from density and head. | Varies `mass_flow` until predicted discharge pressure matches the connected pressure. |
 | `PolytropicPump` | Compressible/polytropic pump pressure-rise relation. | Varies `mass_flow` to close predicted discharge pressure. |
-| `SpecificImpulse` | Computes `Isp = thrust / (mdot*g0)`. | Diagnostic output. |
+| `SpecificImpulse` | Computes `Isp = thrust / (mdot*g0)`, and 0 with no flow. | Diagnostic output. |
 | `IdealCharacteristicVelocity` | Ideal-gas `c*` estimate. | Diagnostic output. |
 
 ### Data, lookup, command, and instrumentation components
@@ -3087,7 +3103,21 @@ FullFlow does not enforce a global unit system.  Most examples use SI units:
 - Rotor speed: rpm in the current turbomachinery components
 
 The user is responsible for consistency.  If a model uses English units, all
-states and correlations in that model must use compatible English units.
+states and correlations in that model must use compatible English units. Two
+constants have SI defaults and are inputs for that reason: the gravitational
+acceleration, and `stefan_boltzmann_constant` in `Radiation` and
+`AmbientRadiation`:
+
+```python
+Wall = AmbientRadiation(
+    "Wall to Sky", Net,
+    solid_temperature=wall_temperature,      # degrees Rankine
+    ambient_temperature=460.0,
+    emissivity=0.8,
+    radiative_area=12.0,                     # ft^2
+    stefan_boltzmann_constant=0.1714e-8,     # Btu/h-ft^2-R^4
+)
+```
 
 ## Numerical notes and debugging workflow
 

@@ -32,7 +32,7 @@ where:
     Q_net = q_hot + q_air
 
 The fixed-temperature side uses a prescribed heat-transfer coefficient.
-The air side uses the built-in NaturalConvection component to calculate h_air
+The air side uses the built-in VerticalPlateConvection component to calculate h_air
 from the current wall-to-air temperature difference.
 
 Sign convention
@@ -136,7 +136,7 @@ HotSideConvection = Convection(
 )
 
 # Natural-convection coefficient on the air side.
-AirSideNaturalConvection = NaturalConvection(
+AirSideNaturalConvection = VerticalPlateConvection(
     "Air Side Natural Convection",
     HeatTransferNetwork,
     wall_temperature=metal_temperature,
