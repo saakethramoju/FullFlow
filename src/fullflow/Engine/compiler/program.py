@@ -572,7 +572,7 @@ class CompiledTransient:
         code.context_hooks = (context.mark, context.reset)
         return module, function, code, context, library, reader, pointers
 
-    def _finish(self, module, code, context, kept=None, kind="entry"):
+    def _finish(self, module, code, context, kind="entry"):
         code.finish()
         text = str(module)
         # For whoever keeps what this read left behind; see ``image``.
@@ -582,14 +582,6 @@ class CompiledTransient:
         code.release()
         library_code = jit.Library(text, quick=True, tidy=kind == "rows")
         self._link(library_code, context.constants, context.links, python, context.tables)
-        # Code is kept under its name when it depends on nothing but what the name was made from
-        # and on what modules and classes hold, which is program text like the code that was read.
-        if kept is not None and "python_step" not in module.globals and not context.tables \
-                and not context.varying_reads \
-                and all(name in kept[1] or name.startswith("lapack_") for name in context.links) \
-                and all(isinstance(guard.owner, _Namespace) or getattr(type(guard.owner), "_named_whole", False)
-                        or key in context.source_reads for key, guard in context.guards.items()):
-            cache.save(kept[0], cache.pack(text, context.constants, context.links))
         # The text's objects are many and refer to each other: nothing may hold on to them.
         context.release()
         self._pointers = None
@@ -799,46 +791,13 @@ class CompiledTransient:
         if python:
             library_code.set_pointer("python_step", ctypes.cast(self._callback, ctypes.c_void_p).value)
 
-    def _kept_entry(self, kept):
-        """The code saved under ``kept``, loaded without reading anything; None when there is none."""
-        from .library import _lapack
-
-        key, callees = kept
-        data = cache.load(key)
-        found = cache.unpack(data) if data is not None else None
-        if found is None:
-            return None
-        text, constants, links = found
-        addresses = {}
-        for name in links:
-            if name.startswith("lapack_"):
-                addresses[name] = _lapack(name[len("lapack_"):])
-            elif name in callees:
-                addresses[name] = ctypes.cast(callees[name].call, ctypes.c_void_p).value
-            else:
-                return None
-        try:
-            library_code = jit.Library(text, quick=True)
-            self._link(library_code, constants, addresses, False)
-            return self._made(Function(library_code, "run", constants, addresses, kind="loop"))
-        except (RuntimeError, KeyError, ValueError, LookupError):
-            return None
-
-    def entry(self, function, arguments, kept=None):
+    def entry(self, function, arguments):
         """``function(*arguments)`` compiled over the same buffers, run by ``call_entry``.
 
         The code may add slots; the buffers grow to hold them.
-
-        ``kept`` is (a name, the compiled functions the code calls by name) for
-        code made from nothing but what the name was made from. Such code is
-        saved under the name and loaded the next time, without being read.
         """
-        if kept is not None:
-            compiled = self._kept_entry(kept)
-            if compiled is not None:
-                return compiled
         # What an earlier run kept of reading this entry into this program, where it fits.
-        name = image.entry_key(self, function, arguments) if kept is None else None
+        name = image.entry_key(self, function, arguments)
         came = None
         if name is not None:
             compiled = image.take_entry(self, name, function, arguments)
@@ -853,9 +812,6 @@ class CompiledTransient:
         while attempt < 2:
             module, llvm_function, code, context, library, reader, pointers = self._start(0)
             context.runtime_numbers = runtime_numbers
-            if kept is not None:
-                context.entry_names = {ctypes.cast(callee.call, ctypes.c_void_p).value: name
-                                       for name, callee in kept[1].items()}
             before = set(self.layout.slots)
             dt = code.load(Array("f", (1,), pointers["scalars"]), 0)
             dt.numpy = False
@@ -863,10 +819,7 @@ class CompiledTransient:
                 context.varying, context.in_place = None, False
             try:
                 reader.call(function, list(arguments))
-                # Code that made slots of its own depends on more than its name says.
-                compiled = self._finish(module, code, context,
-                                        kept if set(self.layout.slots) == before else None,
-                                        "loop" if kept is not None else "entry")
+                compiled = self._finish(module, code, context)
             except Unsupported as error:
                 if runtime_numbers is not None:
                     runtime_numbers = None

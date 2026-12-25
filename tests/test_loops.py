@@ -11,8 +11,7 @@ import pytest
 
 pytest.importorskip("llvmlite")
 
-from fullflow import Balance, Component, Network, Sequence, State, Transient
-from fullflow.Engine.compiler import cache, emit, program
+from fullflow.Engine.compiler import emit, kernel
 from fullflow.Engine.compiler.reader import _assigned
 
 
@@ -42,56 +41,18 @@ def test_a_statement_that_may_leave_or_go_round_is_taken_to_do_either():
     assert carried("for i in r:\n a = 1\n try:\n  b = 2\n  break\n except E:\n  c = 3") == {"i", "a", "b", "c"}
 
 
-class Sled(Component):
-    def __init__(self, name, network, momentum, clock, command, force=None, one=None):
-        self.setup()
-
-    def evaluate_states(self):
-        self.force.value = (1.0 + 0.5 * self.command.value) * (1.0 + 4.0 * self.clock.value)
-        self.one.value = 1.0
-
-    @property
-    def dynamics(self):
-        return [(self.momentum, self.force), (self.clock, self.one)]
-
-
-class Boost:
-    def __call__(self, t, clock, command):
-        return 1.0 if clock > 0.27 else command
-
-
 def test_the_loops_that_take_steps_are_read_once(monkeypatch):
-    """A model with a located switch and a rate in a Balance: every loop of its step code."""
-    monkeypatch.setattr(cache, "FOLDER", False)
+    """The step code, which is one program for every model: every loop of it."""
     again = []
-    made = []
     loop = emit.Emitter.loop
-    entry = program.CompiledTransient.entry
 
     def watched_loop(self, names, carried, one_pass, check=False, guessed=False):
         result = loop(self, names, carried, one_pass, check, guessed)
-        if isinstance(result, emit._Unsettled) and made and made[-1][1]:
-            again.append((made[-1][0], sorted(result.carried)))
+        if isinstance(result, emit._Unsettled):
+            again.append((self.function.name, sorted(result.carried)))
         return result
 
-    def watched_entry(self, function, arguments, *more, **named):
-        made.append([getattr(function, "__qualname__", ""), True])
-        try:
-            return entry(self, function, arguments, *more, **named)
-        finally:
-            made[-1][1] = False
-
     monkeypatch.setattr(emit.Emitter, "loop", watched_loop)
-    monkeypatch.setattr(program.CompiledTransient, "entry", watched_entry)
-    network = Network("Sled")
-    momentum, clock, command, shift = State(1000.0), State(0.0), State(0.0), State(0.0)
-    Sequence("Boost", network, target=command, inputs=[clock, command], function=Boost(), event=True)
-    Sled("Sled", network, momentum=momentum, clock=clock, command=command)
-    acceleration = (momentum + shift).derivative
-    Balance("Shift", network, variable=shift,
-            function=shift + 2.0e-4 * acceleration + 5.0e-5 * acceleration * acceleration)
-    network.track("acceleration", acceleration)
-    Transient(network).solve(dt=0.05, t_final=0.5, history="tracked")
-    names = {name for name, _ in made}
-    assert {"run", "attempt", "settle"} <= names
+    text, _, _ = kernel.read()
+    assert all(f'@"{name}"' in text for name in ("run", "attempt", "settle"))
     assert again == []

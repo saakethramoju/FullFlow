@@ -284,17 +284,38 @@ def _finish(job, made) -> None:
     if job.claimed:
         cache.release(job.name)
         job.claimed = False
+    others = []
     with _waiting:
         if job in _jobs:
             _jobs.remove(job)
         if made is not None:
-            for function in job.there():
-                if not function.library.thorough:
-                    function.ready = made
+            waiting = [function for function in job.there() if not function.library.thorough]
+            if made is False:
+                for function in waiting:
+                    function.ready = False
+            elif waiting:
+                # Loaded code is pointed at what its one user reads and calls. The same program
+                # serves many: the step loop is one text for every model, and each model's loop
+                # calls that model's rows. Everyone else who asked gets code of its own.
+                waiting[0].ready = made
+                others = waiting[1:]
+    for function in others:
+        function.ready = _another(job, function)
     if made:
         # No process ends in the middle of this build any more; see ``_at_exit``.
         cache.forget_note(_left(job))
     job.library = job.pieces = None
+
+
+def _another(job, function):
+    """The code of ``job`` once more, for ``function`` alone: loaded from what the build left, without building."""
+    try:
+        library, pieces = jit.Library.in_pieces(job.text, function.names())
+        for _ in pieces:
+            pass
+        return library
+    except Exception:
+        return False
 
 
 def _end(stop) -> None:

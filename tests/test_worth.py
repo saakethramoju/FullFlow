@@ -19,11 +19,13 @@ STEP = 1e-3         # seconds one step takes in Python
 START = 2e-3        # seconds a solve takes before its first step, and an initialize() in all
 EVALUATION = 1e-5   # seconds one evaluation of the network takes in Python
 COMPILED = 5e-2     # seconds a whole solve takes on compiled code
+BUILD = 0.22        # seconds a build is expected to take,
+BUILD_AN_ITEM = 6e-4    # and more for each State and attribute the components read or write
 
 
 @pytest.fixture(autouse=True)
 def the_same_times_on_every_machine(monkeypatch):
-    """Whatever the clock said, a step, a start, an evaluation and a compiled solve took the times above."""
+    """Whatever the clock said, a step, a start, an evaluation and a compiled solve took the times above, and a build is expected to."""
     measured = {name: getattr(worth.Worth, name) for name in ("stepped", "spent", "ended", "ahead")}
 
     def stepped(self, seconds, left):
@@ -43,6 +45,8 @@ def the_same_times_on_every_machine(monkeypatch):
 
     for name, function in (("stepped", stepped), ("spent", spent), ("ended", ended), ("ahead", ahead)):
         monkeypatch.setattr(worth.Worth, name, function)
+    monkeypatch.setattr(worth, "_BUILD_SECONDS", BUILD)
+    monkeypatch.setattr(worth, "_BUILD_SECONDS_AN_ITEM", BUILD_AN_ITEM)
 
 
 @pytest.fixture(autouse=True)

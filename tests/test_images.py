@@ -186,8 +186,8 @@ def text_of_a_read(network):
     texts = []
     real = compiler.CompiledTransient._finish
 
-    def finish(self, module, code, context, kept=None, kind="entry"):
-        function = real(self, module, code, context, kept, kind)
+    def finish(self, module, code, context, kind="entry"):
+        function = real(self, module, code, context, kind)
         texts.append(self._text)
         return function
 

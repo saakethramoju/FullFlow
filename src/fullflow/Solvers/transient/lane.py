@@ -9,11 +9,8 @@ ends the run before that step, and the general step solves it.
 from __future__ import annotations
 
 import copy
-import hashlib
 import math
-import sys
 import time
-from pathlib import Path
 
 import numpy as np
 from scipy.optimize import OptimizeResult
@@ -1893,73 +1890,6 @@ class _DiagnosticPart:
 
     def items(self):
         return [self.steps.diagnostics(i, self.costs[i], self.scaled[i]) for i in range(len(self.steps) - 1)]
-
-
-_sources = None
-
-
-def _plan_name(plan, slots):
-    """Names for the step loop's programs, made from all they are made from.
-
-    The loop reads only the plan, where its arrays sit, and this package's own
-    code. Two networks that agree in those get the same programs, so a program
-    is kept under that name and loaded the next time instead of being read.
-    Gives a function from an entry's name to what ``CompiledTransient.entry``
-    takes, or to None when the plan holds something a name cannot cover.
-    """
-    global _sources
-    from fullflow.Engine.compiler import cache, jit
-    from fullflow.Engine.compiler.program import _BUFFERS, Function
-    from . import stepping
-
-    if _sources is None:
-        import fullflow
-
-        root = Path(fullflow.__file__).parent
-        _sources = cache.sources(list((root / "Engine").rglob("*.py"))
-                                 + list((root / "Solvers" / "transient").glob("*.py")))
-    digest = hashlib.sha256()
-    callees = {}
-    seen = set()
-
-    def add(value, path):
-        if isinstance(value, Function):
-            # Called by name: which function it is does not change the code.
-            address = id(value)
-            if address not in seen:
-                seen.add(address)
-                callees[f"entry_{path}"] = value
-            digest.update(b"<code>")
-        elif isinstance(value, stepping.Plan):
-            for name in sorted(vars(value)):
-                digest.update(f"{name}=".encode())
-                add(getattr(value, name), f"{path}_{name}" if path else name)
-            digest.update(b";")
-        elif isinstance(value, np.ndarray):
-            if value.dtype.hasobject:
-                raise TypeError(path)
-            digest.update(f"{value.dtype.str}{value.shape}".encode())
-            digest.update(np.ascontiguousarray(value).tobytes())
-        elif isinstance(value, (tuple, list)):
-            digest.update(f"[{len(value)}".encode())
-            for index, item in enumerate(value):
-                add(item, f"{path}_{index}")
-        elif value is None or isinstance(value, (bool, int, float, str, np.number, np.bool_)):
-            digest.update(f"{type(value).__name__}:{value!r},".encode())
-        else:
-            raise TypeError(path)
-
-    try:
-        add(plan, "")
-    except TypeError:
-        return lambda name: None
-    for name, slot in slots:
-        digest.update(f"{name}@{slot.buffer}:{slot.offset}{slot.shape}".encode())
-    digest.update(repr(_BUFFERS).encode())
-    digest.update(_sources.encode())
-    digest.update(f"{jit.identity()}|{sys.version_info[:2]}|{np.__version__}".encode())
-    whole = digest.hexdigest()
-    return lambda name: (hashlib.sha256(f"step loop 1 {name} {whole}".encode()).hexdigest(), callees)
 
 
 def _apply_commands(sequences):

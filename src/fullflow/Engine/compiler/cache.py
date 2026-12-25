@@ -14,13 +14,10 @@ import json
 import math
 import os
 import re
-import struct
 import tempfile
 import time
-import zlib
 from pathlib import Path
 
-import numpy as np
 
 # Tests point this at a folder of their own. False keeps no code between runs.
 FOLDER = None
@@ -72,14 +69,24 @@ def folder():
     return _started
 
 
+# The program that was named last, and its names: one text is the step loop of every model.
+_named = (None, {})
+
+
 def name(text, machine):
     """The file name for the program ``text`` compiled for ``machine``."""
-    digest = hashlib.sha256()
-    digest.update(_MARK)
-    digest.update(machine.encode())
-    digest.update(b"\n")
-    digest.update(text.encode())
-    return digest.hexdigest()
+    global _named
+    if _named[0] is not text:
+        _named = (text, {})
+    found = _named[1].get(machine)
+    if found is None:
+        digest = hashlib.sha256()
+        digest.update(_MARK)
+        digest.update(machine.encode())
+        digest.update(b"\n")
+        digest.update(text.encode())
+        found = _named[1][machine] = digest.hexdigest()
+    return found
 
 
 def _seal(key, code):
@@ -533,49 +540,3 @@ def _unlink(path) -> None:
         os.unlink(path)
     except OSError:
         pass
-
-
-# ---- Whole programs ---------------------------------------------------------------------
-# Code that is made only from numbers known before it is read can skip the reading
-# too: its text is kept under a name made from those numbers.
-
-def sources(paths):
-    """A digest of the files ``paths``: the code that reads and the code that is read."""
-    digest = hashlib.sha256()
-    for path in sorted(str(path) for path in paths):
-        digest.update(path.rsplit(os.sep, 1)[-1].encode())
-        with open(path, "rb") as file:
-            digest.update(file.read())
-    return digest.hexdigest()
-
-
-def pack(text, constants, links):
-    """A program's text, the arrays it reads and the routines it calls, as bytes."""
-    parts = [zlib.compress(text.encode(), 1)] + [np.ascontiguousarray(data, dtype=float).tobytes()
-                                                 for data in constants]
-    head = json.dumps({"links": list(links), "shapes": [list(data.shape) for data in constants],
-                       "sizes": [len(part) for part in parts]}).encode()
-    return struct.pack("<I", len(head)) + head + b"".join(parts)
-
-
-def unpack(data):
-    """(text, constants, links) from ``pack``; None when the bytes are not what it wrote."""
-    try:
-        (size,) = struct.unpack_from("<I", data)
-        head = json.loads(data[4:4 + size])
-        position = 4 + size
-        parts = []
-        for length in head["sizes"]:
-            parts.append(data[position:position + length])
-            position += length
-        if position != len(data) or len(parts) != len(head["shapes"]) + 1:
-            return None
-        text = zlib.decompress(parts[0]).decode()
-        constants = []
-        for shape, part in zip(head["shapes"], parts[1:]):
-            array = np.frombuffer(part, dtype=float).reshape(shape).copy()
-            array.setflags(write=False)
-            constants.append(array)
-        return text, constants, [str(link) for link in head["links"]]
-    except (ValueError, KeyError, TypeError, struct.error, zlib.error, UnicodeDecodeError):
-        return None

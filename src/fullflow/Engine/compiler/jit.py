@@ -145,8 +145,16 @@ def math_value(name, *numbers):
     return call(*numbers)
 
 
+# The program whose routines were named last.
+_routines_of = None
+
+
 def _name_routines(text):
     """Tell the linker where each routine a program names is."""
+    global _routines_of
+    if text is _routines_of:
+        return
+    _routines_of = text
     for name in set(_NAMED.findall(text)) - _known:
         address = math_address(name)
         if address is None:
@@ -219,15 +227,25 @@ def _remember(key, code) -> None:
         del _recent[next(iter(_recent))]
 
 
+_triple = None
+
+
 def triple():
-    """What LLVM calls the machine this runs on."""
-    _start()
-    return llvm.get_default_triple()
+    """What LLVM calls the machine this runs on.
+
+    Asked of LLVM once: reading a program must not wait for LLVM, which may be
+    making another program's code on a thread of its own.
+    """
+    global _triple
+    if _triple is None:
+        _start()
+        _triple = llvm.get_default_triple()
+    return _triple
 
 
 def new_module(name):
     module = ir.Module(name)
-    module.triple = llvm.get_default_triple()
+    module.triple = triple()
     return module
 
 

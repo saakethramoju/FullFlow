@@ -906,8 +906,10 @@ def test_one_build_is_made_for_two_models_of_the_same_make(folder, monkeypatch):
     # on the code against this very process.
     assert background.ask(second) and len(background._jobs) == 1
     assert background.wait()
-    assert done == [0, 1, 2, "made"]
-    assert first.ready is second.ready and first.ready.thorough
+    assert done[:4] == [0, 1, 2, "made"]
+    # Code that is loaded is pointed at what one user calls: the second gets its own, taken
+    # from what the one build left.
+    assert first.ready.thorough and second.ready.thorough and first.ready is not second.ready
 
 
 def test_builds_that_only_models_that_are_gone_wait_for_are_few(folder, monkeypatch):
