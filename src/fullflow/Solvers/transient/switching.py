@@ -902,7 +902,13 @@ class Switching:
             state.clear_previous()
             state.store_previous()
         cache.set_transient_context(dt=0.0)
+        readers = lane.switches._readers
+        held = [float(sequence.target.value) for sequence, _ in readers]
         cache.apply_sequence_commands(t)
+        if any(float(sequence.target.value) != value for (sequence, _), value in zip(readers, held)):
+            # A Sequence that acts on a rate has another command now that the rate is known:
+            # the point was made with the one before, and is found again with this one.
+            lane.switches.made_with = held
         for component in cache.component_list:
             for entry in getattr(component, "_command_entries", ()):
                 entry.commit()
@@ -995,9 +1001,21 @@ class Switching:
                     start += size
                 return rates
 
+            start = values[lane.unknown_slots].copy()
+
             def resolve():
-                # The same point with these rates: its history starts again there.
-                self._settle(t, rtol, self._references(), again=True)
+                # The same point with these rates: its history starts again there. What the
+                # integrated States keep is what they are at the start with these rates.
+                found = values[lane.unknown_slots].copy()
+                self._context(0.0, True)
+                values[lane.clock_slot.offset] = t
+                if not compiled.call_entry(lane.commands):
+                    raise Leave("commands need Python")
+                if compiled.residual(start) is None:
+                    raise Leave("an evaluation of the start needs Python")
+                references = self._references()
+                values[lane.unknown_slots] = found
+                self._settle(t, rtol, references, again=True)
                 self._first_history()
 
             # As ``rates.initialize``; an equation that reads no rate leaves the point where it is.

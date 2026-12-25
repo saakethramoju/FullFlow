@@ -74,6 +74,9 @@ class SequenceSwitches:
         self.probes = 0
         self._guard_history = None
         self._readers = ()
+        # The commands of the readers that the start was made with, where they are no longer
+        # what their targets hold.
+        self.made_with = None
         # The shortest step the run chooses to take; see ``shortest_step``.
         self.shortest = 0.0
         self.consistency = ConsistencySolver(solver)
@@ -92,7 +95,8 @@ class SequenceSwitches:
         """
         if not self._readers:
             return False
-        before = [float(sequence.target.value) for sequence, _ in self._readers]
+        before = self.made_with or [float(sequence.target.value) for sequence, _ in self._readers]
+        self.made_with = None
         for sequence, given in self._readers:
             sequence.target.value = given
             if sequence._event_enabled:

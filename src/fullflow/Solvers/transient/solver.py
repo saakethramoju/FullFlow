@@ -452,10 +452,19 @@ class Transient:
         if special is not None and special.initialize_rates(t, settings.rtol):
             return
 
+        start = cache.iteration_value_array() if consistent else None
+
         def resolve():
             cache.set_transient_context(dt=0.0)
             if consistent:
+                # What the integrated States are to keep is what they are at the start with
+                # these rates: one that is made of a rate was first worked out with that rate as zero.
+                found = cache.iteration_value_array()
+                cache.assign_iteration_values(start)
+                self.evaluator.run(max_passes=state_settings.max_passes,
+                                   tolerance=state_settings.tolerance, cache=cache)
                 references = switches.consistency.references(cache)
+                cache.assign_iteration_values(found)
                 known, hold = context.known, context.hold
                 switches.consistency.solve(cache, t, settings, state_settings, references, again=True)
                 # Same point: the rates being resolved still apply to its history.
@@ -526,8 +535,14 @@ class Transient:
             context.allow_unknown = True
             cache.set_transient_context(dt=0.0)
             if consistent:
+                # The start with these commands is what the integrated States keep their values of.
+                self.evaluator.run(max_passes=state_settings.max_passes,
+                                   tolerance=state_settings.tolerance, cache=cache)
                 references = switches.consistency.references(cache)
+                known, hold = context.known, context.hold
                 switches.consistency.solve(cache, t, settings, state_settings, references)
+                # Same point: a Sequence that acts on a rate goes on reading the one that was found.
+                context.known, context.hold = known, hold
             else:
                 cache.apply_sequence_commands(t)
                 self.evaluator.run(max_passes=state_settings.max_passes,
