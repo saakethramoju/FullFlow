@@ -24,8 +24,8 @@
 - **One numerical engine.** Steady solves, transient solves, initialization and linearization should share one engine as far as they can.
 - **First solves before repeated solves.** A very fast first solve matters at least as much as a fast repeat: 10x, 100x, 1000x or more. Repeated solves, as in a Monte Carlo study where a few things change and the network stays the same, must stay fast too.
 - **Robust and general** comes before fast for one model.
-- **Finish it.** The work has to come to an end. [NEXT_STEPS.md](NEXT_STEPS.md) has the list for 5.0.2, which is done when that list is, and a second list for after it. As fast as physically possible is still the aim of each item, within the limits that file sets on how long to try.
-- **Constraints, events, arrays and studies** as in [TODO.md](TODO.md), and the rest of the speed goals, in the version after 5.0.2. The owner chose to have 5.0.2 sooner, with the bugs and the main speed goals.
+- **Finish it.** The work has to come to an end. [NEXT_STEPS.md](NEXT_STEPS.md) has the list for 6.0.0, which is done when that list is, and a second list for after it. As fast as physically possible is still the aim of each item, within the limits that file sets on how long to try.
+- **Constraints, events, arrays and studies** as in [TODO.md](TODO.md), and the rest of the speed goals, in the version after 6.0.0. The owner chose to have 6.0.0 sooner, with the bugs and the main speed goals.
 
 ## Decisions
 
@@ -36,7 +36,7 @@
 | Faster route to an accurate answer | One optional argument, `accuracy`, described below. **Approved.** |
 | `llvmlite` | A normal dependency where it has a wheel. Elsewhere FullFlow runs in Python. **Approved.** |
 | Choosing, tuning or switching off compilation | No public setting. FullFlow decides. |
-| Version | 5.0.2 |
+| Version | 6.0.0 |
 | History that keeps a few named values | `history="minimal"` with a `store` argument, described below. It replaces `history="summary"`, which no longer exists. **Approved.** |
 | A Map whose group changes between solves | `Map.from_hdf5(group=STATE)`: the State is the owner's own and holds the name of the group in use, described below. FullFlow keeps no list of groups and picks nothing itself. **Approved.** |
 | Python | 3.14 is the version FullFlow is developed, checked and released on. Whether older versions stay allowed is the owner's to say. |
@@ -127,7 +127,7 @@ Two rows were written before they were measured and cannot be met as they stand.
 
 Each item in [NEXT_STEPS.md](NEXT_STEPS.md) says when it is done, and how long to try. Aim as high as you can within that, and then stop.
 
-"As fast as possible" needs something to measure against, and that is a program written by hand in C. Write plain C versions of five models: `33predator_prey`, `18relief_valve`, `21gas_turbine`, one with a `Map`, and `vehicle.py`. Use the same equations, method, steps and tolerance, and keep them in `context/limits`. FullFlow's repeat solve should take no more than twice as long. `33predator_prey` takes 8 to 10 times as long now. This is item 23, after 5.0.2.
+"As fast as possible" needs something to measure against, and that is a program written by hand in C. Write plain C versions of five models: `33predator_prey`, `18relief_valve`, `21gas_turbine`, one with a `Map`, and `vehicle.py`. Use the same equations, method, steps and tolerance, and keep them in `context/limits`. FullFlow's repeat solve should take no more than twice as long. `33predator_prey` takes 8 to 10 times as long now. This is item 23, after 6.0.0.
 
 With `accuracy`, also compare time for the same actual error. That is where gains above 1000x are most likely, because far fewer steps are needed.
 
@@ -144,7 +144,7 @@ Give the limit as a measured share of the time: model arithmetic, outside code, 
 
 ## Done means
 
-- Every item of the list for 5.0.2 in [NEXT_STEPS.md](NEXT_STEPS.md) done, with its final checks
+- Every item of the list for 6.0.0 in [NEXT_STEPS.md](NEXT_STEPS.md) done, with its final checks
 - The minimum targets met, or a measured reason in `RESULTS.md`
 - Every example runs unchanged
 - A test suite exists and runs in the check workflow on Python 3.11 and 3.14

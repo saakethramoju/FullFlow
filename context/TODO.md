@@ -1,6 +1,6 @@
 # Changes to Make
 
-What to change, with examples. [NEXT_STEPS.md](NEXT_STEPS.md) has the order, which of them are for 5.0.2, and when each one is done. The owner approved all of these.
+What to change, with examples. [NEXT_STEPS.md](NEXT_STEPS.md) has the order, which of them are for 6.0.0, and when each one is done. The owner approved all of these.
 
 The problems were all seen on `performance`. None of the solutions have been tried, so the speeds to expect are estimates.
 
@@ -54,10 +54,7 @@ It solves if a constant is added to the total, because the size it is divided by
 
 #### With `accuracy`
 
-At `2f508a1`, a step that no size was solved for is tried once more with the stored value alone as the size. That is only done where `accuracy` is `None`, so a run with `accuracy` never gets it. Two examples show it, both with `accuracy=1e-5`, `dt=0.05` and `t_final=1.0`:
-
-- The example above stops with `TransientStepError`. At `52bd18f` it ended at -14.28571.
-- The same `Total`, with a jump that ramps up from zero, misses the accuracy in 39 stretches and takes 41 s. At `52bd18f` it took 0.1 s, with no warning. The answer is -357.14286:
+The last try is now also taken in a run with `accuracy`, and the example above ends at -14.28571 there too. **It is still not enough.** The same `Total`, with a flow that ramps up from zero, shows it:
 
 ```python
 NETWORK = Network("Ramp From Zero")
@@ -68,10 +65,16 @@ TOTAL = Total("Total", NETWORK, jump=JUMP, x=0.0)
 Transient(NETWORK).solve(dt=0.05, t_final=1.0, accuracy=1e-5)
 ```
 
-In a flight model, this gave a wrong mass at the end and only a warning.
+| | Time | `accuracy` |
+| --- | --- | --- |
+| `52bd18f` | 0.1 s | Reached |
+| `718a8bc` | 48 s | Missed in 39 stretches |
 
-- [ ] Make the fix work with `accuracy` too, without going down to the smallest step first
-- [ ] Keep the models that the size of `59b5cf9` stopped working, and add both examples as tests
+The steps that `accuracy` tries inside a stretch never get the last try. They fail down to the smallest step, and the whole stretch is then taken as one backward Euler step. **In a flight model that gives a wrong number:** a tank ends with 9.625 kg instead of 10, with only a warning. At `52bd18f` it ended with 10.
+
+- [ ] Give the steps inside a stretch the other size as soon as the first try shows that it is needed, without going down to the smallest step. "Open" in `PROGRESS.md` has an idea for how to tell.
+- [ ] Keep every model that solves now, with its numbers
+- [ ] Add the ramp as a test, with a limit on the evaluations it takes
 
 ### `initialize()` Gives a Wrong Start When Something Is Already Changing
 
@@ -96,6 +99,21 @@ A column of the matrix that is all zeros is divided by the smallest number there
 
 - [x] `Solvers/transient/newton.py`, `reference / np.maximum(column_norm, np.finfo(float).tiny)`: leave out empty columns
 - [x] `Solvers/nonlinear.py`, `np.median(positive) / np.maximum(norms, np.finfo(float).tiny)`: the same
+
+
+
+## The Version
+
+The owner decided on 6.0.0 instead of 5.0.2, because some models from 5.0.1 stop working or give other numbers.
+
+- [ ] `version` in `pyproject.toml`, `__version__` in `src/fullflow/__init__.py`, and the heading in `CHANGELOG.md`. Look for 5.0.2 everywhere else too, but leave `RESULTS.md` and `HISTORY.md` as they are.
+- [ ] Start the changelog of 6.0.0 with what breaks, in a short list of its own, with what to use instead:
+  - `Actuator` is gone
+  - `history="summary"` is gone, and `history="minimal"` takes its place
+  - `NaturalConvection` and `ChurchillChu` are gone, and `VerticalPlateConvection` and `HorizontalPlateConvection` take their place
+  - `Bartz` needs `throat_diameter` when it is given a radius
+  - The components in [COMPONENTS.md](COMPONENTS.md) that give other numbers now
+- [ ] Do not tag or publish it. The owner does that.
 
 
 ## Speed
@@ -311,4 +329,4 @@ class Actuator(Component):
 
 ### Changelog
 
-- [x] Say that `Actuator` is removed, and show the component above. It is in 5.0.1, so a model that uses it stops working until it defines its own. That may be a reason to call the release something other than 5.0.2.
+- [x] Say that `Actuator` is removed, and show the component above. It is in 5.0.1, so a model that uses it stops working until it defines its own. The version is 6.0.0 for this and the other changes that break models.

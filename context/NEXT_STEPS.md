@@ -1,22 +1,22 @@
 # Next Steps
 
-The list that finishes 5.0.2. **5.0.2 is items 1 to 11 and 29, and then 27 and 28.** When those are done, it is done. Items 12 to 26 come after it. Work from the top of the table. [TODO.md](TODO.md) has the details of each change, with examples.
+The list that finishes 6.0.0. **6.0.0 is items 1 to 11, 29 and 30, and then 27 and 28.** When those are done, it is done. Items 12 to 26 come after it. Work from the top of the table. [TODO.md](TODO.md) has the details of each change, with examples.
 
 
 ## Do These First
 
 Wrong numbers come before speed. Finish these before any other item, in this order:
 
-1. **Item 1.** The fix for a jump from zero does nothing in a run with `accuracy`. See "With `accuracy`" in [TODO.md](TODO.md).
+1. **Item 1.** What is left of the jump from zero: with `accuracy`, a run can still be very slow and end with a wrong number. See "With `accuracy`" in [TODO.md](TODO.md).
 2. **Item 29.** Components that give wrong numbers, and the new natural convection components. See [COMPONENTS.md](COMPONENTS.md).
-3. The checks of items 2 to 4 that are not finished
+3. **Item 30.** Make the version 6.0.0. See "The Version" in [TODO.md](TODO.md).
 
-Then go on with item 5.
+Items 2 to 4 are done. After these three, stop. The owner starts item 5 in a new session.
 
 
 ## How to Work
 
-**One item in a session, except the first ones.** Do items 1 and 29 in one session, 1 first, and check them once, at the end. If the checks of items 2 to 4 are not finished, finish them with these. "Do the next item" means the first one in the table that is not marked done. Finish it, commit it, write it down and stop. The owner starts the next one.
+**One item in a session, except the first ones.** Do items 1, 29 and 30 in one session, in that order, and check them once, at the end. "Do the next item" means the first one in the table that is not marked done. Finish it, commit it, write it down and stop. The owner starts the next one.
 
 1. Read [AGENTS.md](../AGENTS.md), this file, and the part of [TODO.md](TODO.md) for your item. Look up the rest of `context/` only where you need it. `RESULTS.md` and `HISTORY.md` are for searching, not for reading.
 2. Run the example or measurement for the item first, so that you see the problem. Turn it into a test that fails.
@@ -46,15 +46,18 @@ The computer this is done on has no internet. Everything that was needed so far 
 - If a check cannot be run here, list it under "Open" in `PROGRESS.md`. Never say that it passed.
 
 
-## The List for 5.0.2
+## The List for 6.0.0
 
 | | Item | | Done when | |
 | --- | --- | --- | --- | --- |
-| | **Bugs, all four in one session** | | | |
-| 1 | A step fails when a value jumps up from zero | core | The example ends at -14.2857, and existing results do not change beyond the target for accuracy | |
-| 2 | `initialize()` while something is already changing | core | The example ends at 5, with and without `initialize()` | |
-| 3 | Overflow warnings from empty columns | | No warning from either line, and the same results to the last digit | |
-| 4 | Remove the built-in `Actuator` | | Both examples give the results they gave before | |
+| | **First: 1, 29 and 30 in one session** | | | |
+| 1 | A step fails when a value jumps up from zero. **Open again** for runs with `accuracy` | core | The ramp in `TODO.md` ends at -357.1429 with no warning, in about the time it took at `52bd18f`. The example still ends at -14.2857, and no model that solved before gives other numbers | open again |
+| 29 | Components that give wrong numbers. See [COMPONENTS.md](COMPONENTS.md) | | What it says under "Done When" | |
+| 30 | Make the version 6.0.0. See "The Version" in `TODO.md` | | The package, the changelog and the guides say 6.0.0 | |
+| | **Bugs** | | | |
+| 2 | `initialize()` while something is already changing | core | The example ends at 5, with and without `initialize()` | done |
+| 3 | Overflow warnings from empty columns | | No warning from either line, and the same results to the last digit | done |
+| 4 | Remove the built-in `Actuator` | | Both examples give the results they gave before | done |
 | | **First solves** | | | |
 | 5 | One step loop for all models, instead of one compiled for each. See "What is not done, and what it would give" in `RESULTS.md` | core | The first solve ever of a small model takes 0.1 s or less where its code is made, and `vehicle.py` is no slower | |
 | 6 | Reuse code for components of the same class | core | The first solve of 15 equal bodies waits no more than twice as long for its code as that of one | |
@@ -68,12 +71,12 @@ The computer this is done on has no internet. Everything that was needed so far 
 | 27 | The final checks below | | All pass, or the owner knows why not | |
 | 28 | README, guides, changelog and version. Then remove what must not reach `main`. Keep it for the version after, on a branch of its own | | The owner has read them | |
 
-Items 1 to 4 are the bugs, and 5 to 11 are the owner's first goal: fast first solves and fast repeated solves. The aim for the private flights is still 300 to 500 times 5.0.1.
+Items 1 to 4 and 29 are wrong numbers, and 5 to 11 are the owner's first goal: fast first solves and fast repeated solves. The aim for the private flights is still 300 to 500 times 5.0.1.
 
 
-## After 5.0.2
+## After 6.0.0
 
-For the version after it, in this order. The owner approved these too, and can move any of them up. Do not start one before 5.0.2 is out, unless the owner asks for it.
+For the version after it, in this order. The owner approved these too, and can move any of them up. Do not start one before 6.0.0 is out, unless the owner asks for it.
 
 | | Item | | Done when | |
 | --- | --- | --- | --- | --- |
@@ -110,7 +113,7 @@ Once, at the end, and not after every item:
 - The targets in [GOALS.md](GOALS.md) measured again and written into `RESULTS.md`: a first solve with nothing kept, a first solve on a later run, the second solve, and a long study, each the median of at least three
 - Whole scripts apart from solves, the worst differences, and what still runs in Python
 
-Finish with an honest assessment: how close FullFlow is to its practical limit, what is still possible, whether 5.0.2 is ready, and what the owner still has to decide.
+Finish with an honest assessment: how close FullFlow is to its practical limit, what is still possible, whether 6.0.0 is ready, and what the owner still has to decide.
 
 
 ## Rules That Stay

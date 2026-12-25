@@ -1,4 +1,4 @@
-# Working on FullFlow 5.0.2
+# Working on FullFlow 6.0.0
 
 FullFlow builds networks of components that share states, then solves them steady or in time and linearizes them. This branch, `performance`, rebuilds the backend to run as fast as physically possible with the same answers. 100x to 1000x is the least to aim for, not the point to stop at. The way people write models stays the same.
 
@@ -28,7 +28,7 @@ FullFlow builds networks of components that share states, then solves them stead
 - Work only on `performance`. Never commit to, merge into, or push `main`. Do not open a pull request, tag, or publish a release.
 - Ask the owner before changing anything a model author can see: a class, argument, method, default, result layout, or error that code may catch. The decisions already made are in `GOALS.md`, and everything in `TODO.md` is approved in the form it shows.
 - The backend must not know about physical components. It may treat `Sensor`, `Sequence`, `Lookup` and `Map` specially, and nothing else. A component a user writes today must get the same speed as a built-in one.
-- Any model that works in 5.0.1 must still work. Code the new engine cannot handle runs in Python, gives the same answer, and is named in the solver statistics.
+- Any model that works in 5.0.1 must still work. The only exceptions are the ones under "The Version" in `TODO.md`. Code the new engine cannot handle runs in Python, gives the same answer, and is named in the solver statistics.
 - Never trade accuracy for speed without saying so. No looser tolerances, skipped checks, or fewer saved points.
 - Do not write about tools, assistants, commits, or releases in code, comments, docstrings, or user documentation. The changelog is the one place that names a version.
 - Keep the current comment style: a short docstring, and a comment only where the reason is not obvious.
