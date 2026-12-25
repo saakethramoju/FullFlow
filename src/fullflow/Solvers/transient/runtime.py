@@ -1002,9 +1002,12 @@ class TransientRuntimeCache(RuntimeMetadata):
             state = float(item.state.value)
             previous = float(item.state.previous)
             flux = dt * derivative
-            # The new value counts only as far as the old one and the change can make it:
-            # beyond that it is a wrong guess, and would give every such guess the same error.
-            scale = max(min(abs(state), abs(previous) + abs(flux)), abs(previous), abs(flux), 1.0)
+            # The new value counts in the size only where the old value and the change can
+            # put it: on their side of zero, and up to twice the larger of them. Beyond that
+            # it is a wrong guess, and counting it would give all such guesses the same error.
+            size = max(abs(previous), abs(flux), 1.0)
+            along = state if previous + flux >= 0.0 else -state
+            scale = max(min(along, 2.0 * size), size)
             append(((state - previous - flux) / scale) / dt)
 
         self._collect_algebraic_residuals(append)

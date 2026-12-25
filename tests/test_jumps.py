@@ -5,6 +5,8 @@ that rate in one step. ``Total`` integrates a total that does not change, of whi
 is a part: its unknown has to make up for the jump within that step.
 """
 
+import math
+
 import numpy as np
 import pytest
 
@@ -85,6 +87,65 @@ def test_a_jump_in_a_small_unknown_of_a_large_total(route):
     network, total = moving(1000.0, 0.5, 0.0, weight=1.0e6)
     Transient(network).solve(dt=0.05, t_final=1.0)
     assert total.x.value == pytest.approx(-1.0e-3, rel=1e-7)
+
+
+@pytest.mark.parametrize("x, rate", [(5.0, 160.0), (5.0, 100.0), (-5.0, -160.0), (0.5, 15.0), (5.0, 140.0)])
+def test_a_first_guess_on_the_other_side_of_zero_is_solved(route, x, rate):
+    # The total was 14 x; the first guess of the step with the jump puts it at 14 x - rate,
+    # across zero and no further from it than twice what it was.
+    network, total = moving(-rate, 0.5, x)
+    solver = Transient(network)
+    result = solver.solve(dt=0.05, t_final=1.0, history="tracked")
+    assert total.x.value == pytest.approx(x + rate / 14.0, rel=1e-7, abs=1e-7)
+    assert len(result["time"]) == 21
+    assert solver.step_solver.engine_statistics["fallbacks"] == 0
+
+
+class Wave(Component):
+    """Moves as a sine, and gives its rate."""
+
+    def __init__(self, name: str, network: Network, amplitude: State, phase: State, position: State = None,
+                 jump: State = None):
+        self.setup()
+
+    def evaluate_states(self):
+        self.position.value = self.amplitude.value * math.sin(0.5 * self.network.time.value + self.phase.value)
+        self.jump.value = self.position.derivative.value
+
+
+class Leaking(Component):
+    """A total of an unknown and a rate, which falls with the unknown."""
+
+    def __init__(self, name: str, network: Network, jump: State, x: State, k: State, total: State = None,
+                 leak: State = None):
+        self.setup()
+
+    def evaluate_states(self):
+        self.total.value = self.x.value + self.jump.value
+        self.leak.value = -self.k.value * self.x.value
+
+    @property
+    def dynamics(self):
+        return [(self.x, self.total, self.leak)]
+
+
+@pytest.mark.parametrize("amplitude, phase, k", [(1000.0, 0.3, 2.0), (1000.0, 0.3, 50.0), (1.0e4, math.pi / 2, 2.0),
+                                                 (1.0e4, math.pi / 2, 20.0), (1.0e5, math.pi / 2, 2.0), (30.0, 0.3, 2.0)])
+def test_a_large_rate_inside_an_integrated_quantity_is_found_at_the_start(route, amplitude, phase, k):
+    # The first look ahead for the rate sees it appear in the total all at once: a jump of
+    # the total as large as the rate, from a total of 5.
+    network = Network("Wave")
+    wave = Wave("Wave", network, amplitude=amplitude, phase=phase)
+    part = Leaking("Leaking", network, jump=wave.jump, x=5.0, k=k)
+    network.track("x", part.x)
+    network.track("jump", wave.jump)
+    result = Transient(network).solve(dt=0.05, t_final=0.5, history="tracked")
+    x, jump = track(result), track(result, "jump")
+    assert len(x) == 11
+    # Each step keeps the total but for what leaks: x1 + jump1 - (x0 + jump0) = -dt k x1.
+    expected = (x[:-1] + jump[:-1] - jump[1:]) / (1.0 + 0.05 * k)
+    np.testing.assert_allclose(x[1:], expected, rtol=1e-6, atol=1e-6 * amplitude)
+    assert jump[0] == pytest.approx(0.5 * amplitude * math.cos(phase), rel=1e-3, abs=1e-3 * amplitude)
 
 
 # ---- A start at which something is already changing ------------------------------------
