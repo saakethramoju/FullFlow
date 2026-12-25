@@ -81,6 +81,14 @@ def test_a_jump_from_zero_is_taken_in_the_step_that_was_asked_for(route):
     np.testing.assert_allclose(np.diff(result["time"]), 0.05, rtol=1e-9)
 
 
+@pytest.mark.parametrize("more", [{"accuracy": 1e-5}, {"rtol": 1e-11}, {"history": "full"}])
+def test_a_jump_from_zero_with_other_settings(route, more):
+    network, total = moving(200.0, 0.5, 0.0)
+    result = Transient(network).solve(dt=0.05, t_final=1.0, **more)
+    assert total.x.value == pytest.approx(-200.0 / 14.0, rel=1e-9)
+    assert len(result["time"]) == 21
+
+
 def test_the_step_after_a_jump_is_an_ordinary_one(route):
     # Only the step with the jump needs the other size; the steps after it are solved as any.
     network, total = moving(200.0, 0.5, 0.0)

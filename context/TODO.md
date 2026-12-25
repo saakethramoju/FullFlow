@@ -50,7 +50,7 @@ print(TOTAL.x.value)                                # should be -14.2857
 
 It solves if a constant is added to the total, because the size it is divided by then hardly changes.
 
-- [ ] In the residual scale, leave out `abs(state_new)`, or keep the scale the same for the whole step
+- [x] Done another way. Both forms were tried, and each stopped steps that the scale as it is solves: see "The four bugs" in `RESULTS.md`. The scale stays, and a step that no size is solved for is taken once more with `abs(state_old)` alone in it
 
 ### `initialize()` Gives a Wrong Start When Something Is Already Changing
 
@@ -67,14 +67,14 @@ SOLVER.solve(dt=0.05, t_final=1.0)
 print(TOTAL.x.value)                                # 3.2857
 ```
 
-- [ ] Work out the starting rates before the consistent start, instead of taking them as zero
+- [x] What the integrated States keep at the start is worked out again with each estimate of the rates, at the values the start was given
 
 ### Overflow Warnings
 
 A column of the matrix that is all zeros is divided by the smallest number there is. The result is limited afterwards, so the answer is not affected.
 
-- [ ] `Solvers/transient/newton.py`, `reference / np.maximum(column_norm, np.finfo(float).tiny)`: leave out empty columns
-- [ ] `Solvers/nonlinear.py`, `np.median(positive) / np.maximum(norms, np.finfo(float).tiny)`: the same
+- [x] `Solvers/transient/newton.py`, `reference / np.maximum(column_norm, np.finfo(float).tiny)`: leave out empty columns
+- [x] `Solvers/nonlinear.py`, `np.median(positive) / np.maximum(norms, np.finfo(float).tiny)`: the same
 
 
 ## Speed
@@ -248,9 +248,9 @@ For a bounce, a refuel or bodies that join. A State that is integrated cannot be
 
 ### Remove
 
-- [ ] `src/fullflow/System/Components/Actuators.py`
-- [ ] `from .Actuators import *` in `src/fullflow/System/Components/__init__.py`, line 13
-- [ ] `Actuators.py` in the file list of `src/fullflow/System/SYSTEM.md`, line 339
+- [x] `src/fullflow/System/Components/Actuators.py`
+- [x] `from .Actuators import *` in `src/fullflow/System/Components/__init__.py`, line 13
+- [x] `Actuators.py` in the file list of `src/fullflow/System/SYSTEM.md`, line 339
 
 ### Update the examples
 
@@ -279,15 +279,15 @@ class Actuator(Component):
         self.position.value = max(previous - step, min(previous + step, command))
 ```
 
-- [ ] `examples/transient/29thrust_vectoring_lqr.py`, line 117
-- [ ] `examples/transient/27pid_throttle.py`, lines 610 and 620. Here `fuel_cd_position` and `ox_cd_position` start as an empty `State()`, which the built-in filled with the first command. This one needs a starting value, so set each to its first command before the steady-state solve.
-- [ ] Check that both give the same results as before.
+- [x] `examples/transient/29thrust_vectoring_lqr.py`, line 117
+- [x] `examples/transient/27pid_throttle.py`, lines 610 and 620. Here `fuel_cd_position` and `ox_cd_position` start as an empty `State()`, which the built-in filled with the first command. This one needs a starting value, so set each to its first command before the steady-state solve.
+- [x] Check that both give the same results as before.
 
 ### Update the README
 
-- [ ] The row for `Actuator` in the component table, line 2616
-- [ ] "Sequences, controllers, and actuators", from line 2989: replace the built-in in the valve example, line 3007, with the component above.
+- [x] The row for `Actuator` in the component table, line 2616
+- [x] "Sequences, controllers, and actuators", from line 2989: replace the built-in in the valve example, line 3007, with the component above.
 
 ### Changelog
 
-- [ ] Say that `Actuator` is removed, and show the component above. It is in 5.0.1, so a model that uses it stops working until it defines its own. That may be a reason to call the release something other than 5.0.2.
+- [x] Say that `Actuator` is removed, and show the component above. It is in 5.0.1, so a model that uses it stops working until it defines its own. That may be a reason to call the release something other than 5.0.2.

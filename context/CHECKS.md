@@ -96,6 +96,8 @@ Compare every track with 5.0.1 for the plain run, a long run, and the variations
 - Quick code, the faster code of a study, and code replaced in the middle of a run give exactly the same result
 - A script that solves two or three times does not pay for the faster code, and a study gets it
 - Switches at a step boundary, several at once, and fast sampling
+- A value that is integrated and that a first guess puts far from what was stored: from zero, across zero, with a change that turns about between the guess and the solution, and inside the first look ahead for the rates (`tests/test_jumps.py`). Each against the answer by hand, with the steps that were asked for, and with every model that solved before giving the numbers it gave to the last digit
+- `initialize()` called 0, 1 and 2 times before a solve, where a stored quantity holds a rate, where the start is not consistent, and where a `Sequence` of each kind acts on a rate at the start: the same start every time
 - History modes `full`, `tracked` and `minimal`; every word of `store` against the full history of the same solve, in Python and on compiled steps; a failed solve; steady solves
 - A Map whose group changes between solves: same numbers as a map made for that group, and no code made again
 - A plain number, a table and a kept tuple of tables of a component, changed before each solve: the numbers Python gives, code made once more at the first change and never again, and not at all at a later run of the script (`tests/test_changing.py`)

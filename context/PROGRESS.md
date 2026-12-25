@@ -6,13 +6,24 @@ Keep an entry to five lines or fewer: what changed, what it gained, the tests, a
 
 ## Done From the List
 
-Nothing yet.
+- **1. A step fails when a value jumps up from zero.** The example ends at -14.28571428571427, in Python and on compiled code. The size an integrated equation's error is measured against stays as it was; a step that no size is solved for is taken once more, as asked for, in Python, with the stored value alone as the size (`TransientStepSolve.held`, `collect_held_residuals`), and so is the first look ahead for the rates. Three other forms of the size were tried and each stopped models that solve: "The four bugs" in `RESULTS.md`. Every example and the private flights give the numbers they gave, to the last digit. `tests/test_jumps.py`.
+- **2. `initialize()` while something is already changing.** The example ends at 5 with 0, 1 and 2 calls (it went 4.14, 3.29, 2.43). What the integrated States keep at the start is worked out again with each estimate of the rates, at the values the start was given (`Transient._start_references`, `Switching.initialize_rates`); a `Sequence` that acts on a rate at the start is part of the start, of every kind and on both routes. `tests/test_jumps.py`.
+- **3. Overflow warnings from empty columns.** `nonlinear.column_scale` leaves a column of zeros out of the division; the scales are the same to the last digit (`tests/test_columns.py`). SciPy's own warnings of a gradient of zero in a least-squares solve are held back too.
+- **4. The built-in `Actuator` is removed.** Both examples define the component of `TODO.md` and give the series they gave, to 3.5e-15 of a peak; `27pid_throttle` repeats 1.6 times faster. README, `SYSTEM.md`, changelog; `tests/test_actuator.py`. The changelog says what the built-in one did that the few lines do not.
+
+Checked at the end, once, for the four together: 1,753 quick tests on Python 3.14 on Linux, 649 of them with `llvmlite` out of reach and the rest skipped there; 78 slow tests, 8 skipped; every example on both trees, as a first run and on the faster code; one private flight and a study of 12; one reviewer. Not run here: Python 3.11, Windows, an Apple silicon Mac, and the four other private models.
 
 ## Being Done
 
 Nothing.
 
 ## Open
+
+Open from the four bugs, and from the one reviewer of them:
+
+- A step that needs the last try (item 1) first fails nine tries with the usual size: 1,155 evaluations in the example. A model that jumps so at many steps is slow, though it now finishes. The first failed try could tell, from an integrated row whose new value is far beyond the stored one and the change, and take the last try at once; rows of the fixed size in compiled code would take it off Python.
+- A solve that goes on from where another ended works out its stored quantities from the unknowns again, with the rates as the restart finds them by looking ahead. A stored quantity that holds a rate that changes in time then jumps by the difference from the rate of the last step: 19 to 20 in the reviewer's model, whose level ends at -7.69 where one solve gives -8. 5.0.1 stops there with `Rate probe failed`; with a constant rate the two agree to rounding.
+- The replacement for the built-in `Actuator` is plainer, by the owner's choice: no optional limits, no check of `minimum > maximum`, a negative `rate_limit` runs away, an infinite one fails, and a start outside the travel comes back at the speed limit. The changelog says so.
 
 Open from the eighth review, which two reviewers made on the code of the comparison with Python; the first group is done (see above):
 

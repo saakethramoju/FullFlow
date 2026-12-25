@@ -1259,7 +1259,7 @@ class Transient:
                         raise unsolved from unsolved.__cause__
                     last = (retries >= transient_settings.max_step_retries
                             or 0.5 * trial_dt < transient_settings.retry_floor)
-                    if last and accuracy is None:
+                    if last:
                         # No size of step was solved. Where a value that is integrated was put
                         # far from what was stored by the first guess, every guess has the
                         # same error: the step is taken once more as it was asked for, with
@@ -1272,8 +1272,6 @@ class Transient:
                         self.network.time.value = current_time
                         self._cache()
                         continue
-                    if last:
-                        self._give_up(error, retries, current_time, dt_step, trial_dt, transient_settings)
 
                     next_dt = 0.5 * trial_dt
                     retries += 1
