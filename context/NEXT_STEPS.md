@@ -40,10 +40,10 @@ The computer this is done on has no internet. Everything that was needed so far 
 | | Item | | Done when | |
 | --- | --- | --- | --- | --- |
 | | **Bugs, all four in one session** | | | |
-| 1 | A step fails when a value jumps up from zero | core | The example ends at -14.2857, and existing results do not change beyond the target for accuracy |done |
-| 2 | `initialize()` while something is already changing | core | The example ends at 5, with and without `initialize()` |done |
-| 3 | Overflow warnings from empty columns | | No warning from either line, and the same results to the last digit |done |
-| 4 | Remove the built-in `Actuator` | | Both examples give the results they gave before |done |
+| 1 | A step fails when a value jumps up from zero | core | The example ends at -14.2857, and existing results do not change beyond the target for accuracy | done |
+| 2 | `initialize()` while something is already changing | core | The example ends at 5, with and without `initialize()` | done |
+| 3 | Overflow warnings from empty columns | | No warning from either line, and the same results to the last digit | done |
+| 4 | Remove the built-in `Actuator` | | Both examples give the results they gave before | done |
 | | **First solves** | | | |
 | 5 | One step loop for all models, instead of one compiled for each. See "What is not done, and what it would give" in `RESULTS.md` | core | The first solve ever of a small model takes 0.1 s or less where its code is made, and `vehicle.py` is no slower | |
 | 6 | Reuse code for components of the same class | core | The first solve of 15 equal bodies waits no more than twice as long for its code as that of one | |
