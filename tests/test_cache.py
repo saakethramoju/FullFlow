@@ -313,6 +313,37 @@ def test_a_process_that_goes_on_saving_stays_near_the_limit(folder, monkeypatch)
     assert limit // 2 <= most <= limit + limit // 4
 
 
+def test_a_program_named_while_another_is_being_named_keeps_its_own_name(monkeypatch):
+    """Programs are named on the thread of the script and on the thread that makes the faster code."""
+    import hashlib
+
+    first, second = "one program " * 40, "another program " * 40
+    monkeypatch.setattr(cache, "_named", (None, {}))
+    names = cache.name(first, "machine"), cache.name(second, "machine")
+    assert names[0] != names[1]
+    monkeypatch.setattr(cache, "_named", (None, {}))
+    real = hashlib.sha256
+    meanwhile = []
+
+    class Digest:
+        def __init__(self, *given):
+            self.digest = real(*given)
+
+        def update(self, data):
+            self.digest.update(data)
+            if data == first.encode() and not meanwhile:
+                # The other thread names its program while this one's text is being digested.
+                meanwhile.append(cache.name(second, "machine"))
+
+        def hexdigest(self):
+            return self.digest.hexdigest()
+
+    monkeypatch.setattr(cache.hashlib, "sha256", Digest)
+    assert cache.name(first, "machine") == names[0]
+    assert meanwhile == [names[1]]
+    assert cache.name(second, "machine") == names[1] and cache.name(first, "machine") == names[0]
+
+
 def test_a_model_is_the_same_code_at_every_run_of_its_script():
     """Sets of names and of States come in another order in each process; the code must not follow them."""
     import os

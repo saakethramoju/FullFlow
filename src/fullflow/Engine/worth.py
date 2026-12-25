@@ -7,13 +7,14 @@ import os
 import sys
 
 # A build is expected to take this long on the first run of a model, and this much longer
-# for each State and attribute its components read or write; measured over the examples.
-# The loop that takes the steps is no part of it: that is one program for every model. The
-# numbers lie above most of what was measured, since a build that does not pay makes a
-# first solve slower than it was: a model that calls a property package took 0.16 to 0.18 s
-# with 60 to 80 such States and attributes, one of 5 took 0.08 s.
-_BUILD_SECONDS = 0.10
-_BUILD_SECONDS_AN_ITEM = 0.001
+# for each State and attribute its components read or write; measured over the examples
+# when a build also made the loop that takes the steps. That loop is one program for every
+# model now, and a small model's build takes 0.08 to 0.18 s. The numbers are left as they
+# were all the same: what a build takes goes by more than the count of States (a model
+# with many Sequences took 0.3 s for 21 of them), and lower numbers sent solves to compiled
+# code that then took longer than in Python.
+_BUILD_SECONDS = 0.22
+_BUILD_SECONDS_AN_ITEM = 0.0006
 # Steps timed in Python before the rest of a solve is forecast from them: this many where
 # the forecast is several times the cost of a build, and more where it is close.
 _PROBE = 2

@@ -69,23 +69,26 @@ def folder():
     return _started
 
 
-# The program that was named last, and its names: one text is the step loop of every model.
+# The program that was named last, with its names: one text is the step loop of every model.
 _named = (None, {})
 
 
 def name(text, machine):
     """The file name for the program ``text`` compiled for ``machine``."""
     global _named
-    if _named[0] is not text:
-        _named = (text, {})
-    found = _named[1].get(machine)
+    # Programs are named on two threads, and a long text is digested with Python's lock let
+    # go: each call keeps to the names of its own text, whatever was named meanwhile.
+    names = _named
+    if names[0] is not text:
+        names = _named = (text, {})
+    found = names[1].get(machine)
     if found is None:
         digest = hashlib.sha256()
         digest.update(_MARK)
         digest.update(machine.encode())
         digest.update(b"\n")
         digest.update(text.encode())
-        found = _named[1][machine] = digest.hexdigest()
+        found = names[1][machine] = digest.hexdigest()
     return found
 
 

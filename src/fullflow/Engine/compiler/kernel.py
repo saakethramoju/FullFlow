@@ -479,11 +479,17 @@ def kept_file():
     return Path(fullflow.__file__).parent / "Solvers" / "transient" / "stepping.code"
 
 
+def _whole(text, links, sites):
+    """A digest of everything a kept program says: its text, what it calls and the shapes of its arrays."""
+    said = json.dumps([list(links), [list(shape) for shape in sites]]).encode()
+    return hashlib.sha256(said + b"\n" + text.encode()).hexdigest()
+
+
 def _pack(found, digest):
     text, links, sites = found
     text = re.sub(r'^target triple = ".*"$', f'target triple = "{_MACHINE}"', text, count=1, flags=re.MULTILINE)
     head = json.dumps({"sources": digest, "links": list(links), "sites": [list(shape) for shape in sites],
-                       "python": list(sys.version_info[:2])}).encode()
+                       "python": list(sys.version_info[:2]), "whole": _whole(text, links, sites)}).encode()
     return _MARK + head + b"\n" + zlib.compress(text.encode(), 9)
 
 
@@ -497,11 +503,13 @@ def _unpack(data, digest=None):
         if digest is not None and head["sources"] != digest:
             return None
         text = zlib.decompress(body).decode()
-        if f'"{_MACHINE}"' not in text:
+        links = tuple(str(link) for link in head["links"])
+        sites = tuple(tuple(item if isinstance(item, int) else str(item) for item in shape) for shape in head["sites"])
+        # The shapes say how much room the loop's own arrays get: one of them changed in the
+        # file would let two arrays lie in the same place.
+        if f'"{_MACHINE}"' not in text or head["whole"] != _whole(text, links, sites):
             return None
-        text = text.replace(f'"{_MACHINE}"', f'"{jit.triple()}"', 1)
-        return (text, tuple(str(link) for link in head["links"]),
-                tuple(tuple(item if isinstance(item, int) else str(item) for item in shape) for shape in head["sites"]))
+        return text.replace(f'"{_MACHINE}"', f'"{jit.triple()}"', 1), links, sites
     except (ValueError, KeyError, TypeError, zlib.error, UnicodeDecodeError, AttributeError):
         return None
 

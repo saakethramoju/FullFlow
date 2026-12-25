@@ -154,13 +154,14 @@ def _name_routines(text):
     global _routines_of
     if text is _routines_of:
         return
-    _routines_of = text
     for name in set(_NAMED.findall(text)) - _known:
         address = math_address(name)
         if address is None:
             raise LookupError(f"no math routine {name!r} in the C library")
         llvm.add_symbol(ROUTINE + name, address)
         _known.add(name)
+    # Said only now: another thread with the same text must not go on before its routines are named.
+    _routines_of = text
 
 
 def available():

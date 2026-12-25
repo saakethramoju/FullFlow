@@ -78,6 +78,14 @@ def test_a_program_of_other_files_or_of_other_bytes_is_not_taken():
     assert kernel._unpack(data[:-9]) is None
     assert kernel._unpack(b"") is None and kernel._unpack(None) is None
     assert kernel._unpack(b"x" + data) is None
+    # What it says of the room for the loop's own arrays, and of what it calls, is part of it.
+    import json
+
+    head, _, body = data[len(kernel._MARK):].partition(b"\n")
+    for change in (lambda said: said["sites"].__setitem__(4, [1]), lambda said: said["links"].reverse()):
+        said = json.loads(head)
+        change(said)
+        assert kernel._unpack(kernel._MARK + json.dumps(said).encode() + b"\n" + body) is None
 
 
 def test_no_model_waits_for_the_step_code_to_be_read(fresh, monkeypatch):
