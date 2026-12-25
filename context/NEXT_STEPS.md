@@ -1,11 +1,11 @@
 # Next Steps
 
-The list that finishes 5.0.2. **5.0.2 is items 1 to 11, and then 27 and 28.** When those are done, it is done. Items 12 to 26 come after it. Work from the top of the table. [TODO.md](TODO.md) has the details of each change, with examples.
+The list that finishes 5.0.2. **5.0.2 is items 1 to 11 and 29, and then 27 and 28.** When those are done, it is done. Items 12 to 26 come after it. Work from the top of the table. [TODO.md](TODO.md) has the details of each change, with examples.
 
 
 ## How to Work
 
-**One item in a session, except the bugs.** Items 1 to 4 are small and close together, so do all four in one session and check them once, at the end. "Do the next item" means the first one in the table that is not marked done. Finish it, commit it, write it down and stop. The owner starts the next one.
+**One item in a session, except the first ones.** Do items 1 and 29 in one session, 1 first, and check them once, at the end. If the checks of items 2 to 4 are not finished, finish them with these. "Do the next item" means the first one in the table that is not marked done. Finish it, commit it, write it down and stop. The owner starts the next one.
 
 1. Read [AGENTS.md](../AGENTS.md), this file, and the part of [TODO.md](TODO.md) for your item. Look up the rest of `context/` only where you need it. `RESULTS.md` and `HISTORY.md` are for searching, not for reading.
 2. Run the example or measurement for the item first, so that you see the problem. Turn it into a test that fails.
@@ -39,8 +39,9 @@ The computer this is done on has no internet. Everything that was needed so far 
 
 | | Item | | Done when | |
 | --- | --- | --- | --- | --- |
-| | **Bugs, all four in one session** | | | |
-| 1 | A step fails when a value jumps up from zero | core | The example ends at -14.2857, and existing results do not change beyond the target for accuracy | |
+| | **Wrong numbers, 1 and 29 in one session** | | | |
+| 1 | A step fails when a value jumps up from zero. **Open again:** the fix does nothing in a run with `accuracy`. See "With `accuracy`" in `TODO.md` | core | The example ends at -14.2857 with and without `accuracy`, the ramp at -357.1429 with no warning and in about the time it took at `52bd18f`, and existing results do not change beyond the target for accuracy | |
+| 29 | Components that give wrong numbers. See [COMPONENTS.md](COMPONENTS.md) | | What it says under "Done When" | |
 | 2 | `initialize()` while something is already changing | core | The example ends at 5, with and without `initialize()` | |
 | 3 | Overflow warnings from empty columns | | No warning from either line, and the same results to the last digit | |
 | 4 | Remove the built-in `Actuator` | | Both examples give the results they gave before | |
