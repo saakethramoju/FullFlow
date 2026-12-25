@@ -1,6 +1,6 @@
-# Changes to Make in 5.0.2
+# Changes to Make
 
-What to change, with examples. [NEXT_STEPS.md](NEXT_STEPS.md) has the order, and when each one is done. The owner approved all of these.
+What to change, with examples. [NEXT_STEPS.md](NEXT_STEPS.md) has the order, which of them are for 5.0.2, and when each one is done. The owner approved all of these.
 
 The problems were all seen on `performance`. None of the solutions have been tried, so the speeds to expect are estimates.
 

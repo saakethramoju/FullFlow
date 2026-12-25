@@ -1,19 +1,21 @@
 # Next Steps
 
-The list that finishes 5.0.2. **When every item in the table is done, 5.0.2 is done.** Work from the top. [TODO.md](TODO.md) has the details of each change, with examples.
+The list that finishes 5.0.2. **5.0.2 is items 1 to 11, and then 27 and 28.** When those are done, it is done. Items 12 to 26 come after it. Work from the top of the table. [TODO.md](TODO.md) has the details of each change, with examples.
 
 
 ## How to Work
 
-**One item in a session.** "Do the next item" means the first one in the table that is not marked done. Finish it, commit it, write it down and stop. The owner starts the next one.
+**One item in a session, except the bugs.** Items 1 to 4 are small and close together, so do all four in one session and check them once, at the end. "Do the next item" means the first one in the table that is not marked done. Finish it, commit it, write it down and stop. The owner starts the next one.
 
 1. Read [AGENTS.md](../AGENTS.md), this file, and the part of [TODO.md](TODO.md) for your item. Look up the rest of `context/` only where you need it. `RESULTS.md` and `HISTORY.md` are for searching, not for reading.
 2. Run the example or measurement for the item first, so that you see the problem. Turn it into a test that fails.
 3. Make the change. Keep the code simple and general, in the style that is there.
-4. Run the quick tests. Run the slow tests and the private flights only where the table says **core**.
-5. For **core** items, have one reviewer who did not write it try to break it, once. Fix every wrong number that is found. Put everything else under "Open" in [PROGRESS.md](PROGRESS.md). Do not start a second round.
+4. While you work, run only the tests that the change touches. Run all the quick tests before you commit.
+5. For **core** items, at the end and once in the session: the slow tests, the private flights, and one reviewer who did not write it and tries to break it. Start all three at the same time, and write things down while they run. Only measurements of speed need a quiet machine, so make those before or after. Fix every wrong number that is found, and run again only what the fix touches. Put everything else under "Open" in [PROGRESS.md](PROGRESS.md). Do not start a second round.
 6. Commit to `performance`, mark the item done in the table, and add an entry of five lines or fewer to `PROGRESS.md`.
-7. Send the owner a short summary: what changed, what it gained, which tests ran and their results, and what could not be checked. Then stop.
+7. Send the owner a short summary: what changed, what it gained, which tests ran and their results, how long the session really took, and what could not be checked. Then stop.
+
+Do not estimate hours. The time that earlier sessions took is the only guide.
 
 **When to stop on speed.** Aim as high as you can within the item, not only for "Done when". Stop once "Done when" is met and the next idea gains less than 10%, or after three different ideas in all. Keep the best, write down what was measured, and end the session. Never change what "Done when" says to make it fit.
 
@@ -33,11 +35,11 @@ The computer this is done on has no internet. Everything that was needed so far 
 - If a check cannot be run here, list it under "Open" in `PROGRESS.md`. Never say that it passed.
 
 
-## The List
+## The List for 5.0.2
 
 | | Item | | Done when | |
 | --- | --- | --- | --- | --- |
-| | **Bugs** | | | |
+| | **Bugs, all four in one session** | | | |
 | 1 | A step fails when a value jumps up from zero | core | The example ends at -14.2857, and existing results do not change beyond the target for accuracy | |
 | 2 | `initialize()` while something is already changing | core | The example ends at 5, with and without `initialize()` | |
 | 3 | Overflow warnings from empty columns | | No warning from either line, and the same results to the last digit | |
@@ -51,6 +53,19 @@ The computer this is done on has no internet. Everything that was needed so far 
 | 9 | Compile the steps around a located switch. Python directs them, and that is 42% of a flight with many. See "Why events cost what they cost" in `RESULTS.md` | core | A flight with located switches takes at least a third less time, with the same instants | |
 | 10 | Less Python around every solve: `initialize()`, and starting and finishing a repeat | core | `initialize()` takes a tenth or less of the solve that follows, and a repeat of a small model takes half the time it does now | |
 | 11 | The same answer at every run | core | The choice between Python and compiled code goes by counted work, and ten first runs of a script give the same numbers to the last digit | |
+| | **Finish** | | | |
+| 27 | The final checks below | | All pass, or the owner knows why not | |
+| 28 | README, guides, changelog and version. Then remove what must not reach `main`. Keep it for the version after, on a branch of its own | | The owner has read them | |
+
+Items 1 to 4 are the bugs, and 5 to 11 are the owner's first goal: fast first solves and fast repeated solves. The aim for the private flights is still 300 to 500 times 5.0.1.
+
+
+## After 5.0.2
+
+For the version after it, in this order. The owner approved these too, and can move any of them up. Do not start one before 5.0.2 is out, unless the owner asks for it.
+
+| | Item | | Done when | |
+| --- | --- | --- | --- | --- |
 | | **Constraints** | | | |
 | 12 | The pattern for constraints in the README and the tests, and a clear message for one that cannot work | | The pendulum is a test, and the message names the unknown and the equation | |
 | 13 | A `constraints` property | core | The pendulum written with only its position equation is as accurate as the one in `TODO.md` | |
@@ -70,11 +85,6 @@ The computer this is done on has no internet. Everything that was needed so far 
 | 24 | What is left on the arithmetic: SIMD, a step matrix in two parts, reusing the place in a table | core | Each one tried once and measured on the private flights and `vehicle.py`. The ones that gain are kept | |
 | 25 | Whether another method, such as Radau or ESDIRK, does better for `accuracy` | core | Compared for the same actual error on five models, and used if it is at least a third faster | |
 | 26 | Whole scripts: imports, building a network, saving and printing | | Each part measured, and the largest one that FullFlow decides takes half the time | |
-| | **Finish** | | | |
-| 27 | The final checks below | | All pass, or the owner knows why not | |
-| 28 | README, guides, changelog and version. Then remove what must not reach `main` | | The owner has read them | |
-
-Items 1 to 4 are the bugs, 5 to 11 are the owner's first goal, fast first solves and fast repeated solves, and 20 to 26 are the rest of it. The aim for the private flights is still 300 to 500 times 5.0.1. If time runs short, 5.0.2 can be released after any group in the table, as long as 27 and 28 are done.
 
 
 ## Final Checks
