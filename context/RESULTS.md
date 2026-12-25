@@ -1021,11 +1021,43 @@ What did not change, measured on the commit before the four and on the commit af
 - A flight of the private model with located switches, and a study of 12 flights of it (restore, other inputs, `initialize()`, solve), are the same to the last digit.
 - The reviewer's 1,500 random models of one unknown, run again on the two commits: none that was solved before fails, every model that is solved on both takes the same evaluations, and of the 65 that failed before 50 are solved in Python and 51 on compiled code; 15 fail on both.
 
+**The same with `accuracy`.** A run with `accuracy` takes each step as several substeps, and those did not get the last try: in a model whose integrated value jumps at every step, each failed down to the smallest step, and the stretch was then taken as one backward Euler step with a warning. A substep that Newton cannot solve is now taken at once with the stored value alone as the size, where the new value is what sets the size: larger than the stored value, the change over the step and 1. On compiled code such a substep is handed to the general solver; the change is worked back from the row there, so that a substep is handed over only where the same test can hold.
+
+| | Before | Now |
+| --- | --- | --- |
+| The ramp of `TODO.md`, `accuracy=1e-5` | -357.1429 after 637,911 evaluations and 48 s, missed in 383 stretches | -357.14285714285677 after 106 evaluations and 0.03 s (95 on compiled code), no warning |
+| The rocket, `accuracy=1e-5` | a mass of 146.125 and a velocity of 11.2688, missed in 1 stretch | 146.5 and 10.619247, where 146.5 and 10.61924676 are exact; 492 evaluations, no warning |
+
+The test was first "more than twice the largest of the three". The rocket starts its first stretch with a momentum between one and two times the change, which goes the other way, and was missed. A narrower test, which also asks that Newton's step from the new value would pass zero or that the equation wants a value on the other side of zero, gave the same results as the plain one on the two examples, on 148 other random models and on the private flight, and was not kept: the plain one takes in more, and nothing was found that it costs.
+
+Random models of two kinds, a total that a schedule ramps and a body whose momentum holds the rate of a tank, each solved without `accuracy`, with 1e-4 and with 1e-6, against answers worked out with SciPy to eleven digits:
+
+| | Models | With the factor of 2 | Now |
+| --- | --- | --- | --- |
+| In Python | 187 | at 1e-4: 5 right with a warning. At 1e-6: 3 wrong with a warning, 3 right with one | all right, no warning; a fifth fewer evaluations |
+| On compiled code | 216 and 89 | at 1e-4: 1 wrong and 9 right with a warning. At 1e-6: 10 wrong with a warning, 1 right with one | all right, no warning |
+
+Without `accuracy`, every one of the models gives the same numbers and takes the same evaluations as before. The private flight with located switches is the same to the last digit with `accuracy` at 1e-4 and 1e-5, and so are all tests of `accuracy`.
+
 **`initialize()` while something is already changing.** In the example of `TODO.md` the unknown went from 5 to 4.14 at `initialize()`, to 3.29 at the solve, and to 2.43 with a second `initialize()`. It now stays at 5 with 0, 1 and 2 calls, on both routes. The value an integrated State is to keep at the start was worked out before a rate was known and never again. It is now worked out with each estimate of the rates, at the values the start was given. Working it out where the start was first made consistent, which was the first form of this, gave 23.2 where 28 is right in a model whose start is not consistent and whose rate multiplies the unknown; the reviewer found that. A `Sequence` whose function acts on a rate at the start, with `event=True` or `continuous=True`, gave 4.07 after one `initialize()` and 3.14 after two in place of 5, and one that acts once a step stopped with "Initial discrete commands did not settle" in Python; all three give 5 now, on both routes.
 
 **Overflow warnings.** The scales of the columns are the same to the last digit for the eight sets of column sizes of `tests/test_columns.py`, a column of zeros and one too small to be a normal number among them. In the reviewer's 4,551 direct comparisons they differ only in the 29 that give the size the columns are brought to as an array, which no caller does; the directions worked out with them are the same in all 1,505 of the reviewer's matrices.
 
 **The built-in `Actuator`.** With only the component swapped, on the solver as it was, `29thrust_vectoring_lqr` gives every series within 1.7e-15 of its peak and `27pid_throttle` within 3.5e-15, with 263 of 266 series the same to the last digit. A repeat of `27pid_throttle` takes 1.48 s where it took 2.32 s (the median of four each), 1.6 times faster; `29thrust_vectoring_lqr` takes what it took.
+
+## Components
+
+The numbers of `COMPONENTS.md` are tests (`tests/test_components.py`): each table in Python and on compiled code, and a sweep of every correlation from no flow to full flow that looks for a value that is not finite, is below zero, or differs between the two.
+
+Of the 19 example scripts that use these components, 14 give every series they gave, to the last digit: `2compressible_flow`, `5heat_exchanger`, `6flow_splitter` and `8turbopump` of the steady ones, `3shock_tube`, `4copv_blowdown`, `6bang_bang_control`, `7pump_transient`, `8flow_mixer`, `9flow_splitter`, `18relief_valve`, `21gas_turbine` and `26engine_startup` of the transient ones, and `vehicle.py`. The other five change on purpose:
+
+| Example | Why | What changed |
+| --- | --- | --- |
+| `transient/12heat_transfer` | `VerticalPlateConvection` in place of `NaturalConvection` | The coefficient on the air side ends at 10.12 where it ended at 11.26, 10% less, which is also the most it differs by along the run, and the heat to the air at -30.2 W where it was -33.3 W |
+| `transient/22heatsink_tca` | The same | The three coefficients of the outer wall differ by up to 15% along the run and end 3%, 5% and 9% higher |
+| `transient/13heat_exchanger` | `Gnielinski` below a Reynolds number of 4,000 for part of the run | One coefficient of the coolant differs by up to 15% along the run and ends within 0.02% |
+| `transient/20cavitating_venturi` | A cavitating coefficient of 0.94 with the other left out, and throats of 0.10938 in and 0.15413 in | Flows within 0.009% of what they were |
+| `steady_state/4cavitating_venturi` | The coefficient of 0.6 left out | The venturi does not cavitate here, so the fuel flow is 1.557 kg/s where it was 1.539, the mixture ratio 2.216 where it was 2.251, and the chamber pressure 329.3 psia where it was 328.7 |
 
 ## Tried without gain
 

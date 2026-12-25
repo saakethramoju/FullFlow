@@ -187,6 +187,18 @@ def invalid_trial_residual(x, last_valid_x, last_valid_residual, gain=10.0):
     return residual
 
 
+def sets_the_size(new, stored, flux):
+    """Whether the new value of an integrated State is what the error of its equation is measured against.
+
+    That error is ``new - stored - flux`` over the largest of the new value, the stored
+    one, the change ``flux`` and 1. Where the largest is the new value itself, the error
+    is ``1 - (stored + flux) / new``: about the same for every guess that leaves the new
+    value far off, and falling as the guess gets worse where ``stored + flux`` is on the
+    other side of zero. Newton has little or nothing to go by there.
+    """
+    return abs(new) > max(abs(stored), abs(flux), 1.0)
+
+
 @contextlib.contextmanager
 def _quiet():
     """SciPy's least squares without its warnings of a division by a gradient of zero.
@@ -263,8 +275,8 @@ class TransientStepSolve:
 
         For a step that cannot be solved otherwise: see ``collect_held_residuals``. Python
         takes such a step, with the general solver, and nothing kept of it is used after.
-        With ``only_far`` a step is taken so only where it starts far from what was stored
-        (``far``), and fails at its first evaluation where it does not. A step that fails
+        With ``only_far`` a step is taken so only where it starts with a new value that sets
+        the size (``far``), and fails at its first evaluation where it does not. A step that fails
         leaves what the solver kept as it was.
         """
         kept = {name: getattr(self, name) for name in self._SIZED}
@@ -283,17 +295,11 @@ class TransientStepSolve:
         finally:
             self.held_sizes = self._only_far = False
 
-    # How many times the stored value, the change over the step and 1 a new value is that
-    # counts as far from them.
-    FAR = 2.0
-
     def far(self, cache, dt):
-        """Whether a value that is integrated lies far from what was stored, at what the network holds.
+        """Whether the new value of an integrated State sets the size of its equation, at what the network holds.
 
-        The size its equation is measured against is then the new value itself, and every
-        guess that leaves it there has about the same error. That is so at the start of a
-        step in which something else puts the value elsewhere at once: a command, or a
-        rate that is part of it.
+        See ``sets_the_size``. That is so at the start of a step in which something else
+        puts the value elsewhere at once: a command, or a rate that is part of it.
         """
         owner = None
         derivatives = None
@@ -304,7 +310,7 @@ class TransientStepSolve:
             if item.force_steady:
                 continue
             flux = dt * cache._derivative_value(item, derivatives)
-            if abs(float(item.state.value)) > self.FAR * max(abs(float(item.state.previous)), abs(flux), 1.0):
+            if sets_the_size(float(item.state.value), float(item.state.previous), flux):
                 return True
         return False
 
@@ -1042,7 +1048,7 @@ class TransientStepSolve:
             predictor_elapsed = time.perf_counter() - predictor_start
             cache.validate_residual_count(r0)
             if self._only_far and (self._last_debug_error is not None or not self.far(cache, dt)):
-                raise TransientStepError("No value that is integrated starts this step far from what was stored.")
+                raise TransientStepError("No integrated State starts this step with a new value that sets the size of its equation.")
 
             self._active_equation_scaling = self._scaling_for_step(
                 cache, x0, accepted_time, dt, len(r0),

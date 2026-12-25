@@ -11,7 +11,7 @@ Wrong numbers come before speed. Finish these before any other item, in this ord
 2. **Item 29.** Components that give wrong numbers, and the new natural convection components. See [COMPONENTS.md](COMPONENTS.md).
 3. **Item 30.** Make the version 6.0.0. See "The Version" in [TODO.md](TODO.md).
 
-Items 2 to 4 are done. After these three, stop. The owner starts item 5 in a new session.
+All three are done, and so are items 2 to 4. The owner starts item 5 in a new session.
 
 
 ## How to Work
@@ -51,9 +51,9 @@ The computer this is done on has no internet. Everything that was needed so far 
 | | Item | | Done when | |
 | --- | --- | --- | --- | --- |
 | | **First: 1, 29 and 30 in one session** | | | |
-| 1 | A step fails when a value jumps up from zero. **Open again** for runs with `accuracy` | core | The ramp in `TODO.md` ends at -357.1429 with no warning, in about the time it took at `52bd18f`. The example still ends at -14.2857, and no model that solved before gives other numbers | open again |
-| 29 | Components that give wrong numbers. See [COMPONENTS.md](COMPONENTS.md) | | What it says under "Done When" | |
-| 30 | Make the version 6.0.0. See "The Version" in `TODO.md` | | The package, the changelog and the guides say 6.0.0 | |
+| 1 | A step fails when a value jumps up from zero. | core | The ramp in `TODO.md` ends at -357.1429 with no warning, in about the time it took at `52bd18f`. The example still ends at -14.2857, and no model that solved before gives other numbers | done |
+| 29 | Components that give wrong numbers. See [COMPONENTS.md](COMPONENTS.md) | | What it says under "Done When" | done |
+| 30 | Make the version 6.0.0. See "The Version" in `TODO.md` | | The package, the changelog and the guides say 6.0.0 | done |
 | | **Bugs** | | | |
 | 2 | `initialize()` while something is already changing | core | The example ends at 5, with and without `initialize()` | done |
 | 3 | Overflow warnings from empty columns | | No warning from either line, and the same results to the last digit | done |

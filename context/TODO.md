@@ -72,9 +72,9 @@ Transient(NETWORK).solve(dt=0.05, t_final=1.0, accuracy=1e-5)
 
 The steps that `accuracy` tries inside a stretch never get the last try. They fail down to the smallest step, and the whole stretch is then taken as one backward Euler step. **In a flight model that gives a wrong number:** a tank ends with 9.625 kg instead of 10, with only a warning. At `52bd18f` it ended with 10.
 
-- [ ] Give the steps inside a stretch the other size as soon as the first try shows that it is needed, without going down to the smallest step. "Open" in `PROGRESS.md` has an idea for how to tell.
-- [ ] Keep every model that solves now, with its numbers
-- [ ] Add the ramp as a test, with a limit on the evaluations it takes
+- [x] Give the steps inside a stretch the other size as soon as the first try shows that it is needed, without going down to the smallest step. It is needed where the new value is what sets the size: larger than the stored value, the change over the step and 1. "Open" in `PROGRESS.md` has an idea for how to tell.
+- [x] Keep every model that solves now, with its numbers
+- [x] Add the ramp as a test, with a limit on the evaluations it takes
 
 ### `initialize()` Gives a Wrong Start When Something Is Already Changing
 
@@ -106,14 +106,14 @@ A column of the matrix that is all zeros is divided by the smallest number there
 
 The owner decided on 6.0.0 instead of 5.0.2, because some models from 5.0.1 stop working or give other numbers.
 
-- [ ] `version` in `pyproject.toml`, `__version__` in `src/fullflow/__init__.py`, and the heading in `CHANGELOG.md`. Look for 5.0.2 everywhere else too, but leave `RESULTS.md` and `HISTORY.md` as they are.
-- [ ] Start the changelog of 6.0.0 with what breaks, in a short list of its own, with what to use instead:
+- [x] `version` in `pyproject.toml`, `__version__` in `src/fullflow/__init__.py`, and the heading in `CHANGELOG.md`. Look for 5.0.2 everywhere else too, but leave `RESULTS.md` and `HISTORY.md` as they are.
+- [x] Start the changelog of 6.0.0 with what breaks, in a short list of its own, with what to use instead:
   - `Actuator` is gone
   - `history="summary"` is gone, and `history="minimal"` takes its place
   - `NaturalConvection` and `ChurchillChu` are gone, and `VerticalPlateConvection` and `HorizontalPlateConvection` take their place
   - `Bartz` needs `throat_diameter` when it is given a radius
   - The components in [COMPONENTS.md](COMPONENTS.md) that give other numbers now
-- [ ] Do not tag or publish it. The owner does that.
+- [x] Do not tag or publish it. The owner does that.
 
 
 ## Speed

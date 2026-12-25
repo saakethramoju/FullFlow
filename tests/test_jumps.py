@@ -255,6 +255,85 @@ def test_a_jump_from_zero_in_a_run_of_a_chosen_accuracy_takes_few_evaluations(ro
     assert solver.step_solver.work_statistics["residual_calls"] <= 600
 
 
+class Tank(Component):
+    """A mass that leaves at the rate of an outflow."""
+
+    def __init__(self, name: str, network: Network, outflow: State, mass: State = 160.0, mass_rate: State = None):
+        self.setup()
+
+    def evaluate_states(self):
+        self.mass_rate.value = -self.outflow.value
+
+    @property
+    def dynamics(self):
+        return [(self.mass, self.mass_rate)]
+
+
+class Rocket(Component):
+    """Its momentum is that of the vehicle, and of the fluid that moves inside of it."""
+
+    def __init__(self, name: str, network: Network, tank: Component, outflow: State, velocity: State = 0.0,
+                 momentum: State = None):
+        self.setup()
+
+    def evaluate_states(self):
+        self.momentum.value = ((200.0 + self.tank.mass.value) * self.velocity.value
+                               - 60.0 * self.tank.mass.derivative.value)
+
+    @property
+    def dynamics(self):
+        force = 600.0 * self.outflow.value - 9.81 * (200.0 + self.tank.mass.value)
+        return [(self.velocity, self.momentum, force - self.outflow.value * self.velocity.value)]
+
+
+def rocket():
+    from fullflow import Sequence
+
+    network = Network("Rocket")
+    outflow = State(0.0)
+    Sequence("Valve", network, target=outflow, times=[0.0, 0.2, 10.0], values=[0.0, 15.0, 15.0])
+    tank = Tank("Tank", network, outflow=outflow)
+    return network, tank, Rocket("Rocket", network, tank=tank, outflow=outflow)
+
+
+@pytest.mark.parametrize("accuracy, close", [(1e-3, 1e-4), (1e-5, 1e-6), (1e-7, 1e-7)])
+def test_a_momentum_that_starts_between_one_and_two_times_what_it_is_measured_against(route, accuracy, close):
+    # As the valve opens, the fluid that starts to move puts the momentum at 60 times the
+    # outflow at once, from zero, while gravity changes it the other way by somewhat less.
+    network, tank, body = rocket()
+    solver = Transient(network)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        solver.solve(dt=0.1, t_final=1.0, accuracy=accuracy)
+    # The outflow is 75 t up to 0.2 s and 15 from then on, and the velocity follows
+    # (200 + m) v' = 600 u - 9.81 (200 + m) - 60 u', worked out apart from this to twelve digits.
+    assert tank.mass.value == pytest.approx(146.5, rel=1e-9)
+    assert body.velocity.value == pytest.approx(10.61924676, rel=close)
+    work = solver.step_solver.work_statistics
+    assert work.get("accuracy_missed_steps", 0) == 0
+    assert work["residual_calls"] <= 2500
+    assert work["scipy_solves"] == 0
+
+
+@pytest.mark.parametrize("new, stored, flux, far", [
+    (450.0, 0.0, -353.0, True),         # the rocket: between one and two times the change, which goes the other way
+    (82.4, -67.6, -17.6, True),
+    (1250.0, 0.0, 0.0, True),           # the ramp: nothing says where to go
+    (-1250.0, 0.0, 0.0, True),
+    (250.0, 100.0, 10.0, True),
+    (100.0, 100.0, 2.0, False),         # a first guess that is the stored value
+    (95.0, 100.0, 2.0, False),
+    (100.0, 100.0, -300.0, False),      # the change sets the size, not the new value
+    (0.9, 0.0, 0.0, False),             # below 1 the size is 1
+    (1.0, 0.0, 0.0, False),
+    (3.0, 0.0, 2.0, True),
+])
+def test_when_the_new_value_sets_the_size(new, stored, flux, far):
+    from fullflow.Solvers.transient.operations import sets_the_size
+
+    assert sets_the_size(new, stored, flux) is far
+
+
 # ---- A start at which something is already changing ------------------------------------
 
 @pytest.mark.parametrize("starts", [0, 1, 2])
