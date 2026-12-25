@@ -118,6 +118,52 @@ The owner decided on 6.0.0 instead of 5.0.2, because some models from 5.0.1 stop
 
 ## Speed
 
+### Choose Between Two Texts
+
+A model with an expression that gives one of two texts is solved in Python, at every run, though the text never changes. The same choice between two numbers is not. Any model that picks a group of a `Map`, a fluid or a material this way is slow.
+
+```python
+from time import perf_counter
+
+from fullflow import Component, Network, State, Transient
+
+
+class Rod(Component):
+    def __init__(self, name: str, network: Network, temperature: State, label: State, rate: State = None):
+        self.setup()
+
+    def evaluate_states(self):
+        self.rate.value = -5.0 * (self.temperature.value - 300.0) / 50.0
+
+    @property
+    def dynamics(self):
+        return [(self.temperature, self.rate)]
+
+
+NETWORK = Network("Rod")
+TEMPERATURE, CASE, LABEL = State(900.0), State(0), State("a")
+LABEL <<= lambda: "a" if CASE.value == 0 else "b"
+
+Rod("Rod", NETWORK, TEMPERATURE, LABEL)
+SOLVER = Transient(NETWORK)
+START = NETWORK.snapshot()
+
+for run in range(5):
+    begin = perf_counter()
+    NETWORK.restore(START)
+    SOLVER.solve(dt=0.1, t_final=100.0)
+    print(perf_counter() - begin)
+```
+
+Measured with version 6.0.0 at `8302093`, two cores, Python 3.13. Each is the median of the third to the fifth run:
+
+| `LABEL` | `dt=0.1` | with `accuracy=1e-5` |
+| --- | --- | --- |
+| A choice between two texts, as above | 0.31 s | 1.5 s |
+| A choice between two numbers | 0.0024 s | 0.20 s |
+| A text that is given | 0.0023 s | 0.19 s |
+
+
 ### Solve Independent Groups Separately
 
 Parts of a network that share no equation are still solved as one system. These are bodies that fly on their own, for 15 s with `accuracy=1e-5`:

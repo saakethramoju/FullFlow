@@ -1,6 +1,6 @@
 # Next Steps
 
-The list that finishes 6.0.0. **6.0.0 is items 1 to 11, 29 and 30, and then 27 and 28.** When those are done, it is done. Items 12 to 26 come after it. Work from the top of the table. [TODO.md](TODO.md) has the details of each change, with examples.
+The list that finishes 6.0.0. **6.0.0 is items 1 to 11 and 29 to 31, and then 27 and 28.** When those are done, it is done. Items 12 to 26 come after it. Work from the top of the table. [TODO.md](TODO.md) has the details of each change, with examples.
 
 
 ## Do These First
@@ -62,6 +62,7 @@ The computer this is done on has no internet. Everything that was needed so far 
 | 5 | One step loop for all models, instead of one compiled for each. See "What is not done, and what it would give" in `RESULTS.md` | core | The first solve ever of a small model takes 0.1 s or less where its code is made, and `vehicle.py` is no slower | |
 | 6 | Reuse code for components of the same class | core | The first solve of 15 equal bodies waits no more than twice as long for its code as that of one | |
 | | **Repeated solves** | | | |
+| 31 | An expression that chooses between two texts keeps the solve in Python. See "Choose Between Two Texts" in `TODO.md` | core | The rod in `TODO.md` takes no longer than with a choice between two numbers, and gives the same result | |
 | 7 | Solve independent groups separately | core | 20 separate copies of a model with 13 unknowns take no more than 20 times as long as one | |
 | 8 | Compile the steps of `accuracy` | core | At least twice as fast on the private flights that use it, or on `vehicle.py` where those cannot be run, with the same numbers | |
 | 9 | Compile the steps around a located switch. Python directs them, and that is 42% of a flight with many. See "Why events cost what they cost" in `RESULTS.md` | core | A flight with located switches takes at least a third less time, with the same instants | |
