@@ -6,7 +6,7 @@ Keep an entry to five lines or fewer: what changed, what it gained, the tests, a
 
 ## Done From the List
 
-- **1. A step fails when a value jumps up from zero.** The example ends at -14.28571428571427, the ramp with `accuracy` at -357.14285714285677 in 106 evaluations (it took 637,911 and 48 s), and the rocket at 146.5 and 10.619247 with no warning (it gave 146.125 and 11.2688). The size an integrated equation's error is measured against stays as it was. A plain step that no size is solved for is taken once more, as asked for, with the stored value alone as the size (`TransientStepSolve.held`, `collect_held_residuals`), and so is the first look ahead for the rates. With `accuracy`, a step inside a stretch gets that size as soon as Newton cannot solve it, where the new value is what sets the size (`sets_the_size`, `run_once(far=True)`, `Switching._far`). Other forms of the size, and a factor of 2 in that test, were tried and given up: "The four bugs" in `RESULTS.md`. Every example and the private flights give the numbers they gave. `tests/test_jumps.py`.
+- **1. A step fails when a value jumps up from zero.** The example ends at -14.28571428571427, the ramp with `accuracy` at -357.1428571428584 in 132 evaluations (it took 637,911 and 48 s), and the rocket at 146.5 and 10.619247 with no warning (it gave 146.125 and 11.2688), in kilograms and in milligrams. The size an integrated equation's error is measured against stays as it was. A plain step that no size is solved for is solved once more, as asked for: first with the sizes kept as they are at its start, then the usual way from where that ends (`TransientStepSolve.held`, `_reach`, `collect_held_residuals`), and so is the first look ahead for the rates. With `accuracy`, a step inside a stretch is solved so as soon as Newton cannot solve it, where the new value is what sets the size (`sets_the_size`, `run_once(far=True)`, `Switching._far`). Other forms of the size, a factor of 2 in that test, and the stored value alone as the size were tried and given up: "The four bugs" in `RESULTS.md`. Every example and the private flights give the numbers they gave. `tests/test_jumps.py`.
 - **2. `initialize()` while something is already changing.** The example ends at 5 with 0, 1 and 2 calls (it went 4.14, 3.29, 2.43). What the integrated States keep at the start is worked out again with each estimate of the rates, at the values the start was given (`Transient._start_references`, `Switching.initialize_rates`); a `Sequence` that acts on a rate at the start is part of the start, of every kind and on both routes. `tests/test_jumps.py`.
 - **3. Overflow warnings from empty columns.** `nonlinear.column_scale` leaves a column of zeros out of the division; the scales are the same to the last digit (`tests/test_columns.py`). SciPy's own warnings of a gradient of zero in a least-squares solve are held back too.
 - **4. The built-in `Actuator` is removed.** Both examples define the component of `TODO.md` and give the series they gave, to 3.5e-15 of a peak; `27pid_throttle` repeats 1.6 times faster. README, `SYSTEM.md`, changelog; `tests/test_actuator.py`. The changelog says what the built-in one did that the few lines do not.
@@ -16,11 +16,18 @@ Keep an entry to five lines or fewer: what changed, what it gained, the tests, a
 
 Checked at the end, once, for the four together: 1,753 quick tests on Python 3.14 on Linux, 649 of them with `llvmlite` out of reach and the rest skipped there; 78 slow tests, 8 skipped; every example on both trees, as a first run and on the faster code; one private flight and a study of 12; one reviewer. Not run here: Python 3.11, Windows, an Apple silicon Mac, and the four other private models.
 
+Checked at the end, once, for items 1, 29 and 30 together: 1,833 quick tests on Python 3.14 on Linux, 700 of them with `llvmlite` out of reach and the rest skipped there; 78 slow tests, 8 skipped; every example before and after; a private flight without `accuracy` and with it, and a study of 12; 492 random models against SciPy; one reviewer, of item 1. Not run here: Python 3.11, Windows, an Apple silicon Mac, and the four other private models.
+
 ## Being Done
 
 Nothing.
 
 ## Open
+
+Open from the reviewer of what was left of item 1. Both were there before it:
+
+- **A wrong number with no warning, with `accuracy`.** The answers of 1, 2 and 3 substeps can agree with each other and all be off by the same amount, and the step is then accepted on three rows. In the rocket of `tests/test_jumps.py` with one stretch from 0 to 0.2 s (as with `dt=0.5` and a valve table whose corners lie inside the step), the velocity is off by 5.8e-4 at `accuracy=1e-4` and `1e-5`, 74 times what was asked, and right at `1e-6`, which takes more rows. Backward Euler by hand gives the same three rows: the second and the third power of the step cancel in them for a stretch of this length. A step accepted on fewer rows than its accuracy plans for would need one more row to confirm it, at the cost of that row in every such step, and with other numbers for runs with `accuracy`: for the owner to decide, with item 8 or item 25.
+- With `rtol=1e-11`, a total that cancels to zero beside a stiff State cannot be solved in short substeps to that tolerance, which is below what rounding leaves in it. The run warns and is off by 1.9e-2, as on the tree before. At the default `rtol` it is right, where it was off by 1.9e-2 with a warning before.
 
 Open from the four bugs, and from the one reviewer of them:
 

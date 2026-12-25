@@ -1008,30 +1008,41 @@ class TransientRuntimeCache(RuntimeMetadata):
         self._collect_algebraic_residuals(append)
         return np.asarray(residuals, dtype=float)
 
-    def collect_held_residuals(self, dt: float) -> np.ndarray:
-        """``collect_residuals`` with each integrated equation measured against its stored value alone.
+    def collect_held_residuals(self, dt: float, sizes=None):
+        """``collect_residuals`` with each integrated equation measured against a size that is given; and the sizes.
 
-        That size does not move with a guess. ``collect_residuals`` also counts the new value,
-        which gives every guess that is far from what was stored about the same error. The
-        size here is never the larger one where the equation is met, so a step that is solved
-        with these rows is solved with those.
+        Without ``sizes``, each is what ``collect_residuals`` measures against at what the
+        network holds: the largest of the new value, the stored one, the change and 1.
+        Given again for the evaluations that follow, they do not move with the guess, where
+        those of ``collect_residuals`` give every guess that puts an integrated value far
+        from what was stored about the same error.
         """
         residuals: list[float] = []
         append = residuals.append
+        made = [] if sizes is None else None
         owner = None
         derivatives = None
-        for item in self.transient_items:
+        for position, item in enumerate(self.transient_items):
             if item.owner is not owner:
                 owner = item.owner
                 derivatives = self._component_transient_derivatives(owner)
             derivative = self._derivative_value(item, derivatives)
             if item.force_steady:
                 append(derivative)
+                if made is not None:
+                    made.append(1.0)
                 continue
+            state = float(item.state.value)
             previous = float(item.state.previous)
-            append(((float(item.state.value) - previous - dt * derivative) / max(abs(previous), 1.0)) / dt)
+            flux = dt * derivative
+            if made is not None:
+                made.append(max(abs(state), abs(previous), abs(flux), 1.0))
+                size = made[-1]
+            else:
+                size = sizes[position]
+            append(((state - previous - flux) / size) / dt)
         self._collect_algebraic_residuals(append)
-        return np.asarray(residuals, dtype=float)
+        return np.asarray(residuals, dtype=float), (sizes if made is None else made)
 
     def collect_consistency_residuals(self, references, indices) -> np.ndarray:
         """Preserve integrated quantities while satisfying algebraic equations."""

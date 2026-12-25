@@ -187,6 +187,14 @@ def invalid_trial_residual(x, last_valid_x, last_valid_residual, gain=10.0):
     return residual
 
 
+class _Reached(Exception):
+    """Carries the unknowns a step was solved to out of the solve, which is undone as a failed one is."""
+
+    def __init__(self, unknowns):
+        super().__init__("solved")
+        self.unknowns = unknowns
+
+
 def sets_the_size(new, stored, flux):
     """Whether the new value of an integrated State is what the error of its equation is measured against.
 
@@ -259,41 +267,59 @@ class TransientStepSolve:
         self._handed, self._rest = 0, 0
         # True while a step is solved in the compiled buffers alone; see ``Lane._newton``.
         self._on_buffers = False
-        # True while steps measure each integrated equation against its stored value alone;
-        # see ``held``.
+        # True while a step measures each integrated equation against the size it had at the
+        # step's start; see ``_reach``.
         self.held_sizes = False
         # True while such a step is taken only where it starts far from what was stored; see ``far``.
         self._only_far = False
+        # The sizes of the step under way, and whether every step is first solved with such sizes.
+        self._sizes = None
+        self._help = False
 
     # What the general solver keeps of the equations from step to step, with the size they had.
     _SIZED = ("_newton_jacobian", "_newton_jacobian_scale", "_newton_jacobian_method", "_newton_cache_id",
               "_newton_control_values", "_accepted_equation_scales")
 
     @contextlib.contextmanager
-    def held(self, only_far=False):
-        """Steps taken inside measure each integrated equation against its stored value alone.
+    def held(self):
+        """Steps taken inside are first solved with sizes that the guess does not move; see ``_reach``.
 
-        For a step that cannot be solved otherwise: see ``collect_held_residuals``. Python
-        takes such a step, with the general solver, and nothing kept of it is used after.
-        With ``only_far`` a step is taken so only where it starts with a new value that sets
-        the size (``far``), and fails at its first evaluation where it does not. A step that fails
-        leaves what the solver kept as it was.
+        For a step that cannot be solved otherwise, at any size: the last try of the run.
+        """
+        self._help = True
+        try:
+            yield
+        finally:
+            self._help = False
+
+    def _reach(self, only_far, options):
+        """Where a step ends when the size of each integrated equation is kept as it is at the step's start.
+
+        The unknowns there, or None when the step cannot be solved so. Python takes it,
+        with the general solver. The network and what the solver keeps are left as they
+        were: the step is then taken the usual way from the point that was found, where no
+        integrated value is far from where its equation wants it any more. With
+        ``only_far`` the step is looked at only where it starts with a new value that sets
+        the size (``far``).
         """
         kept = {name: getattr(self, name) for name in self._SIZED}
         self.held_sizes, self._only_far = True, only_far
         self._clear_newton_jacobian()
         self._accepted_equation_scales = None
         try:
-            yield
-        except BaseException:
-            for name, value in kept.items():
-                setattr(self, name, value)
+            self.run_once(**options)
+        except _Reached as found:
+            return found.unknowns
+        except SensorDataStop:
             raise
-        else:
-            self._clear_newton_jacobian()
-            self._accepted_equation_scales = None
+        except Exception:
+            return None
         finally:
             self.held_sizes = self._only_far = False
+            self._sizes = None
+            for name, value in kept.items():
+                setattr(self, name, value)
+        return None
 
     def far(self, cache, dt):
         """Whether the new value of an integrated State sets the size of its equation, at what the network holds.
@@ -316,7 +342,10 @@ class TransientStepSolve:
 
     def _rows(self, cache, dt):
         """The rows of a step at what the network holds."""
-        return cache.collect_held_residuals(dt) if self.held_sizes else cache.collect_residuals(dt)
+        if not self.held_sizes:
+            return cache.collect_residuals(dt)
+        rows, self._sizes = cache.collect_held_residuals(dt, self._sizes)
+        return rows
 
     def _count_newton_jacobian(self):
         self.work_statistics["newton_jacobian_builds"] += 1
@@ -400,6 +429,8 @@ class TransientStepSolve:
 
     def _finish_trial(self, cache, previous_x, t_new, dt, residual_count, *, commit=True, **jacobian_options):
         """Stage a solved candidate; only accepted trials advance State history."""
+        if self.held_sizes:
+            raise _Reached(cache.iteration_value_array().copy())
         verify_evaluation(cache, read=commit)
         if commit:
             cache.store_previous_values()
@@ -986,9 +1017,10 @@ class TransientStepSolve:
         the substeps of a step of a chosen accuracy. ``ahead`` says that this is a look-ahead
         step, whose answer is differenced, and ``fine`` how far each unknown may still move
         where Newton stops, in place of what ``self.fine`` gives for the step; see there.
-        ``far`` says that a step Newton cannot solve is next taken with each integrated
-        equation measured against its stored value alone, where it starts far from that
-        value (``held``), before the general solver tries it as it is.
+        ``far`` says that a step Newton cannot solve is next solved with the sizes of its
+        integrated equations kept as they are at its start, where it starts with a new value
+        that sets a size (``_reach``), and then taken from the point that gives, before the
+        general solver tries it as it is.
         """
         rates = self.network.__dict__.get("_rate_context")
         span = None
@@ -996,7 +1028,8 @@ class TransientStepSolve:
             rates.over = None
             if long_rates:
                 span = rates.long_step(dt)
-        if engine_enabled() and not self.held_sizes:
+        helped = self._help
+        if engine_enabled() and not self.held_sizes and not helped:
             options = dict(t_new=t_new, dt=dt, least_squares_settings=least_squares_settings,
                            state_settings=state_settings, commit=commit, trial_guess=trial_guess,
                            ahead=ahead, fine=fine)
@@ -1004,18 +1037,26 @@ class TransientStepSolve:
                            else self._short_step(options, rates, span))
             if diagnostics is not None:
                 return diagnostics
-        if far and not self.held_sizes:
-            try:
-                with self.held(only_far=True):
+        if (far or helped) and not self.held_sizes:
+            reached = self._reach(not helped, dict(
+                t_new=t_new, dt=dt, least_squares_settings=least_squares_settings,
+                state_settings=state_settings, commit=False, long_rates=long_rates))
+            if rates is not None:
+                rates.over = None
+            if reached is not None:
+                self._help = False
+                try:
                     return self.run_once(
                         t_new=t_new, dt=dt, least_squares_settings=least_squares_settings,
-                        state_settings=state_settings, commit=commit, trial_guess=trial_guess,
-                        event_jacobian_seed=event_jacobian_seed, long_rates=long_rates)
-            except SensorDataStop:
-                raise
-            except Exception:
-                if rates is not None:
-                    rates.over = None
+                        state_settings=state_settings, commit=commit, trial_guess=reached,
+                        event_jacobian_seed=event_jacobian_seed, long_rates=long_rates, ahead=ahead, fine=fine)
+                except SensorDataStop:
+                    raise
+                except Exception:
+                    if rates is not None:
+                        rates.over = None
+                finally:
+                    self._help = helped
         self.work_statistics["implicit_step_calls"] += 1
         least_squares_settings.validate()
         state_settings.validate()
@@ -1044,6 +1085,7 @@ class TransientStepSolve:
 
             predictor_start = time.perf_counter()
             self.network.time.value = t_new
+            self._sizes = None
             r0 = self.residual(x0)
             predictor_elapsed = time.perf_counter() - predictor_start
             cache.validate_residual_count(r0)

@@ -272,28 +272,29 @@ class Tank(Component):
 class Rocket(Component):
     """Its momentum is that of the vehicle, and of the fluid that moves inside of it."""
 
-    def __init__(self, name: str, network: Network, tank: Component, outflow: State, velocity: State = 0.0,
-                 momentum: State = None):
+    def __init__(self, name: str, network: Network, tank: Component, outflow: State, dry: State = 200.0,
+                 velocity: State = 0.0, momentum: State = None):
         self.setup()
 
     def evaluate_states(self):
-        self.momentum.value = ((200.0 + self.tank.mass.value) * self.velocity.value
+        self.momentum.value = ((self.dry.value + self.tank.mass.value) * self.velocity.value
                                - 60.0 * self.tank.mass.derivative.value)
 
     @property
     def dynamics(self):
-        force = 600.0 * self.outflow.value - 9.81 * (200.0 + self.tank.mass.value)
+        force = 600.0 * self.outflow.value - 9.81 * (self.dry.value + self.tank.mass.value)
         return [(self.velocity, self.momentum, force - self.outflow.value * self.velocity.value)]
 
 
-def rocket():
+def rocket(unit=1.0):
+    """The rocket with its masses in units of ``1 / unit`` kilograms."""
     from fullflow import Sequence
 
     network = Network("Rocket")
     outflow = State(0.0)
-    Sequence("Valve", network, target=outflow, times=[0.0, 0.2, 10.0], values=[0.0, 15.0, 15.0])
-    tank = Tank("Tank", network, outflow=outflow)
-    return network, tank, Rocket("Rocket", network, tank=tank, outflow=outflow)
+    Sequence("Valve", network, target=outflow, times=[0.0, 0.2, 10.0], values=[0.0, 15.0 * unit, 15.0 * unit])
+    tank = Tank("Tank", network, outflow=outflow, mass=160.0 * unit)
+    return network, tank, Rocket("Rocket", network, tank=tank, outflow=outflow, dry=200.0 * unit)
 
 
 @pytest.mark.parametrize("accuracy, close", [(1e-3, 1e-4), (1e-5, 1e-6), (1e-7, 1e-7)])
@@ -313,6 +314,20 @@ def test_a_momentum_that_starts_between_one_and_two_times_what_it_is_measured_ag
     assert work.get("accuracy_missed_steps", 0) == 0
     assert work["residual_calls"] <= 2500
     assert work["scipy_solves"] == 0
+
+
+@pytest.mark.parametrize("unit, dt", [(1.0e6, 0.005), (1.0e9, 0.001), (1.0e-6, 0.1), (1.0e3, 0.05)])
+def test_the_rocket_in_other_units(route, unit, dt):
+    # In milligrams the momentum is a million times the number it is in kilograms, and a size
+    # of 1 for its equation would ask for more than rounding leaves.
+    network, tank, body = rocket(unit)
+    solver = Transient(network)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        solver.solve(dt=dt, t_final=1.0, accuracy=1e-5)
+    assert tank.mass.value == pytest.approx(146.5 * unit, rel=1e-9)
+    assert body.velocity.value == pytest.approx(10.61924676, rel=1e-6)
+    assert solver.step_solver.work_statistics.get("accuracy_missed_steps", 0) == 0
 
 
 @pytest.mark.parametrize("new, stored, flux, far", [
