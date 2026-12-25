@@ -1047,6 +1047,11 @@ class Library:
         maker = formulas.makers().get(function)
         if maker is None:
             return _UNMADE
+        if maker[1] in formulas.PICKS and maker[0] != "State" and not (
+                len(args) == 2 and not kwargs and type(args[1]) in (slice, tuple)):
+            # One State of a group is the State itself, found by reading; a part of the group
+            # is a group of its own, made here.
+            return _UNMADE
         try:
             given = [self._operand(value) for value in args]
             named = {name: self._operand(value) for name, value in kwargs.items()}
@@ -1059,6 +1064,12 @@ class Library:
             named = {name: self._placed(reader, found) for name, found in named.items()}
             made = formulas.make(function, [value for value, _ in given],
                                  {name: value for name, (value, _) in named.items()})
+            for _, record in given + list(named.values()):
+                if record[0] == "a":
+                    # In Python the State holds this very array, and sees what is written into
+                    # it afterwards; here it holds a copy. The array is the code's own no longer:
+                    # code that goes on to write into it is left to Python.
+                    self.fresh.pop(id(record[1]), None)
         except formulas.NotMade:
             # A State of a class of the model's own may do anything, and what cannot be given
             # here is no part of a formula made here: the function is read.
@@ -1094,10 +1105,28 @@ class Library:
         return state, record
 
     def _tied(self, array) -> bool:
-        """Whether the code is made for the numbers that the fixed ``array`` holds."""
+        """Whether the code is made for the numbers that the fixed ``array`` holds.
+
+        It is for an array the code made itself, for one that the code assumes
+        the numbers of, by itself or inside a list, a tuple or a dictionary, and
+        for a part of such an array, which holds what the whole holds there.
+        """
         if self.is_fresh(array):
             return True
-        return any(guard.value is array and guard.digest is not None for guard in self.context.guards.values())
+        whole = array
+        while isinstance(whole.base, np.ndarray):
+            whole = whole.base
+
+        def holds(value, depth=0):
+            if value is array or value is whole:
+                return True
+            if depth < 4 and type(value) in (list, tuple):
+                return any(holds(item, depth + 1) for item in value)
+            if depth < 4 and type(value) is dict:
+                return any(holds(item, depth + 1) for item in value.values())
+            return False
+
+        return any(guard.digest is not None and holds(guard.value) for guard in self.context.guards.values())
 
     def binary(self, reader, op, left, right):
         if not runtime(left) and not plain(left) and not isinstance(left, (list, tuple)):
@@ -2402,7 +2431,17 @@ class Library:
                     raise Unsupported(f"the kind of {TWO_KINDS}")
                 return answers.pop()
             return isinstance(representative(value), kind)
+        self._asked_class(value)
         return isinstance(value, kind)
+
+    def _asked_class(self, value) -> None:
+        """The code asked what class ``value`` is of: an object of the model's own can be given another."""
+        if not plain(value) and not isinstance(value, (type, types.ModuleType, types.FunctionType, LocalList,
+                                                       LocalDict, LocalOnce, LocalView)):
+            try:
+                self.context._of_its_class(value, type(value))
+            except Exception:  # noqa: BLE001 - an object that cannot say: it is asked as before
+                pass
 
     def builtin_type(self, reader, args, kwargs):
         if len(args) != 1:
@@ -2411,6 +2450,7 @@ class Library:
             if of_two_kinds(args[0]):
                 raise Unsupported(f"the kind of {TWO_KINDS}")
             return type(representative(args[0]))
+        self._asked_class(args[0])
         return seen_type(args[0])
 
     def builtin_getattr(self, reader, args, kwargs):

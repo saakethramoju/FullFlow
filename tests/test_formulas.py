@@ -529,3 +529,91 @@ def test_a_study_over_what_a_formula_was_given_makes_code_once_more_and_no_more(
         # The first change is seen and the code made once more; then it is the same code at every sample.
         assert codes[2] is not None and not codes[2].python_steps
         assert all(code is codes[2] for code in codes[2:])
+
+
+class Ramp(Component):
+    """A formula of an array that the code made itself, and goes on to fill."""
+
+    def __init__(self, name, network, x: StateArray[3], drive, x_dot: StateArray[3] = None):
+        self.setup()
+
+    def evaluate_states(self):
+        offset = np.zeros(3)
+        shifted = self.x + offset
+        # In Python the formula holds this very array, and sees what is written into it here.
+        offset[1] = max(0.0, self.network.time.value - 0.3)
+        self.x_dot.value = self.drive.value - shifted.value
+
+    @property
+    def dynamics(self):
+        return [(self.x, self.x_dot)]
+
+
+def test_a_formula_of_an_array_that_the_code_fills_afterwards_sees_what_is_written():
+    pytest.importorskip("llvmlite")
+
+    def ramp():
+        network = Network("Ramp")
+        part = Ramp("Ramp", network, x=[1.0, 0.5, -0.2], drive=State(1.0))
+        network.track("x", part.x)
+        return network, part
+
+    python, _, _ = solve(ramp, compiled=False)
+    found, _, _ = solve(ramp)
+    assert same(python[0], found[0], True) and same(python[1], found[1], True)
+    # The second number is held back by what was written after the formula was made.
+    assert python[0]["x"][-1][1] < python[0]["x"][-1][0] - 0.05
+
+
+class Held(Component):
+    """Arrays that the component holds in a list, a dictionary and a tuple, a row of a matrix, an
+    array of whole numbers without a sign, a part of a group of States and one item of a formula."""
+
+    def __init__(self, name, network, x: StateArray[3], a: StateArray[3], y: StateArray[2]):
+        self.listed = [np.array([1.0, 2.0, 3.0]), 4.0]
+        self.named = {"weights": np.array([0.5, 0.25, 0.125])}
+        self.pair = (np.array([0.1, 0.2, 0.3]), "kept")
+        self.matrix = np.array([[1.0, 0.0, 0.5], [0.25, 0.5, 1.0]])
+        self.counts = np.array([1, 2, 3], dtype=np.uint8)
+        self.setup()
+
+    @property
+    def dynamics(self):
+        rate = (self.a - self.x * self.listed[0] + self.x * self.named["weights"] - self.a * self.pair[0]
+                + self.x * self.matrix[1] - self.a * self.counts * 0.01)
+        return [(self.x, rate), (self.y, self.x[0:2] * -1.0 + (self.a * 2.0).at(0) * 0.1)]
+
+
+def held():
+    network = Network("Held")
+    part = Held("Held", network, x=[1.0, 0.5, -0.2], a=[0.3, 0.1, 0.7], y=[0.0, 1.0])
+    network.track("x", part.x)
+    network.track("y", part.y)
+    return network, part
+
+
+def test_arrays_inside_what_a_component_holds_and_parts_of_groups_are_compiled(tmp_path):
+    pytest.importorskip("llvmlite")
+    from fullflow.Engine.compiler import cache
+
+    python, _, _ = solve(held, compiled=False)
+    found, compiled, solver = solve(held)
+    assert compiled is not None and not compiled.python_steps, solver._cache().__dict__.get("_compiled_reason")
+    assert same(python[0], found[0]) and same(python[1], found[1])
+    # A number in one of the arrays is another number of the model.
+    def heavier(part):
+        part.named["weights"][1] = 2.0
+
+    python, _, _ = solve(held, heavier, compiled=False)
+    found, _, _ = solve(held, heavier)
+    assert same(python[1], found[1]) and not same(found[0], found[1])
+    # And what was read is kept and taken as for any model.
+    before = cache.FOLDER
+    cache.FOLDER = tmp_path / "kept"
+    try:
+        first, kept, _ = solve(held)
+        again, taken, _ = solve(held)
+        assert kept.image[0] == "kept" and taken.image[0] == "taken", (kept.image, taken.image)
+        assert same(first[0], again[0])
+    finally:
+        cache.FOLDER = before

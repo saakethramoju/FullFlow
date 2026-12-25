@@ -992,6 +992,88 @@ def test_a_script_that_ends_with_an_error_waits_for_no_build(folder, monkeypatch
     monkeypatch.setattr(sys, "last_exc", KeyboardInterrupt(), raising=False)
     monkeypatch.setattr(sys, "last_type", KeyboardInterrupt, raising=False)
     assert exits() == [second.library.name] and "made" not in done
+    # It was not waited for: nothing says that it is too long a build to wait for, and the next
+    # process that ends in the middle of it finishes it.
+    assert cache.note(background._left(background._Job(second))) == {"left": True, "long": False}
+    monkeypatch.delattr(sys, "last_exc", raising=False)
+    monkeypatch.delattr(sys, "last_type", raising=False)
+    del done[:]
+    third = Asker()
+    assert background.ask(third)
+    assert wait_until(lambda: len(done) >= 1)
+    assert exits() == [] and done == [0, 1, 2, 3, "made"]
+    # Made, it is left by no process any more.
+    assert cache.note(background._left(background._Job(third))) is None
+
+
+def test_a_signal_ends_the_wait_at_the_end_of_a_process(folder, monkeypatch, exits):
+    """Whoever sends one is not kept waiting for a build; what was sent reaches its handler afterwards."""
+    import signal
+    import threading
+
+    if not hasattr(signal, "SIGUSR1"):
+        pytest.skip("no such signal here")
+    done, got = [], []
+    monkeypatch.setattr(jit.Library, "in_pieces", slow_pieces(40, 0.05, done))
+    first = Asker()
+    assert background.ask(first)
+    assert wait_until(lambda: len(done) >= 1)
+    exits()
+    del done[:]
+    second = Asker()
+    assert background.ask(second)
+    assert wait_until(lambda: len(done) >= 1)
+    before = signal.signal(signal.SIGUSR1, lambda number, frame: got.append(number))
+    try:
+        for number in (signal.SIGUSR1, signal.SIGINT):
+            sender = threading.Timer(0.2, signal.pthread_kill, [threading.main_thread().ident, number])
+            sender.start()
+            began = __import__("time").monotonic()
+            left = exits()
+            waited = __import__("time").monotonic() - began
+            sender.join()
+            # Far short of the two seconds the build takes; Ctrl-C has done its work by ending the wait.
+            assert left == [second.library.name] and "made" not in done and waited < 1.0
+            assert cache.note(background._left(background._Job(second))) == {"left": True, "long": False}
+            del done[:]
+            second = Asker()
+            assert background.ask(second)
+            assert wait_until(lambda: len(done) >= 1)
+        assert wait_until(lambda: got == [signal.SIGUSR1])
+    finally:
+        signal.signal(signal.SIGUSR1, before)
+        exits()
+
+
+def test_the_wait_at_the_end_is_given_up_where_the_thread_gets_no_turn(folder, monkeypatch, exits):
+    """As while another thread of the script goes on making models: its builds go ahead of the thread's."""
+    import time
+
+    done = []
+    monkeypatch.setattr(jit.Library, "in_pieces", slow_pieces(4, 0.05, done))
+    monkeypatch.setattr(background, "_NO_TURN", 0.3)
+    first = Asker()
+    assert background.ask(first)
+    assert wait_until(lambda: len(done) >= 1)
+    exits()
+    del done[:]
+    held = [True]
+    real = jit.let_pass
+
+    def no_turn(ends):
+        while held[0] and not ends():
+            time.sleep(0.01)
+        return real(ends)
+
+    monkeypatch.setattr(jit, "let_pass", no_turn)
+    second = Asker()
+    assert background.ask(second)
+    time.sleep(0.1)
+    began = time.monotonic()
+    left = exits()
+    waited = time.monotonic() - began
+    held[0] = False
+    assert left == [second.library.name] and "made" not in done and 0.25 < waited < 2.0
 
 
 def _worker_that_ends():
@@ -1118,3 +1200,187 @@ def test_ctrl_c_at_any_instruction_of_a_build_leaves_the_collector_as_it_was(fol
         assert not gc.isenabled()
     finally:
         gc.enable()
+
+
+def test_ctrl_c_where_the_lock_of_the_builds_is_taken_leaves_it_free(folder):
+    """At any instruction of what a solve does with the thread of builds at its end."""
+    import signal
+
+    codes = {background.tidy.__code__, background._taken.__wrapped__.__code__}
+
+    def tidied(at):
+        seen = [0]
+
+        def instruction(frame, event, arg):
+            if event in ("opcode", "line"):
+                seen[0] += 1
+                if seen[0] == at:
+                    signal.raise_signal(signal.SIGINT)
+            return instruction
+
+        def calls(frame, event, arg):
+            if frame.f_code in codes:
+                frame.f_trace_opcodes = True
+                return instruction
+            return None
+
+        interrupted = False
+        sys.settrace(calls)
+        try:
+            background.tidy()
+        except KeyboardInterrupt:
+            interrupted = True
+        finally:
+            sys.settrace(None)
+        return seen[0] >= at, interrupted
+
+    at, interrupted = 1, 0
+    while True:
+        reached, raised = tidied(at)
+        assert not background._waiting._is_owned(), at
+        assert signal.getsignal(signal.SIGINT) is signal.default_int_handler, at
+        if not reached:
+            break
+        assert raised, at
+        interrupted += 1
+        at += 1
+    assert interrupted > 10
+
+
+def test_another_signal_whose_handler_raises_leaves_a_build_as_ctrl_c_does(folder):
+    """A timeout that a script set with ``signal.alarm``, at any instruction of a build."""
+    import gc
+    import signal
+
+    from fullflow.Engine import runtime
+
+    if not hasattr(signal, "SIGALRM"):
+        pytest.skip("no such signal here")
+
+    class TimedOut(Exception):
+        pass
+
+    def out_of_time(number, frame):
+        raise TimedOut
+
+    codes = {runtime._build_begins.__code__, runtime._build_ends.__code__, runtime.building.__wrapped__.__code__}
+
+    def build(at):
+        seen = [0]
+
+        def instruction(frame, event, arg):
+            if event in ("opcode", "line"):
+                seen[0] += 1
+                if seen[0] == at:
+                    signal.raise_signal(signal.SIGALRM)
+            return instruction
+
+        def calls(frame, event, arg):
+            if frame.f_code in codes:
+                frame.f_trace_opcodes = True
+                return instruction
+            return None
+
+        raised = False
+        sys.settrace(calls)
+        try:
+            with runtime.building():
+                pass
+        except TimedOut:
+            raised = True
+        finally:
+            sys.settrace(None)
+        return seen[0] >= at, raised
+
+    before = signal.signal(signal.SIGALRM, out_of_time)
+    try:
+        at, raised_times = 1, 0
+        while True:
+            reached, raised = build(at)
+            assert gc.isenabled() and not runtime._builds and runtime._collector[0] is None, at
+            assert not runtime._builds_lock.locked() and not jit._sessions, at
+            assert signal.getsignal(signal.SIGALRM) is out_of_time, at
+            assert signal.getsignal(signal.SIGINT) is signal.default_int_handler, at
+            if not reached:
+                break
+            assert raised, at
+            raised_times += 1
+            at += 1
+        assert raised_times > 30
+    finally:
+        signal.signal(signal.SIGALRM, before)
+
+
+def test_a_child_forked_while_another_thread_made_code_starts_clean(folder):
+    """The thread that had switched the collector off and held Ctrl-C back is not in the child."""
+    import gc
+    import signal
+
+    from fullflow.Engine import interrupts, runtime
+
+    scope, build = object(), object()
+    try:
+        # As a thread in the middle of a build leaves things, seen by a child that another thread forked.
+        interrupts.hold_all(scope)
+        runtime._build_begins(build)
+        assert not gc.isenabled() and type(signal.getsignal(signal.SIGINT)) is interrupts._Held
+        runtime.forked()
+        assert gc.isenabled() and not runtime._builds and runtime._collector[0] is None
+        assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
+        assert not runtime._builds_lock.locked()
+        with runtime.building():
+            assert not gc.isenabled()
+        assert gc.isenabled()
+    finally:
+        runtime._build_ends(build)
+        interrupts.release_all(scope)
+        gc.enable()
+
+
+class Stopped(Component):
+    """Raises Ctrl-C in the middle of a solve where ``stop`` is set."""
+
+    stop = False
+
+    def __init__(self, name, network, level, rate=None):
+        self.setup()
+
+    def evaluate_states(self):
+        if self.stop and self.network.time.value > 0.2:
+            raise KeyboardInterrupt
+        self.rate.value = -self.level.value
+
+    @property
+    def dynamics(self):
+        return [(self.level, self.rate)]
+
+
+def test_a_script_whose_solve_was_stopped_waits_for_no_build_where_it_ends(folder, monkeypatch, exits):
+    """Also where the script catches the Ctrl-C, or the request to end, and goes on to its end."""
+    from fullflow.Engine import interrupts, runtime
+
+    monkeypatch.setattr(runtime, "COMPILED", False)
+    network = Network("Stopped")
+    part = Stopped("Part", network, level=State(1.0))
+    solver = Transient(network)
+    start = network.snapshot()
+    part.stop = True
+    with pytest.raises(KeyboardInterrupt):
+        solver.solve(dt=0.05, t_final=1.0, history="tracked")
+    assert interrupts.stopped
+    done = []
+    monkeypatch.setattr(jit.Library, "in_pieces", slow_pieces(4, 0.1, done))
+    first = Asker()
+    assert background.ask(first)
+    assert wait_until(lambda: len(done) >= 1)
+    exits()
+    del done[:]
+    second = Asker()
+    assert background.ask(second)
+    assert wait_until(lambda: len(done) >= 1)
+    assert exits() == [second.library.name] and "made" not in done
+    # A solve that ends as it should says nothing of the kind.
+    part.stop = False
+    network.restore(start)
+    solver.solve(dt=0.05, t_final=1.0, history="tracked")
+    assert not interrupts.stopped

@@ -1429,3 +1429,128 @@ def test_an_equal_object_in_the_place_of_one_that_code_writes_to_is_another_obje
     apart = float(solver.solve(dt=0.02, t_final=1.0, history="tracked")["tracked"]["y"]["values"][-1])
     # What the writer leaves no longer reaches the reader: y falls at the rate 0.1 alone.
     assert apart == pytest.approx(1.0 / 1.002 ** 50, rel=1e-9) and shared < 0.5 * apart
+
+
+class PostsAlways(Posts):
+    """Leaves the number at every evaluation."""
+
+    def evaluate_states(self):
+        self.bus.total = 2.0 * self.x.value
+        self.x_dot.value = 1.0
+
+
+@pytest.mark.parametrize("writer", [Posts, PostsAlways], ids=["once it has grown", "always"])
+def test_a_shared_object_that_is_given_back_is_shared_again(route, code_at_once, writer):
+    """A study gives the reader an object of its own and then the shared one again, in turns."""
+    def study(compiled):
+        before = runtime.COMPILED
+        runtime.COMPILED = compiled
+        try:
+            network = Network("Board")
+            posts = writer("W", network, x=State(1.0))
+            looks = Looks("R", network, y=State(1.0))
+            posts.bus = looks.bus = Board()
+            network.track("y", looks.y)
+            start = network.snapshot()
+            solver = Transient(network)
+            found = []
+            for own in (False, True, False, True, False, False, True):
+                network.restore(start)
+                posts.bus.total = 0.0
+                looks.bus = Board() if own else posts.bus
+                result = solver.solve(dt=0.02, t_final=1.0, history="tracked")
+                found.append(float(result["tracked"]["y"]["values"][-1]))
+            # And a model made anew, as at the next run of the script, with the two sharing one.
+            network = Network("Board")
+            posts = writer("W", network, x=State(1.0))
+            looks = Looks("R", network, y=State(1.0))
+            posts.bus = looks.bus = Board()
+            network.track("y", looks.y)
+            result = Transient(network).solve(dt=0.02, t_final=1.0, history="tracked")
+            found.append(float(result["tracked"]["y"]["values"][-1]))
+            return found
+        finally:
+            runtime.COMPILED = before
+
+    expected = study(False)
+    found = expected if route == "python" else study(True)
+    assert found == pytest.approx(expected, rel=1e-9)
+    assert expected[0] < 0.5 * expected[1] and expected[0] == pytest.approx(expected[2], rel=1e-12)
+
+
+class Helper:
+    def __init__(self):
+        self.gain = 0.5
+
+
+class Quick(Helper):
+    pass
+
+
+class Slow(Helper):
+    pass
+
+
+class AsksClass(Component):
+    """Asks what class the object it holds is of."""
+
+    def __init__(self, name, network, x, x_dot=None):
+        self.helper = Quick()
+        self.setup()
+
+    def evaluate_states(self):
+        rate = 2.0 if isinstance(self.helper, Quick) else 0.25
+        if type(self.helper) is Slow:
+            rate += 0.125
+        self.x_dot.value = -rate * self.helper.gain * self.x.value
+
+    @property
+    def dynamics(self):
+        return [(self.x, self.x_dot)]
+
+
+def test_an_object_that_is_given_another_class_is_asked_again(route, code_at_once):
+    network = Network("Asks")
+    part = AsksClass("Asks", network, x=State(1.0))
+    network.track("x", part.x)
+    start = network.snapshot()
+    solver = Transient(network)
+    found = []
+    for kind in (Quick, Slow, Quick, Slow):
+        network.restore(start)
+        part.helper.__class__ = kind
+        found.append(float(solver.solve(dt=0.02, t_final=1.0, history="tracked")["tracked"]["x"]["values"][-1]))
+    quick, slow = 1.0 / 1.02 ** 50, 1.0 / (1.0 + 0.02 * 0.1875) ** 50
+    assert found == pytest.approx([quick, slow, quick, slow], rel=1e-9)
+
+
+def largest(*values):
+    return max(values)
+
+
+class Tops(Component):
+    """Takes the larger of two numbers with Python's own ``max``, through a helper of its module."""
+
+    def __init__(self, name, network, x, x_dot=None):
+        self.setup()
+
+    def evaluate_states(self):
+        self.x_dot.value = -largest(0.5, self.x.value) * self.x.value
+
+    @property
+    def dynamics(self):
+        return [(self.x, self.x_dot)]
+
+
+def test_a_built_in_name_that_the_module_comes_to_define_is_the_modules(route, code_at_once, monkeypatch):
+    network = Network("Tops")
+    part = Tops("Tops", network, x=State(2.0))
+    network.track("x", part.x)
+    start = network.snapshot()
+    solver = Transient(network)
+    before = float(solver.solve(dt=0.02, t_final=1.0, history="tracked")["tracked"]["x"]["values"][-1])
+    # The module now has a ``max`` of its own, which gives the smaller of the two.
+    monkeypatch.setitem(largest.__globals__, "max", min)
+    network.restore(start)
+    after = float(solver.solve(dt=0.02, t_final=1.0, history="tracked")["tracked"]["x"]["values"][-1])
+    assert after == pytest.approx(2.0 / 1.01 ** 50, rel=1e-9) and before < 0.9 * after

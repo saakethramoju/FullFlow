@@ -21,6 +21,7 @@ import sys
 import threading
 import time
 import weakref
+from contextlib import contextmanager
 
 from fullflow.Engine import interrupts
 
@@ -41,6 +42,10 @@ _LOOK = 0.2
 _PATIENCE = 60.0
 # How many builds wait at most whose model is gone: those of a model or two; see ``_Job.wanted``.
 _LEFT_BEHIND = 16
+# How long Python waits at its end for a thread that is not let to its work, in seconds.
+_NO_TURN = 2.0
+# Whether the thread is in the middle of a piece of LLVM's work, and how many pieces it has done.
+_at_work = [False, 0]
 
 
 class _Job:
@@ -106,9 +111,26 @@ def _few() -> None:
         job.library = job.pieces = None
 
 
+@contextmanager
+def _taken():
+    """``with _waiting`` on the thread of a script, with Ctrl-C held back for it.
+
+    Raised between the line that takes the lock and the lines that give it
+    back, Ctrl-C would leave it taken for good: no build would be made in the
+    rest of the process, and its end would wait for the thread.
+    """
+    scope = object()
+    try:
+        interrupts.hold(scope)
+        with _waiting:
+            yield
+    finally:
+        interrupts.release(scope)
+
+
 def tidy() -> None:
     """Let go of builds that only models that are gone asked for, beyond a few."""
-    with _waiting:
+    with _taken():
         if _jobs:
             _few()
 
@@ -118,7 +140,7 @@ def ask(function) -> bool:
 
     The build is found with ``taken`` when it is made.
     """
-    with _waiting:
+    with _taken():
         if _stopped:
             return False
         function.ready = None
@@ -167,7 +189,7 @@ def let_go(libraries) -> None:
     LLVM lets one thread in at a time. While the thread is making a build, it
     is the one that clears the code away, between two pieces of its work.
     """
-    with _waiting:
+    with _taken():
         if _busy and _thread is not None and _thread.is_alive():
             _let_go.extend(libraries)
 
@@ -175,13 +197,15 @@ def let_go(libraries) -> None:
 def wait(seconds=60.0) -> bool:
     """Wait until every build asked for is made; False when ``seconds`` passed first."""
     until = time.monotonic() + seconds
-    with _waiting:
-        while _jobs or _busy:
+    while True:
+        # In short stretches: Ctrl-C is held back for each, and raised between two of them.
+        with _taken():
+            if not (_jobs or _busy):
+                return True
             left = until - time.monotonic()
             if left <= 0.0 or _stopped or _thread is None or not _thread.is_alive():
-                break
+                return False
             _waiting.wait(min(left, 0.05))
-        return not (_jobs or _busy)
 
 
 def _work():
@@ -233,6 +257,7 @@ def _work():
             # A build that a solve waits for goes first.
             if not jit.let_pass(_ends):
                 continue
+            _at_work[0] = True
             try:
                 next(job.pieces)
             except StopIteration:
@@ -240,6 +265,9 @@ def _work():
             else:
                 if job.claimed:
                     cache.renew(job.name)
+            finally:
+                _at_work[0] = False
+                _at_work[1] += 1
         except Exception:
             # Whoever asked makes the build itself, and meets what stopped this one.
             made = False
@@ -263,6 +291,9 @@ def _finish(job, made) -> None:
             for function in job.there():
                 if not function.library.thorough:
                     function.ready = made
+    if made:
+        # No process ends in the middle of this build any more; see ``_at_exit``.
+        cache.forget_note(_left(job))
     job.library = job.pieces = None
 
 
@@ -325,31 +356,46 @@ def _at_exit():
             job.left = cache.note(_left(job)) or {}
     again = [job for job in begun if job.left.get("left") and not job.left.get("long")]
     # Not where the script ends with an error or was stopped: whoever stopped it is not kept waiting.
-    stopped = sys.exc_info()[0] is not None \
+    stopped = interrupts.stopped or sys.exc_info()[0] is not None \
         or getattr(sys, "last_exc", None) is not None or getattr(sys, "last_type", None) is not None
+    too_long = False
     if again and not _stopped and not stopped:
         # These were begun and not made by a process that ended before this one, as by each
         # sample of a study that starts a process for a sample. Left again, they would never be
         # made: this once, Python waits for them, and every later process starts on them.
-        until = time.monotonic() + _PATIENCE
+        began = time.monotonic()
+        turn, pieces = began, _at_work[1]
         scope = object()
         try:
-            # Ctrl-C ends the wait at once. It is held back so that it cannot be raised in the
-            # middle of what follows, which lets the thread finish the piece of LLVM's work it is at.
+            # A signal ends the wait at once. Those that Python handles are held back so that
+            # none is raised in the middle of what follows, which lets the thread finish the
+            # piece of LLVM's work it is at.
             interrupts.hold_all(scope)
             with _waiting:
-                while any(job in _jobs for job in again) and time.monotonic() < until \
-                        and _thread is not None and _thread.is_alive() and not interrupts.held(scope):
+                while any(job in _jobs for job in again) and _thread is not None and _thread.is_alive() \
+                        and not interrupts.arrived:
+                    now = time.monotonic()
+                    if now - began >= _PATIENCE:
+                        too_long = True
+                        break
+                    if _at_work[0] or _at_work[1] != pieces:
+                        turn, pieces = now, _at_work[1]
+                    elif now - turn >= _NO_TURN:
+                        # The thread gets no turn: solves on other threads go ahead of it.
+                        break
                     _waiting.wait(0.05)
         finally:
-            _arrived.extend(interrupts.release_all(scope))
+            found = interrupts.release_all(scope)
+            # Ctrl-C has done what it was pressed for: the wait is over. Whatever else arrived
+            # is given again below, to the handler it was meant for.
+            _arrived.extend(number for number in found if number != interrupts.SIGINT)
     _end(True)
     # What was claimed and is not made is for another process to make.
     for job in list(_jobs):
         if job.pieces is not None and isinstance(job.left, dict) and not job.left.get("long"):
-            # Left once, the next process finishes it. Not made in the time Python waits for it,
-            # it is too long a build for the end of a process, and none waits for it again.
-            cache.keep_note(_left(job), {"left": True, "long": job in again})
+            # Left once, the next process finishes it. Not made in all the time Python waits
+            # for it, it is too long a build for the end of a process, and none waits for it again.
+            cache.keep_note(_left(job), {"left": True, "long": too_long and job in again})
         if job.claimed:
             job.claimed = False
             cache.release(job.name)
@@ -443,6 +489,13 @@ def _in_child():
     del _let_go[:]
     cache._mine.clear()
     jit._sessions, jit._back_until = set(), 0.0
+    _at_work[0] = False
+    # A build that another thread of the parent was in the middle of: its thread is not here.
+    runtime = sys.modules.get("fullflow.Engine.runtime")
+    if runtime is not None:
+        runtime.forked()
+    else:
+        interrupts.forked()
 
 
 atexit.register(_at_exit)

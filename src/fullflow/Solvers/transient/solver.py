@@ -9,6 +9,8 @@ import warnings
 
 from rich.console import Console
 
+from fullflow.Engine import interrupts
+from fullflow.Solvers.balance_filtering import normalize_ignore_balances
 from fullflow.Solvers.steady_state.settings import LeastSquaresSettings, StateEvaluationSettings
 from fullflow.Exceptions import SensorDataStop, TransientStepError
 from fullflow.Exports.HDF5 import run_group_path
@@ -270,7 +272,7 @@ class Transient:
             verbose=verbose,
             statistics=statistics,
             rtol=rtol,
-            ignore_balances=ignore_balances,
+            ignore_balances=normalize_ignore_balances(ignore_balances),
             force_steady=None,
             force_steady_exceptions=None,
             metadata={"solve_type": "transient"},
@@ -287,6 +289,7 @@ class Transient:
         state_settings = StateEvaluationSettings(max_passes=5, tolerance=1e-10)
         settings.validate()
         state_settings.validate()
+        ignore_balances = normalize_ignore_balances(ignore_balances)
         started = time.perf_counter()
         if statistics:
             self.console.print("Transient initialization started.")
@@ -788,12 +791,18 @@ class Transient:
         began = time.perf_counter()
         finished = False
         self._run = None
+        interrupts.stopped = False
         try:
             result = self._advance(*args, **kwargs)
             finished = True
             return result
         except Exception as error:
             self._keep_failed(error)
+            raise
+        except BaseException:
+            # Ctrl-C, or a request to end the process: whoever asked is not kept waiting where
+            # Python ends, whatever the script goes on to do with it.
+            interrupts.stopped = True
             raise
         finally:
             if finished and self._runtime_cache is not None:

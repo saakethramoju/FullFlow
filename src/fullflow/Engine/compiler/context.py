@@ -372,8 +372,10 @@ def item_kinds(value, whole=True, lists=None, depth=0):
             return None
         items = value.values()
     else:
-        # An object that holds numbers under names of its own, as a settings object does.
-        fields = _fields(value) if plain_record(kind) else None
+        # An object that holds numbers under names of its own, as a settings object does. Not one
+        # that code writes to, or tells from others by which object it is: what is read from that
+        # one is what another part of the model left on it, and no other object stands for it.
+        fields = _fields(value) if plain_record(kind) and id(value) not in _pinned else None
         if not fields:
             return None
         names, items = tuple(fields), fields.values()
@@ -1082,6 +1084,8 @@ class Context:
         self.state_objects = set()
         # Objects made for the reader in place of ones whose numbers are read as the code runs.
         self.stand_ins = {}
+        # The objects of the model that the stand-ins were made for; see ``set_attribute``.
+        self.stood_for = {}
         self._roots = {}                # id(array) -> (the array, where its numbers lie); see ``root_of``
         self._given = {}                # id(array) -> (an array given to a State or an attribute, the place of that)
         self._shared = set()            # places of States and attributes that hold one array with another
@@ -1203,6 +1207,16 @@ class Context:
                 self.source_reads.add(key)
             return
         self._guard(_Namespace(namespace), name, value)
+
+    def guard_no_global(self, namespace, name):
+        """Assume that a module of the model's own gives nothing under ``name``, which the code
+        took from Python's built-in names: a script may come to define a ``max`` of its own."""
+        if _installed_namespace(namespace):
+            return
+        key = (id(namespace), name)
+        if key not in self.guards:
+            self._assume(key, Guard(_Namespace(namespace), name, _MISSING, None))
+            self.source_reads.add(key)
 
     def global_value(self, reader, namespace, name, value):
         """A global, or what a module holds under ``name``: taken as fixed, or read as the code
@@ -1535,7 +1549,9 @@ class Context:
         return value
 
     def set_attribute(self, reader, owner, name, value, direct=False):
-        if id(owner) in self.stand_ins:
+        if id(owner) in self.stand_ins or id(owner) in self.stood_for:
+            # Its numbers are read from a place of their own, filled where a solve starts: what
+            # is written here would not reach whoever reads them.
             raise Unsupported(f"changing a {type(owner).__name__} whose numbers change between solves")
         if isinstance(owner, State) and name in _SLOT_ATTRIBUTES:
             if name != "_value":
@@ -1993,6 +2009,7 @@ class Context:
         except Exception:
             raise Unsupported(f"reading a {kind.__name__} whose numbers change between solves") from None
         self.stand_ins[id(made)] = made
+        self.stood_for[id(value)] = value
         return made
 
     def constant_pointer(self, code, index, kind="constant"):

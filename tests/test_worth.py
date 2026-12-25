@@ -302,17 +302,39 @@ def test_a_script_that_builds_sent_to_python_tries_its_code_again_now_and_then(m
     # and its time, with no build in it, is what the runs from then on go by.
     assert routes == ["python", "compiled", "compiled"]
     assert record.note["compiled"] == COMPILED and "again" not in record.note and "sent" not in record.note
-    # While every run still makes its code, the tries thin out: the second, the fourth, the eighth.
+    # While every run still makes its code, the tries thin out: the second, the fourth, the eighth,
+    # each with the run after it, which would find what the try kept had the model been left alone.
     kept.keep_note(record.mark, dict(record.note, compiled=10.0 * record.note["python"], again=2.0))
     monkeypatch.setattr(worth.Worth, "ended", made_again)
     routes = []
-    for _ in range(9):
+    for _ in range(12):
         found, has_code, record = run_of_a_script(models.oscillator, **solve)
         routes.append(record.started)
         if record.started == "compiled":
             # Its time has a build in it again.
             kept.keep_note(record.mark, dict(record.note, compiled=10.0 * record.note["python"]))
-    assert routes == ["python", "compiled", "python", "compiled", "python", "python", "python", "compiled", "python"]
+    assert routes == ["python", "compiled", "compiled", "compiled", "compiled", "python", "python", "compiled",
+                      "compiled", "python", "python", "python"]
+    # The edits stop: the next try makes the code once more, and the run after it is on kept code for good.
+    monkeypatch.setattr(worth.Worth, "ended", real)
+    routes = []
+    for index in range(8):
+        if index == 4:
+            monkeypatch.setattr(worth.Worth, "ended", real)
+        found, has_code, record = run_of_a_script(models.oscillator, **solve)
+        routes.append(record.started)
+    assert routes[3:] == ["compiled"] * 5 and record.note["compiled"] == COMPILED and "sent" not in record.note
+
+
+@pytest.mark.parametrize("sent", [2.5, 1e30, -3.0, "many", float("nan")])
+def test_a_count_of_runs_that_is_none_is_counted_anew(monkeypatch, sent):
+    from fullflow.Engine.compiler import cache as kept
+
+    first, solve = runs_until_both_ways_are_timed(monkeypatch)
+    found, has_code, record = run_of_a_script(models.oscillator, **solve)
+    kept.keep_note(record.mark, dict(record.note, compiled=10.0 * record.note["python"], again=2.0, sent=sent))
+    routes = [run_of_a_script(models.oscillator, **solve)[2].started for _ in range(2)]
+    assert routes == ["python", "compiled"]
 
 
 def test_a_solve_much_longer_than_the_one_that_was_timed_gets_code_again(monkeypatch):

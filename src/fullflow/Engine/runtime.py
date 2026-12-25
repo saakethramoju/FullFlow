@@ -213,6 +213,18 @@ def _build_ends(build) -> bool:
     return False
 
 
+def forked() -> None:
+    """In a child that was forked while another thread made code: no build is under way there."""
+    global _builds_lock
+    _builds_lock = threading.Lock()
+    was = _collector[0]
+    _builds.clear()
+    _collector[0] = None
+    if was:
+        gc.enable()
+    interrupts.forked()
+
+
 @contextmanager
 def building():
     """Hold the garbage collector while code is made.
@@ -228,11 +240,13 @@ def building():
     front = jit.in_front() if jit is not None else None
     build, scope = object(), object()
     entered = last = False
+    arrived = ()
     try:
-        # Ctrl-C is held back from here until everything is put back as it was, and raised
-        # then: raised between two lines of what follows, or of what the ``finally`` does, it
-        # would leave the collector off for good, or the thread of builds waiting for ever.
-        interrupts.hold(scope)
+        # Ctrl-C, and every other signal that Python handles, is held back from here until
+        # everything is put back as it was, and given then: what a handler raises between two
+        # lines of what follows, or of what the ``finally`` does, would leave the collector off
+        # for good, or the thread of builds waiting for ever.
+        interrupts.hold_all(scope)
         _build_begins(build)
         if front is not None:
             front.__enter__()
@@ -242,9 +256,14 @@ def building():
         try:
             if entered:
                 front.__exit__(None, None, None)
-            last = _build_ends(build)
         finally:
-            interrupts.release(scope)
+            try:
+                last = _build_ends(build)
+            finally:
+                arrived = interrupts.release_all(scope)
+        for number in arrived:
+            # Its handler runs here, where it can raise.
+            interrupts.again(number)
         if last:
             # Those objects are garbage now. After a large build everything is looked through
             # here, once, so that what stays is settled among the long-lived objects and is not
@@ -461,9 +480,27 @@ _OTHER_ROWS = "its code gave other numbers than Python at the first step it was 
 
 
 def refuse(cache, compiled) -> None:
-    """Give up code whose rows are not the rows Python gives: Python solves this network from here on."""
+    """Give up code whose rows are not the rows Python gives: Python solves this network from here on.
+
+    Where the code came from what an earlier run kept, that is removed, and
+    the model is read once: what was kept may be of a model that differed in
+    something no assumption tells. Code that was read from the model itself
+    is given up for good, and what was kept of it is removed as well, so
+    that no later run starts from it.
+    """
     for name in _KIT + ("_checked_compiled", "_entries_checked", "_set_aside", "_unfit_entries", "_unfit_solve"):
         cache.__dict__.pop(name, None)
+    taken = False
+    try:
+        from .compiler import image
+
+        taken = image.dropped(compiled)
+    except Exception:  # noqa: BLE001 - what cannot be removed is refused again at the next run
+        taken = False
+    if taken and not cache.__dict__.get("_read_anew"):
+        # The next code of this network is read, not taken; see ``image.rows_key``.
+        cache._read_anew = True
+        return
     cache._refused = getattr(cache, "version", None)
     cache._compiled_reason = _OTHER_ROWS
 # New orders of a model's components that get new code before Python goes on alone.

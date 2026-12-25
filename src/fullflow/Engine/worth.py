@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import math
 import os
 import sys
 
@@ -39,6 +38,8 @@ _RECENT = 8
 _KEEP = 0.5
 # and a run on compiled code is repeated when it took less than this share of a run in Python.
 _FASTER = 0.9
+# Past this many runs in a row that a time with a build in it sent to Python, they are counted from one again.
+_SENT = 1024.0
 
 
 def _times(kept, found):
@@ -52,8 +53,12 @@ def _times(kept, found):
         value = kept.number(found, name)
         if value is not None:
             note[name] = value
-    if found.get("made") is True:
-        note["made"] = True
+    if "sent" in note and not (note["sent"].is_integer() and note["sent"] < _SENT):
+        # No count of runs: they are counted anew.
+        del note["sent"]
+    for name in ("made", "tried"):
+        if found.get(name) is True:
+            note[name] = True
     return note
 
 
@@ -118,6 +123,8 @@ class Worth:
         self.started = None         # whether this run's first solve started on compiled code
         self.kept_before = 0        # programs kept on disk when it started
         self.sent = 0.0             # how many runs in a row a time with a build in it has sent to Python
+        self.trying = False         # this run tries the code again all the same,
+        self.tried = False          # as the run before did, which had to make it
         self.before = 0.0           # time in Python before this solve
         # Seconds in Python below which this solve stays there, because earlier runs showed a
         # solve of the script to be no faster on compiled code; 0 when they showed no such thing.
@@ -187,9 +194,16 @@ class Worth:
             if not self.open and self.note.get("again"):
                 # The time for compiled code is that of a run which made its code, as the runs of
                 # a model that is being edited do: a run on kept code may be far shorter. The
-                # second, fourth, eighth run that this sends to Python tries the code again.
+                # second, fourth and eighth run that this sends to Python try the code again, and
+                # every eighth after that; and where such a try had to make the code, the run
+                # after it tries too, which finds it in the folder unless the model was edited
+                # once more.
                 self.sent = self.note.get("sent", 0.0) + 1.0
-                self.open = self.sent >= 2.0 and math.log2(self.sent).is_integer()
+                if self.sent > _SENT:
+                    self.sent = 1.0
+                self.tried = bool(self.note.get("tried"))
+                self.open = self.tried or self.sent in (2.0, 4.0) or self.sent % 8.0 == 0.0
+                self.trying = self.open
             if not self.open:
                 # Python it is, unless this solve turns out much longer than the one that was timed.
                 self.declined = _TWICE * python
@@ -215,6 +229,10 @@ class Worth:
         note = dict(self.note)
         if self.sent:
             note["sent"] = self.sent
+            note.pop("tried", None)
+            if self.trying and not self.tried and compiled and kept.saved != self.kept_before:
+                # This try made its code: the next run tries what it kept.
+                note["tried"] = True
         if self.started == "python" and not compiled:
             note["python"] = seconds
             if seconds >= _KEEP * self.cost:
@@ -230,6 +248,7 @@ class Worth:
                 note["compiled"] = seconds
                 note.pop("again", None)
                 note.pop("sent", None)
+                note.pop("tried", None)
             elif note.get("made"):
                 # It was made again although an earlier run made it. Once, that is what a new
                 # FullFlow or a model that was edited asks for, and says nothing of the runs to

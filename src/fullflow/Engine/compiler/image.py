@@ -118,6 +118,15 @@ def _field_place(value):
         return None
 
 
+def _is_member(value) -> bool:
+    """Whether ``value`` is a member of an enumeration that its class has under its name."""
+    enum = sys.modules.get("enum")
+    if enum is None or not isinstance(value, enum.Enum):
+        return False
+    name = getattr(value, "_name_", None)
+    return isinstance(name, str) and getattr(type(value), "_member_map_", {}).get(name) is value
+
+
 def _member(value):
     """(the class, the name, the plain value) of a member of an enumeration that is a number or a name itself; else None."""
     enum = sys.modules.get("enum")
@@ -136,6 +145,61 @@ def _kind(value) -> str:
     """The class of ``value`` by where it is defined."""
     kind = type(value)
     return f"{getattr(kind, '__module__', '?')}.{getattr(kind, '__qualname__', kind.__name__)}"
+
+
+_HEAP_TYPE = 1 << 9
+
+
+def _own_class(kind) -> bool:
+    """Whether the class ``kind`` is one of the model's own: written in Python, in no installed package."""
+    if not kind.__flags__ & _HEAP_TYPE:
+        return False
+    module = sys.modules.get(getattr(kind, "__module__", None))
+    names = getattr(module, "__dict__", None)
+    # A class of a module that is gone, or of none, is the model's own.
+    return names is None or not cx._installed_namespace(names)
+
+
+def _made(kind, known=None) -> str:
+    """How the class ``kind`` is made, where code may depend on it; "" for a class of Python or of a package.
+
+    The classes it is made from, in their order, and what each of the model's
+    own holds that decides what Python does with its objects: its functions,
+    properties and other such things by their names, and the members of an
+    enumeration in their order. Code that asks ``isinstance``, goes through an
+    enumeration, compares or calls an object was read with the classes as they
+    were then, and assumed nothing about them by itself.
+    """
+    if known is not None and id(kind) in known:
+        return known[id(kind)]
+    found = ""
+    try:
+        mro = kind.__mro__
+        if any(_own_class(base) for base in mro):
+            parts = [[_kind_of(base) for base in mro], _kind_of(type(kind))]
+            for base in mro:
+                if not _own_class(base):
+                    continue
+                held = sorted(name for name, value in vars(base).items()
+                              if isinstance(value, type) or callable(value) or hasattr(type(value), "__get__"))
+                parts.append([_kind_of(base), [[name, type(vars(base)[name]).__name__] for name in held],
+                              list(getattr(base, "_member_names_", ()))
+                              if isinstance(getattr(base, "_member_names_", None), list) else []])
+            found = hashlib.blake2b(json.dumps(parts).encode(), digest_size=6).hexdigest()
+    except Exception:  # noqa: BLE001 - a class that cannot say how it is made is told by its name alone
+        found = ""
+    if known is not None:
+        known[id(kind)] = found
+    return found
+
+
+def _signed(value, known=None) -> str:
+    """The class of ``value`` by where it is defined and by how it is made; see ``_made``.
+
+    For a class itself, how that class is made.
+    """
+    made = _made(value if isinstance(value, type) else type(value), known)
+    return f"{_kind(value)}#{made}" if made else _kind(value)
 
 
 def code_digest(code) -> str:
@@ -247,6 +311,7 @@ class Ways:
         self._waiting = set()   # dictionaries with keys that may be the numbers of objects not yet found
         self._of_class = {}     # id(class) -> the number of an object of it
         self.formulas = {}      # the number of a State made again on its way -> what a context lists of it
+        self._classes = {}      # id(class) -> how it is made, as found while these ways were gone
         for name, root in roots:
             if root is not None:
                 self._give(root, -1, ["r", name])
@@ -271,7 +336,7 @@ class Ways:
             return None
         number = len(self.objects)
         self.numbers[id(value)] = number
-        self.rows.append([parent, step, _kind(value)])
+        self.rows.append([parent, step, _signed(value, self._classes)])
         self.objects.append(value)
         # An object leads to its class, where the class is not found by its name.
         self._of_class.setdefault(id(type(value)), number)
@@ -331,6 +396,12 @@ class Ways:
             elif isinstance(value, np.dtype):
                 if np.dtype(value.str) is value:
                     step = ["dtype", value.str]
+            elif _is_member(value):
+                # A member of an enumeration, under its name in its class.
+                kind = type(value)
+                name = f"{kind.__qualname__}.{value._name_}"
+                if "<locals>" not in name and _named(kind.__module__, name) is value:
+                    step = ["n", kind.__module__, name]
             else:
                 # A property is found under the name of the function it reads with.
                 named = value.fget if isinstance(value, (property, types.DynamicClassAttribute)) else value
@@ -477,8 +548,8 @@ class Ways:
                 elif step[0] == "f":
                     value, self.formulas[number] = _formula(step, self.objects)
                 elif step[0] == "fp":
-                    _, given, named = self.formulas[parent]
-                    how, value = given[step[1]] if type(step[1]) is int else named[step[1]]
+                    _, given, also = self.formulas[parent]
+                    how, value = given[step[1]] if type(step[1]) is int else also[step[1]]
                     if how != "p":
                         raise Unkept("a State of the code's own where none was")
                 else:
@@ -487,8 +558,9 @@ class Ways:
                 raise
             except Exception as error:
                 raise Unkept(f"the way {step} leads nowhere ({type(error).__name__})") from None
-            if _kind(value) != kind:
-                other = Unkept(f"a {_kind(value)} where a {kind} was")
+            if _signed(value, self._classes) != kind:
+                other = Unkept(f"a {_kind(value)} where a {kind.partition('#')[0]} was"
+                               if _kind(value) != kind.partition("#")[0] else f"a {_kind(value)} that is made another way")
                 # Which object it is, for telling the models of a make apart; see ``_names``.
                 other.told = (["kind", number], "")
                 raise other
@@ -1199,6 +1271,19 @@ def _stamp() -> str:
     return _stamped
 
 
+def dropped(compiled) -> bool:
+    """Remove what was kept under the name that the rows of ``compiled`` were taken from or kept under.
+
+    True where they had been taken. Called for code that gave other numbers
+    than Python: nothing starts from what was kept of it again.
+    """
+    found = compiled.image
+    if found is None or found[0] not in ("taken", "kept"):
+        return False
+    cache.remove(found[1])
+    return found[0] == "taken"
+
+
 def rows_key(compiled):
     """The name under which the rows of a model of this make are kept, or None where none are."""
     if not ENABLED or compiled.steady or cache.folder() is None:
@@ -1331,8 +1416,8 @@ def _names(key, compiled):
                 # What kind of object the way leads to in this model.
                 ways = Ways.followed(rows[:-1], roots)
                 parent, step, _ = rows[-1]
-                held.append(["kind", _kind(_start(step, dict(roots)) if parent < 0
-                                           else _step(ways.objects[parent], step))])
+                held.append(["kind", _signed(_start(step, dict(roots)) if parent < 0
+                                             else _step(ways.objects[parent], step))])
                 continue
             ways = Ways.followed(rows, roots)
             owner = ways.objects[-1]
@@ -1499,6 +1584,9 @@ def take_rows(compiled):
     """
     key = rows_key(compiled)
     if key is None:
+        return None
+    if compiled.cache.__dict__.get("_read_anew"):
+        # What was kept gave other numbers than Python: this network is read, and kept from that.
         return None
     if _missed.get(key, 0) > _IN_A_ROW:
         compiled.image = ("read", "the models of its make hold other values each")

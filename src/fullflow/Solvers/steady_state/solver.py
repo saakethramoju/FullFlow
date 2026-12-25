@@ -13,6 +13,7 @@ from .evaluation import StateEvaluator
 from .operations import NonlinearSolve, StaticDiagnostics, StaticEvaluation, SolveDiagnostics
 from .runtime import RuntimeCache
 from .settings import LeastSquaresSettings, StateEvaluationSettings
+from fullflow.Solvers.balance_filtering import normalize_ignore_balances
 from fullflow.Solvers.results import SolutionRecords, steady_result
 from fullflow.Solvers.stored import stored_values
 from fullflow.Exports.HDF5 import run_group_path, write_minimal_solution
@@ -531,6 +532,9 @@ class SteadyState:
         self._linearization_source = None
         self._solution_records = SolutionRecords()
         self._linearization_tolerance = None
+        # Read once: names given by something that can be gone through only once are asked for
+        # at every look through the network.
+        ignore_balances = normalize_ignore_balances(ignore_balances)
         self._ignore_balances = ignore_balances
         self._runtime_cache = None
 

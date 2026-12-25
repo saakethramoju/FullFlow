@@ -1205,3 +1205,131 @@ def test_values_of_the_standard_library_that_a_model_holds_are_kept_and_an_edit_
     assert edited[1] == once(held(**HELD_KINDS[kind]), images=False)[1] and edited[1] != first[1]
     # Both are kept now, each for the script that holds it.
     assert once(held(**HELD_KINDS[kind]))[0] == "taken" and once(held()) == ("taken", first[1])
+
+
+MADE = '''
+import enum
+import sys
+
+import numpy as np
+
+from fullflow import Component, Network, State, Transient
+from fullflow.Engine import runtime
+
+runtime.EAGER = True
+{extra}
+
+
+class Base:
+    scale = 1.0
+
+
+class Kind{bases}:
+    def __init__(self):
+        self.gain = 0.5
+{methods}
+
+
+class Stage(enum.Enum):
+{members}
+
+
+class Cell(Component):
+    def __init__(self, name, network, level, rate=None):
+        self.kind = Kind()
+        self.setup()
+
+    def evaluate_states(self):
+        r = 0.5
+        if self.level.value > 2.0:
+            # Asked only once the level has risen: the first step shows nothing of it.
+            if isinstance(self.kind, Base):
+                r += 0.25
+            if self.kind:
+                r += 0.125
+            if self.kind == 3:
+                r += 0.0625
+            r += 0.01 * len(list(Stage)) + 0.001 * [stage.value for stage in Stage][0]
+            r += 0.03 * max(0.5, 1.5)
+        self.rate.value = 4.0 - r * self.kind.gain * self.level.value
+
+    @property
+    def dynamics(self):
+        return [(self.level, self.rate)]
+
+
+network = Network("Made")
+part = Cell("Cell", network, level=State(float(sys.argv[1])))
+network.track("level", part.level)
+solver = Transient(network)
+result = solver.solve(dt=0.02, t_final=1.0, history="tracked")
+compiled = solver._cache()._compiled_transient[1]
+print(" ".join(sorted(set(status for _, status, _ in compiled.entry_images))) or "none")
+print(compiled.image[0] if compiled.image else "read")
+print(float(np.asarray(result["tracked"]["level"]["values"], dtype=float)[-1]).hex())
+'''
+
+
+def made(**edit):
+    values = dict(extra="", bases="(Base)", methods="    pass", members="    A = 1\n    B = 2")
+    values.update(edit)
+    return MADE.format(**values)
+
+
+# An edit of the script that leaves every number and every line of the components as they were.
+MADE_EDITS = {
+    "a class it was made from is gone": dict(bases=""),
+    "a class says whether it is true": dict(methods="    def __bool__(self):\n        return False"),
+    "a class says what it equals": dict(methods="    def __eq__(self, other):\n        return True\n\n    __hash__ = None"),
+    "the members of an enumeration in another order": dict(members="    B = 2\n    A = 1"),
+    "one more member of an enumeration": dict(members="    A = 1\n    B = 2\n    C = 3"),
+    "a name of Python's that the script defines": dict(extra="def max(*values):\n    return min(values)"),
+}
+
+
+@pytest.mark.parametrize("edit", list(MADE_EDITS))
+def test_a_script_whose_classes_are_made_another_way_is_read(edit, tmp_path):
+    """What code does with an object depends on how its class is made, where no line of the code changes."""
+    first = run(tmp_path, made(), seed="1")
+    again = run(tmp_path, made(), seed="2")
+    assert (first[0], again[0]) == ("kept", "taken") and first[1] == again[1]
+    edited = run(tmp_path, made(**MADE_EDITS[edit]), seed="3")
+    assert edited[0] != "taken"
+    assert edited[1] == run(tmp_path, made(**MADE_EDITS[edit]), images=False)[1] and edited[1] != first[1]
+
+
+def test_what_was_kept_and_gives_other_numbers_than_python_is_dropped_and_the_model_read(monkeypatch):
+    """The comparison with Python at the first step is the last word on what was kept."""
+    from fullflow.Solvers.transient import operations
+
+    first, values = solve(cell()[0])
+    assert first.image[0] == "kept"
+    name = first.image[1]
+    real = operations.TransientStepSolve._rows_agree
+    asked = []
+
+    def refused_once(self, cache, compiled, x0):
+        asked.append(compiled.image)
+        if len(asked) == 1:
+            return False
+        return real(self, cache, compiled, x0)
+
+    monkeypatch.setattr(operations.TransientStepSolve, "_rows_agree", refused_once)
+    again, values_again = solve(cell()[0])
+    # What was taken was refused: it is gone from the folder, and the model was read and kept anew.
+    assert asked[0] == ("taken", name) and len(asked) == 2
+    assert again.image[0] == "kept" and same(values, values_again)
+    third, values_third = solve(cell()[0])
+    assert third.image[0] == "taken" and same(values, values_third)
+    # Code that was read from the model itself and is refused is given up, and nothing is kept of it.
+    monkeypatch.setattr(operations.TransientStepSolve, "_rows_agree", lambda self, cache, compiled, x0: False)
+    network = cell()[0]
+    solver = Transient(network)
+    result = solver.solve(dt=0.02, t_final=1.0, history="tracked")
+    assert solver._cache().__dict__.get("_compiled_transient", (None, None))[1] is None
+    # To what the tolerance leaves: these are Python's numbers.
+    assert all(np.allclose(values[name], np.asarray(track["values"], dtype=float), rtol=1e-6)
+               for name, track in result["tracked"].items())
+    monkeypatch.setattr(operations.TransientStepSolve, "_rows_agree", real)
+    after, _ = solve(cell()[0])
+    assert after.image[0] == "kept"

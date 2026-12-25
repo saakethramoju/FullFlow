@@ -13,6 +13,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import struct
 import tempfile
 import time
@@ -401,6 +402,17 @@ def keep_note(key, record):
                 pass
 
 
+def forget_note(key):
+    """Remove the note kept under ``key``, if there is one."""
+    where = folder()
+    if where is None:
+        return
+    try:
+        (where / "notes" / key).unlink()
+    except OSError:
+        pass
+
+
 def remove(key):
     """Stop keeping the code saved as ``key``."""
     where = folder()
@@ -413,6 +425,8 @@ def remove(key):
 
 
 _HEX = frozenset("0123456789abcdef")
+# The name of a file while it is written; see ``save`` and ``keep_note``.
+_HALF = re.compile(r"\.new-[a-z0-9_]{8}\Z")
 # How long a file that was being written, or a word that some code is being made, may lie
 # untouched before it counts as left behind by a process that ended, in seconds.
 _LEFT = 3600.0
@@ -457,7 +471,12 @@ def _prune(where, added=0, newest=None):
     _pruned, _since = True, 0
     now = time.time()
     files = []
-    for directory in _listed(where):
+    try:
+        # The folder itself may be a link to where the code is kept; nothing inside it is followed.
+        top = os.path.realpath(where)
+    except OSError:
+        return
+    for directory in _listed(top):
         kind = directory.name
         if kind not in ("notes", "claims") and not (len(kind) == 2 and _HEX.issuperset(kind)):
             continue
@@ -472,18 +491,23 @@ def _prune(where, added=0, newest=None):
             if kind == "claims" or entry.name.startswith(".new-"):
                 # A word that code is being made, or a file half written: left behind by a
                 # process that ended once nothing has touched it for this long.
-                if (_code_named(entry.name) or entry.name.startswith(".new-")) and now - status.st_mtime > _LEFT:
+                left = _code_named(entry.name) if kind == "claims" else _HALF.match(entry.name) is not None
+                if left and now - status.st_mtime > _LEFT:
                     _unlink(entry.path)
                 continue
             if not (_note_named(entry.name) if kind == "notes" else _code_named(entry.name)):
                 continue
-            files.append((status.st_mtime_ns, status.st_size, entry.path))
-    total = sum(size for _, size, _ in files)
+            files.append((status.st_mtime_ns, status.st_size, entry.path, kind == "notes"))
+    total = sum(size for _, size, _, _ in files)
     if total <= LIMIT:
         return
-    newest = None if newest is None else str(newest)
-    for _, size, path in sorted(files):
+    newest = None if newest is None else os.path.join(top, os.path.relpath(str(newest), str(where)))
+    for _, size, path, note in sorted(files):
         if path == newest:
+            continue
+        if not _written_here(path, note):
+            # A file of someone else's under a name like FullFlow's: it stays, and counts no more.
+            total -= size
             continue
         # Gone already, or one that may not be removed: either way it is no reason to remove
         # more of the others.
@@ -491,6 +515,17 @@ def _prune(where, added=0, newest=None):
         total -= size
         if total <= LIMIT // 2:
             break
+
+
+def _written_here(path, note) -> bool:
+    """Whether the file ``path`` begins as kept code does, or as a note does: only such a file is removed."""
+    try:
+        with open(path, "rb") as file:
+            start = file.read(len(_MARK))
+    except OSError:
+        # It cannot be read: whether it can be removed is for the system to say.
+        return True
+    return start[:1] == b"{" if note else start == _MARK
 
 
 def _unlink(path) -> None:

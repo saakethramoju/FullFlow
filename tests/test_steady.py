@@ -661,3 +661,45 @@ def test_a_network_whose_equations_changed_is_evaluated_as_often_as_one_that_is_
     taken_over = counts()
     monkeypatch.setattr(views.RuntimeCache, "again", lambda self: None)
     assert taken_over == counts()
+
+
+class Offset(Component):
+    """x settles at the target; y is free unless a Balance of the user's solves it."""
+
+    def __init__(self, name, network, x, y, target, error=None, x_dot=None):
+        self.setup()
+        self.transient = False
+
+    def evaluate_states(self):
+        self.error.value = self.x.value - self.target.value
+        self.x_dot.value = self.target.value - self.x.value
+
+    @property
+    def balances(self):
+        return [] if self.transient else [(self.x, self.error)]
+
+    @property
+    def dynamics(self):
+        return [(self.x, self.x_dot)] if self.transient else []
+
+
+@pytest.mark.parametrize("transient", [False, True], ids=["steady", "transient"])
+def test_balances_named_by_something_that_is_gone_through_once_are_ignored_all_the_same(transient):
+    """``ignore_balances`` may be given as a generator: it is read once, where the solve begins."""
+    from fullflow import Balance, Transient
+
+    def solved(ignore):
+        network = Network("Ignored")
+        part = Offset("Part", network, x=State(0.0), y=State(0.0), target=State(1.5))
+        part.transient = transient
+        Balance("Extra", network, variable=part.y, function=part.y - 4.0)
+        if transient:
+            Transient(network).solve(dt=0.1, t_final=0.5, verbose=False, ignore_balances=ignore)
+        else:
+            SteadyState(network).solve(verbose=False, ignore_balances=ignore)
+        return float(part.y.value)
+
+    assert solved(None) == pytest.approx(4.0)
+    assert solved(["Extra"]) == pytest.approx(0.0)
+    assert solved(name for name in ["Extra"]) == pytest.approx(0.0)
+    assert solved(iter(("Extra",))) == pytest.approx(0.0)

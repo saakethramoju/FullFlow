@@ -21,9 +21,12 @@ except ImportError:
 
 # Whether a signal arrived that is held back and not yet given: looked at where every moment counts.
 arrived = False
+# Whether the last solve of this process was ended by Ctrl-C or by a request to end the process.
+stopped = False
 
 
 _SIGINT = int(signal.SIGINT)
+SIGINT = _SIGINT
 
 
 class _Held:
@@ -87,19 +90,32 @@ def release(scope) -> None:
         handler.old(signum, frame)
 
 
+def _numbers():
+    """The numbers of the signals of this system, found once."""
+    global _all
+    if _all is None:
+        _all = tuple(sorted(int(number) for number in signal.valid_signals()))
+    return _all
+
+
+_all = None
+
+
 def hold_all(scope) -> None:
     """Hold back every signal that Python handles until ``release_all(scope)``, in the main thread only.
 
-    For a wait that must not be cut short, as the one for LLVM before a fork:
-    what a handler raises there has nowhere to go.
+    For a stretch that must not be cut short, as the wait for LLVM before a
+    fork or the lines that switch the collector off and on around a build:
+    what a handler raises there has nowhere to go, or leaves something half
+    done.
     """
     if threading.current_thread() is not threading.main_thread():
         return
-    for number in sorted(signal.valid_signals()):
+    for number in _numbers():
         try:
-            old = signal.getsignal(number)
+            old = _low.getsignal(number)
             if callable(old) and type(old) is not _Held:
-                signal.signal(number, _Held(old, scope))
+                _low.signal(number, _Held(old, scope))
         except (ValueError, OSError, RuntimeError):
             continue
 
@@ -114,11 +130,11 @@ def release_all(scope) -> list:
     found = []
     if threading.current_thread() is not threading.main_thread():
         return found
-    for number in sorted(signal.valid_signals()):
+    for number in _numbers():
         try:
-            handler = signal.getsignal(number)
+            handler = _low.getsignal(number)
             if type(handler) is _Held and handler.scope is scope:
-                signal.signal(number, handler.old)
+                _low.signal(number, handler.old)
                 if handler.signal is not None:
                     found.append(number)
         except (ValueError, OSError, RuntimeError):
@@ -127,6 +143,22 @@ def release_all(scope) -> list:
         # They are no longer held: whoever held them sends them again.
         arrived = False
     return found
+
+
+def forked() -> None:
+    """In a child that was forked while another thread held signals back: nothing holds them there.
+
+    The thread that held them is not in the child, and would never give them back.
+    """
+    global arrived
+    for number in _numbers():
+        try:
+            handler = _low.getsignal(number)
+            if type(handler) is _Held:
+                _low.signal(number, handler.old)
+        except (ValueError, OSError, RuntimeError):
+            continue
+    arrived = False
 
 
 def again(number) -> None:

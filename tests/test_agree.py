@@ -95,7 +95,9 @@ def test_code_whose_rows_are_not_the_rows_of_python_is_given_up(asked, monkeypat
 
     monkeypatch.setattr(CompiledTransient, "residual", other_rows)
     levels, solver = solved(solves=3)
-    assert asked == [False]
+    # Once for code that was read from the model. Where the code came from what an earlier model
+    # of this make kept, that is dropped, the model is read, and its own code is asked as well.
+    assert asked in ([False], [False, False])
     assert code_of(solver) is None
     assert any("other numbers than Python" in why for _, why in runtime.python_notes(solver._cache()))
     assert np.allclose(levels, python, rtol=1e-12, atol=0.0)

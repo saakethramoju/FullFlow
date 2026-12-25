@@ -205,17 +205,58 @@ def test_what_a_process_that_ended_left_half_done_goes_after_an_hour(folder, mon
     import time
 
     assert cache.save("ab" + "1" * 62, b"code")
-    left = [folder / "ab" / ".new-abc", folder / "notes" / ".new-def", folder / "claims" / ("e" * 64)]
-    fresh = [folder / "ab" / ".new-ghi", folder / "claims" / ("f" * 64)]
+    left = [folder / "ab" / ".new-abcd1234", folder / "notes" / ".new-efgh_678", folder / "claims" / ("e" * 64)]
+    # One that is being written now, and files of someone else's that only begin like FullFlow's.
+    fresh = [folder / "ab" / ".new-ijkl9012", folder / "claims" / ("f" * 64), folder / "ab" / ".new-upload",
+             folder / "claims" / "mine"]
     for path in left + fresh:
         path.parent.mkdir(exist_ok=True)
         path.write_text("half")
     long_ago = time.time() - 2 * cache._LEFT
-    for path in left:
+    for path in left + fresh[2:]:
         os.utime(path, (long_ago, long_ago))
     monkeypatch.setattr(cache, "_pruned", False)
     assert cache.save("ab" + "2" * 62, b"code")
     assert not any(path.exists() for path in left) and all(path.exists() for path in fresh)
+
+
+def test_a_file_under_a_name_like_fullflows_that_fullflow_did_not_write_stays(folder, monkeypatch):
+    import os
+    import time
+
+    assert cache.save("ab" + "1" * 62, bytes(600))
+    cache.keep_note("c" * 64, {"seconds": 1.0})
+    others = [folder / "ab" / ("d" * 64), folder / "notes" / ("e" * 64 + "-order")]
+    for path in others:
+        path.write_text("someone else's " * 40)
+    long_ago = time.time() - 30 * 24 * 3600.0
+    for path in others + [folder / "ab" / ("ab" + "1" * 62), folder / "notes" / ("c" * 64)]:
+        os.utime(path, (long_ago, long_ago))
+    monkeypatch.setattr(cache, "LIMIT", 200)
+    monkeypatch.setattr(cache, "_pruned", False)
+    assert cache.save("ab" + "2" * 62, b"new code")
+    assert all(path.read_text() == "someone else's " * 40 for path in others)
+    assert cache.load("ab" + "1" * 62) is None and cache.note("c" * 64) is None
+    assert cache.load("ab" + "2" * 62) == b"new code"
+
+
+def test_a_folder_that_is_a_link_is_held_at_its_limit(folder, monkeypatch, tmp_path_factory):
+    import os
+
+    real = tmp_path_factory.mktemp("real")
+    link = folder / "linked"
+    try:
+        os.symlink(real, link, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("no links here")
+    monkeypatch.setattr(cache, "FOLDER", link)
+    monkeypatch.setattr(cache, "LIMIT", 3000)
+    monkeypatch.setattr(cache, "_pruned", False)
+    for index in range(12):
+        key = "ab" + f"{index:x}" * 62
+        assert cache.save(key, bytes(1000)) and cache.load(key) == bytes(1000)
+    kept = [path for path in (real / "ab").iterdir()]
+    assert 1 <= len(kept) <= 3
 
 
 def test_the_file_just_saved_stays_and_a_limit_of_nothing_keeps_nothing(folder, monkeypatch):

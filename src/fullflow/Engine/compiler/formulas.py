@@ -29,7 +29,9 @@ NAMES = tuple(f"__{side}{name}__" for side in ("", "r") for name in (
     "__neg__", "__abs__", "T", "dot", "cross", "norm", "sum", "mean", "maximum", "minimum", "clip", "fmod",
     "hypot", "copysign", "sqrt", "exp", "expm1", "log", "log10", "log2", "log1p", "sin", "cos", "tan", "asin",
     "acos", "atan", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "degrees", "radians", "floor", "ceil",
-    "trunc")
+    "trunc", "at", "__getitem__")
+# Those of them that pick out a part: of a State a live selection, of a group some of its States.
+PICKS = ("at", "__getitem__")
 # An array that is written out in what is kept holds this many numbers at most,
 _WRITTEN = 64
 # and one that the code gives a State of its own at every evaluation this many.
@@ -109,7 +111,7 @@ def operand(value, tied):
         return value, ("l", value)
     if type(value) in _NUMPY_NUMBERS:
         return value, ("n", value)
-    if type(value) is np.ndarray and value.dtype.kind in "bif" and tied(value):
+    if type(value) is np.ndarray and value.dtype.kind in "biuf" and tied(value):
         # A copy that nothing of the model reaches.
         return np.array(value, order="C", copy=True), ("a", value)
     raise NotMade(f"a formula of a {type(value).__name__} that is not known where the code is read")
@@ -126,7 +128,10 @@ def placed(shape=()):
 
 def make(function, given, named):
     """The State that ``function`` makes of ``given`` and ``named``, evaluated once where that can be done."""
-    made = function(*given, **named)
+    try:
+        made = function(*given, **named)
+    except Exception as error:  # noqa: BLE001 - what Python would raise here is for the code that is read to meet
+        raise NotMade(f"{type(error).__name__}: {error}") from None
     if made is NotImplemented:
         return made
     if not is_state(made):
@@ -203,11 +208,11 @@ def given_again(written, objects):
         return value, ("n", value)
     if how == "ao":
         value = objects[written[1]]
-        if type(value) is not np.ndarray or value.dtype.kind not in "bif":
+        if type(value) is not np.ndarray or value.dtype.kind not in "biuf":
             raise NotMade("a formula of something that is no array of numbers")
         return np.array(value, order="C", copy=True), ("a", value)
     if how == "al":
-        if np.dtype(written[1]).kind not in "bif" or len(written[3]) > _WRITTEN:
+        if np.dtype(written[1]).kind not in "biuf" or len(written[3]) > _WRITTEN:
             raise NotMade("an array of another kind")
         value = np.array(written[3], dtype=np.dtype(written[1])).reshape(written[2])
         return np.array(value, order="C", copy=True), ("a", value)

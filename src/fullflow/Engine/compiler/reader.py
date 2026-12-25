@@ -1657,6 +1657,8 @@ class Reader:
         if name in frame.globals:
             return self.context.global_value(self, frame.globals, name, frame.globals[name])
         if hasattr(builtins, name):
+            # One of Python's own names, while the module gives none of its own under it.
+            self.context.guard_no_global(frame.globals, name)
             return getattr(builtins, name)
         raise Unsupported(f"unknown name {name}")
 
