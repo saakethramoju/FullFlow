@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import sys
 
 import numpy as np
 from scipy import linalg
@@ -61,13 +62,27 @@ class NumericalJacobian:
         return raw if self.scaling is None else raw / self.scaling.scales[:, None]
 
 
+def column_scale(norms, reference):
+    """What brings each column of a matrix to the size ``reference``, within limits.
+
+    ``norms`` holds the largest entry of each column. A column of zeros is left out of
+    the division and gets what the limits give a column that is as small as can be.
+    """
+    tiny = sys.float_info.min
+    scale = np.full(np.shape(norms), min(max(float(reference) / tiny, 1.0e-8), 1.0e8))
+    filled = norms >= tiny
+    with np.errstate(over="ignore"):
+        scale[filled] = np.clip(reference / norms[filled], 1.0e-8, 1.0e8)
+    return scale
+
+
 def damped_direction(matrix, residual):
     """Compute a regularized least-squares direction in equilibrated coordinates."""
     norms = np.max(np.abs(matrix), axis=0)
     positive = norms[norms > 0.0]
     if not len(positive):
         return np.zeros(matrix.shape[1])
-    scale = np.clip(np.median(positive) / np.maximum(norms, np.finfo(float).tiny), 1e-8, 1e8)
+    scale = column_scale(norms, float(np.median(positive)))
     scaled = matrix * scale[None, :]
     if not np.all(np.isfinite(scaled)):
         raise linalg.LinAlgError("Non-finite scaled Jacobian")

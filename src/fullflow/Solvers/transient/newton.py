@@ -13,7 +13,7 @@ from scipy.optimize import OptimizeResult
 
 from fullflow.Solvers.equation_scaling import EquationScaling
 from fullflow.Solvers.jacobian import JacobianStructure
-from fullflow.Solvers.nonlinear import damped_direction, difference_step
+from fullflow.Solvers.nonlinear import column_scale, damped_direction, difference_step
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,10 +44,7 @@ class _FactoredNewtonMatrix:
         if not len(positive):
             raise linalg.LinAlgError("Zero Jacobian")
         reference = float(np.median(positive))
-        self.column_scale = np.clip(
-            reference / np.maximum(column_norm, np.finfo(float).tiny),
-            1.0e-8, 1.0e8,
-        )
+        self.column_scale = column_scale(column_norm, reference)
         scaled = matrix * self.column_scale[np.newaxis, :]
         if not np.all(np.isfinite(scaled)):
             raise linalg.LinAlgError("Non-finite scaled Jacobian")
@@ -215,11 +212,8 @@ def solve_modified_newton(
                 if not len(positive_norm):
                     raise linalg.LinAlgError("Zero Jacobian")
                 reference = float(np.median(positive_norm))
-                column_scale = np.clip(
-                    reference / np.maximum(column_norm, np.finfo(float).tiny),
-                    1.0e-8, 1.0e8,
-                )
-                scaled_matrix = matrix * column_scale[np.newaxis, :]
+                scale_of_columns = column_scale(column_norm, reference)
+                scaled_matrix = matrix * scale_of_columns[np.newaxis, :]
                 if len(f) == len(y):
                     scaled_direction = linalg.solve(
                         scaled_matrix, -f, check_finite=False, assume_a="gen",
@@ -231,7 +225,7 @@ def solve_modified_newton(
                     )
                     if rank < len(y):
                         raise linalg.LinAlgError("Rank-deficient Jacobian")
-                direction = column_scale * scaled_direction
+                direction = scale_of_columns * scaled_direction
         except (linalg.LinAlgError, MatrixRankWarning, ValueError, FloatingPointError, OverflowError, RuntimeError):
             direction = damped_direction(matrix, f)
             if not np.any(direction):
