@@ -68,9 +68,12 @@ def column_scale(norms, reference):
     ``norms`` holds the largest entry of each column. A column of zeros is left out of
     the division and gets what the limits give a column that is as small as can be.
     """
+    norms = np.asarray(norms, dtype=float)
+    reference = float(reference)
     tiny = sys.float_info.min
-    scale = np.full(np.shape(norms), min(max(float(reference) / tiny, 1.0e-8), 1.0e8))
-    filled = norms >= tiny
+    scale = np.full(norms.shape, min(max(reference / tiny, 1.0e-8), 1.0e8))
+    # A norm that is not a number stays one: the matrix is refused where it is used.
+    filled = ~(norms < tiny)
     with np.errstate(over="ignore"):
         scale[filled] = np.clip(reference / norms[filled], 1.0e-8, 1.0e8)
     return scale

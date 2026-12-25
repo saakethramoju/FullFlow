@@ -621,18 +621,34 @@ class RateContext:
 
         saved = (dict(self.history), dict(self.known), self.h, self.trial)
         known = {}
-        try:
+
+        def look():
             for order in sorted({order for _, order in chains.values()}):
                 group = {key: base for key, (base, m) in chains.items() if m == order}
                 known.update(self._probe_order(solver, settings, state_settings, group, order,
                                                t0, checkpoint, saved))
-        except Exception as error:
+
+        def back():
             solver.step_solver.discard_trial()
             if made:
                 made[0].restore()
             cache.clear_sequence_command_pending()
             self.history, self.known, self.h, self.trial = saved
-            raise DerivativeError(f"Rate probe failed at t={t0:.9g}: {error}") from error
+
+        try:
+            look()
+        except Exception as error:
+            back()
+            known.clear()
+            # A rate that is part of an integrated quantity appears in it all at once at the
+            # first look ahead, which puts that quantity far from what was stored: the steps
+            # are taken once more with their errors measured against what was stored alone.
+            try:
+                with solver.step_solver.held():
+                    look()
+            except Exception:
+                back()
+                raise DerivativeError(f"Rate probe failed at t={t0:.9g}: {error}") from error
         self.history, _, self.h, _ = saved
         self.trial = False
         self.known = known

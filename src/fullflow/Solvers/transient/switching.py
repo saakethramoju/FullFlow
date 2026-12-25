@@ -1001,11 +1001,14 @@ class Switching:
                     start += size
                 return rates
 
-            start = values[lane.unknown_slots].copy()
+            # The unknowns as the start was given, before it was made consistent.
+            given = getattr(lane.solver, "_given_start", {})
+            start = np.array([given.get(id(state), value) for state, value
+                              in zip(compiled.unknowns, values[lane.unknown_slots])], dtype=float)
 
             def resolve():
                 # The same point with these rates: its history starts again there. What the
-                # integrated States keep is what they are at the start with these rates.
+                # integrated States keep is what they are at the given start with these rates.
                 found = values[lane.unknown_slots].copy()
                 self._context(0.0, True)
                 values[lane.clock_slot.offset] = t

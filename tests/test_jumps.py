@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 
 from fullflow import Component, Network, State, Transient
+from fullflow.Exceptions import TransientStepError
 from fullflow.Engine import runtime
 
 
@@ -74,12 +75,28 @@ def test_the_unknown_makes_up_for_a_jump_within_one_step(route, x, rate):
     assert len(time) == 21
 
 
-def test_a_jump_from_zero_takes_no_shorter_step_and_no_other_solver(route):
+def test_a_jump_from_zero_is_taken_in_the_step_that_was_asked_for(route):
+    network, total = moving(200.0, 0.5, 0.0)
+    result = Transient(network).solve(dt=0.05, t_final=1.0, history="tracked")
+    np.testing.assert_allclose(np.diff(result["time"]), 0.05, rtol=1e-9)
+
+
+def test_the_step_after_a_jump_is_an_ordinary_one(route):
+    # Only the step with the jump needs the other size; the steps after it are solved as any.
     network, total = moving(200.0, 0.5, 0.0)
     solver = Transient(network)
-    result = solver.solve(dt=0.05, t_final=1.0, history="tracked")
-    np.testing.assert_allclose(np.diff(result["time"]), 0.05, rtol=1e-9)
-    assert solver.step_solver.engine_statistics["fallbacks"] == 0
+    solver.solve(dt=0.05, t_final=0.55)
+    assert solver.step_solver.work_statistics["scipy_solves"] > 0
+    solver.solve(dt=0.05, t_final=0.75)
+    assert total.x.value == pytest.approx(-200.0 / 14.0, rel=1e-9)
+    assert solver.step_solver.work_statistics["scipy_solves"] == 0
+
+
+def test_a_step_that_no_size_solves_still_says_so(route):
+    # Nothing can make up for this jump: the unknown has no part in the total.
+    network, total = moving(200.0, 0.5, 0.0, weight=0.0)
+    with pytest.raises(TransientStepError, match="Transient timestep failed"):
+        Transient(network).solve(dt=0.05, t_final=1.0)
 
 
 def test_a_jump_in_a_small_unknown_of_a_large_total(route):
@@ -94,11 +111,42 @@ def test_a_first_guess_on_the_other_side_of_zero_is_solved(route, x, rate):
     # The total was 14 x; the first guess of the step with the jump puts it at 14 x - rate,
     # across zero and no further from it than twice what it was.
     network, total = moving(-rate, 0.5, x)
-    solver = Transient(network)
-    result = solver.solve(dt=0.05, t_final=1.0, history="tracked")
+    result = Transient(network).solve(dt=0.05, t_final=1.0, history="tracked")
     assert total.x.value == pytest.approx(x + rate / 14.0, rel=1e-7, abs=1e-7)
     assert len(result["time"]) == 21
-    assert solver.step_solver.engine_statistics["fallbacks"] == 0
+
+
+class Draining(Component):
+    """A total of an unknown and a rate that falls with both of them."""
+
+    def __init__(self, name: str, network: Network, jump: State, x: State, q: State, k: State, total: State = None,
+                 out: State = None):
+        self.setup()
+
+    def evaluate_states(self):
+        self.total.value = 14.0 * self.x.value + self.jump.value
+        self.out.value = -self.q.value * self.jump.value - self.k.value * self.x.value
+
+    @property
+    def dynamics(self):
+        return [(self.x, self.total, self.out)]
+
+
+@pytest.mark.parametrize("rate, q, k", [(200.0, 10.0, 1000.0), (200.0, 2.0, 100.0), (30.0, 5.0, 200.0)])
+def test_a_jump_whose_change_turns_about_on_the_way_is_solved_as_it_was(route, rate, q, k):
+    # The first guess of the step with the jump has the total far from what was stored and
+    # its change of the other sign than at the solution. The usual size takes that in its
+    # stride, and a size that left the new value out did not: no step is cut short here.
+    network = Network("Draining")
+    part = Moving("Moving", network, rate=rate, start=0.5)
+    total = Draining("Draining", network, jump=part.jump, x=0.0, q=q, k=k)
+    network.track("x", total.x)
+    network.track("jump", part.jump)
+    result = Transient(network).solve(dt=0.05, t_final=1.0, history="tracked")
+    x, jump = track(result), track(result, "jump")
+    assert len(x) == 21
+    expected = (14.0 * x[:-1] + jump[:-1] - jump[1:] - 0.05 * q * jump[1:]) / (14.0 + 0.05 * k)
+    np.testing.assert_allclose(x[1:], expected, rtol=1e-7, atol=1e-7)
 
 
 class Wave(Component):
@@ -264,3 +312,39 @@ def test_a_command_that_acts_on_a_rate_is_part_of_the_start(route, kind, starts)
     np.testing.assert_allclose(track(result), 5.0, atol=1e-7)
     assert offset.value == 1.0
     assert total.total.value == pytest.approx(83.0, rel=1e-8)
+
+
+class Scaled(Component):
+    """As ``Carried``, with the rate times the unknown in the amount."""
+
+    def __init__(self, name: str, network: Network, rate: State, level: State, share: State, amount: State = None,
+                 speed: State = None, position: State = None):
+        self.setup()
+
+    def evaluate_states(self):
+        self.position.value = self.rate.value * self.network.time.value
+        self.speed.value = self.position.derivative.value
+        self.amount.value = self.level.value * (1.0 + self.speed.value) + self.share.value
+
+    @property
+    def dynamics(self):
+        return [(self.level, self.amount, 0.0)]
+
+    @property
+    def balances(self):
+        return [(self.share, self.share.value - 0.25 * self.level.value)]
+
+
+@pytest.mark.parametrize("starts", [0, 1, 2])
+def test_an_amount_is_kept_as_the_given_start_has_it_with_its_rate(route, starts):
+    # The given start has an amount of 4 * (1 + 6) + 0 = 28 with the rate it has, and that is
+    # kept, not what the amount is where the start was first made consistent with no rate.
+    network = Network("Scaled")
+    part = Scaled("Scaled", network, rate=6.0, level=4.0, share=0.0)
+    solver = Transient(network)
+    for _ in range(starts):
+        solver.initialize()
+        assert part.level.value == pytest.approx(28.0 / 7.25, rel=1e-7)
+    solver.solve(dt=0.05, t_final=0.5)
+    assert part.level.value == pytest.approx(28.0 / 7.25, rel=1e-7)
+    assert part.amount.value == pytest.approx(28.0, rel=1e-7)

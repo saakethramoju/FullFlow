@@ -23,6 +23,7 @@ NORMS = [
     [1.0e-12, 1.0, 1.0e12],
     [1.0e-305, 0.0, 3.0e-306],
     [4.0],
+    [3.0, float("nan"), 0.0],
 ]
 
 
@@ -33,7 +34,16 @@ def test_scales_of_columns_are_what_they_were_to_the_last_digit(norms):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         found = column_scale(norms, reference)
-    assert np.array_equal(found, as_before(norms, reference))
+    assert np.array_equal(found, as_before(norms, reference), equal_nan=True)
+
+
+@pytest.mark.parametrize("norms", [np.array([200.0, 0.0, 300.0], dtype=np.float32), [200.0, 0.0, 300.0],
+                                   np.array([200, 0, 300])])
+def test_scales_of_columns_given_as_other_kinds_of_numbers(norms):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        found = column_scale(norms, np.float64(200.0))
+    assert np.array_equal(found, [1.0, 1.0e8, 200.0 / 300.0])
 
 
 def test_a_direction_through_a_matrix_with_an_empty_column_gives_no_warning():

@@ -1002,14 +1002,34 @@ class TransientRuntimeCache(RuntimeMetadata):
             state = float(item.state.value)
             previous = float(item.state.previous)
             flux = dt * derivative
-            # The new value counts in the size only where the old value and the change can
-            # put it: on their side of zero, and up to twice the larger of them. Beyond that
-            # it is a wrong guess, and counting it would give all such guesses the same error.
-            size = max(abs(previous), abs(flux), 1.0)
-            along = state if previous + flux >= 0.0 else -state
-            scale = max(min(along, 2.0 * size), size)
+            scale = max(abs(state), abs(previous), abs(flux), 1.0)
             append(((state - previous - flux) / scale) / dt)
 
+        self._collect_algebraic_residuals(append)
+        return np.asarray(residuals, dtype=float)
+
+    def collect_held_residuals(self, dt: float) -> np.ndarray:
+        """``collect_residuals`` with each integrated equation measured against its stored value alone.
+
+        That size does not move with a guess. ``collect_residuals`` also counts the new value,
+        which gives every guess that is far from what was stored about the same error. The
+        size here is never the larger one where the equation is met, so a step that is solved
+        with these rows is solved with those.
+        """
+        residuals: list[float] = []
+        append = residuals.append
+        owner = None
+        derivatives = None
+        for item in self.transient_items:
+            if item.owner is not owner:
+                owner = item.owner
+                derivatives = self._component_transient_derivatives(owner)
+            derivative = self._derivative_value(item, derivatives)
+            if item.force_steady:
+                append(derivative)
+                continue
+            previous = float(item.state.previous)
+            append(((float(item.state.value) - previous - dt * derivative) / max(abs(previous), 1.0)) / dt)
         self._collect_algebraic_residuals(append)
         return np.asarray(residuals, dtype=float)
 

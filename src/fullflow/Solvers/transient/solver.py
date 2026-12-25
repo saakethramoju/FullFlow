@@ -85,6 +85,7 @@ class Transient:
         self._run_metadata = None
         self._output_path = "transient"
         self._consistent_initialization = False
+        self._given_start = {}
         self._rate_dt = 1e-2  # nominal step for initial rates before any solve
         self._consistency_structure = None
 
@@ -380,6 +381,9 @@ class Transient:
             if not math.isfinite(t):
                 raise ValueError("network.time must be finite.")
             cache.configure_sensor_balances(t)
+            # The unknowns as the start was given, before anything is made consistent.
+            self._given_start = {id(state): value for state, value
+                                 in zip(cache.iteration_variables, cache.iteration_value_array())}
             original_values = snapshot.operating_point.states.values
             # Integrated States that are their own unknowns keep the values they came with.
             pinned = {
@@ -452,19 +456,10 @@ class Transient:
         if special is not None and special.initialize_rates(t, settings.rtol):
             return
 
-        start = cache.iteration_value_array() if consistent else None
-
         def resolve():
             cache.set_transient_context(dt=0.0)
             if consistent:
-                # What the integrated States are to keep is what they are at the start with
-                # these rates: one that is made of a rate was first worked out with that rate as zero.
-                found = cache.iteration_value_array()
-                cache.assign_iteration_values(start)
-                self.evaluator.run(max_passes=state_settings.max_passes,
-                                   tolerance=state_settings.tolerance, cache=cache)
-                references = switches.consistency.references(cache)
-                cache.assign_iteration_values(found)
+                references = self._start_references(cache, switches, state_settings)
                 known, hold = context.known, context.hold
                 switches.consistency.solve(cache, t, settings, state_settings, references, again=True)
                 # Same point: the rates being resolved still apply to its history.
@@ -477,6 +472,24 @@ class Transient:
                 cache.replace_previous_values()
 
         rates.initialize(context, self, settings, state_settings, resolve)
+
+    def _start_references(self, cache, switches, state_settings):
+        """What the integrated States keep at the start, with the rates and commands of now.
+
+        They keep what they are at the unknowns the start was given. One that is made of a
+        rate was first worked out with that rate as zero, so it is worked out again here,
+        and the network is left at the unknowns it had.
+        """
+        found = cache.iteration_value_array()
+        given = getattr(self, "_given_start", {})
+        start = [given.get(id(state), value) for state, value in zip(cache.iteration_variables, found)]
+        cache.assign_iteration_values(start)
+        try:
+            self.evaluator.run(max_passes=state_settings.max_passes,
+                               tolerance=state_settings.tolerance, cache=cache)
+            return switches.consistency.references(cache)
+        finally:
+            cache.assign_iteration_values(found)
 
     def _measure_feedback(self, context, cache, switches, settings, state_settings):
         """Measure the feedback of the rates at the point the network holds, which ends as it was.
@@ -536,9 +549,7 @@ class Transient:
             cache.set_transient_context(dt=0.0)
             if consistent:
                 # The start with these commands is what the integrated States keep their values of.
-                self.evaluator.run(max_passes=state_settings.max_passes,
-                                   tolerance=state_settings.tolerance, cache=cache)
-                references = switches.consistency.references(cache)
+                references = self._start_references(cache, switches, state_settings)
                 known, hold = context.known, context.hold
                 switches.consistency.solve(cache, t, settings, state_settings, references)
                 # Same point: a Sequence that acts on a rate goes on reading the one that was found.
@@ -692,6 +703,32 @@ class Transient:
             f"solved there. {'It was' if single else 'They were'} followed less closely, {how}. "
             "work_statistics['accuracy_missed_steps'] counts them.",
             RuntimeWarning, stacklevel=5)
+
+    @staticmethod
+    def _give_up(error, retries, time_value, asked, last, settings):
+        """Raise what a step that no size was solved for ends with."""
+        if retries >= settings.max_step_retries:
+            raise TransientStepError(
+                "Transient timestep failed after automatic retry.\n"
+                f"time = {time_value:.9g}\n"
+                f"requested dt = {asked:.9g}\n"
+                f"last attempted dt = {last:.9g}\n"
+                f"retries = {retries}\n"
+                f"minimum dt = {settings.retry_floor:.9g}\n"
+                "Last error:\n"
+                f"{error}"
+            ) from error
+        raise TransientStepError(
+            "Transient timestep failed before reaching an acceptable residual, "
+            "and the next retry would be below minimum_dt.\n"
+            f"time = {time_value:.9g}\n"
+            f"requested dt = {asked:.9g}\n"
+            f"last attempted dt = {last:.9g}\n"
+            f"next attempted dt = {0.5 * last:.9g}\n"
+            f"minimum dt = {settings.retry_floor:.9g}\n"
+            "Last error:\n"
+            f"{error}"
+        ) from error
 
     def _steps_left(self, t_final, dt):
         """About how many steps of ``dt`` remain to ``t_final``."""
@@ -1178,6 +1215,7 @@ class Transient:
             if trial_dt < dt_step:
                 unfinished_endpoint = current_time + dt_step
             retries = 0
+            first_dt, unsolved = trial_dt, None
             if statistics:
                 work_before = self.step_solver.work_statistics.copy()
                 wall_before = step_seconds
@@ -1195,10 +1233,17 @@ class Transient:
                 # and right-limit consistency work. History and printing are separate.
                 step_started = time.perf_counter()
                 try:
-                    diagnostics, localized_event, step_events = switches.run_step(
-                        t_new=t_new, dt=step_dt, settings=least_squares_settings,
-                        state_settings=state_settings, sampled=sampled,
-                    )
+                    if unsolved is None:
+                        diagnostics, localized_event, step_events = switches.run_step(
+                            t_new=t_new, dt=step_dt, settings=least_squares_settings,
+                            state_settings=state_settings, sampled=sampled,
+                        )
+                    else:
+                        with self.step_solver.held():
+                            diagnostics, localized_event, step_events = switches.run_step(
+                                t_new=t_new, dt=step_dt, settings=least_squares_settings,
+                                state_settings=state_settings, sampled=sampled,
+                            )
                     diagnostics.retries = retries
                     break
 
@@ -1210,32 +1255,27 @@ class Transient:
                     break
 
                 except Exception as error:
-                    if retries >= transient_settings.max_step_retries:
-                        raise TransientStepError(
-                            "Transient timestep failed after automatic retry.\n"
-                            f"time = {current_time:.9g}\n"
-                            f"requested dt = {dt_step:.9g}\n"
-                            f"last attempted dt = {trial_dt:.9g}\n"
-                            f"retries = {retries}\n"
-                            f"minimum dt = {transient_settings.retry_floor:.9g}\n"
-                            "Last error:\n"
-                            f"{error}"
-                        ) from error
+                    if unsolved is not None:
+                        raise unsolved from unsolved.__cause__
+                    last = (retries >= transient_settings.max_step_retries
+                            or 0.5 * trial_dt < transient_settings.retry_floor)
+                    if last and accuracy is None:
+                        # No size of step was solved. Where a value that is integrated was put
+                        # far from what was stored by the first guess, every guess has the
+                        # same error: the step is taken once more as it was asked for, with
+                        # that error measured against what was stored alone.
+                        try:
+                            self._give_up(error, retries, current_time, dt_step, trial_dt, transient_settings)
+                        except TransientStepError as failure:
+                            unsolved = failure
+                        trial_dt = first_dt
+                        self.network.time.value = current_time
+                        self._cache()
+                        continue
+                    if last:
+                        self._give_up(error, retries, current_time, dt_step, trial_dt, transient_settings)
 
                     next_dt = 0.5 * trial_dt
-                    if next_dt < transient_settings.retry_floor:
-                        raise TransientStepError(
-                            "Transient timestep failed before reaching an acceptable residual, "
-                            "and the next retry would be below minimum_dt.\n"
-                            f"time = {current_time:.9g}\n"
-                            f"requested dt = {dt_step:.9g}\n"
-                            f"last attempted dt = {trial_dt:.9g}\n"
-                            f"next attempted dt = {next_dt:.9g}\n"
-                            f"minimum dt = {transient_settings.retry_floor:.9g}\n"
-                            "Last error:\n"
-                            f"{error}"
-                        ) from error
-
                     retries += 1
                     trial_dt = next_dt
                     self.network.time.value = current_time

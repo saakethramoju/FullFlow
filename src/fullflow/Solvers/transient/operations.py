@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any
+import contextlib
 import time
 import warnings
 
@@ -186,6 +187,18 @@ def invalid_trial_residual(x, last_valid_x, last_valid_residual, gain=10.0):
     return residual
 
 
+@contextlib.contextmanager
+def _quiet():
+    """SciPy's least squares without its warnings of a division by a gradient of zero.
+
+    They say that a solve is about to fail, which the solver finds out by itself. Warnings
+    from the model's own code, which runs inside the solve, are not held back.
+    """
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", category=RuntimeWarning, module=r"scipy\.optimize\._lsq")
+        yield
+
+
 class TransientStepSolve:
     """Solve one implicit timestep with safeguarded Newton and SciPy fallback."""
 
@@ -234,6 +247,30 @@ class TransientStepSolve:
         self._handed, self._rest = 0, 0
         # True while a step is solved in the compiled buffers alone; see ``Lane._newton``.
         self._on_buffers = False
+        # True while steps measure each integrated equation against its stored value alone;
+        # see ``held``.
+        self.held_sizes = False
+
+    @contextlib.contextmanager
+    def held(self):
+        """Steps taken inside measure each integrated equation against its stored value alone.
+
+        For a step that cannot be solved otherwise: see ``collect_held_residuals``. Python
+        takes such a step, with the general solver, and nothing kept of it is used after.
+        """
+        self.held_sizes = True
+        self._clear_newton_jacobian()
+        self._accepted_equation_scales = None
+        try:
+            yield
+        finally:
+            self.held_sizes = False
+            self._clear_newton_jacobian()
+            self._accepted_equation_scales = None
+
+    def _rows(self, cache, dt):
+        """The rows of a step at what the network holds."""
+        return cache.collect_held_residuals(dt) if self.held_sizes else cache.collect_residuals(dt)
 
     def _count_newton_jacobian(self):
         self.work_statistics["newton_jacobian_builds"] += 1
@@ -616,7 +653,7 @@ class TransientStepSolve:
         """
         entry = cache.__dict__.get("_compiled_transient")
         compiled = entry[1] if entry is not None else None
-        if compiled is None or not compiled.schedule_holds:
+        if compiled is None or not compiled.schedule_holds or self.held_sizes:
             return None
         return compiled
 
@@ -684,7 +721,8 @@ class TransientStepSolve:
         before = (structure.dense_builds, structure.colored_builds, structure.rejections)
         self.work_statistics["scipy_solves"] += 1
         try:
-            sol = least_squares(**kwargs)
+            with _quiet():
+                sol = least_squares(**kwargs)
         finally:
             self._count_jacobian_work(structure, before)
         self.work_statistics["scipy_reported_jacobian_builds"] += int(sol.njev or 0)
@@ -702,7 +740,8 @@ class TransientStepSolve:
             refine_kwargs(diff_step)
             self.work_statistics["scipy_solves"] += 1
             self.work_statistics["scipy_refinement_solves"] += 1
-            refined = least_squares(**kwargs)
+            with _quiet():
+                refined = least_squares(**kwargs)
             self.work_statistics["scipy_reported_jacobian_builds"] += int(refined.njev or 0)
             nfev += refined.nfev
             if njev is not None and refined.njev is not None:
@@ -770,7 +809,7 @@ class TransientStepSolve:
             tolerance=self._active_state_settings.tolerance,
             cache=cache,
         )
-        candidate_final = cache.collect_residuals(self._active_dt)
+        candidate_final = self._rows(cache, self._active_dt)
         self._check_residual_vector(
             residual=candidate_final, success=True,
             message=str(candidate.message), settings=settings,
@@ -815,7 +854,7 @@ class TransientStepSolve:
                 tolerance=self._active_state_settings.tolerance,
                 cache=cache,
             )
-            residual = cache.collect_residuals(self._active_dt)
+            residual = self._rows(cache, self._active_dt)
             self._last_debug_residual = residual
             self._last_valid_x = trial_snapshot
 
@@ -832,7 +871,7 @@ class TransientStepSolve:
                 return penalty_residual
 
             try:
-                self._last_debug_residual = cache.collect_residuals(self._active_dt)
+                self._last_debug_residual = self._rows(cache, self._active_dt)
             except Exception:
                 self._last_debug_residual = None
 
@@ -907,7 +946,7 @@ class TransientStepSolve:
             rates.over = None
             if long_rates:
                 span = rates.long_step(dt)
-        if engine_enabled():
+        if engine_enabled() and not self.held_sizes:
             options = dict(t_new=t_new, dt=dt, least_squares_settings=least_squares_settings,
                            state_settings=state_settings, commit=commit, trial_guess=trial_guess,
                            ahead=ahead, fine=fine)
@@ -1049,7 +1088,7 @@ class TransientStepSolve:
                     tolerance=state_settings.tolerance,
                     cache=cache,
                 )
-                predicted_final = cache.collect_residuals(dt)
+                predicted_final = self._rows(cache, dt)
                 if (np.all(np.isfinite(predicted_final)) and
                         len(predicted_final) == len(r0) and
                         (not len(predicted_final) or
@@ -1170,7 +1209,7 @@ class TransientStepSolve:
                     tolerance=state_settings.tolerance,
                     cache=cache,
                 )
-                final_residual = cache.collect_residuals(dt)
+                final_residual = self._rows(cache, dt)
                 self._check_residual_vector(
                     residual=final_residual,
                     success=bool(sol.success),
@@ -1198,7 +1237,7 @@ class TransientStepSolve:
                     tolerance=state_settings.tolerance,
                     cache=cache,
                 )
-                final_residual = cache.collect_residuals(dt)
+                final_residual = self._rows(cache, dt)
                 self._check_residual_vector(
                     residual=final_residual,
                     success=bool(sol.success),

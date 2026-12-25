@@ -423,9 +423,7 @@ class TransientProgram:
                 state = xs[direct] if direct is not None else float(item.state.value)
                 prior = previous[k]
                 flux = dt * derivative
-                size = max(abs(prior), abs(flux), 1.0)
-                along = state if prior + flux >= 0.0 else -state
-                scale = max(min(along, 2.0 * size), size)
+                scale = max(abs(state), abs(prior), abs(flux), 1.0)
                 append(((state - prior - flux) / scale) / dt)
                 k += 1
         cache._collect_algebraic_residuals(append)
