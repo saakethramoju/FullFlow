@@ -2,6 +2,8 @@
 
 What was found when every physics component was read and compared with its source. This is item 29 of [NEXT_STEPS.md](NEXT_STEPS.md). All of it is in 5.0.1 too.
 
+**Priority:** do this right after item 1, and before anything about speed. Work from the top. "Wrong Numbers" comes first, then "Nothing Flows, or Nothing Turns", then "Smaller Things". The owner has approved the names, inputs and defaults in this file.
+
 The formulas and numbers here are enough to do it without internet. Turn the numbers into a test file for the correlations, because no test covers them now.
 
 **Results change on purpose** for models that use these components. Check that nothing else changes. Say in the changelog which components give other numbers, and why.
@@ -108,25 +110,17 @@ Flow 0.05, diameter 0.01 and its circular area, vapor density 1.3, specific heat
 | 1 | 71 | 1 | 4835.261 |
 | 0.1 | 2.6 | 0.90413 | 2709.814 |
 
-### `NaturalConvection`
+### Natural Convection
 
-For a Rayleigh number above 1e9 it has `0.13 Ra^0.33`. The exponent is 1/3, and the constant that goes with 0.59 for laminar flow is 0.10. The result now jumps by 16% at 1e9, and by 5% with those.
+`NaturalConvection` and `ChurchillChu` are both for a **vertical** plate, and there is none for a horizontal one. `NaturalConvection` also jumps by 16% at a Rayleigh number of 1e9. The owner wants two components that say what they are for, and the old two gone.
 
-- [ ] Use `0.10 * Ra**(1/3)`. It gives 464.159 at 1e11.
-- [ ] Here and in `ChurchillChu`, use the size of the expansion coefficient. It is below zero for cold water, and the result is then a complex number.
+- [ ] Remove `NaturalConvection` and `ChurchillChu`, without keeping the old names. This is an exception to the rule that every model from 5.0.1 still runs. Say in the changelog what to use instead.
+- [ ] Add `VerticalPlateConvection`. It is `ChurchillChu` as it is now, with the same inputs and outputs. Its docstring says that it is the correlation of Churchill and Chu.
+- [ ] Add `HorizontalPlateConvection`, with the same inputs and outputs, and `faces_up=True` for the side that is exposed. Its docstring says that the characteristic length is the area divided by the perimeter.
+- [ ] In both, use the size of the expansion coefficient for the Rayleigh number. It is below zero for cold water, and the result is now a complex number.
+- [ ] Use `VerticalPlateConvection` in `examples/transient/12heat_transfer.py` and `22heatsink_tca.py`, and both new names in the README
 
-#### Names
-
-Both of these are for a **vertical** plate, and neither name says so. `ChurchillChu` is the better one: it has no jump, holds for any Rayleigh number, and counts the Prandtl number.
-
-- [ ] Rename `ChurchillChu` to `VerticalPlateConvection`. Its docstring says that it is the correlation of Churchill and Chu.
-- [ ] Rename `NaturalConvection` to `SimpleVerticalPlateConvection`
-- [ ] Keep the old names working as other names for the same classes, so that models from 5.0.1 still run
-- [ ] Use the new names in the README, and in the two examples that have `NaturalConvection`
-
-#### A Horizontal Plate
-
-**Only if the owner asks for it.** There is none now. `HorizontalPlateConvection` would have the inputs and outputs of the vertical ones, and `faces_up=True` for the side that is exposed. The characteristic length is the area divided by the perimeter.
+For the horizontal plate:
 
 | | Rayleigh number | Nu |
 | --- | --- | --- |
@@ -134,7 +128,12 @@ Both of these are for a **vertical** plate, and neither name says so. `Churchill
 | | above 1e7 | `0.15 Ra^(1/3)` |
 | Hot and faces down, or cold and faces up | any | `0.27 Ra^(1/4)` |
 
-Whether it is hot or cold comes from the two temperatures. An expansion coefficient below zero turns it around. At 1e6 the results are 17.076 and 8.538, and at 1e9 they are 150 and 48.014.
+Whether it is hot or cold comes from the two temperatures. An expansion coefficient below zero turns it around.
+
+| Rayleigh number | Hot, faces up | Hot, faces down | Vertical, Prandtl number 0.7 |
+| --- | --- | --- | --- |
+| 1e6 | 17.076 | 8.538 | 16.530 |
+| 1e9 | 150.000 | 48.014 | 122.615 |
 
 ### Flow That Goes Backwards
 

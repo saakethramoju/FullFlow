@@ -3,6 +3,17 @@
 The list that finishes 5.0.2. **5.0.2 is items 1 to 11 and 29, and then 27 and 28.** When those are done, it is done. Items 12 to 26 come after it. Work from the top of the table. [TODO.md](TODO.md) has the details of each change, with examples.
 
 
+## Do These First
+
+Wrong numbers come before speed. Finish these before any other item, in this order:
+
+1. **Item 1.** The fix for a jump from zero does nothing in a run with `accuracy`. See "With `accuracy`" in [TODO.md](TODO.md).
+2. **Item 29.** Components that give wrong numbers, and the new natural convection components. See [COMPONENTS.md](COMPONENTS.md).
+3. The checks of items 2 to 4 that are not finished
+
+Then go on with item 5.
+
+
 ## How to Work
 
 **One item in a session, except the first ones.** Do items 1 and 29 in one session, 1 first, and check them once, at the end. If the checks of items 2 to 4 are not finished, finish them with these. "Do the next item" means the first one in the table that is not marked done. Finish it, commit it, write it down and stop. The owner starts the next one.
