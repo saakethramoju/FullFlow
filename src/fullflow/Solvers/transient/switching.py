@@ -108,6 +108,12 @@ class Switching:
             if not item.force_steady and (slot is None or slot.buffer != "values" or slot.size != 1):
                 raise Leave("an integrated State the code does not hold")
             self.reference_slots.append(slot)
+        # Where each integrated State is and where its stored value is, for ``_far``.
+        self.stored = []
+        for item, slot in zip(items, self.reference_slots):
+            before = None if slot is None else layout.find(item.state, "_previous")
+            if before is not None and before.buffer == "previous" and before.size == 1:
+                self.stored.append((slot.offset, before.offset))
         self.references_slot = layout.find(compiled.consistency_inputs, "references")
         position = {id(state): j for j, state in enumerate(compiled.unknowns)}
         self.fixed = [(i, position[id(item.state)]) for i, item in enumerate(items)
@@ -1381,15 +1387,37 @@ class Switching:
         self.total = [a + b for a, b in zip(self.total, self.counts)]
         return solved
 
+    def _far(self, before, t_new, dt):
+        """Whether a value that is integrated may lie far from what was stored where a step to ``t_new`` starts.
+
+        ``before`` is that start. A substep that cannot be solved from such a start is one
+        for the general solver, which measures the equation against the stored value alone
+        there; see ``TransientStepSolve.far``. The change over the step is not looked at
+        here, so the general solver has the last word.
+        """
+        lane = self.lane
+        compiled = lane.compiled
+        buffers = compiled.buffers
+        values, previous = buffers["values"], buffers["previous"]
+        self._restore(before)
+        self._context(dt, False)
+        values[lane.clock_slot.offset] = t_new
+        if not compiled.call_entry(lane.commands) or compiled.residual(values[lane.unknown_slots]) is None:
+            return False
+        limit = lane.step.FAR
+        return any(abs(values[value]) > limit * max(abs(previous[stored]), 1.0) for value, stored in self.stored)
+
     def substeps(self, start, now, h, end, count):
         compiled = self.lane.compiled
         control, rtol = self.control, self.rtol
         for index in range(count):
             self._forget()
             t_sub = end if index == count - 1 else now + (index + 1) * h
-            before = self._save() if control.tight < rtol else None
+            before = self._save()
             solved = self._counted(self._attempt(t_sub, h, control.tight, plain=True, fine=control.fine()))
-            while not solved and before is not None and control.tight < rtol \
+            if not solved and self.why != _WHY[stepping.NEEDS_PYTHON] and self._far(before, t_sub, h):
+                raise Leave("a substep starts far from what an integrated State had stored")
+            while not solved and control.tight < rtol \
                     and self.why in (_WHY[stepping.NO_DESCENT], _WHY[stepping.NOT_CONVERGED]):
                 # Newton stops where rounding stops it. Substeps are then solved as closely
                 # as this model allows, for the rest of the run.
@@ -1426,11 +1454,14 @@ class Switching:
 
     def single(self, t_new, left):
         self._forget()
+        before = self._save()
         # The one step left to take where nothing closer can be: with its rates over a probe
         # step where it is too short for backward differences.
         if not self._counted(self._attempt(t_new, left, self.rtol, plain=True, long=True)):
             if self.why == _WHY[stepping.NEEDS_PYTHON]:
                 raise Leave("a step needs Python")
+            if self._far(before, t_new, left):
+                raise Leave("a step starts far from what an integrated State had stored")
             return False
         return self.lane.compiled.call_entry(self.substep)
 

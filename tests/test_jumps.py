@@ -6,6 +6,7 @@ is a part: its unknown has to make up for the jump within that step.
 """
 
 import math
+import warnings
 
 import numpy as np
 import pytest
@@ -202,6 +203,56 @@ def test_a_large_rate_inside_an_integrated_quantity_is_found_at_the_start(route,
     expected = (x[:-1] + jump[:-1] - jump[1:]) / (1.0 + 0.05 * k)
     np.testing.assert_allclose(x[1:], expected, rtol=1e-6, atol=1e-6 * amplitude)
     assert jump[0] == pytest.approx(0.5 * amplitude * math.cos(phase), rel=1e-3, abs=1e-3 * amplitude)
+
+
+# ---- A value that keeps jumping, in a run of a chosen accuracy ----------------------------
+
+def ramp(rate=25000.0, name="Ramp From Zero"):
+    """The total of ``Total`` with a part that a schedule ramps up from zero, and then holds."""
+    from fullflow import Sequence
+
+    network = Network(name)
+    jump = State(0.0)
+    Sequence("Ramp", network, target=jump, times=[0.0, 0.2, 5.0], values=[0.0, 0.2 * rate, 0.2 * rate])
+    total = Total("Total", network, jump=jump, x=0.0)
+    network.track("x", total.x)
+    network.track("jump", jump)
+    return network, total
+
+
+@pytest.mark.parametrize("accuracy", [1e-3, 1e-5, 1e-7])
+def test_a_ramp_from_zero_is_followed_as_closely_as_asked(route, accuracy):
+    # Every substep inside the ramp starts with the total far from the zero that was stored.
+    network, total = ramp()
+    solver = Transient(network)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        result = solver.solve(dt=0.05, t_final=1.0, accuracy=accuracy, history="tracked")
+    np.testing.assert_allclose(track(result), -track(result, "jump") / 14.0, rtol=1e-9, atol=1e-9)
+    assert total.x.value == pytest.approx(-5000.0 / 14.0, rel=1e-10)
+    assert len(result["time"]) == 21
+    work = solver.step_solver.work_statistics
+    assert work.get("accuracy_missed_steps", 0) == 0
+    # A substep takes a few evaluations, and none goes down to the smallest step first.
+    assert work["residual_calls"] <= 400
+    assert work["scipy_solves"] == 0
+
+
+def test_a_ramp_from_zero_without_an_accuracy_ends_where_it_should(route):
+    network, total = ramp()
+    Transient(network).solve(dt=0.05, t_final=1.0)
+    assert total.x.value == pytest.approx(-5000.0 / 14.0, rel=1e-9)
+
+
+@pytest.mark.parametrize("rate", [200.0, 3000.0])
+def test_a_jump_from_zero_in_a_run_of_a_chosen_accuracy_takes_few_evaluations(route, rate):
+    network, total = moving(rate, 0.5, 0.0)
+    solver = Transient(network)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        solver.solve(dt=0.05, t_final=1.0, accuracy=1e-5)
+    assert total.x.value == pytest.approx(-rate / 14.0, rel=1e-9)
+    assert solver.step_solver.work_statistics["residual_calls"] <= 600
 
 
 # ---- A start at which something is already changing ------------------------------------

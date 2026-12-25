@@ -250,23 +250,63 @@ class TransientStepSolve:
         # True while steps measure each integrated equation against its stored value alone;
         # see ``held``.
         self.held_sizes = False
+        # True while such a step is taken only where it starts far from what was stored; see ``far``.
+        self._only_far = False
+
+    # What the general solver keeps of the equations from step to step, with the size they had.
+    _SIZED = ("_newton_jacobian", "_newton_jacobian_scale", "_newton_jacobian_method", "_newton_cache_id",
+              "_newton_control_values", "_accepted_equation_scales")
 
     @contextlib.contextmanager
-    def held(self):
+    def held(self, only_far=False):
         """Steps taken inside measure each integrated equation against its stored value alone.
 
         For a step that cannot be solved otherwise: see ``collect_held_residuals``. Python
         takes such a step, with the general solver, and nothing kept of it is used after.
+        With ``only_far`` a step is taken so only where it starts far from what was stored
+        (``far``), and fails at its first evaluation where it does not. A step that fails
+        leaves what the solver kept as it was.
         """
-        self.held_sizes = True
+        kept = {name: getattr(self, name) for name in self._SIZED}
+        self.held_sizes, self._only_far = True, only_far
         self._clear_newton_jacobian()
         self._accepted_equation_scales = None
         try:
             yield
-        finally:
-            self.held_sizes = False
+        except BaseException:
+            for name, value in kept.items():
+                setattr(self, name, value)
+            raise
+        else:
             self._clear_newton_jacobian()
             self._accepted_equation_scales = None
+        finally:
+            self.held_sizes = self._only_far = False
+
+    # How many times the stored value, the change over the step and 1 a new value is that
+    # counts as far from them.
+    FAR = 2.0
+
+    def far(self, cache, dt):
+        """Whether a value that is integrated lies far from what was stored, at what the network holds.
+
+        The size its equation is measured against is then the new value itself, and every
+        guess that leaves it there has about the same error. That is so at the start of a
+        step in which something else puts the value elsewhere at once: a command, or a
+        rate that is part of it.
+        """
+        owner = None
+        derivatives = None
+        for item in cache.transient_items:
+            if item.owner is not owner:
+                owner = item.owner
+                derivatives = cache._component_transient_derivatives(owner)
+            if item.force_steady:
+                continue
+            flux = dt * cache._derivative_value(item, derivatives)
+            if abs(float(item.state.value)) > self.FAR * max(abs(float(item.state.previous)), abs(flux), 1.0):
+                return True
+        return False
 
     def _rows(self, cache, dt):
         """The rows of a step at what the network holds."""
@@ -931,6 +971,7 @@ class TransientStepSolve:
         long_rates: bool = True,
         ahead: bool = False,
         fine: np.ndarray | None = None,
+        far: bool = False,
     ) -> StepDiagnostics:
         """Solve an implicit timestep; optionally defer acceptance for event checks.
 
@@ -939,6 +980,9 @@ class TransientStepSolve:
         the substeps of a step of a chosen accuracy. ``ahead`` says that this is a look-ahead
         step, whose answer is differenced, and ``fine`` how far each unknown may still move
         where Newton stops, in place of what ``self.fine`` gives for the step; see there.
+        ``far`` says that a step Newton cannot solve is next taken with each integrated
+        equation measured against its stored value alone, where it starts far from that
+        value (``held``), before the general solver tries it as it is.
         """
         rates = self.network.__dict__.get("_rate_context")
         span = None
@@ -954,6 +998,18 @@ class TransientStepSolve:
                            else self._short_step(options, rates, span))
             if diagnostics is not None:
                 return diagnostics
+        if far and not self.held_sizes:
+            try:
+                with self.held(only_far=True):
+                    return self.run_once(
+                        t_new=t_new, dt=dt, least_squares_settings=least_squares_settings,
+                        state_settings=state_settings, commit=commit, trial_guess=trial_guess,
+                        event_jacobian_seed=event_jacobian_seed, long_rates=long_rates)
+            except SensorDataStop:
+                raise
+            except Exception:
+                if rates is not None:
+                    rates.over = None
         self.work_statistics["implicit_step_calls"] += 1
         least_squares_settings.validate()
         state_settings.validate()
@@ -985,6 +1041,8 @@ class TransientStepSolve:
             r0 = self.residual(x0)
             predictor_elapsed = time.perf_counter() - predictor_start
             cache.validate_residual_count(r0)
+            if self._only_far and (self._last_debug_error is not None or not self.far(cache, dt)):
+                raise TransientStepError("No value that is integrated starts this step far from what was stored.")
 
             self._active_equation_scaling = self._scaling_for_step(
                 cache, x0, accepted_time, dt, len(r0),

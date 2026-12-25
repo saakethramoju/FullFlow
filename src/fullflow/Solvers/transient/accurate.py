@@ -491,7 +491,7 @@ class AccurateSteps:
         step = self.solver.step_solver
         diagnostics = step.run_once(t_new=t_sub, dt=h, least_squares_settings=settings,
                                     state_settings=self.state_settings, commit=False, long_rates=long_rates,
-                                    fine=fine)
+                                    fine=fine, far=True)
         step.accept_trial(commands=False)
         return diagnostics
 
