@@ -604,8 +604,32 @@ ThrottleMap = Map.from_hdf5(
 #
 # The fuel and oxidizer valves can have different rate limits because the mapped
 # fuel and oxidizer Cd changes do not necessarily have the same magnitude.
-fuel_cd_position = State()
-ox_cd_position = State()
+class Actuator(Component):
+    """Follows a command at a limited speed, within its travel."""
+
+    def __init__(
+        self,
+        name: str,
+        network: Network,
+        command: State,
+        position: State,
+        minimum: State,
+        maximum: State,
+        rate_limit: State,
+    ):
+        self.setup()
+
+    def evaluate_states(self):
+        previous = self.position.previous
+        step = self.rate_limit.value * (self.network.time.value - self.network.time.previous)
+        command = max(self.minimum.value, min(self.maximum.value, self.command.value))
+        self.position.value = max(previous - step, min(previous + step, command))
+
+
+# Each valve starts at its first command.
+ThrottleMap.evaluate_states()
+fuel_cd_position = State(ThrottleMap.fuel_main_cd.value)
+ox_cd_position = State(ThrottleMap.ox_main_cd.value)
 
 FuelActuator = Actuator(
     "Fuel Actuator",

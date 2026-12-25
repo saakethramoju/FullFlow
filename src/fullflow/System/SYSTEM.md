@@ -336,7 +336,6 @@ Tracked states are included in verbose output and HDF5 exports. Tracking is usua
 `System/Components` contains the built-in FullFlow components. These are grouped by topic:
 
 ```text
-Actuators.py              valve and actuator behavior
 Composition.py            scalar/species conservation across streams
 CompressibleFlow.py       nozzles, orifices, shock/flow utilities
 ConvectionCoefficients.py heat-transfer coefficient correlations

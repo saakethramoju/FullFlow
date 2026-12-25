@@ -38,6 +38,32 @@
 - A `StateArray` can be made from plain numbers, such as `StateArray([0.0, 0.0, 1.0])`. `StateArray.from_input` makes one from anything a constructor input can be given.
 - `print(component)` writes a table with the name, the kind and the value of each attribute, and its bounds where it has any. It shows a `StateArray` with its size and values, writes a large array as its smallest, largest and mean values, and no longer stops where a value cannot be read yet. It leaves out the component's name and network, names that start with an underscore, such as `_transient_dt`, and `ignored_export_attributes`. A `Lookup` is printed with what it calls, its inputs and what comes out. In a terminal the table is in color; anywhere else, such as in a log file, it is plain text. `rich.print(component)` prints the same table.
 - Fixed: on Python 3.14, `self.setup()` stopped with `NameError` in a component whose annotations name something that is imported under `if TYPE_CHECKING:` only.
+- Removed the built-in `Actuator`. It read its own `position` and also set it, so a model that had one could not take its steps in the compiled step loop. An actuator is a few lines, so a model that used the built-in one now defines its own. This one gives the same positions for a command with travel limits and a speed limit; `position` needs a starting value, where the built-in one took the first command for an empty `State()`:
+
+  ```python
+  class Actuator(Component):
+      """Follows a command at a limited speed, within its travel."""
+
+      def __init__(
+          self,
+          name: str,
+          network: Network,
+          command: State,
+          position: State,
+          minimum: State,
+          maximum: State,
+          rate_limit: State,
+      ):
+          self.setup()
+
+      def evaluate_states(self):
+          previous = self.position.previous
+          step = self.rate_limit.value * (self.network.time.value - self.network.time.previous)
+          command = max(self.minimum.value, min(self.maximum.value, self.command.value))
+          self.position.value = max(previous - step, min(previous + step, command))
+  ```
+
+  The States `position_error`, `raw_command`, `limited_command`, `rate_limited` and `saturated` of the built-in one are gone with it. `examples/transient/27pid_throttle.py` and `29thrust_vectoring_lqr.py` define the component above and give the results they gave before.
 - Fixed: a step stopped with `TransientStepError` where a value that is integrated had been zero and a wrong first guess put it far from zero, as when a rate that is part of it jumps within one step. Every wrong guess then gave the same error, so the solver could not tell which way to go. The size such an error is measured against now counts the new value only as far as the old value and the change over the step can make it, which is what it is at every solution: results of models that solved before stay within the tolerance they were solved to.
 - Fixed: `Transient.initialize()` moved an unknown away from the value it was given where the quantity that is integrated for it holds a rate that is not zero at the start, and each further `initialize()` or solve moved it again. What such a quantity keeps at the start is now worked out with the rates the start has. A `Sequence` whose function acts on a rate at the start is part of the start too: with `event=True` it moved the unknown, and one that acts once a step stopped `initialize()` with "Initial discrete commands did not settle".
 - Fixed: a matrix with a column of zeros, as an unknown that changes no equation at a point gives, raised "overflow encountered in divide" warnings from the transient solver. The results are the same to the last digit.

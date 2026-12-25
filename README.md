@@ -2613,7 +2613,6 @@ For HDF5 layout and export options beyond linearization, see
 | `SequenceCommand` | One command entry managed by a sequence. |
 | `SequenceCondition` | One sensor condition required by a sequence command or abort. |
 | `SequenceAbort` | One clean transient stop rule. |
-| `Actuator` | Command-to-position actuator with optional limits and rate limiting. |
 
 ## Lookup callables, live inputs, and priority switching
 
@@ -2990,10 +2989,34 @@ when data is unavailable.
 
 `Sequence` supplies time schedules, continuously coupled feedback, discrete
 switching, and sampled digital feedback through Python functions. Controller
-mathematics such as PID and LQR remain user-defined. `Actuator` turns a
-command into a bounded or rate-limited plant position.
+mathematics such as PID and LQR remain user-defined. So does the actuator
+that turns a command into a position: it is a few lines, and each model
+defines the one it needs. This one follows its command at a limited speed,
+within its travel:
 
 ```python
+class Actuator(Component):
+    """Follows a command at a limited speed, within its travel."""
+
+    def __init__(
+        self,
+        name: str,
+        network: Network,
+        command: State,
+        position: State,
+        minimum: State,
+        maximum: State,
+        rate_limit: State,
+    ):
+        self.setup()
+
+    def evaluate_states(self):
+        previous = self.position.previous
+        step = self.rate_limit.value * (self.network.time.value - self.network.time.previous)
+        command = max(self.minimum.value, min(self.maximum.value, self.command.value))
+        self.position.value = max(previous - step, min(previous + step, command))
+
+
 Net = Network("Command Example")
 valve_command = State(0.0)
 valve_position = State(0.0)
@@ -3011,7 +3034,8 @@ ValveActuator = Actuator(
 )
 ```
 
-The actuator's speed is `valve_position.derivative`.
+The position needs a starting value, here `State(0.0)`. The actuator's speed
+is `valve_position.derivative`.
 
 For sampled digital PID, a function receives the accepted plant measurement and
 its own controller memory once per sample:

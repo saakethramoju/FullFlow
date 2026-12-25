@@ -114,6 +114,28 @@ Controller = Sequence(
     sample_rate=sample_rate,
 )
 
+class Actuator(Component):
+    """Follows a command at a limited speed, within its travel."""
+
+    def __init__(
+        self,
+        name: str,
+        network: Network,
+        command: State,
+        position: State,
+        minimum: State,
+        maximum: State,
+        rate_limit: State,
+    ):
+        self.setup()
+
+    def evaluate_states(self):
+        previous = self.position.previous
+        step = self.rate_limit.value * (self.network.time.value - self.network.time.previous)
+        command = max(self.minimum.value, min(self.maximum.value, self.command.value))
+        self.position.value = max(previous - step, min(previous + step, command))
+
+
 Gimbal = Actuator(
     "Nozzle Gimbal",
     Rocket,
