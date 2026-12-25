@@ -52,6 +52,27 @@ It solves if a constant is added to the total, because the size it is divided by
 
 - [x] Done another way. Both forms were tried, and each stopped steps that the scale as it is solves: see "The four bugs" in `RESULTS.md`. The scale stays, and a step that no size is solved for is taken once more with `abs(state_old)` alone in it
 
+#### With `accuracy`
+
+At `2f508a1`, a step that no size was solved for is tried once more with the stored value alone as the size. That is only done where `accuracy` is `None`, so a run with `accuracy` never gets it. Two examples show it, both with `accuracy=1e-5`, `dt=0.05` and `t_final=1.0`:
+
+- The example above stops with `TransientStepError`. At `52bd18f` it ended at -14.28571.
+- The same `Total`, with a jump that ramps up from zero, misses the accuracy in 39 stretches and takes 41 s. At `52bd18f` it took 0.1 s, with no warning. The answer is -357.14286:
+
+```python
+NETWORK = Network("Ramp From Zero")
+JUMP = State(0.0)
+Sequence("Ramp", NETWORK, target=JUMP, times=[0.0, 0.2, 5.0], values=[0.0, 5000.0, 5000.0])
+TOTAL = Total("Total", NETWORK, jump=JUMP, x=0.0)
+
+Transient(NETWORK).solve(dt=0.05, t_final=1.0, accuracy=1e-5)
+```
+
+In a flight model, this gave a wrong mass at the end and only a warning.
+
+- [ ] Make the fix work with `accuracy` too, without going down to the smallest step first
+- [ ] Keep the models that the size of `59b5cf9` stopped working, and add both examples as tests
+
 ### `initialize()` Gives a Wrong Start When Something Is Already Changing
 
 With the same two components, `x` should stay at 5:
