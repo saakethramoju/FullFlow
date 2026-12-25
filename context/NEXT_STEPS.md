@@ -5,54 +5,76 @@ The list that finishes 5.0.2. **When every item in the table is done, 5.0.2 is d
 
 ## How to Work
 
-**One item in a session.** Finish it, push it, write it down and stop. The owner starts the next one.
+**One item in a session.** "Do the next item" means the first one in the table that is not marked done. Finish it, commit it, write it down and stop. The owner starts the next one.
 
 1. Read [AGENTS.md](../AGENTS.md), this file, and the part of [TODO.md](TODO.md) for your item. Look up the rest of `context/` only where you need it. `RESULTS.md` and `HISTORY.md` are for searching, not for reading.
 2. Run the example or measurement for the item first, so that you see the problem. Turn it into a test that fails.
-3. Make the smallest change that meets "Done when".
+3. Make the change. Keep the code simple and general, in the style that is there.
 4. Run the quick tests. Run the slow tests and the private flights only where the table says **core**.
 5. For **core** items, have one reviewer who did not write it try to break it, once. Fix every wrong number that is found. Put everything else under "Open" in [PROGRESS.md](PROGRESS.md). Do not start a second round.
-6. Push to `performance`, add an entry of five lines or fewer to `PROGRESS.md`, and send the owner a short summary.
+6. Commit to `performance`, mark the item done in the table, and add an entry of five lines or fewer to `PROGRESS.md`.
+7. Send the owner a short summary: what changed, what it gained, which tests ran and their results, and what could not be checked. Then stop.
 
-**When to stop on speed.** Stop when "Done when" is met. If it is not met after three different ideas, keep the best one, write down what was measured, and go on. Speed that nobody asked for in the table can wait.
+**When to stop on speed.** Aim as high as you can within the item, not only for "Done when". Stop once "Done when" is met and the next idea gains less than 10%, or after three different ideas in all. Keep the best, write down what was measured, and end the session. Never change what "Done when" says to make it fit.
 
 **When something else turns up.** A wrong number is fixed right away. Anything else goes under "Open".
 
 **What users see.** The list is approved, and so is every form that `TODO.md` shows. Where it shows none, propose one with a short before-and-after example, and work on the parts that do not depend on it until the owner answers.
 
 
+## No Internet
+
+The computer this is done on has no internet. Everything that was needed so far has been copied to it.
+
+- **Stop and ask the owner for anything that is missing.** This goes for a package, a wheel, a newer version, a page of documentation, or anything else from the internet. Do not work around it, and do not write your own version of it.
+- For a wheel, give the name, the version, the Python version and the platform, and the exact name of the file, such as `scipy-1.16.0-cp314-cp314-macosx_14_0_arm64.whl`. Name everything it needs that is missing too, so that the owner has to fetch it only once.
+- Do not fetch or push. Commit to the local `performance` branch, and the owner will copy it.
+- FullFlow 5.0.1 is on `main`. [CHECKS.md](CHECKS.md) shows how to compare with it without installing it.
+- If a check cannot be run here, list it under "Open" in `PROGRESS.md`. Never say that it passed.
+
+
 ## The List
 
-| | Item | | Done when | Effort |
+| | Item | | Done when | |
 | --- | --- | --- | --- | --- |
 | | **Bugs** | | | |
-| 1 | A step fails when a value jumps up from zero | core | The example ends at -14.2857, and existing results do not change beyond the target for accuracy | high |
-| 2 | `initialize()` while something is already changing | core | The example ends at 5, with and without `initialize()` | high |
-| 3 | Overflow warnings from empty columns | | No warning from either line, and the same results to the last digit | high |
-| 4 | Remove the built-in `Actuator` | | Both examples give the results they gave before | high |
+| 1 | A step fails when a value jumps up from zero | core | The example ends at -14.2857, and existing results do not change beyond the target for accuracy | |
+| 2 | `initialize()` while something is already changing | core | The example ends at 5, with and without `initialize()` | |
+| 3 | Overflow warnings from empty columns | | No warning from either line, and the same results to the last digit | |
+| 4 | Remove the built-in `Actuator` | | Both examples give the results they gave before | |
 | | **First solves** | | | |
-| 5 | One step loop for all models, instead of one compiled for each. See "What is not done, and what it would give" in `RESULTS.md` | core | The first solve ever of a small model takes 0.1 s or less where its code is made, and `vehicle.py` is no slower | xhigh |
-| 6 | Reuse code for components of the same class | core | The first solve of 15 equal bodies waits no more than twice as long for its code as that of one | xhigh |
+| 5 | One step loop for all models, instead of one compiled for each. See "What is not done, and what it would give" in `RESULTS.md` | core | The first solve ever of a small model takes 0.1 s or less where its code is made, and `vehicle.py` is no slower | |
+| 6 | Reuse code for components of the same class | core | The first solve of 15 equal bodies waits no more than twice as long for its code as that of one | |
 | | **Repeated solves** | | | |
-| 7 | Solve independent groups separately | core | 20 separate copies of a model with 13 unknowns take no more than 20 times as long as one | xhigh |
-| 8 | Compile the steps of `accuracy` | core | At least twice as fast on the private flights that use it, with the same numbers | xhigh |
-| 9 | The same answer at every run | core | The choice between Python and compiled code goes by counted work, and ten first runs of a script give the same numbers to the last digit | xhigh |
+| 7 | Solve independent groups separately | core | 20 separate copies of a model with 13 unknowns take no more than 20 times as long as one | |
+| 8 | Compile the steps of `accuracy` | core | At least twice as fast on the private flights that use it, or on `vehicle.py` where those cannot be run, with the same numbers | |
+| 9 | Compile the steps around a located switch. Python directs them, and that is 42% of a flight with many. See "Why events cost what they cost" in `RESULTS.md` | core | A flight with located switches takes at least a third less time, with the same instants | |
+| 10 | Less Python around every solve: `initialize()`, and starting and finishing a repeat | core | `initialize()` takes a tenth or less of the solve that follows, and a repeat of a small model takes half the time it does now | |
+| 11 | The same answer at every run | core | The choice between Python and compiled code goes by counted work, and ten first runs of a script give the same numbers to the last digit | |
 | | **Constraints** | | | |
-| 10 | The pattern for constraints in the README and the tests, and a clear message for one that cannot work | | The pendulum is a test, and the message names the unknown and the equation | high |
-| 11 | A `constraints` property | core | The pendulum written with only its position equation is as accurate as the one in `TODO.md` | xhigh |
+| 12 | The pattern for constraints in the README and the tests, and a clear message for one that cannot work | | The pendulum is a test, and the message names the unknown and the equation | |
+| 13 | A `constraints` property | core | The pendulum written with only its position equation is as accurate as the one in `TODO.md` | |
 | | **Events and arrays** | | | |
-| 12 | Stop a run when a State becomes 1, and let a `Sequence` set a `StateArray` | | A falling body stops at the ground, at the right instant | high |
-| 13 | Let values jump at an event | core | A bouncing ball matches its exact heights, and a run with jumps repeats to the last digit | xhigh |
-| 14 | Integrate one State that holds an array, and save large arrays only when asked | core | 1,000 values in one State take a tenth or less of the time of a `StateArray` of 1,000, and a file does not hold large arrays that nobody asked for | xhigh |
+| 14 | Stop a run when a State becomes 1, and let a `Sequence` set a `StateArray` | | A falling body stops at the ground, at the right instant | |
+| 15 | Let values jump at an event | core | A bouncing ball matches its exact heights, and a run with jumps repeats to the last digit | |
+| 16 | Integrate one State that holds an array, and save large arrays only when asked | core | 1,000 values in one State take a tenth or less of the time of a `StateArray` of 1,000, and a file does not hold large arrays that nobody asked for | |
 | | **Studies** | | | |
-| 15 | Run many cases at once on threads, with one compiled model | core | With as many threads as cores, eight cases take less than twice as long as they would on perfect use of the cores, and give the numbers of eight solves in a row | xhigh |
-| 16 | How much each input changes a result, over a whole run | core | It agrees with small differences between runs, also where an event moves | xhigh |
-| 17 | A time step for each group, and skipping components that are switched off | core | A slow group beside a fast one takes the steps it needs by itself | xhigh |
+| 17 | Run many cases at once on threads, with one compiled model | core | With as many threads as cores, eight cases take less than twice as long as they would on perfect use of the cores, and give the numbers of eight solves in a row | |
+| 18 | How much each input changes a result, over a whole run | core | It agrees with small differences between runs, also where an event moves | |
+| 19 | A time step for each group, and skipping components that are switched off | core | A slow group beside a fast one takes the steps it needs by itself | |
+| | **The rest of the speed goals** | | | |
+| 20 | Linearization on compiled code | core | Derivatives exact to rounding, except through outside code, and no example slower | |
+| 21 | Steady solves: Newton's steps and the work around them | core | A repeated steady solve takes half the time it does now | |
+| 22 | Models that call other packages | | FullFlow's own share is 50 times faster than 5.0.1, and it makes no more outside calls than 5.0.1 | |
+| 23 | The other four programs in C, and the gap to them | | All five are compared, and FullFlow takes at most twice the time of the C program, or a measured reason is written down for each | |
+| 24 | What is left on the arithmetic: SIMD, a step matrix in two parts, reusing the place in a table | core | Each one tried once and measured on the private flights and `vehicle.py`. The ones that gain are kept | |
+| 25 | Whether another method, such as Radau or ESDIRK, does better for `accuracy` | core | Compared for the same actual error on five models, and used if it is at least a third faster | |
+| 26 | Whole scripts: imports, building a network, saving and printing | | Each part measured, and the largest one that FullFlow decides takes half the time | |
 | | **Finish** | | | |
-| 18 | The final checks below | | All pass | xhigh |
-| 19 | README, guides, changelog and version. Then remove what must not reach `main` | | The owner has read them | high |
+| 27 | The final checks below | | All pass, or the owner knows why not | |
+| 28 | README, guides, changelog and version. Then remove what must not reach `main` | | The owner has read them | |
 
-Items 1 to 4 are the bugs, and 5 to 9 are the owner's first goal: fast first solves and fast repeated solves. If time runs short, 5.0.2 can be released after any group in the table, as long as 18 and 19 are done.
+Items 1 to 4 are the bugs, 5 to 11 are the owner's first goal, fast first solves and fast repeated solves, and 20 to 26 are the rest of it. The aim for the private flights is still 300 to 500 times 5.0.1. If time runs short, 5.0.2 can be released after any group in the table, as long as 27 and 28 are done.
 
 
 ## Final Checks
@@ -64,26 +86,18 @@ Once, at the end, and not after every item:
 - All tests, the slow ones too, on Linux, Windows and an Apple silicon Mac, with Python 3.11 and 3.14
 - Networks of 100, 1,000 and 5,000 unknowns: time and memory
 - A damaged cache, no cache, and several processes at once
-- The targets in [GOALS.md](GOALS.md) measured again, and written into `RESULTS.md`
+- The targets in [GOALS.md](GOALS.md) measured again and written into `RESULTS.md`: a first solve with nothing kept, a first solve on a later run, the second solve, and a long study, each the median of at least three
+- Whole scripts apart from solves, the worst differences, and what still runs in Python
 
-
-## Left for Later
-
-These were on the earlier list. Some were tried, and the others would gain little for the time they take. Do them only if the owner asks.
-
-- The other four programs in C. The one that exists shows how far there is to go
-- Steady Newton steps in compiled code: about a tenth of a steady solve
-- Linearization on compiled code: a sixth to a quarter of the time for small models
-- 50x for FullFlow's share of models that call other packages, and fewer calls to them
-- Another method for `accuracy`, such as Radau or ESDIRK. It already has far less error than a second-order method for less work
-- SIMD, a step matrix in two parts, and curved searches for the instant of an event
-- Constructing networks, imports, and printing
+Finish with an honest assessment: how close FullFlow is to its practical limit, what is still possible, whether 5.0.2 is ready, and what the owner still has to decide.
 
 
 ## Rules That Stay
 
-- Work and push only on `performance`. Leave `main` alone. Do not open a pull request, tag or publish.
-- Commit and push small, tested changes often.
+- Work only on `performance`. Leave `main` alone. Do not open a pull request, tag or publish.
+- Commit small, tested changes often, so that another session can take over at any moment.
+- The rules in [AGENTS.md](../AGENTS.md) on comments, names, documentation and what users see hold for every item.
+- Rewrite part of the backend where measurements show that a better and more general one is worth it, however much work went into the old one. Take out the old path afterwards.
 - Never loosen a tolerance, skip a check or save fewer points to gain speed. Say so openly where something became slower.
 - Only `Sensor`, `Sequence`, `Lookup` and `Map` may be treated specially. Custom components get the same speed.
 - Treat the private repository as read-only. Keep its names, revisions, code, maps, data and detailed results out of this one, its history included. Write only "a private vehicle model", speedups and relative differences here, and give the owner the details privately.

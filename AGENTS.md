@@ -8,7 +8,9 @@ FullFlow builds networks of components that share states, then solves them stead
 2. [context/TODO.md](context/TODO.md): the part for your item
 3. [context/PROGRESS.md](context/PROGRESS.md): what was done from the list, and what is open
 
-Do one item, and stop when it is done.
+"Do the next item" means the first item in the list that is not marked done. Do that one, and stop when it is done.
+
+**This computer has no internet.** If you need a wheel or anything else from the internet, stop and ask the owner for it. `NEXT_STEPS.md` says how. Do not fetch or push.
 
 **Look up when you need it.** These are long, so search them and do not read them through:
 
@@ -45,7 +47,7 @@ Do one item, and stop when it is done.
 ~/work/bin/python context/benchmarks/measure.py --scripts             # whole scripts, start to finish
 ```
 
-`~/work` runs this checkout and `~/reference` runs FullFlow 5.0.1. If they are missing, `CHECKS.md` shows how to make them.
+`~/work` runs this checkout and `~/reference` runs FullFlow 5.0.1. If they are missing, use the Python that is here and run 5.0.1 from `main`, as `CHECKS.md` shows.
 
 ## Where things are
 

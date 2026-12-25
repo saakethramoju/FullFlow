@@ -15,6 +15,19 @@ uv pip install --python ~/work/bin/python --no-deps -e .
 
 The experiment in `context/prototype` also needs a C compiler. FullFlow itself must not.
 
+### Without Internet
+
+Use the Python environment that is already there for both versions. FullFlow 5.0.1 is the `main` branch, so a second folder of the same repository gives it:
+
+```bash
+git worktree add --detach ../fullflow-5.0.1 main                       # origin/main if there is no local main
+
+PYTHONPATH=../fullflow-5.0.1/src python -c "import fullflow; print(fullflow.__version__, fullflow.__file__)"      # 5.0.1
+PYTHONPATH=src python -c "import fullflow; print(fullflow.__version__, fullflow.__file__)"                        # this checkout
+```
+
+Write the same `PYTHONPATH` in front of any command below, in place of `~/reference/bin/python` or `~/work/bin/python`. Look at the path that is printed before you trust a comparison. Leave `main` and that folder as they are.
+
 ## Compare with 5.0.1
 
 ```bash

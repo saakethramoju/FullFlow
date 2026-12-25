@@ -125,11 +125,13 @@ Two rows were written before they were measured and cannot be met as they stand.
 
 ## How far to go
 
-Each item in [NEXT_STEPS.md](NEXT_STEPS.md) says when it is done. Stop there. If it is not met after three different ideas, keep the best, write down what was measured, and go on to the next.
+Each item in [NEXT_STEPS.md](NEXT_STEPS.md) says when it is done, and how long to try. Aim as high as you can within that, and then stop.
 
-A comparison with a program written by hand in C shows how much is left: `33predator_prey` takes 8 to 10 times as long. The other four comparisons are left for later.
+"As fast as possible" needs something to measure against, and that is a program written by hand in C. Write plain C versions of five models: `33predator_prey`, `18relief_valve`, `21gas_turbine`, one with a `Map`, and `vehicle.py`. Use the same equations, method, steps and tolerance, and keep them in `context/limits`. FullFlow's repeat solve should take no more than twice as long. `33predator_prey` takes 8 to 10 times as long now. This is item 23 of the list.
 
-With `accuracy`, compare time for the same actual error. That is where the largest gains are, because far fewer steps are needed.
+With `accuracy`, also compare time for the same actual error. That is where gains above 1000x are most likely, because far fewer steps are needed.
+
+Scripts matter, not only solves. Importing, setting up, saving and printing count too.
 
 ## Justification
 
