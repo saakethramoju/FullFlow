@@ -1,16 +1,21 @@
 """Runs of plain transient steps as one compiled loop.
 
-The compiler reads ``run`` once per network and compiles it with the
-residual, its derivatives and the step entries. The loop takes the same
-decisions as ``Lane`` and ``newton_solve``, step for step, and stops where
-those would hand a step to the general solver.
+The compiler reads ``run``, ``attempt`` and ``settle`` once, into one program
+for every model: what the loop knows of a model it reads from its ``plan``
+when it runs, and the model's rows and step entries are called by name; see
+``Engine.compiler.kernel``. The loop takes the same decisions as ``Lane``
+and ``newton_solve``, step for step, and stops where those would hand a step
+to the general solver.
+
+The end of this file says what a plan holds for the code. The code is kept
+with the package as it was read, so that no model waits for it to be read;
+``tests/test_kernel.py`` says how to write it out again after a change here.
 """
 
 from __future__ import annotations
 
 import math
 
-import numpy as np
 
 from fullflow.Engine.compiler import drivers
 
@@ -46,12 +51,14 @@ S_RTOL, S_STATUS, S_CALLS, S_BUILDS, S_ERROR, S_ITERATED, S_WHY = range(7)
 _DIFFERENCE = 2.220446049250313e-16 ** (1.0 / 3.0)
 
 
+# The largest number of unknowns the loop adds products of in the order NumPy adds them; see ``_sum``.
+LARGEST = 248
+
+
 class Plan:
-    """What the compiled loop knows when it is built."""
+    """What the compiled loop is told of a model: ``FIELDS`` names what the code reads of it."""
 
     _holds_no_states = True
-    # Its numbers, with this file, decide the code completely.
-    _named_whole = True
 
 
 def _resolution(a, b):
@@ -65,17 +72,17 @@ _PYTHON = 8
 
 def _asked_for_python():
     """Note that rows were asked for at a point that Python has to evaluate."""
-    scalars = drivers.buffer("scalars", 2)
+    scalars = drivers.buffer("scalars")
     scalars[1] = 1.0
 
 
 def _residual(plan, x, r):
     """Rows at ``x`` into ``r``; False when Python must evaluate the point."""
-    point = drivers.buffer("x", plan.n)
+    point = drivers.buffer("x")
     for j in drivers.passes(plan.n):
         point[j] = x[j]
     status = drivers.call(plan.plain)
-    out = drivers.buffer("out", plan.m)
+    out = drivers.buffer("out")
     for i in drivers.passes(plan.m):
         r[i] = out[i]
     if status == _PYTHON:
@@ -83,40 +90,11 @@ def _residual(plan, x, r):
     return status == 0
 
 
-def _jacobian(plan, x, jac):
-    """d rows / d x at ``x`` into ``jac``; False when Python must evaluate it."""
-    n, m, k = plan.n, plan.m, plan.lanes
-    point = drivers.buffer("x", n)
-    for j in drivers.passes(n):
-        point[j] = x[j]
-    seeds = drivers.buffer("x_t", n * k)
-    tangents = drivers.buffer("values_t", plan.values_size * k)
-    out = drivers.buffer("out_t", m * k)
-    for chunk in drivers.passes(plan.chunk_count):
-        start = chunk * k
-        stop = min(start + k, n)
-        for j in drivers.passes(n * k):
-            seeds[j] = 0.0
-        for j in drivers.span(start, stop):
-            seeds[j * k + (j - start)] = 1.0
-        for span in drivers.passes(plan.tangent_count):
-            for j in drivers.span(plan.tangent_starts[span] * k, plan.tangent_stops[span] * k):
-                tangents[j] = 0.0
-        if drivers.call(plan.derivative) != 0:
-            return False
-        for i in drivers.passes(m):
-            for c in drivers.passes(stop - start):
-                jac[i, start + c] = out[i * k + c]
-    return True
-
-
 def _matrix(plan, x, r, upper, shorter, jac, probe, r_probe, tally):
-    """d rows / d x at ``x``, whose rows are ``r``: exact derivatives, or differences of the rows.
+    """d rows / d x at ``x``, whose rows are ``r``, by differences of the rows.
 
     ``shorter`` is what the difference step is shortened by; see ``TransientStepSolve.shorter``.
     """
-    if plan.exact:
-        return _jacobian(plan, x, jac)
     n, m = plan.n, plan.m
     for j in drivers.passes(n):
         probe[j] = x[j]
@@ -218,17 +196,90 @@ def _step(plan, lu, piv, column, scaled, dx):
     return finite
 
 
+def _eights(items, first, count):
+    """The sum of ``count`` numbers from ``items[first]`` on, 8 to 128 of them, as NumPy adds such a run."""
+    p0, p1, p2, p3 = items[first], items[first + 1], items[first + 2], items[first + 3]
+    p4, p5, p6, p7 = items[first + 4], items[first + 5], items[first + 6], items[first + 7]
+    whole = count - count % 8
+    for block in drivers.span(1, whole // 8):
+        at = first + 8 * block
+        p0 = p0 + items[at]
+        p1 = p1 + items[at + 1]
+        p2 = p2 + items[at + 2]
+        p3 = p3 + items[at + 3]
+        p4 = p4 + items[at + 4]
+        p5 = p5 + items[at + 5]
+        p6 = p6 + items[at + 6]
+        p7 = p7 + items[at + 7]
+    total = ((p0 + p1) + (p2 + p3)) + ((p4 + p5) + (p6 + p7))
+    for index in drivers.span(first + whole, first + count):
+        total = total + items[index]
+    return total
+
+
+def _sum(plan, items):
+    """The sum of ``plan.n`` numbers, more than 64 and no more than ``LARGEST``, in the order NumPy adds them.
+
+    NumPy adds a long run in halves, and each half of at most 128 in eight partial sums. A
+    product of arrays in the Python solver is added so, and this code gives the same digits.
+    """
+    n = plan.n
+    if n <= 128:
+        return _eights(items, 0, n)
+    half = n // 2
+    half -= half % 8
+    return _eights(items, 0, half) + _eights(items, half, n - half)
+
+
+def _square(plan, s, products):
+    """``np.dot(s, s)``."""
+    n = plan.n
+    if n <= 64:
+        # Short vectors are added in their order.
+        total = s[0] * s[0]
+        for p in drivers.span(1, n):
+            total = total + s[p] * s[p]
+        return total
+    for p in drivers.passes(n):
+        products[p] = s[p] * s[p]
+    return _sum(plan, products)
+
+
+def _along(plan, matrix, row, s, products):
+    """Row ``row`` of ``matrix @ s``."""
+    n = plan.n
+    if n <= 64:
+        total = matrix[row, 0] * s[0]
+        for p in drivers.span(1, n):
+            total = total + matrix[row, p] * s[p]
+        return total
+    for p in drivers.passes(n):
+        products[p] = matrix[row, p] * s[p]
+    return _sum(plan, products)
+
+
 def _broyden(plan, dx, change, matrix, lu, piv, column):
     """``JacobianModel.broyden`` for a dense matrix; False leaves the model as it was."""
     n = plan.n
     s = drivers.zeros(n)
+    products = drivers.zeros(n)
     for j in drivers.passes(n):
         s[j] = dx[j] / column[j]
-    ss = float(np.dot(s, s))
+    ss = float(_square(plan, s, products))
     if not ss > 0.0:
         return False
-    product = matrix @ s
-    updated = matrix + np.outer(change - product, s / ss)
+    # matrix + np.outer(change - matrix @ s, s / ss), each number as NumPy works it out.
+    product = drivers.zeros(n)
+    for i in drivers.passes(n):
+        product[i] = _along(plan, matrix, i, s, products)
+    share = drivers.zeros(n)
+    for j in drivers.passes(n):
+        share[j] = s[j] / ss
+    updated = drivers.zeros((n, n))
+    for i in drivers.passes(n):
+        difference = change[i] - product[i]
+        for j in drivers.passes(n):
+            updated[i, j] = matrix[i, j] + difference * share[j]
     factors = drivers.zeros((n, n))
     for i in drivers.passes(n):
         for j in drivers.passes(n):
@@ -253,7 +304,7 @@ def _broyden(plan, dx, change, matrix, lu, piv, column):
 
 def _controls_changed(plan, old, new):
     """``TransientStepSolve._controls_changed`` for controls of one layout."""
-    for index in range(len(plan.sampled)):
+    for index in drivers.passes(plan.controls_count):
         a, b = old[index], new[index]
         if not math.isfinite(a) or not math.isfinite(b):
             return True
@@ -351,13 +402,13 @@ def _finite(plan, r):
 def run(plan, work):
     """Plain steps from ``work.t`` until one would leave the plain path or the table is full."""
     n, m = plan.n, plan.m
-    values = drivers.buffer("values", plan.values_size)
-    previous = drivers.buffer("previous", plan.previous_size)
-    second = drivers.buffer("second", plan.second_size)
-    keep_values = drivers.buffer("keep_values", plan.values_size)
-    keep_previous = drivers.buffer("keep_previous", plan.previous_size)
-    keep_second = drivers.buffer("keep_second", plan.second_size)
-    scalars = drivers.buffer("scalars", 1)
+    values = drivers.buffer("values")
+    previous = drivers.buffer("previous")
+    second = drivers.buffer("second")
+    keep_values = drivers.buffer("keep_values")
+    keep_previous = drivers.buffer("keep_previous")
+    keep_second = drivers.buffer("keep_second")
+    scalars = drivers.buffer("scalars")
 
     inputs = drivers.numbers(work, "inputs")
     t = inputs[0]
@@ -387,26 +438,19 @@ def run(plan, work):
     row = drivers.zeros(m)
     raw = drivers.zeros((m, n))
     given_model = drivers.numbers(work, "model")
-    for index in drivers.passes(4):
-        model[index] = given_model[index]
+    drivers.copy(model, given_model, 0, 4)
     given_matrix = drivers.numbers(work, "matrix")
     given_lu = drivers.numbers(work, "lu")
     given_raw = drivers.numbers(work, "raw")
-    for i in drivers.passes(n):
-        for j in drivers.passes(n):
-            matrix[i, j] = given_matrix[i, j]
-            lu[i, j] = given_lu[i, j]
-    for i in drivers.passes(m):
-        for j in drivers.passes(n):
-            raw[i, j] = given_raw[i, j]
+    drivers.copy(matrix, given_matrix, 0, n * n)
+    drivers.copy(lu, given_lu, 0, n * n)
+    drivers.copy(raw, given_raw, 0, m * n)
     given_piv = drivers.numbers(work, "piv")
     given_column = drivers.numbers(work, "column")
     given_row = drivers.numbers(work, "row")
-    for j in drivers.passes(n):
-        piv[j] = given_piv[j]
-        column[j] = given_column[j]
-    for i in drivers.passes(m):
-        row[i] = given_row[i]
+    drivers.copy(piv, given_piv, 0, n)
+    drivers.copy(column, given_column, 0, n)
+    drivers.copy(row, given_row, 0, m)
 
     prior = drivers.zeros(n)
     last = drivers.zeros(n)
@@ -414,16 +458,14 @@ def run(plan, work):
     given_prior = drivers.numbers(work, "prior")
     given_last = drivers.numbers(work, "last")
     given_oldest = drivers.numbers(work, "oldest")
-    for j in drivers.passes(n):
-        prior[j] = given_prior[j]
-        last[j] = given_last[j]
-        oldest[j] = given_oldest[j]
-    controls_count = len(plan.sampled)
-    controls = drivers.zeros(max(controls_count, 1))
-    current = drivers.zeros(max(controls_count, 1))
+    drivers.copy(prior, given_prior, 0, n)
+    drivers.copy(last, given_last, 0, n)
+    drivers.copy(oldest, given_oldest, 0, n)
+    controls_count = plan.controls_count
+    controls = drivers.zeros(plan.controls_size)
+    current = drivers.zeros(plan.controls_size)
     given_controls = drivers.numbers(work, "controls")
-    for index in drivers.passes(controls_count):
-        controls[index] = given_controls[index]
+    drivers.copy(controls, given_controls, 0, controls_count)
 
     # Kept to undo a failed step.
     saved_model = drivers.zeros(4)
@@ -483,26 +525,18 @@ def run(plan, work):
             break
 
         for span in drivers.passes(plan.values_count):
-            for index in drivers.span(plan.values_starts[span], plan.values_stops[span]):
-                keep_values[index] = values[index]
+            drivers.copy(keep_values, values, plan.values_starts[span], plan.values_stops[span])
         for span in drivers.passes(plan.previous_count):
-            for index in drivers.span(plan.previous_starts[span], plan.previous_stops[span]):
-                keep_previous[index] = previous[index]
+            drivers.copy(keep_previous, previous, plan.previous_starts[span], plan.previous_stops[span])
         for span in drivers.passes(plan.second_count):
-            for index in drivers.span(plan.second_starts[span], plan.second_stops[span]):
-                keep_second[index] = second[index]
-        for index in drivers.passes(4):
-            saved_model[index] = model[index]
-        for i in drivers.passes(n):
-            saved_piv[i] = piv[i]
-            saved_column[i] = column[i]
-            for j in drivers.passes(n):
-                saved_matrix[i, j] = matrix[i, j]
-                saved_lu[i, j] = lu[i, j]
-        for i in drivers.passes(m):
-            saved_row[i] = row[i]
-            for j in drivers.passes(n):
-                saved_raw[i, j] = raw[i, j]
+            drivers.copy(keep_second, second, plan.second_starts[span], plan.second_stops[span])
+        drivers.copy(saved_model, model, 0, 4)
+        drivers.copy(saved_piv, piv, 0, n)
+        drivers.copy(saved_column, column, 0, n)
+        drivers.copy(saved_matrix, matrix, 0, n * n)
+        drivers.copy(saved_lu, lu, 0, n * n)
+        drivers.copy(saved_row, row, 0, m)
+        drivers.copy(saved_raw, raw, 0, m * n)
         saved_counts = (counts[RESIDUALS], counts[BUILDS])
 
         scalars[0] = dt
@@ -668,26 +702,18 @@ def run(plan, work):
                 reason = ENTRY
         if failed:
             for span in drivers.passes(plan.values_count):
-                for index in drivers.span(plan.values_starts[span], plan.values_stops[span]):
-                    values[index] = keep_values[index]
+                drivers.copy(values, keep_values, plan.values_starts[span], plan.values_stops[span])
             for span in drivers.passes(plan.previous_count):
-                for index in drivers.span(plan.previous_starts[span], plan.previous_stops[span]):
-                    previous[index] = keep_previous[index]
+                drivers.copy(previous, keep_previous, plan.previous_starts[span], plan.previous_stops[span])
             for span in drivers.passes(plan.second_count):
-                for index in drivers.span(plan.second_starts[span], plan.second_stops[span]):
-                    second[index] = keep_second[index]
-            for index in drivers.passes(4):
-                model[index] = saved_model[index]
-            for i in drivers.passes(n):
-                piv[i] = saved_piv[i]
-                column[i] = saved_column[i]
-                for j in drivers.passes(n):
-                    matrix[i, j] = saved_matrix[i, j]
-                    lu[i, j] = saved_lu[i, j]
-            for i in drivers.passes(m):
-                row[i] = saved_row[i]
-                for j in drivers.passes(n):
-                    raw[i, j] = saved_raw[i, j]
+                drivers.copy(second, keep_second, plan.second_starts[span], plan.second_stops[span])
+            drivers.copy(model, saved_model, 0, 4)
+            drivers.copy(piv, saved_piv, 0, n)
+            drivers.copy(column, saved_column, 0, n)
+            drivers.copy(matrix, saved_matrix, 0, n * n)
+            drivers.copy(lu, saved_lu, 0, n * n)
+            drivers.copy(row, saved_row, 0, m)
+            drivers.copy(raw, saved_raw, 0, m * n)
             counts[RESIDUALS] = saved_counts[0]
             counts[BUILDS] = saved_counts[1]
             break
@@ -771,25 +797,17 @@ def run(plan, work):
     flags[RECOVERY] = recovery
     for index in drivers.passes(7):
         given[index] = flags[index]
-    for index in drivers.passes(4):
-        given_model[index] = model[index]
-    for i in drivers.passes(n):
-        for j in drivers.passes(n):
-            given_matrix[i, j] = matrix[i, j]
-            given_lu[i, j] = lu[i, j]
-    for i in drivers.passes(m):
-        for j in drivers.passes(n):
-            given_raw[i, j] = raw[i, j]
-    for j in drivers.passes(n):
-        given_piv[j] = piv[j]
-        given_column[j] = column[j]
-        given_prior[j] = prior[j]
-        given_last[j] = last[j]
-        given_oldest[j] = oldest[j]
-    for i in drivers.passes(m):
-        given_row[i] = row[i]
-    for index in drivers.passes(controls_count):
-        given_controls[index] = controls[index]
+    drivers.copy(given_model, model, 0, 4)
+    drivers.copy(given_matrix, matrix, 0, n * n)
+    drivers.copy(given_lu, lu, 0, n * n)
+    drivers.copy(given_raw, raw, 0, m * n)
+    drivers.copy(given_piv, piv, 0, n)
+    drivers.copy(given_column, column, 0, n)
+    drivers.copy(given_prior, prior, 0, n)
+    drivers.copy(given_last, last, 0, n)
+    drivers.copy(given_oldest, oldest, 0, n)
+    drivers.copy(given_row, row, 0, m)
+    drivers.copy(given_controls, controls, 0, controls_count)
     out = drivers.numbers(work, "outputs")
     out[0] = count
     out[1] = reason
@@ -808,13 +826,13 @@ def run(plan, work):
 
 def _held(p, x, r, base):
     """Consistency rows with the solved unknowns at ``x``; False when Python must evaluate the point."""
-    point = drivers.buffer("x", p.full)
+    point = drivers.buffer("x")
     for j in drivers.passes(p.full):
         point[j] = base[j]
     for k in drivers.passes(p.n):
         point[p.columns[k]] = x[k]
     status = drivers.call(p.plain)
-    out = drivers.buffer("held_out", p.m)
+    out = drivers.buffer("held_out")
     for i in drivers.passes(p.m):
         r[i] = out[i]
     # An unknown that keeps its value in this solve: its row says so; see ``carried``. The
@@ -964,7 +982,7 @@ def _solve(p, x, r, dt, t_new, rtol, first, check, fine, shorter, lower, upper, 
     r_probe = drivers.zeros(m)
     built = drivers.zeros(1)
     converged = False
-    asked = drivers.buffer("scalars", 2)
+    asked = drivers.buffer("scalars")
     asked[1] = 0.0
     failed = not _model(p, x, r, dt, t_new, False, shorter, lower, upper, mask, previous, base, model, matrix,
                         lu, piv, column, row, raw, jac, probe, r_probe, tally, built)
@@ -1151,9 +1169,9 @@ def attempt(plan, work):
     caller keeps the accepted point and puts it back.
     """
     n, m = plan.n, plan.m
-    values = drivers.buffer("values", plan.values_size)
-    previous = drivers.buffer("previous", plan.previous_size)
-    scalars = drivers.buffer("scalars", 1)
+    values = drivers.buffer("values")
+    previous = drivers.buffer("previous")
+    scalars = drivers.buffer("scalars")
     numbers = drivers.numbers(work, "trial")
     t_new = numbers[T_NEW]
     dt = numbers[T_DT]
@@ -1199,24 +1217,18 @@ def attempt(plan, work):
     given_piv = drivers.numbers(work, "piv")
     given_column = drivers.numbers(work, "column")
     given_row = drivers.numbers(work, "row")
-    for index in drivers.passes(4):
-        model[index] = given_model[index]
-    for i in drivers.passes(n):
-        piv[i] = given_piv[i]
-        column[i] = given_column[i]
-        for j in drivers.passes(n):
-            matrix[i, j] = given_matrix[i, j]
-            lu[i, j] = given_lu[i, j]
-    for i in drivers.passes(m):
-        row[i] = given_row[i]
-        for j in drivers.passes(n):
-            raw[i, j] = given_raw[i, j]
+    drivers.copy(model, given_model, 0, 4)
+    drivers.copy(piv, given_piv, 0, n)
+    drivers.copy(column, given_column, 0, n)
+    drivers.copy(matrix, given_matrix, 0, n * n)
+    drivers.copy(lu, given_lu, 0, n * n)
+    drivers.copy(row, given_row, 0, m)
+    drivers.copy(raw, given_raw, 0, m * n)
 
-    controls_count = len(plan.sampled)
-    controls = drivers.zeros(max(controls_count, 1))
-    current = drivers.zeros(max(controls_count, 1))
-    for index in drivers.passes(controls_count):
-        controls[index] = given_controls[index]
+    controls_count = plan.controls_count
+    controls = drivers.zeros(plan.controls_size)
+    current = drivers.zeros(plan.controls_size)
+    drivers.copy(controls, given_controls, 0, controls_count)
     x0 = drivers.zeros(n)
     guess = drivers.zeros(n)
     x = drivers.zeros(n)
@@ -1291,18 +1303,13 @@ def attempt(plan, work):
         x_out[j] = x[j]
     for i in drivers.passes(m):
         residual[i] = r[i]
-    for index in drivers.passes(4):
-        given_model[index] = model[index]
-    for i in drivers.passes(n):
-        given_piv[i] = piv[i]
-        given_column[i] = column[i]
-        for j in drivers.passes(n):
-            given_matrix[i, j] = matrix[i, j]
-            given_lu[i, j] = lu[i, j]
-    for i in drivers.passes(m):
-        given_row[i] = row[i]
-        for j in drivers.passes(n):
-            given_raw[i, j] = raw[i, j]
+    drivers.copy(given_model, model, 0, 4)
+    drivers.copy(given_piv, piv, 0, n)
+    drivers.copy(given_column, column, 0, n)
+    drivers.copy(given_matrix, matrix, 0, n * n)
+    drivers.copy(given_lu, lu, 0, n * n)
+    drivers.copy(given_row, row, 0, m)
+    drivers.copy(given_raw, raw, 0, m * n)
 
 
 def settle(plan, work):
@@ -1373,3 +1380,48 @@ def settle(plan, work):
     numbers[S_ERROR] = worst
     numbers[S_ITERATED] = iterated
     numbers[S_WHY] = tally[3]
+
+
+# ---- What the code is told of a model ---------------------------------------------------
+# The compiled functions of this file, in one program for every model.
+ENTRIES = ("run", "attempt", "settle")
+
+# What the code reads of a plan, each in a cell of the plan's own: a whole number ("i"), yes
+# or no ("b"), a number ("f"), or where a table of whole numbers starts ("t"; "tn" for one of
+# rows that are ``n`` long). A plan that has no use for a name leaves it out.
+FIELDS = (
+    ("n", "i"), ("m", "i"), ("full", "i"), ("clock", "i"), ("h", "i"), ("now", "i"), ("dt", "i"),
+    ("capacity", "i"), ("width", "i"), ("stop_count", "i"), ("start_count", "i"),
+    ("max_iterations", "i"), ("rebuild_cost", "f"), ("record_count", "i"), ("points_column", "i"),
+    ("controls_count", "i"), ("controls_size", "i"), ("integrated_count", "i"),
+    ("values_count", "i"), ("previous_count", "i"), ("second_count", "i"),
+    ("color_count", "i"), ("pair_count", "i"),
+    ("has_predict", "b"), ("has_derive", "b"), ("holds_step", "b"), ("held", "b"),
+    ("unknowns", "t"), ("control_offsets", "t"), ("sampled", "t"), ("records", "t"),
+    ("values_starts", "t"), ("values_stops", "t"), ("values_columns", "t"),
+    ("previous_starts", "t"), ("previous_stops", "t"), ("previous_columns", "t"),
+    ("second_starts", "t"), ("second_stops", "t"), ("second_columns", "t"),
+    ("integrated_rows", "t"), ("integrated_columns", "t"), ("integrated_previous", "t"),
+    ("columns", "t"), ("color_starts", "t"), ("color_columns", "t"),
+    ("pair_rows", "t"), ("pair_columns", "t"), ("pattern", "tn"),
+)
+# The plans a plan holds: for single steps, and for consistency solves.
+RECORDS = ("single", "settle")
+# The functions of a model that the code calls, by these names.
+CALLS = ("plain", "commands", "accept", "predict", "derive")
+# The arrays the code shares with Python, each with the field that is the length of its rows
+# where it has rows and columns.
+WORK = (
+    ("inputs", None), ("flags", None), ("stops", None), ("starts", None), ("lower", None), ("upper", None),
+    ("mask", None), ("model", None), ("matrix", "n"), ("lu", "n"), ("raw", "n"), ("piv", None),
+    ("column", None), ("row", None), ("prior", None), ("last", None), ("oldest", None), ("controls", None),
+    ("outputs", None), ("start", None), ("x", None), ("table", "width"), ("trial", None), ("guess", None),
+    ("residual", None), ("fine", None),
+    ("settle", None), ("base", None), ("settle_lower", None), ("settle_upper", None), ("settle_mask", None),
+    ("settle_row", None), ("settle_residual", None), ("settle_model", None), ("settle_matrix", "settle.n"),
+    ("settle_lu", "settle.n"), ("settle_piv", None), ("settle_column", None), ("settle_scale", None),
+    ("settle_raw", "settle.n"),
+)
+# Written once and called. The others are short, and are written where they are used.
+APART = (_residual, _matrix, _median, _build, _step, _eights, _sum, _square, _along, _broyden, _controls_changed,
+         _predict, _next_step, _scaled_norm, _finite, _held, _rows, _difference, _rescale, _model, _solve)

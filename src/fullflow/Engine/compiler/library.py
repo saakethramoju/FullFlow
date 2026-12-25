@@ -26,7 +26,8 @@ import warnings
 import numpy as np
 from llvmlite import ir
 
-from .emit import TWO_KINDS, D, DP, I1, I32, I64, Array, Scalar, Unsupported, kinds_of, of_two_kinds
+from .emit import (TWO_KINDS, D, DP, I1, I32, I64, Array, Record, Scalar, Table, Unsupported, kinds_of,
+                   of_two_kinds)
 from .context import _same, followed, one_of_many, pin, value_kind
 from .reader import (OPAQUE, LocalDict, LocalList, LocalOnce, LocalView, Unbound, _is_installed, change,
                      contains_runtime, runtime)
@@ -1619,6 +1620,8 @@ class Library:
 
     # ---- Attributes and methods of runtime values ----------------------------------
     def runtime_attribute(self, reader, owner, name):
+        if isinstance(owner, Record):
+            return reader.kernel.field(reader, owner, name)
         if isinstance(owner, Array):
             if name == "shape":
                 return owner.shape
@@ -1726,6 +1729,8 @@ class Library:
         code = reader.code
         if isinstance(owner, Unbound):
             raise Unsupported(f"name {owner.name} is {owner.reason}")
+        if isinstance(owner, Table):
+            return code.item(owner, index)
         if owner is np.r_ and contains_runtime(index):
             return self.concatenate_r(reader, index)
         if not runtime(owner):
@@ -1932,6 +1937,9 @@ class Library:
 
     def setitem(self, reader, owner, index, value):
         code = reader.code
+        if isinstance(owner, Table):
+            code.set_item(owner, index, value if isinstance(value, Scalar) else self.scalar_constant(reader, value))
+            return
         if isinstance(owner, (LocalList, LocalDict)) and not contains_runtime(index):
             change(owner)
             owner[index] = value

@@ -219,6 +219,12 @@ def _remember(key, code) -> None:
         del _recent[next(iter(_recent))]
 
 
+def triple():
+    """What LLVM calls the machine this runs on."""
+    _start()
+    return llvm.get_default_triple()
+
+
 def new_module(name):
     module = ir.Module(name)
     module.triple = llvm.get_default_triple()

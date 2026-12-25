@@ -525,8 +525,8 @@ def predict_instant(sequences, memory):
 # ---- Compiled step loops ------------------------------------------------------------
 # The reader compiles these; Python never calls them.
 
-def buffer(name, size):
-    """The first ``size`` numbers of the compiled program's buffer ``name``."""
+def buffer(name):
+    """The compiled program's buffer ``name``."""
     raise NotImplementedError("read by the compiler only")
 
 
@@ -542,6 +542,14 @@ def lu_factor(matrix, pivots):
 
 def lu_solve(factors, pivots, rhs):
     """LAPACK ``dgetrs`` in place on ``rhs`` with factors from ``lu_factor``."""
+    raise NotImplementedError("read by the compiler only")
+
+
+def copy(target, source, start, stop):
+    """The numbers of ``source`` from place ``start`` up to ``stop`` into the same places of ``target``.
+
+    Both are taken as one run of numbers, whatever rows and columns they have.
+    """
     raise NotImplementedError("read by the compiler only")
 
 

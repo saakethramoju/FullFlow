@@ -318,17 +318,17 @@ class Lane:
 
     def _build_stepper(self):
         """The whole step loop as compiled code, for square systems with dense matrices."""
+        from fullflow.Engine.compiler import kernel
         from fullflow.Engine.compiler.context import value_kind
-        from fullflow.Engine.compiler.program import CompileFailure
-        from fullflow.Engine.newton import DENSE_LIMIT
         from . import stepping
 
         compiled, layout = self.compiled, self.compiled.layout
         n, m = len(compiled.unknowns), compiled.rows
-        if n > STEPPER_LIMIT:
+        most = min(STEPPER_LIMIT, stepping.LARGEST)
+        if n > most:
             # Its matrices are dense. A larger system has its steps taken on the compiled rows
             # with matrices that keep only the entries a row can have.
-            raise _NoLane(f"more than {STEPPER_LIMIT} unknowns")
+            raise _NoLane(f"more than {most} unknowns")
         if n != m or n == 0:
             raise _NoLane("the step matrix is not square")
         reason = compiled.python_in_loop()
@@ -370,20 +370,11 @@ class Lane:
             setattr(work, name, value)
             layout.slot(work, name, *value_kind(value), buffer="work")
         compiled._allocate()
+        # What the step loop, which is one program for every model, is told of this one;
+        # ``stepping.FIELDS`` names what it reads.
         plan = stepping.Plan()
-        plan.n, plan.m, plan.lanes = n, m, compiled.lanes
-        plan.chunk_count = -(-n // compiled.lanes)
-        plan.values_size = layout.sizes["values"]
-        derivative = compiled.derivative if EXACT else None
-        plan.tangent_starts = np.array([start for start, _ in compiled.tangent_ranges], dtype=np.int64)
-        plan.tangent_stops = np.array([stop for _, stop in compiled.tangent_ranges], dtype=np.int64)
-        plan.tangent_count = len(compiled.tangent_ranges)
-        plan.previous_size = layout.sizes["previous"]
-        plan.second_size = layout.sizes["second"]
-        plan.exact = EXACT
-        plan.plain, plan.derivative = compiled.plain, derivative
-        plan.commands, plan.accept, plan.predict = self.commands, self.accept, self.predict
-        plan.derive, plan.has_derive = self.derive, self.derive is not None
+        plan.n, plan.m, plan.full = n, m, n
+        plan.has_derive = self.derive is not None
         plan.has_predict = self.predict is not None
         plan.clock = self.clock_slot.offset
         plan.h = self.h_slot.offset if self.h_slot is not None else -1
@@ -396,9 +387,10 @@ class Lane:
         plan.unknowns = np.array(self.unknown_slots, dtype=np.int64)
         plan.control_offsets = np.array([offset for _, _, offset in self.controls], dtype=np.int64)
         plan.sampled = tuple(flag == "sampled" for _, flag, _ in self.controls)
+        plan.controls_count, plan.controls_size = len(self.controls), controls
         plan.records = np.array(records, dtype=np.int64)
         plan.record_count = len(records)
-        plan.capacity, plan.columns = capacity, columns
+        plan.capacity, plan.width = capacity, columns
         plan.stop_count, plan.start_count = 4, 8
         plan.max_iterations = 12
         plan.rebuild_cost = float(compiled.jacobian_cost)
@@ -423,21 +415,15 @@ class Lane:
         plan.single = copy.copy(plan)
         plan.single.max_iterations = SINGLE_ITERATIONS
         plan.single.rebuild_cost = float(matrix_cost(compiled))
-        sizes = dict(layout.sizes)
-        kept = _plan_name(plan, [(name, layout.find(work, name)) for name in arrays])
-        stepper = compiled.entry(stepping.run, [plan, work], kept("run"))
-        attempt = settler = None
-        try:
-            attempt = compiled.entry(stepping.attempt, [plan, work], kept("attempt"))
-            if settle is not None:
-                settler = compiled.entry(stepping.settle, [plan, work], kept("settle"))
-        except CompileFailure as failure:
-            self.attempt_reason = str(failure)
-        if dict(layout.sizes) != sizes:
-            raise _NoLane("the step loop added slots after the buffers were sized")
-        self.plan, self.work, self.stepper = plan, work, stepper
-        self.attempt, self.settler = attempt, settler
         self.work_slots = {name: layout.find(work, name) for name in arrays}
+        cells, room = kernel.fill(plan, {name: slot.offset for name, slot in self.work_slots.items()})
+        given = {kernel.PLAN: cells, kernel.SCRATCH: np.zeros(max(room, 1))}
+        callees = {"plain": compiled.plain, "commands": self.commands, "accept": self.accept,
+                   "predict": self.predict, "derive": self.derive}
+        self.plan, self.work = plan, work
+        self.stepper = compiled.step_code("run", callees, given)
+        self.attempt = compiled.step_code("attempt", callees, given)
+        self.settler = compiled.step_code("settle", callees, given) if settle is not None else None
 
     def _integrated_rows(self):
         """(rows, unknowns, previous slots) of integrated States that are their own unknowns, or None.

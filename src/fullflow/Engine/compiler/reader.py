@@ -30,11 +30,13 @@ import weakref
 
 import numpy as np
 
-from .emit import TWO_KINDS, Array, Scalar, Unsupported, kinds_of, of_two_kinds
+from .emit import TWO_KINDS, Array, Callee, Record, Scalar, Table, Unsupported, kinds_of, of_two_kinds
+
+_RUNTIME = (Scalar, Array, Table, Record, Callee)
 
 
 def runtime(value):
-    return isinstance(value, (Scalar, Array))
+    return isinstance(value, _RUNTIME)
 
 
 def python_method(value, name):
@@ -719,6 +721,9 @@ class Reader:
         self.python_branches = None
         # Boolean masks of the masked assignment being read.
         self.masks = ()
+        # Set while the step code is read for every model: it makes functions of their own of
+        # the ones that code names; see ``kernel``.
+        self.kernel = None
 
     # ---- Calls ---------------------------------------------------------------------
     def call(self, function, args, kwargs=None):
@@ -765,6 +770,12 @@ class Reader:
         raise Unsupported(f"call of {getattr(function, '__name__', function)!r}")
 
     def inline(self, function, args, kwargs):
+        if self.kernel is not None and self.kernel.takes(function):
+            return self.kernel.call(self, function, args, kwargs)
+        return self.read(function, args, kwargs)
+
+    def read(self, function, args, kwargs):
+        """What ``function`` gives for these values, with its code written where the reader is."""
         if self.depth > 400:
             raise Unsupported("recursion")
         made = self.library.made_formula(self, function, args, kwargs)

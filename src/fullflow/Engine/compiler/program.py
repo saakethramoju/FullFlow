@@ -28,7 +28,7 @@ from .context import (_MISSING, Context, ItemKinds, Layout, NumberKind, Own, Tab
 from .emit import DP, I32, I64, Array, Emitter, Scalar, Unsupported, scrap
 from .library import Library
 from .reader import Reader, _regions, describe
-from . import dependence, drivers, outside
+from . import dependence, drivers, kernel, outside
 
 # Directions differentiated together in one call.
 LANES = 8
@@ -75,7 +75,9 @@ _SMALL_GUARD = 32
 _PROGRAM = (types.FunctionType, types.BuiltinFunctionType, types.MethodType, types.ModuleType, types.CodeType)
 
 _BUFFERS = ("values", "values_t", "previous", "second", "x", "x_t", "out", "out_t", "scalars",
-            "held_out", "keep_values", "keep_previous", "keep_second", "work")
+            "held_out", "keep_values", "keep_previous", "keep_second", "work", kernel.PLAN, kernel.SCRATCH)
+# The last two are read by the step loop alone, which is one program for every model; see ``kernel``.
+_OWN_BUFFERS = len(_BUFFERS) - 2
 
 
 # Why a Lookup runs in Python as a step of its own, where the code would call its function only when it reads the result.
@@ -218,6 +220,8 @@ class Function:
         self.ready = None
         self.call = library.function(name, ctypes.c_int32, ctypes.c_void_p)
         self.keep = keep
+        # For a function of the step loop: the buffers it reads what it is told of the model from.
+        self.given = None
         # What the code calls by name and where each is, and whether it calls back into Python:
         # what a thorough build of quick code is linked with.
         self.links = dict(links or {})
@@ -254,11 +258,18 @@ class Function:
         self.library.set_pointer(f"table_{place}", address)
 
 
+# What stands for the step loop's two buffers in a program that does not use the loop.
+_NO_PLAN = np.zeros(1, dtype=np.int64)
+_NO_SCRATCH = np.zeros(1)
+
+
 class CompiledTransient:
     """Residual rows of an implicit step, or of a steady solve, and their derivatives, as machine code."""
 
     # Network snapshots need not look inside.
     _holds_no_states = True
+    # The buffers of the step loop as the user of the loop that ran last made them: name -> array.
+    _loop_buffers = None
 
     def __init__(self, cache, program, reorder=False, fold_numbers=False, kept=True):
         """``reorder`` stops with ``ScheduleMissed`` as soon as the steps show a better order.
@@ -530,7 +541,7 @@ class CompiledTransient:
         code = Emitter(function, width)
         b = code.builder
         pointers = {}
-        for index, name in enumerate(_BUFFERS):
+        for index, name in enumerate(_BUFFERS[:_OWN_BUFFERS]):
             with b.goto_block(code.entry):
                 pointers[name] = b.load(b.gep(function.args[0], [I64(index)]))
         tangents = width > 0
@@ -933,6 +944,8 @@ class CompiledTransient:
         raise error
 
     def _timed_call(self, function):
+        if function.given is not None and function.given is not self._loop_buffers:
+            self._give(function.given)
         if self.quick:
             # Timed, to know when a thorough build would pay; see ``ran``.
             began = time.perf_counter()
@@ -1457,10 +1470,56 @@ class CompiledTransient:
         if old is not None:
             # Slots added later go at the end; what the buffers held stays in place.
             for name, data in old.items():
-                self.buffers[name][:len(data)] = data
+                if name in self.buffers:
+                    self.buffers[name][:len(data)] = data
+        # What the step loop is told of this model, and the room for its own arrays: made by
+        # whoever uses the loop, and none of the layout's.
+        given = self._loop_buffers or {}
+        self.buffers[kernel.PLAN] = given.get(kernel.PLAN, _NO_PLAN)
+        self.buffers[kernel.SCRATCH] = given.get(kernel.SCRATCH, _NO_SCRATCH)
         self.pointers = (ctypes.c_void_p * len(_BUFFERS))(
             *(self.buffers[name].ctypes.data for name in _BUFFERS))
         self.address = ctypes.addressof(self.pointers)
+
+    def _give(self, given):
+        """Point the step loop's buffers at ``given``, which one user of the loop made for itself."""
+        self._loop_buffers = given
+        for name, array in given.items():
+            self.buffers[name] = array
+            self.pointers[_BUFFERS.index(name)] = array.ctypes.data
+
+    def step_code(self, name, callees, given):
+        """The step loop's function ``name`` for this program's buffers; see ``kernel``.
+
+        ``callees`` are the compiled functions of this program that the loop calls,
+        by the names it has for them; None for one this model has no use for.
+        ``given`` holds the loop's two buffers as its user filled them: a program
+        can have several users, each with a plan of its own.
+        """
+        from .library import _lapack
+
+        for again in (True, False):
+            text, links, _ = kernel.program()
+            try:
+                library_code = jit.Library(text, quick=True)
+                break
+            except RuntimeError:
+                # LLVM as it is here does not take the text that comes with the package: it is
+                # read here, which gives the text this LLVM writes.
+                if not again:
+                    raise
+                kernel.refuse()
+        addresses = {}
+        for link in links:
+            if link.startswith("lapack_"):
+                addresses[link] = _lapack(link[len("lapack_"):])
+            else:
+                callee = callees.get(link)
+                addresses[link] = 0 if callee is None else ctypes.cast(callee.call, ctypes.c_void_p).value
+        self._link(library_code, (), addresses, False)
+        function = self._made(Function(library_code, name, (), addresses, kind="loop"))
+        function.given = given
+        return function
 
     # ---- Python steps ---------------------------------------------------------------------
     def _run_python_step(self, index, address):

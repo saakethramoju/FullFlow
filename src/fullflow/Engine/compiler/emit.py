@@ -98,6 +98,54 @@ class Array:
         return f"Array({self.dtype}, {self.shape})"
 
 
+class Table:
+    """Numbers at a place, and of a length, that are known only when the code runs.
+
+    ``pointer`` is where they lie. ``columns`` is the length of a row, as a 64-bit value, for
+    numbers that are found by row and column, and None for a plain run of them. ``dtype`` is
+    'f' for doubles and 'i' for whole numbers held in 64 bits. No index is checked: only the
+    solver's own step code reads such tables, by the lengths it is told. See ``kernel``.
+    """
+
+    __slots__ = ("dtype", "pointer", "columns")
+
+    def __init__(self, dtype, pointer, columns=None):
+        self.dtype = dtype
+        self.pointer = pointer
+        self.columns = columns
+
+    def __repr__(self):
+        return f"Table({self.dtype}{', by rows' if self.columns is not None else ''})"
+
+
+class Record:
+    """What code that knows no model is told of one when it runs: numbers and tables, by name.
+
+    ``base`` is where its cells start among those the code is given, a number or a 64-bit
+    value. ``found`` holds what was read of it so far, and ``fields`` says what lies where.
+    """
+
+    __slots__ = ("fields", "base", "found", "owner")
+
+    def __init__(self, fields, base, owner=None):
+        self.fields = fields
+        self.base = base
+        self.found = {}
+        self.owner = owner
+
+    def __repr__(self):
+        return "Record()"
+
+
+class Callee:
+    """Another compiled function that the code calls by ``name``, wherever it lies when the code runs."""
+
+    __slots__ = ("name",)
+
+    def __init__(self, name):
+        self.name = name
+
+
 _ORDER = {"eq": operator.eq, "ne": operator.ne, "lt": operator.lt, "le": operator.le,
           "gt": operator.gt, "ge": operator.ge}
 _SIGNS = {"==": "eq", "!=": "ne", "<": "lt", "<=": "le", ">": "gt", ">=": "ge"}
@@ -310,6 +358,9 @@ class Emitter:
         self._constants = {}
         self.scratch = scratch
         self._loop_types = {}
+        # Set for the solver's own step code, whose whole numbers are counts and places in its
+        # own tables: far from what 64 bits hold, so their sums and products are not looked at.
+        self.small = False
 
     # ---- Blocks and storage -------------------------------------------------
     def block(self, name=""):
@@ -368,6 +419,17 @@ class Emitter:
 
     def fail_now(self, kind="error"):
         self.fail(I1(1), kind)
+
+    def fail_with(self, status):
+        """Leave with ``status``, a 32-bit value, unless it is zero: what a function that was called stopped with."""
+        go = self.block("fail")
+        stay = self.block("ok")
+        self.dominated_by(stay, self.builder.block)
+        self.builder.cbranch(self.builder.icmp_signed("!=", status, I32(0)), go, stay)
+        with self.builder.goto_block(go):
+            self.builder.store(status, self.error_status)
+            self.builder.branch(self.error_block)
+        self.builder.position_at_end(stay)
 
     # ---- Dominance ----------------------------------------------------------
     # Each block records the block that dominates it, with jumps of 1, 2, 4, ...
@@ -575,6 +637,8 @@ class Emitter:
                 return I64(exact)
             self.fail_now("python")
             return I64(0)
+        if self.small:
+            return getattr(b, name)(x, y)
         found = getattr(b, f"s{name}_with_overflow")(x, y)
         self.fail(b.extract_value(found, 1), "python")
         return b.extract_value(found, 0)
@@ -1034,6 +1098,40 @@ class Emitter:
         b.store(value, self.element_pointer(array.pointer, index))
         if self.width and array.tangent is not None:
             self.store_tangent(array.tangent, index, self.tangent(self.as_float(scalar)) if array.dtype == "f" else None)
+
+    def _place(self, table, index):
+        """Where item ``index`` of a ``Table`` lies: a whole number, or (row, column)."""
+        b = self.builder
+
+        def whole(item):
+            if isinstance(item, Scalar):
+                return self.as_int(item).value
+            return I64(operator.index(item))
+
+        if isinstance(index, tuple):
+            if len(index) != 2 or table.columns is None:
+                raise Unsupported("a table of the step code is read by one index, or by row and column")
+            row, column = whole(index[0]), whole(index[1])
+            return b.gep(table.pointer, [b.add(b.mul(row, table.columns), column)])
+        if table.columns is not None:
+            raise Unsupported("a table of rows and columns read by one index")
+        return b.gep(table.pointer, [whole(index)])
+
+    def item(self, table, index):
+        """Item ``index`` of a ``Table`` as a Scalar, as an array of NumPy gives its numbers."""
+        value = self.builder.load(self._place(table, index))
+        return Scalar(table.dtype, value, None, numpy=True)
+
+    def set_item(self, table, index, scalar):
+        if table.dtype != "f":
+            raise Unsupported("storing into a table of whole numbers")
+        self.builder.store(self.as_float(scalar).value, self._place(table, index))
+
+    def clear(self, pointer, count):
+        """Zeros in ``count`` doubles from ``pointer``; ``count`` is a 64-bit value."""
+        b = self.builder
+        function = self.intrinsic("llvm.memset", [I8.as_pointer(), I64])
+        b.call(function, [b.bitcast(pointer, I8.as_pointer()), I8(0), b.mul(count, I64(8)), I1(0)])
 
     def new_array(self, dtype, shape, tangent=True):
         size = math.prod(shape) if shape else 1
