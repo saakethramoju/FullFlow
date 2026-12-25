@@ -228,6 +228,8 @@ Two things compiled code does not do as Python does:
 
 Each timestep is solved by Newton's method with Broyden updates. The Jacobian is built by finite differences of the compiled equations. The matrix is reused across steps, adjusted when `dt` changes, and rebuilt when convergence slows. A step that this cannot close is handed to the general solver below, which uses the same acceptance test.
 
+The loop that takes the steps is the same program for every model. It comes with FullFlow already read, so a model waits only for its own equations to be read. The program's machine code is made once in a folder, in a few hundredths of a second, and every model that is solved there afterwards loads it.
+
 #### The cache folder
 
 Compiling takes from a fraction of a second to a few seconds. The result is kept so that the next run of the same model loads it instead. Everything is in one folder, `fullflow_cache`, in the directory Python was started from. A note inside says what it is, and the folder keeps itself out of Git. A file in it that is cut short, changed, or left under another file's name by a sync or a restore, is compiled again.
@@ -484,6 +486,7 @@ Use `exceptions=[...]` to retain genuine transient integration for selected comp
 - `../Engine/`: evaluation order, Newton solver and Jacobians
 - `../Engine/compiler/`: reads component code and makes machine code; `cache.py` keeps it between runs
 - `transient/stepping.py`, `lane.py`, `switching.py`: the compiled step loop, and the steps with switches, samples and commands
+- `../Engine/compiler/kernel.py`, `transient/stepping.code`: the step loop as one program for every model, and that program as it comes with FullFlow
 - `rates.py`: `.derivative` operator, probes and event restarts
 - `transient/results.py`: transient results and history
 - `state_copy.py`: restorable State snapshots

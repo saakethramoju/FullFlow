@@ -45,6 +45,7 @@ FullFlow builds networks of components that share states, then solves them stead
 ~/work/bin/python context/benchmarks/measure.py new.npz             # this checkout
 ~/work/bin/python context/benchmarks/measure.py --compare reference.npz new.npz
 ~/work/bin/python context/benchmarks/measure.py --scripts             # whole scripts, start to finish
+~/work/bin/python -c "from fullflow.Engine.compiler import kernel; kernel.write()"   # after a change to stepping.py or Engine/compiler
 ```
 
 `~/work` runs this checkout and `~/reference` runs FullFlow 5.0.1. If they are missing, use the Python that is here and run 5.0.1 from `main`, as `CHECKS.md` shows.

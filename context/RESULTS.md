@@ -896,9 +896,65 @@ Where a small model's first build goes now, 0.20 s for `33predator_prey`:
 
 The parts add up to more than the whole, since LLVM and the text are also inside the entries. On later runs the two loops are loaded without being read, and the first solve takes 0.07 s.
 
+### One step program for every model
+
+The loop of plain steps, the single steps and the consistency solve are the same work whatever the model. They were read and compiled for each model all the same, because a model's plan, 65 numbers and tables, was written into their code as constants: 0.17 to 0.26 s, three quarters of a small model's first build.
+
+They are one program now (`Engine/compiler/kernel.py`). It is read once, with nothing known of any model: what the loop has to know, how many unknowns there are and where each number lies, it reads from cells when it runs, a model's rows and its other functions are called by name, and the loop's own arrays have places in a buffer whose size is worked out for the model. Its helpers are functions of their own, called and not written into each caller, so the three entries are 7,400 lines of program text where each of them had 7,000. The text comes with the package (`Solvers/transient/stepping.code`, 45 kB), and is used while the files it was read from are as they were. A model then needs none of it read: its cells are filled, and the program is pointed at its functions. LLVM makes the program's machine code once in a folder, in 0.025 s, and every later model there loads it.
+
+First solve of a script on its first run ever, where code is made in it. Python 3.14, the median of three, the code before and the code now in turn, each in a folder that holds nothing:
+
+| First solve, first run ever | Before | Now | Now, in a folder where any model was solved before |
+| --- | --- | --- | --- |
+| `33predator_prey` | 0.247 s | 0.108 s | 0.083 s |
+| `31cruise_control` | 0.272 s | 0.129 s | |
+| `18relief_valve` | 0.343 s | 0.136 s | 0.112 s |
+| `21gas_turbine` | 0.318 s | 0.178 s | |
+| `32stock_market` | 0.313 s | 0.163 s | |
+| `16piston_cylinder` | 0.445 s | 0.226 s | |
+| `vehicle.py`, `initialize()` and `solve()` | 1.08 s | 0.81 s | |
+| A private vehicle model, `initialize()` and its flight | 1.0 | 0.88 of the time | |
+
+The target of the list was 0.1 s or less for a small model. It is met where the folder holds the program's machine code, which the first compiled solve in a folder leaves there, and missed by 0.008 s in a folder that holds nothing. Where the 0.108 s of `33predator_prey` go: LLVM for the step program 0.025 s; importing the compiler and LLVM 0.018 s; reading the model's rows 0.016 s; its seven small entries 0.011 s to read and 0.010 s for LLVM, a millisecond of that for each being what LLVM takes for any program however small; LLVM for the rows 0.005 s; the 6,000 steps 0.008 s; three steps in Python before the code is made 0.003 s.
+
+All the examples' first solves, one run each in the same hour, with the examples in their folders as they come (the first script of a folder that is compiled makes the program's machine code, the others load it): the sum went from 51.8 s to 47.3 s. Of the first solves that are compiled on a first run ever, thirteen took 0.87 to 0.27 of the time; `16piston_cylinder`, at 0.27, had gone the slower of its two ways before. `19combustion_nozzle`, `2node_inertia`, `testing/1test_data_anchoring` and `vehicle.py` took 0.94 to 1.02 of it in that pass. The solves that stay in Python took what they took, the largest difference being 9% of 0.10 s. `vehicle.py` and `16piston_cylinder` go one of two ways on a first run ever, as before; see "When code is made".
+
+Later runs take what they took: the three loops were loaded without being read there already. For a private vehicle model, `initialize()` and the first solve of a later run are each within 2% of what they were, four runs in turn.
+
+Repeats on the faster code are the same but for the smallest models: `33predator_prey` 4.83 ms before and 5.15 ms now for its 6,000 steps (the least of 40 repeats, three times in turn), and, as the reviewer measured, a model of one equation 0.80 and 0.88 ms for 2,000 steps. From about nine unknowns up the two are equal. The faster code of the step program is made once for all models, so it cannot be made around one model's numbers, as each model's own loop was.
+
+How it was checked:
+
+- Every example of every group and `vehicle.py`, with code made at the first solve and built thoroughly, on the code before and the code now: every saved number the same to the last bit. In the examples' first runs as a user makes them, 38 of 39 are the same to the last bit; `vehicle.py` took the other of its two ways in that pass (7e-8).
+- A chain of 5, 60, 70, 100, 130, 170 and 200 coupled cells: the same to the last bit. The update of the step matrix adds products of arrays, and compiled code adds them in NumPy's order, which is another above 64 and above 128 numbers; the one program does so for whatever number it is given (`stepping._sum`).
+- A private vehicle model: its flight with located switches, three runs each: every saved series the same to the last bit, with the same counts of steps and evaluations.
+- `30monte_carlo` gives the same file where every worker makes its code at its first solve. Left to themselves the workers decide by measured times, and two samples of twelve came out 1.5e-8 apart in one pair of runs, as two runs of one code can.
+- `tests/test_kernel.py` (27): the program that is kept is the one reading gives; a program of other files, of other bytes, or with other shapes of its arrays is not taken; no model waits for the step code to be read; without the kept program the code is read once and kept in the folder; text that LLVM does not take is read instead; two models in one process each call their own rows, on first builds and on the faster code; two step loops of one model each read their own plan; what the cells hold; long sums in NumPy's order; models of 3, 70 and 140 unknowns against backward Euler worked out with NumPy.
+
+One reviewer who did not write it looked for wrong numbers with some forty scripts. None came from the step program: models of 1 to 200 unknowns, three histories and `accuracy`, Sequences of every kind, a component in Python, studies, copies, forks, a damaged or missing kept program, a folder that may not be written. What the review found, and what is so now:
+
+| Found | Before the review | Now |
+| --- | --- | --- |
+| The name a program's code is kept under was remembered for the next call, in one place for the thread of the script and the thread that makes the faster code | where the two named programs at the same moment, one could be given the other's name: forced, a small program was given the step program's name and the process ended; unforced, a wrong name in three of five runs of models of 120 to 210 unknowns made one after another, with no wrong code loaded | each call keeps to the names of its own text; a test names two programs at once |
+| The expected time of a build, lowered to what a build takes now | `testing/3sequences_and_commands` made code for a run that its Sequence ends early: 0.32 s where it took 0.13 s. `13heat_exchanger`, with 878 States and attributes and given a longer run, stayed in Python where it had been compiled: 1.64 s where it took 0.97 s | the expected time is what it was. What a build takes goes by more than the count of States (0.3 s for a model with 21 of them and many Sequences), so a better forecast is left to the item of the list that takes the choice off the clock |
+| A change of four bytes in the head of the kept program, where it says how long the loop's own arrays are | taken, and two arrays lay in the same place: values off by 2.3e-9 | the head says a digest of everything the file holds |
+
+The review also showed that the code before was the one at fault where two functions asked for the faster code of one program: both were given one loaded program, which is pointed at what one of them calls. With builds forced at once it gave other numbers after the swap and once ended with a corrupted heap. With one step program for every model that would have let two models call each other's rows; each function that asks now gets code of its own, loaded from what the one build left (`background._finish`).
+
+Tried, and not kept:
+
+- **Making the step program's machine code on a thread while the model is read.** LLVM lets one thread in at a time, and reading a model asks LLVM for small things too, so the script's thread waited for the other. 0 to 5 ms of 25 were gained, for a thread at every first solve in an empty folder.
+- **A lower expected time of a build**; see the table above.
+
+Not done:
+
+- The small entries of a model as one program. Each is a program of its own, and LLVM takes a millisecond for any program: 7 to 10 ms of a small model's first solve. An entry that has nothing to do, as the one for commands in a model without a Sequence, is made all the same.
+- The faster code of the step program made around one model's numbers, for a study of a very small model: its cells given to LLVM as constants would give back the 3 to 11%.
+- Three functions of the loop, each with a loaded program of its own: 1.3 MB for each live small model where it was 0.7 MB.
+
 ### What is not done, and what it would give
 
-- **One step loop for all models.** The two loops are the same logic for every model, and are 70% of a small model's build. They are compiled for each model because the plan of a model, 65 numbers and tables, is written into their code as constants, and because the compiler makes arrays of a size it knows while it reads. One program for all models needs the plan's numbers and tables in memory that the code reads when it runs, and arrays whose size is read then. A small model's first solve would be about 0.05 s on the first run ever. This rewrites the 1,200 lines of the step loop and the 1,700 that prepare its plan, and was not started.
+- **One step loop for all models:** done; see above.
 - **The loop of special steps made when one is needed.** A first solve with no switch in it would save the 30% above. The loop is used at the start of every later solve, so it would be made then.
 - **The private model read once:** done. Seven of the nine reads and writes that the trace of one evaluation missed were those of Sequences, whose inputs and command targets are known without any evaluation. With them in the order from the start the model is read once on a first run ever, and its first solve there takes 0.91 of the time: 29x of 5.0.1 where it was 26x.
 - **A leaner writer of program text:** as before, not done. A whole model kept between runs is done; see change 11 above.

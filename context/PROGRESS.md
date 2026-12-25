@@ -14,6 +14,10 @@ Keep an entry to five lines or fewer: what changed, what it gained, the tests, a
 - **29. Components that give wrong numbers.** Everything in `COMPONENTS.md`: `Bartz`, the four pipe correlations below turbulent flow, `DittusBoelter`, `CavitatingVenturi`, `Miropolskii`, `VerticalPlateConvection` and `HorizontalPlateConvection` in place of the two that are gone, flow that goes back in `CompressibleOrifice` and `FlowTube`, no flow in the turbine, the pumps and `SpecificImpulse`, the message of `IsentropicDiffuser`, `stefan_boltzmann_constant`, and the import of the performance components. Every number of its tables is a test, in Python and on compiled code (`tests/test_components.py`). New inputs are at the end of each signature. Of the 19 examples that use these components 14 give the numbers they gave; "Components" in `RESULTS.md` has the other five.
 - **30. The version is 6.0.0**, in `pyproject.toml`, `__init__.py` and `uv.lock`, and the changelog begins with what a model from 5.0.1 has to change.
 
+- **5. One step loop for all models.** The loop that takes steps is one program for every model (`Engine/compiler/kernel.py`), read once and kept with the package (`Solvers/transient/stepping.code`): what it has to know of a model it reads from cells that are filled for the model, and it calls the model's functions by name. The first solve ever of `33predator_prey` takes 0.108 s where it took 0.247 s, and 0.083 s in a folder where any model was solved before; five more small examples take 0.56 to 0.40 of the time, `vehicle.py` 0.81 s where it took 1.08 s, the private flight 0.88 of the time. Later runs and repeats are as they were, but for repeats of the smallest models, which are 3 to 11% slower. Every example, a chain of up to 200 cells and the private flight give the numbers they gave, to the last bit. **"Done when" asks for 0.1 s: that is met where the folder holds the program's machine code, and missed by 0.008 s in an empty folder**, where LLVM makes that code once, in 0.025 s. After a change to `stepping.py` or `Engine/compiler` the program is written out again (`CHECKS.md`). `tests/test_kernel.py`; "One step program for every model" in `RESULTS.md`.
+
+Checked at the end, once, for item 5: 1,860 quick tests on Python 3.14 on Linux, 700 of them with `llvmlite` out of reach and the rest skipped there; 78 slow tests, 8 skipped; every example before and after, with code made at the first solve and as a first run; the private flight, three runs before and after; a chain of 5 to 200 cells; the tests of the step loop, the cache and the builds on Python 3.11 with llvmlite 0.44, 0.45 and 0.46, which take the program as llvmlite 0.50 wrote it; one reviewer. Not run here: Windows, an Apple silicon Mac, and the four other private models.
+
 Checked at the end, once, for the four together: 1,753 quick tests on Python 3.14 on Linux, 649 of them with `llvmlite` out of reach and the rest skipped there; 78 slow tests, 8 skipped; every example on both trees, as a first run and on the faster code; one private flight and a study of 12; one reviewer. Not run here: Python 3.11, Windows, an Apple silicon Mac, and the four other private models.
 
 Checked at the end, once, for items 1, 29 and 30 together: 1,833 quick tests on Python 3.14 on Linux, 700 of them with `llvmlite` out of reach and the rest skipped there; 78 slow tests, 8 skipped; every example before and after; a private flight without `accuracy` and with it, and a study of 12; 492 random models against SciPy; one reviewer, of item 1. Not run here: Python 3.11, Windows, an Apple silicon Mac, and the four other private models.
@@ -23,6 +27,15 @@ Checked at the end, once, for items 1, 29 and 30 together: 1,833 quick tests on 
 Nothing.
 
 ## Open
+
+Open from item 5, and from its one reviewer:
+
+- The time a build is expected to take is left at 0.22 s and 0.0006 s for each State and attribute, though a small model's build takes 0.08 to 0.18 s now. Lowered, it made two first solves slower: a build takes 0.3 s for a model with 21 such items and many Sequences, and a run that a Sequence ends early does not pay for it. Solves of 0.2 to 0.7 s that would gain from code on a first run ever (`12heat_transfer`, `17balloon`, `7pump_transient`) so stay in Python until a later run. With item 11.
+- A model's small entries are each a program of their own, and LLVM takes a millisecond for any program: 7 to 10 ms of a small model's first solve. The entry for commands is made also for a model without a Sequence. All of them in one program would bring an empty folder under the 0.1 s.
+- Repeats of the smallest models are 3 to 11% slower on the faster code, which is made once for all models and not around one model's numbers. The cells of a model given to LLVM as constants would give that back, at a build for each model. With item 10.
+- A live small model holds 1.3 MB of loaded code where it held 0.7 MB: each of the loop's three functions has the whole program loaded.
+- On both the code before and the code now, a dense model of more than 200 unknowns can end the process inside SciPy's `splu`: it is handed matrices that are exactly singular (4 of 23 runs before, 12 of 30 now, of a model of 215 unknowns; SciPy alone, given one of those matrices, prints "DGEMV parameter number 2 had an illegal value"). The reviewer's scripts are with the owner.
+- A solved network cannot be pickled, on either code; `copy.deepcopy` works.
 
 Open from the reviewer of what was left of item 1. Both were there before it:
 
@@ -62,6 +75,8 @@ The owner asked that `.derivative` be made sure of in general. Open from the sev
 
 ## Tried, and not kept
 
+- **The step program's machine code made on a thread while a model is read.** LLVM lets one thread in at a time, and reading asks it for small things too: the script's thread waited, and 0 to 5 ms of 25 were gained.
+- **A lower expected time of a build, to go with the shorter builds.** See the first entry under "Open".
 - **Holding the rates** at their stored values over a short step. It solves the step, but a quantity whose own equation is written with its rate does not move at all over such a step.
 - **Rates over a probe step for every short step.** Smooth where the rates feed back, but where they do not, the rate at the kept time lags a change within the step: 3.2959 where backward differences give the right 3.3032, in the small model of `RESULTS.md`.
 - **Choosing between the two solutions by how far the rates jump.** The rates of quantities that hardly change are all noise over a short step, so nearly every short step was flagged.

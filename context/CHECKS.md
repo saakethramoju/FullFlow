@@ -67,6 +67,16 @@ Use the branch the prompt names, and check it is the one checked out, because a 
 
 Compare every track with 5.0.1 for the plain run, a long run, and the variations the prompt lists. Keep its name, code, data and results out of this repository. If it shows a slow pattern that `vehicle.py` lacks, add a made-up version there.
 
+## After a Change to the Step Code or the Compiler
+
+The step loop is one program for every model, kept with the package as it was read: `src/fullflow/Solvers/transient/stepping.code`. It is used only while `stepping.py` and the files of `Engine/compiler` are the ones it was read from. After a change to any of them, write it out again, and commit it with the change:
+
+```bash
+~/work/bin/python -c "from fullflow.Engine.compiler import kernel; kernel.write()"
+```
+
+`tests/test_kernel.py` fails until that is done. Without it nothing is wrong, but every first solve reads the step code, a tenth of a second, and timings are of no use.
+
 ## What to test
 
 **Accuracy**

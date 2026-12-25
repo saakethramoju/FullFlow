@@ -11,7 +11,7 @@ Wrong numbers come before speed. Finish these before any other item, in this ord
 2. **Item 29.** Components that give wrong numbers, and the new natural convection components. See [COMPONENTS.md](COMPONENTS.md).
 3. **Item 30.** Make the version 6.0.0. See "The Version" in [TODO.md](TODO.md).
 
-All three are done, and so are items 2 to 4. The owner starts item 5 in a new session.
+All three are done, and so are items 2 to 5. The owner starts item 6 in a new session.
 
 
 ## How to Work
@@ -61,7 +61,7 @@ The computer this is done on has no internet. Everything that was needed so far 
 | 3 | Overflow warnings from empty columns | | No warning from either line, and the same results to the last digit | done |
 | 4 | Remove the built-in `Actuator` | | Both examples give the results they gave before | done |
 | | **First solves** | | | |
-| 5 | One step loop for all models, instead of one compiled for each. See "What is not done, and what it would give" in `RESULTS.md` | core | The first solve ever of a small model takes 0.1 s or less where its code is made, and `vehicle.py` is no slower | |
+| 5 | One step loop for all models, instead of one compiled for each. See "What is not done, and what it would give" in `RESULTS.md` | core | The first solve ever of a small model takes 0.1 s or less where its code is made, and `vehicle.py` is no slower | done, but for 0.008 s in an empty folder: see `PROGRESS.md` |
 | 6 | Reuse code for components of the same class | core | The first solve of 15 equal bodies waits no more than twice as long for its code as that of one | |
 | | **Repeated solves** | | | |
 | 31 | An expression that chooses between two texts keeps the solve in Python. See "Choose Between Two Texts" in `TODO.md` | core | The rod in `TODO.md` takes no longer than with a choice between two numbers, and gives the same result | |
