@@ -52,7 +52,7 @@ class RowSegments:
                 state = float(item.state.value)
                 previous = float(item.state.previous)
                 flux = dt * derivative
-                scale = max(abs(state), abs(previous), abs(flux), 1.0)
+                scale = max(min(abs(state), abs(previous) + abs(flux)), abs(previous), abs(flux), 1.0)
                 append(((state - previous - flux) / scale) / dt)
         elif kind == "component":
             for _, residual in cache._component_balance_equations(owner, _balance_entries):
