@@ -1,5 +1,7 @@
 # Checks
 
+This is everything that is worth checking. For one item, check what it touches. All of it is for the final checks in [NEXT_STEPS.md](NEXT_STEPS.md).
+
 ## Environments
 
 ```bash
@@ -85,7 +87,7 @@ Compare every track with 5.0.1 for the plain run, a long run, and the variations
 - A Map whose group changes between solves: same numbers as a map made for that group, and no code made again
 - A plain number, a table and a kept tuple of tables of a component, changed before each solve: the numbers Python gives, code made once more at the first change and never again, and not at all at a later run of the script (`tests/test_changing.py`)
 - Code that exists for a model is given again when it is asked for, also where the order of its components was kept from an earlier run
-- After any change to what compiled code assumes, someone who did not write it tries to break it: models that change values in odd places (a helper object, a class, a module, a tuple, a Sensor line), in odd ways (in place, another array, another kind of number, a shorter tuple) and at odd moments (a branch only Python takes, code of a component's own between steps, between `initialize()` and `solve()`), each against the same run in Python, with the times code is made counted. Every case found becomes a test in `tests/test_changing.py`, `tests/test_objects.py`, `tests/test_source.py` or `tests/test_strict.py`. Six such rounds found seventy cases; the fifth looked at ordinary use: names and objects in States, studies that change options, notebooks and edited files, `linearize()` between solves; the sixth at what the fifth had added: objects whose numbers are read as the code runs, whole numbers, lists that are counted or repeated, and what a restore puts back
+- After a change to what compiled code assumes, someone who did not write it tries to break it, once for each item of the list: models that change values in odd places (a helper object, a class, a module, a tuple, a Sensor line), in odd ways (in place, another array, another kind of number, a shorter tuple) and at odd moments (a branch only Python takes, code of a component's own between steps, between `initialize()` and `solve()`), each against the same run in Python, with the times code is made counted. Every case found becomes a test in `tests/test_changing.py`, `tests/test_objects.py`, `tests/test_source.py` or `tests/test_strict.py`. Six such rounds found seventy cases; the fifth looked at ordinary use: names and objects in States, studies that change options, notebooks and edited files, `linearize()` between solves; the sixth at what the fifth had added: objects whose numbers are read as the code runs, whole numbers, lists that are counted or repeated, and what a restore puts back
 - No compiler, no writable cache, damaged cache, a cache folder deleted between runs
 - The oldest and the newest `llvmlite` that `pyproject.toml` allows
 - Every dependency line of `pyproject.toml` is one an installer can read (`tests/test_project_file.py`); the sandbox installs its packages by hand, so nothing else there reads these lines

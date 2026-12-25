@@ -2,21 +2,29 @@
 
 FullFlow builds networks of components that share states, then solves them steady or in time and linearizes them. This branch, `performance`, rebuilds the backend to run as fast as physically possible with the same answers. 100x to 1000x is the least to aim for, not the point to stop at. The way people write models stays the same.
 
-Read these before changing code:
+**Start here:**
 
-1. [context/GOALS.md](context/GOALS.md): what the owner wants, what needs their approval, and when the work is done
-2. [context/CURRENT_ENGINE.md](context/CURRENT_ENGINE.md): how 5.0.1 runs a model and where the time goes
-3. [context/MEASUREMENTS.md](context/MEASUREMENTS.md): baselines and what a working experiment achieved
-4. [context/DESIGN.md](context/DESIGN.md): the recommended design and the order to build it
-5. [context/RISKS.md](context/RISKS.md): mistakes to avoid and future problems to solve now
-6. [context/CHECKS.md](context/CHECKS.md): how to prove speed and accuracy
+1. [context/NEXT_STEPS.md](context/NEXT_STEPS.md): the list, its order, and how to work on one item
+2. [context/TODO.md](context/TODO.md): the part for your item
+3. [context/PROGRESS.md](context/PROGRESS.md): what was done from the list, and what is open
 
-`context/prototype` holds the experiment. It is proof that the idea works, not code to build on.
+Do one item, and stop when it is done.
+
+**Look up when you need it.** These are long, so search them and do not read them through:
+
+- [context/GOALS.md](context/GOALS.md): what the owner wants, the decisions made, and the targets
+- [context/CHECKS.md](context/CHECKS.md): how to prove speed and accuracy, and how to set up the environments
+- [context/RISKS.md](context/RISKS.md): mistakes to avoid
+- [context/RESULTS.md](context/RESULTS.md): everything that was measured, and what was tried without gain. Search it before you try an idea for speed
+- [context/HISTORY.md](context/HISTORY.md): how the present code came to be
+- [context/DESIGN.md](context/DESIGN.md), [context/CURRENT_ENGINE.md](context/CURRENT_ENGINE.md), [context/MEASUREMENTS.md](context/MEASUREMENTS.md): where the work started
+
+`context/prototype` holds the first experiment. It is not code to build on.
 
 ## Rules
 
 - Work only on `performance`. Never commit to, merge into, or push `main`. Do not open a pull request, tag, or publish a release.
-- Ask the owner before changing anything a model author can see: a class, argument, method, default, result layout, or error that code may catch. The decisions already made are in `GOALS.md`.
+- Ask the owner before changing anything a model author can see: a class, argument, method, default, result layout, or error that code may catch. The decisions already made are in `GOALS.md`, and everything in `TODO.md` is approved in the form it shows.
 - The backend must not know about physical components. It may treat `Sensor`, `Sequence`, `Lookup` and `Map` specially, and nothing else. A component a user writes today must get the same speed as a built-in one.
 - Any model that works in 5.0.1 must still work. Code the new engine cannot handle runs in Python, gives the same answer, and is named in the solver statistics.
 - Never trade accuracy for speed without saying so. No looser tolerances, skipped checks, or fewer saved points.
@@ -29,7 +37,8 @@ Read these before changing code:
 ## Commands
 
 ```bash
-~/work/bin/python -m pytest                                        # tests
+~/work/bin/python -m pytest tests -m "not slow" -q                 # quick tests, about a minute: for every change
+~/work/bin/python -m pytest                                        # all tests: once, at the end of a core item
 ~/reference/bin/python context/benchmarks/measure.py reference.npz  # 5.0.1 results
 ~/work/bin/python context/benchmarks/measure.py new.npz             # this checkout
 ~/work/bin/python context/benchmarks/measure.py --compare reference.npz new.npz
@@ -45,6 +54,6 @@ Read these before changing code:
 - `src/fullflow/Solvers`: steady, transient and linearization front ends, rates, events, history
 - `src/fullflow/Exports`: HDF5
 - `examples`: every one must still run unchanged
-- There is no test suite in the repository yet
+- `tests`: quick tests, and slow ones that are marked `slow`
 
-`AGENTS.md`, `CLAUDE.md` and `context/` are working notes for this branch. They must not reach `main`.
+`AGENTS.md`, `CLAUDE.md`, `.claude/` and `context/` are for work on this branch. They must not reach `main`.

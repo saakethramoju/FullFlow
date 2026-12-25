@@ -24,6 +24,8 @@
 - **One numerical engine.** Steady solves, transient solves, initialization and linearization should share one engine as far as they can.
 - **First solves before repeated solves.** A very fast first solve matters at least as much as a fast repeat: 10x, 100x, 1000x or more. Repeated solves, as in a Monte Carlo study where a few things change and the network stays the same, must stay fast too.
 - **Robust and general** comes before fast for one model.
+- **Finish it.** The work has to come to an end. [NEXT_STEPS.md](NEXT_STEPS.md) has the whole list, and 5.0.2 is done when the list is. As fast as physically possible is still the aim of each item, within the limits that file sets on how long to try.
+- **Constraints, events, arrays and studies** as in [TODO.md](TODO.md), so that they do not need another version.
 
 ## Decisions
 
@@ -39,7 +41,7 @@
 | A Map whose group changes between solves | `Map.from_hdf5(group=STATE)`: the State is the owner's own and holds the name of the group in use, described below. FullFlow keeps no list of groups and picks nothing itself. **Approved.** |
 | Python | 3.14 is the version FullFlow is developed, checked and released on. Whether older versions stay allowed is the owner's to say. |
 | Workflows | `check.yml` and `release.yml` as simple as in 5.0.1, at the final cleanup. |
-| `tests/` | Not in the released product. Removed at the final cleanup, with `AGENTS.md`, `CLAUDE.md` and `context/`, when the owner says so. |
+| `tests/` | Not in the released product. Removed at the final cleanup, with `AGENTS.md`, `CLAUDE.md`, `.claude/` and `context/`, when the owner says so. |
 
 ### The `accuracy` argument
 
@@ -112,6 +114,8 @@ These are the least to reach, not the point to stop. Compare with 5.0.1 using `c
 | Monte Carlo sample (restore, set inputs, `initialize()`, `solve()`) | No compilation from the second sample on; within 10% of a plain repeat |
 | `verbose=True`, `statistics=True` | Same solve time as a quiet run, plus printing |
 | With `accuracy` | The actual error falls as the setting is tightened, on every model with a known answer |
+| Separate parts in one network | 20 copies of a model take no more than 20 times as long as one |
+| The same script run again | The same numbers to the last digit, whatever the speed of the machine |
 
 The targets come from an experiment, so they are realistic, but they are not all proven.
 
@@ -121,15 +125,11 @@ Two rows were written before they were measured and cannot be met as they stand.
 
 ## How far to go
 
-"As fast as possible" needs something to measure against. Use a hand-written program.
+Each item in [NEXT_STEPS.md](NEXT_STEPS.md) says when it is done. Stop there. If it is not met after three different ideas, keep the best, write down what was measured, and go on to the next.
 
-1. Write plain C versions of five models: `33predator_prey`, `18relief_valve`, `21gas_turbine`, one with a `Map`, and `vehicle.py`. Use the same equations, method, steps and tolerance. Keep them in `context/limits`.
-2. Compare FullFlow's repeat solve with each one. Keep improving until it takes no more than twice as long.
-3. Then work through the list under "After the minimum targets" in `DESIGN.md`. Stop when three ideas in a row each gain less than 10% across the benchmarks.
+A comparison with a program written by hand in C shows how much is left: `33predator_prey` takes 8 to 10 times as long. The other four comparisons are left for later.
 
-With `accuracy`, also compare time for the same actual error. That is where gains above 1000x are most likely, because far fewer steps are needed.
-
-Scripts matter, not only solves. Importing, setting up, saving and printing count too.
+With `accuracy`, compare time for the same actual error. That is where the largest gains are, because far fewer steps are needed.
 
 ## Justification
 
@@ -142,8 +142,8 @@ Give the limit as a measured share of the time: model arithmetic, outside code, 
 
 ## Done means
 
-- All minimum targets met, or explained as above
-- The steps under "How far to go" carried out and recorded
+- Every item of the list in [NEXT_STEPS.md](NEXT_STEPS.md) done, with its final checks
+- The minimum targets met, or a measured reason in `RESULTS.md`
 - Every example runs unchanged
 - A test suite exists and runs in the check workflow on Python 3.11 and 3.14
 - The same tests pass with compilation unavailable

@@ -1,120 +1,90 @@
-# FullFlow 5.0.2 — remaining performance work
+# Next Steps
 
-Continue optimizing FullFlow on `performance`. Read [AGENTS.md](../AGENTS.md) and every file in `context/` first. All prior instructions, approvals, confidentiality requirements and performance goals still apply. Check the latest code and results before assuming an issue is still open.
+The list that finishes 5.0.2. **When every item in the table is done, 5.0.2 is done.** Work from the top. [TODO.md](TODO.md) has the details of each change, with examples.
 
-Work through the sections in order. **Prioritize sections 1–4** for everyday use and repeated vehicle studies. Keep looking for gains beyond 100×. In particular, establish what users get on the actual second solve and how that compares with a fully warmed-up study.
 
-## 1. Verify correctness and reliability
+## How to Work
 
-Before further optimization:
+**One item in a session.** Finish it, push it, write it down and stop. The owner starts the next one.
 
-- Reproduce the two cases in [TEST_FAILURES.md](TEST_FAILURES.md), check the subsequent fixes and resolve any remaining failures.
-- Investigate every accuracy discrepancy above 1e-6 of the track's largest magnitude. Demonstrate which differences come from bugs in 5.0.1, numerical rounding or the new backend. Keep comparisons against the released version even when a corrected baseline helps explain a difference.
-- Run every example with and without compilation available.
-- Check that changes to inputs, component attributes, tables, functions, closures, model structure and controller memory never silently reuse incorrect compiled code.
-- Test cache corruption, concurrent processes, repeated restores, interrupted runs and long simulations.
-- Test networks with 100, 1,000 and 5,000 unknowns. Check time and memory for quadratic growth.
-- Add regression tests for every issue discovered. Keep assertions strong enough to catch the original failures.
+1. Read [AGENTS.md](../AGENTS.md), this file, and the part of [TODO.md](TODO.md) for your item. Look up the rest of `context/` only where you need it. `RESULTS.md` and `HISTORY.md` are for searching, not for reading.
+2. Run the example or measurement for the item first, so that you see the problem. Turn it into a test that fails.
+3. Make the smallest change that meets "Done when".
+4. Run the quick tests. Run the slow tests and the private flights only where the table says **core**.
+5. For **core** items, have one reviewer who did not write it try to break it, once. Fix every wrong number that is found. Put everything else under "Open" in [PROGRESS.md](PROGRESS.md). Do not start a second round.
+6. Push to `performance`, add an entry of five lines or fewer to `PROGRESS.md`, and send the owner a short summary.
 
-## 2. Improve actual first and second solves
+**When to stop on speed.** Stop when "Done when" is met. If it is not met after three different ideas, keep the best one, write down what was measured, and go on. Speed that nobody asked for in the table can wait.
 
-A repeat in [GOALS.md](GOALS.md) means the second solve in the same process. For every benchmark and private flight, measure each of these separately:
+**When something else turns up.** A wrong number is fixed right away. Anything else goes under "Open".
 
-- First solve with an empty disk cache.
-- First solve in a fresh process with an existing disk cache.
-- Second solve in the same process after restoring the starting snapshot.
-- Fourth and fifth solves, including any additional compilation.
-- Fully optimized repeat.
-- Total elapsed time for 1, 2, 5, 10, 100 and 1,000 solves.
+**What users see.** The list is approved, and so is every form that `TODO.md` shows. Where it shows none, propose one with a short before-and-after example, and work on the parts that do not depend on it until the owner answers.
 
-Investigate background compilation while existing code runs, keeping the entire compiled model between processes including its dependency graph and evaluation schedule, and incremental compilation when only part of a model changes. Try reducing LLVM generation and optimization time, sharing common routines across unrelated models and eliminating repeated inspection, setup and allocation.
 
-Aim for the second solve to match current long-study speed without slowing the first solve. Eliminate the large compilation penalty on the fourth or fifth solve wherever possible. Account for all compilation costs in total elapsed times.
+## The List
 
-## 3. Push the private vehicle model further
+| | Item | | Done when | Effort |
+| --- | --- | --- | --- | --- |
+| | **Bugs** | | | |
+| 1 | A step fails when a value jumps up from zero | core | The example ends at -14.2857, and existing results do not change beyond the target for accuracy | high |
+| 2 | `initialize()` while something is already changing | core | The example ends at 5, with and without `initialize()` | high |
+| 3 | Overflow warnings from empty columns | | No warning from either line, and the same results to the last digit | high |
+| 4 | Remove the built-in `Actuator` | | Both examples give the results they gave before | high |
+| | **First solves** | | | |
+| 5 | One step loop for all models, instead of one compiled for each. See "What is not done, and what it would give" in `RESULTS.md` | core | The first solve ever of a small model takes 0.1 s or less where its code is made, and `vehicle.py` is no slower | xhigh |
+| 6 | Reuse code for components of the same class | core | The first solve of 15 equal bodies waits no more than twice as long for its code as that of one | xhigh |
+| | **Repeated solves** | | | |
+| 7 | Solve independent groups separately | core | 20 separate copies of a model with 13 unknowns take no more than 20 times as long as one | xhigh |
+| 8 | Compile the steps of `accuracy` | core | At least twice as fast on the private flights that use it, with the same numbers | xhigh |
+| 9 | The same answer at every run | core | The choice between Python and compiled code goes by counted work, and ten first runs of a script give the same numbers to the last digit | xhigh |
+| | **Constraints** | | | |
+| 10 | The pattern for constraints in the README and the tests, and a clear message for one that cannot work | | The pendulum is a test, and the message names the unknown and the equation | high |
+| 11 | A `constraints` property | core | The pendulum written with only its position equation is as accurate as the one in `TODO.md` | xhigh |
+| | **Events and arrays** | | | |
+| 12 | Stop a run when a State becomes 1, and let a `Sequence` set a `StateArray` | | A falling body stops at the ground, at the right instant | high |
+| 13 | Let values jump at an event | core | A bouncing ball matches its exact heights, and a run with jumps repeats to the last digit | xhigh |
+| 14 | Integrate one State that holds an array, and save large arrays only when asked | core | 1,000 values in one State take a tenth or less of the time of a `StateArray` of 1,000, and a file does not hold large arrays that nobody asked for | xhigh |
+| | **Studies** | | | |
+| 15 | Run many cases at once on threads, with one compiled model | core | With as many threads as cores, eight cases take less than twice as long as they would on perfect use of the cores, and give the numbers of eight solves in a row | xhigh |
+| 16 | How much each input changes a result, over a whole run | core | It agrees with small differences between runs, also where an event moves | xhigh |
+| 17 | A time step for each group, and skipping components that are switched off | core | A slow group beside a fast one takes the steps it needs by itself | xhigh |
+| | **Finish** | | | |
+| 18 | The final checks below | | All pass | xhigh |
+| 19 | README, guides, changelog and version. Then remove what must not reach `main` | | The owner has read them | high |
 
-Fetch the newest `main` of the private repository, report its revision privately, pin it in a scratch copy outside both repositories and establish fresh 5.0.1 baselines. Treat the private repository as read-only. Follow the original private flight instructions and [CHECKS.md](CHECKS.md). Check for a newer revision at the end and, if needed, compare it separately with its own 5.0.1 baseline.
+Items 1 to 4 are the bugs, and 5 to 9 are the owner's first goal: fast first solves and fast repeated solves. If time runs short, 5.0.2 can be released after any group in the table, as long as 18 and 19 are done.
 
-Build on the reported 100–200× study speedups. **Aim for 300–500× or further.** Investigate:
 
-- Separating timestep-dependent and independent terms of the Newton matrix so it can be reused accurately when step sizes change.
-- Reducing Jacobian rebuilds after switches.
-- Higher-order interpolation to locate events while preserving event tolerances.
-- Moving remaining event, sample and consistency orchestration out of Python.
-- Eliminating repeated array arithmetic, allocations and temporary buffers.
-- SIMD for array operations, powers, trigonometric functions and interpolation.
-- Reusing interpolation intervals when successive inputs are close.
-- Faster linear solves that exploit the mathematical structure of the network.
-- Faster initialization and snapshot restoration.
-- Removing Python overhead between compiled operations.
+## Final Checks
 
-Use the previously investigated direct-rate method only where its mathematical assumptions hold. Seek other valid approaches for coupled rates and consistency equations.
+Once, at the end, and not after every item:
 
-Run every previously specified flight variant. Verify every track, event time and saved point. Measure time per step throughout the long flight to check for slowdown.
+- Every example, with and without compilation available, against 5.0.1
+- The private flights, against 5.0.1 at the same revision
+- All tests, the slow ones too, on Linux, Windows and an Apple silicon Mac, with Python 3.11 and 3.14
+- Networks of 100, 1,000 and 5,000 unknowns: time and memory
+- A damaged cache, no cache, and several processes at once
+- The targets in [GOALS.md](GOALS.md) measured again, and written into `RESULTS.md`
 
-## 4. Finish steady-state acceleration and linearization
 
-- Implement compiled steady-state Newton iterations.
-- Reuse steady-state network structure, dependency graphs, compiled code, sparsity patterns and applicable matrix factorizations across solves.
-- Optimize parameter sweeps and repeated operating-point calculations.
-- Implement compiled linearization with the existing automatic differentiation infrastructure. Obtain derivatives exact to rounding wherever possible, limiting numerical differentiation to unsupported external operations.
-- Test against analytical systems and independent numerical references, including transient operating points and external functions.
+## Left for Later
 
-Measure cold, cached and repeated performance separately.
+These were on the earlier list. Some were tried, and the others would gain little for the time they take. Do them only if the owner asks.
 
-## 5. Improve models with external dependencies
+- The other four programs in C. The one that exists shows how far there is to go
+- Steady Newton steps in compiled code: about a tenth of a steady solve
+- Linearization on compiled code: a sixth to a quarter of the time for small models
+- 50x for FullFlow's share of models that call other packages, and fewer calls to them
+- Another method for `accuracy`, such as Radau or ESDIRK. It already has far less error than a second-order method for less work
+- SIMD, a step matrix in two parts, and curved searches for the instant of an event
+- Constructing networks, imports, and printing
 
-Target at least 50× speedup in FullFlow's own work and fewer external calls.
 
-- Investigate why some models make more external calls than 5.0.1.
-- Differentiate external functions with respect to their own inputs.
-- Reuse evaluations whenever the relevant inputs and dependencies genuinely remain unchanged.
-- Investigate automatic compilation of compatible external Python functions.
-- Benchmark every affected example with the package and with recorded input/output replay.
-- Keep recommendations for ThermoProp and FullPlot in [SUGGESTIONS.md](SUGGESTIONS.md). Leave those repositories unchanged and keep the backend independent of specific packages.
+## Rules That Stay
 
-## 6. Complete the handwritten C comparisons
-
-Finish the five matching C programs in `context/limits/` for `33predator_prey`, `18relief_valve`, `21gas_turbine`, a model using `Map` and `vehicle.py`. Use equivalent equations, integration methods, tolerances, event handling and saved outputs. Verify results before comparing times.
-
-The recorded predator-prey result of 8–10 times the C execution time leaves substantial room. Profile the gap for every model. Try specialized linear algebra, loop fusion, memory layout improvements, automatic differentiation strategies, vectorization, eliminating redundant computations and improving generated machine code.
-
-Aim for FullFlow to take at most twice the C time. For every remaining gap, provide measured evidence of what was tried, how much each attempt gained and what limits further improvement.
-
-## 7. Push adaptive accuracy further
-
-- Verify convergence on stiff systems, algebraic constraints, discontinuities, event-driven controls and systems with multiple timescales.
-- Compare against independent, high-accuracy numerical references.
-- Measure speed at the same actual error, including the private vehicle model.
-- Investigate whether implicit higher-order methods such as Radau or ESDIRK outperform the current extrapolation method.
-- Preserve backward Euler behavior when `accuracy` is omitted. Obtain approval before introducing any additional public arguments.
-
-## 8. Optimize the entire script
-
-Measure and improve package imports, network construction, model inspection, snapshots and restoration, HDF5 writing, history storage, printing and diagnostics, Monte Carlo multiprocessing and memory consumption. Preserve functionality, output completeness and numerical accuracy.
-
-## 9. Final measurements and stopping criteria
-
-Update [RESULTS.md](RESULTS.md) for every example, every public vehicle benchmark and every private flight, subject to the confidentiality rules below. Include:
-
-- First, second, cached and fully optimized solve performance, with the additional timings from section 2.
-- Whole-script performance separately from solve time.
-- Accuracy and worst differences, memory consumption and remaining Python execution.
-- Comparisons with handwritten C.
-- Every attempted optimization and its measured gain or regression.
-
-Use medians of at least three independent measurements and report variability. Keep fastest observed repeats separate from the primary results. Document when compilation occurs and the work charged to each solve.
-
-For each major remaining bottleneck, continue pursuing meaningful optimizations until three consecutive distinct ideas each gain less than 10% across the relevant benchmarks. Record each attempt separately.
-
-## Working rules and handoff
-
-- Preserve the original rules and subsequent decisions. Work and push only on `performance`. Leave `main` alone. Do not open a pull request, tag or publish.
-- Commit and push small, tested changes frequently. Create and maintain `context/PROGRESS.md` starting with the first work session. Record completed work, current work, outstanding problems, unsuccessful experiments and the exact next task so another session can resume immediately.
-- Send the owner a brief update after each numbered section. Continue without waiting unless a decision requires approval. For any new model-author-visible change, ask with a short before-and-after example and continue independent work.
-- Keep all private names, revisions, code, maps, data and detailed results out of this public repository, including history, tests and progress notes. Use only “a private vehicle model” and report only speedups and relative differences here. Give the owner the details privately.
-- Preserve numerical accuracy, compatibility, maintainability and generality. Never loosen tolerances, skip checks or save fewer points. Only Sensor, Sequence, Lookup and Map may receive special treatment. Custom components must benefit equally.
-- Account for slower cases openly, including compilation decisions and benchmark definitions. Pursue a better general backend architecture if the evidence supports it, regardless of the effort already invested.
-- Leave AGENTS.md, CLAUDE.md and `context/` in place.
-
-Finish with an honest assessment of how close FullFlow is to its practical performance limit, what remains possible and whether 5.0.2 is ready. Include any decisions the owner still needs to make.
+- Work and push only on `performance`. Leave `main` alone. Do not open a pull request, tag or publish.
+- Commit and push small, tested changes often.
+- Never loosen a tolerance, skip a check or save fewer points to gain speed. Say so openly where something became slower.
+- Only `Sensor`, `Sequence`, `Lookup` and `Map` may be treated specially. Custom components get the same speed.
+- Treat the private repository as read-only. Keep its names, revisions, code, maps, data and detailed results out of this one, its history included. Write only "a private vehicle model", speedups and relative differences here, and give the owner the details privately.
+- Write down only what was measured, with the median of at least three runs.
