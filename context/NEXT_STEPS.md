@@ -1,6 +1,6 @@
 # Next Steps
 
-The list that finishes 6.0.0. **6.0.0 is items 1 to 11 and 29 to 31, and then 27 and 28.** When those are done, it is done. Items 12 to 26 come after it. Work from the top of the table. [TODO.md](TODO.md) has the details of each change, with examples.
+The list that finishes 6.0.0. **6.0.0 is items 1 to 11 and 29 to 32, and then 27 and 28.** When those are done, it is done. Items 12 to 26 come after it. Work from the top of the table. [TODO.md](TODO.md) has the details of each change, with examples.
 
 
 ## Do These First
@@ -11,12 +11,12 @@ Wrong numbers come before speed. Finish these before any other item, in this ord
 2. **Item 29.** Components that give wrong numbers, and the new natural convection components. See [COMPONENTS.md](COMPONENTS.md).
 3. **Item 30.** Make the version 6.0.0. See "The Version" in [TODO.md](TODO.md).
 
-All three are done, and so are items 2 to 5. The owner starts item 6 in a new session.
+All three are done, and so are items 2 to 5. Next are items 32 and 31, in one session, and then item 8.
 
 
 ## How to Work
 
-**One item in a session, except the first ones.** Do items 1, 29 and 30 in one session, in that order, and check them once, at the end. "Do the next item" means the first one in the table that is not marked done. Finish it, commit it, write it down and stop. The owner starts the next one.
+**One item in a session, except where the table says otherwise.** Items 32 and 31 are done in one session, in that order, and checked once, at the end. The table is in the order of the work, not of the numbers. "Do the next item" means the first one in the table that is not marked done. Finish it, commit it, write it down and stop. The owner starts the next one.
 
 1. Read [AGENTS.md](../AGENTS.md), this file, and the part of [TODO.md](TODO.md) for your item. Look up the rest of `context/` only where you need it. `RESULTS.md` and `HISTORY.md` are for searching, not for reading.
 2. Run the example or measurement for the item first, so that you see the problem. Turn it into a test that fails.
@@ -60,13 +60,16 @@ The computer this is done on has no internet. Everything that was needed so far 
 | 2 | `initialize()` while something is already changing | core | The example ends at 5, with and without `initialize()` | done |
 | 3 | Overflow warnings from empty columns | | No warning from either line, and the same results to the last digit | done |
 | 4 | Remove the built-in `Actuator` | | Both examples give the results they gave before | done |
+| | **Next: 32 and 31 in one session** | | | |
+| 32 | A dense model of more than 200 unknowns can end the process. See "A Large Dense Model Ends the Process" in `TODO.md` | core | The model of 215 unknowns runs 30 times without ending the process, and each run gives the right numbers or a clear message | |
+| 31 | An expression that chooses between two texts keeps the solve in Python. See "Choose Between Two Texts" in `TODO.md` | core | The rod in `TODO.md` takes no longer than with a choice between two numbers, and gives the same result | |
+| | **Then the steps of `accuracy`** | | | |
+| 8 | Compile the steps of `accuracy` | core | At least twice as fast on the rod in `TODO.md`, on the examples when they are run with `accuracy`, and on the private flights that use it, with the same numbers | |
 | | **First solves** | | | |
 | 5 | One step loop for all models, instead of one compiled for each. See "What is not done, and what it would give" in `RESULTS.md` | core | The first solve ever of a small model takes 0.1 s or less where its code is made, and `vehicle.py` is no slower | done, but for 0.008 s in an empty folder: see `PROGRESS.md` |
 | 6 | Reuse code for components of the same class | core | The first solve of 15 equal bodies waits no more than twice as long for its code as that of one | |
 | | **Repeated solves** | | | |
-| 31 | An expression that chooses between two texts keeps the solve in Python. See "Choose Between Two Texts" in `TODO.md` | core | The rod in `TODO.md` takes no longer than with a choice between two numbers, and gives the same result | |
 | 7 | Solve independent groups separately | core | 20 separate copies of a model with 13 unknowns take no more than 20 times as long as one | |
-| 8 | Compile the steps of `accuracy` | core | At least twice as fast on the private flights that use it, or on `vehicle.py` where those cannot be run, with the same numbers | |
 | 9 | Compile the steps around a located switch. Python directs them, and that is 42% of a flight with many. See "Why events cost what they cost" in `RESULTS.md` | core | A flight with located switches takes at least a third less time, with the same instants | |
 | 10 | Less Python around every solve: `initialize()`, and starting and finishing a repeat | core | `initialize()` takes a tenth or less of the solve that follows, and a repeat of a small model takes half the time it does now | |
 | 11 | The same answer at every run | core | The choice between Python and compiled code goes by counted work, and ten first runs of a script give the same numbers to the last digit | |
@@ -74,7 +77,7 @@ The computer this is done on has no internet. Everything that was needed so far 
 | 27 | The final checks below | | All pass, or the owner knows why not | |
 | 28 | README, guides, changelog and version. Then remove what must not reach `main`. Keep it for the version after, on a branch of its own | | The owner has read them | |
 
-Items 1 to 4 and 29 are wrong numbers, and 5 to 11 are the owner's first goal: fast first solves and fast repeated solves. The aim for the private flights is still 300 to 500 times 5.0.1.
+Items 1 to 4 and 29 are wrong numbers, 32 is a crash, and 5 to 11 and 31 are the owner's first goal: fast first solves and fast repeated solves. The aim for the private flights is still 300 to 500 times 5.0.1.
 
 The owner decided that the wrong number with `accuracy` that is open in `PROGRESS.md` waits for item 25. Item 8 makes the steps of `accuracy` faster and leaves the steps it accepts as they are.
 

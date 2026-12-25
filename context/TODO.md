@@ -7,6 +7,16 @@ The problems were all seen on `performance`. None of the solutions have been tri
 
 ## Bugs
 
+### A Large Dense Model Ends the Process
+
+A dense model of more than 200 unknowns can end the whole Python process inside SciPy's `splu`. The matrix that it is given is exactly singular. A model of 215 unknowns did this in 12 of 30 runs after item 5, and in 4 of 23 before it. SciPy alone, given one of those matrices, prints "DGEMV parameter number 2 had an illegal value".
+
+The reviewer's scripts are in `item5_review_scripts`, in the working folder of the session that did item 5.
+
+- [ ] Find out why a matrix that is exactly singular is made here, and whether the model really has one
+- [ ] Never hand one to SciPy in a way that can end the process. Use another way to solve it, or fail the step as any other step fails.
+
+
 ### A Step Fails When a Value Jumps Up From Zero
 
 The error of an integrated equation is divided by the size of the new value. When the old value is zero, every wrong guess then gives the same error, and the solver cannot tell which way to go.
@@ -195,7 +205,7 @@ The first solve of the bodies above takes about 1 s longer than a repeat for one
 
 ### Compile the Steps of `accuracy`
 
-The small steps that `accuracy` takes are still directed from Python, and `RESULTS.md` says that this is a large part of the time. Every run that uses `accuracy` would gain from it. A second-order method is not needed as well: on a spinning body, `accuracy=1e-5` had about 20 times less error than one, with a quarter of the steps.
+The small steps that `accuracy` takes are still directed from Python, and `RESULTS.md` says that this is a large part of the time. Every run that uses `accuracy` would gain from it. The rod under "Choose Between Two Texts", with a text that is given, takes 0.0023 s with `dt=0.1` and 0.19 s with `accuracy=1e-5` as well, for the median of its third to fifth runs. It has one unknown, so almost none of that is arithmetic. A second-order method is not needed as well: on a spinning body, `accuracy=1e-5` had about 20 times less error than one, with a quarter of the steps.
 
 - [ ] Direct the small steps, their combination and the choice of the next step from compiled code
 

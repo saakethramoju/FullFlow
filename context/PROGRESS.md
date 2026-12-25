@@ -34,7 +34,7 @@ Open from item 5, and from its one reviewer:
 - A model's small entries are each a program of their own, and LLVM takes a millisecond for any program: 7 to 10 ms of a small model's first solve. The entry for commands is made also for a model without a Sequence. All of them in one program would bring an empty folder under the 0.1 s.
 - Repeats of the smallest models are 3 to 11% slower on the faster code, which is made once for all models and not around one model's numbers. The cells of a model given to LLVM as constants would give that back, at a build for each model. With item 10.
 - A live small model holds 1.3 MB of loaded code where it held 0.7 MB: each of the loop's three functions has the whole program loaded.
-- On both the code before and the code now, a dense model of more than 200 unknowns can end the process inside SciPy's `splu`: it is handed matrices that are exactly singular (4 of 23 runs before, 12 of 30 now, of a model of 215 unknowns; SciPy alone, given one of those matrices, prints "DGEMV parameter number 2 had an illegal value"). The reviewer's scripts are with the owner.
+- On both the code before and the code now, a dense model of more than 200 unknowns can end the process inside SciPy's `splu`: it is handed matrices that are exactly singular (4 of 23 runs before, 12 of 30 now, of a model of 215 unknowns; SciPy alone, given one of those matrices, prints "DGEMV parameter number 2 had an illegal value"). The reviewer's scripts are with the owner. This is item 32.
 - A solved network cannot be pickled, on either code; `copy.deepcopy` works.
 
 Open from the reviewer of what was left of item 1. Both were there before it:
