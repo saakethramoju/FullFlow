@@ -2,7 +2,7 @@
 FullFlow: fluid, thermal, and propulsion network simulation.
 """
 
-__version__ = "5.0.2"
+__version__ = "6.0.0"
 
 from fullflow.System import *
 from fullflow.Solvers import *

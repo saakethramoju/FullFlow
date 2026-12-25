@@ -1,6 +1,14 @@
 # Changelog
 
-## 5.0.2
+## 6.0.0
+
+Models from 5.0.1 that use what follows have to change, which is why this is not 5.0.2. The entries further down say more about each.
+
+- `Actuator` is gone. Define the few lines of one in your model; the entry below shows them.
+- `history="summary"` is gone. Use `history="minimal"` with `store`, as in `store={"Altitude [m]": "max"}`.
+- `NaturalConvection` and `ChurchillChu` are gone. Use `VerticalPlateConvection` for a plate that stands upright, with the same inputs and outputs: it gives the numbers of `ChurchillChu`, and others than `NaturalConvection`, which was a vertical plate too and jumped by 16% at a Rayleigh number of 1e9. Use `HorizontalPlateConvection` for a plate that lies flat.
+- `Bartz` needs `throat_diameter` when it is given `throat_converging_radius`, and stops with a message that asks for it.
+- These components gave wrong numbers, and give other numbers now: `Bartz` with a radius; `Gnielinski`, `Petukhov` and `SiederTate` below a Reynolds number of 4,000; `DittusBoelter` at any flow; `CavitatingVenturi` with its default coefficients while it does not cavitate; `Miropolskii`; `FlowTube` with friction while its flow goes back and `downstream_density` is given.
 
 - Transient solves are much faster. FullFlow now reads the Python of your components and compiles the whole model, so the time goes to arithmetic instead of Python. A solve that is repeated in one process, as in a Monte Carlo study, a sweep or an optimizer, typically runs 50 to 350 times faster. A model that spends its time in a property package gains less, 3 to 50 times, because the package is called as often as before. Models and scripts need no changes, and custom components get the same speed as built-in ones.
 - Added `accuracy` to `Transient.solve`, for example `solve(dt=0.1, t_final=35.0, accuracy=1e-6)`. FullFlow then chooses its own steps and keeps the estimated error of each one below that fraction of each value, and `dt` only sets how often results are kept. Backward Euler alone needs thousands of times more steps for the same error. It works on every model, and where a stretch cannot be followed that closely, the solve says so in one warning when it ends. Without `accuracy`, nothing changes.

@@ -389,7 +389,7 @@ wheels = [
 
 [[package]]
 name = "fullflow"
-version = "5.0.2"
+version = "6.0.0"
 source = { editable = "." }
 dependencies = [
     { name = "fullplot" },
