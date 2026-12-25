@@ -115,6 +115,27 @@ For a Rayleigh number above 1e9 it has `0.13 Ra^0.33`. The exponent is 1/3, and 
 - [ ] Use `0.10 * Ra**(1/3)`. It gives 464.159 at 1e11.
 - [ ] Here and in `ChurchillChu`, use the size of the expansion coefficient. It is below zero for cold water, and the result is then a complex number.
 
+#### Names
+
+Both of these are for a **vertical** plate, and neither name says so. `ChurchillChu` is the better one: it has no jump, holds for any Rayleigh number, and counts the Prandtl number.
+
+- [ ] Rename `ChurchillChu` to `VerticalPlateConvection`. Its docstring says that it is the correlation of Churchill and Chu.
+- [ ] Rename `NaturalConvection` to `SimpleVerticalPlateConvection`
+- [ ] Keep the old names working as other names for the same classes, so that models from 5.0.1 still run
+- [ ] Use the new names in the README, and in the two examples that have `NaturalConvection`
+
+#### A Horizontal Plate
+
+**Only if the owner asks for it.** There is none now. `HorizontalPlateConvection` would have the inputs and outputs of the vertical ones, and `faces_up=True` for the side that is exposed. The characteristic length is the area divided by the perimeter.
+
+| | Rayleigh number | Nu |
+| --- | --- | --- |
+| Hot and faces up, or cold and faces down | up to 1e7 | `0.54 Ra^(1/4)` |
+| | above 1e7 | `0.15 Ra^(1/3)` |
+| Hot and faces down, or cold and faces up | any | `0.27 Ra^(1/4)` |
+
+Whether it is hot or cold comes from the two temperatures. An expansion coefficient below zero turns it around. At 1e6 the results are 17.076 and 8.538, and at 1e9 they are 150 and 48.014.
+
 ### Flow That Goes Backwards
 
 `CompressibleOrifice` uses the temperature on the upstream side even when gas flows back from the other side. With 300 K upstream and 3,000 K downstream, the flow back is 3.2 times too large. `CompressibleOrifice` and `FlowTube` also give the upstream enthalpy to the stream, so the energy that arrives is wrong. `FlowTube` works out friction with the upstream density.
