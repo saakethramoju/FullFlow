@@ -442,6 +442,89 @@ def test_every_way_of_taking_the_steps_takes_the_same_ones(way, monkeypatch):
     assert np.max(np.abs(values - python)) < 1e-7
 
 
+@pytest.mark.parametrize("way", WAYS[:2])
+def test_a_start_further_off_the_slow_curve_is_followed_too(way, monkeypatch):
+    """No step longer than a thousandth of the first is solved from it. SciPy's Radau ends at 1.4814832."""
+    from fullflow.Engine import runtime
+
+    if way == "python":
+        monkeypatch.setattr(runtime, "COMPILED", False)
+    else:
+        pytest.importorskip("llvmlite")
+    network, a, b = models.relaxation(b0=-5.0)
+    solver = Transient(network)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        result = solver.solve(dt=20.0, t_final=600.0, history="tracked", accuracy=1e-5)
+    assert np.array_equal(result["time"], np.arange(31) * 20.0)
+    assert abs(a.value - 1.4814832) < 2e-5
+
+
+def test_a_substep_that_is_too_long_does_not_loosen_the_ones_after_it(route):
+    """Newton cannot solve the first long substeps at any tolerance: the tolerance stays as it was.
+
+    Loosened for the rest of the run, it left this answer eleven times further off than asked for.
+    The amounts at the end are SciPy's, from Radau at 1e-12; its BDF agrees to 2e-11.
+    """
+    network, amounts = models.robertson()
+    solver = Transient(network)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        solver.solve(dt=100.0, t_final=1000.0, history="tracked", accuracy=1e-7)
+    exact = (0.336874530661, 2.01370231826e-06, 0.663123455637)
+    for amount, answer in zip(amounts, exact):
+        assert abs(amount.value - answer) < 1e-7 * max(answer, 1e-3)
+
+
+def test_where_newton_solves_no_step_the_general_solver_takes_them(monkeypatch):
+    """Between two of the times asked for, Newton is made to fail: the answer and the times stay."""
+    from fullflow.Engine import newton, runtime
+    from fullflow.Solvers.transient import accurate
+
+    monkeypatch.setattr(runtime, "COMPILED", False)
+    network, x = models.decay(x0=2.0, rate=3.0)
+    original, substep, taken = newton.newton_solve, accurate.AccurateSteps._substep, []
+
+    def failing(fun, start, **options):
+        if 0.3 + 1e-9 < float(network.time.value) < 0.5 + 1e-9:
+            raise newton.NewtonStalled("made to fail")
+        return original(fun, start, **options)
+
+    def watched(self, *args, **options):
+        taken.append(self.general)
+        return substep(self, *args, **options)
+
+    monkeypatch.setattr(newton, "newton_solve", failing)
+    monkeypatch.setattr(accurate.AccurateSteps, "_substep", watched)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        result = Transient(network).solve(dt=0.1, t_final=1.0, history="tracked", accuracy=1e-6)
+    assert True in taken and False in taken
+    assert np.allclose(result["time"], np.arange(11) * 0.1, rtol=0.0, atol=1e-12)
+    assert worst(result, "x", lambda t: 2.0 * np.exp(-3.0 * t)) < 2e-5
+
+
+def test_a_step_that_had_to_be_made_shorter_leaves_later_results_where_they_were_asked_for(monkeypatch):
+    """The first step cannot be taken whole: half of it is kept, and then the times asked for."""
+    from fullflow.Engine import runtime
+    from fullflow.Exceptions import TransientStepError
+    from fullflow.Solvers.transient import accurate
+
+    monkeypatch.setattr(runtime, "COMPILED", False)
+    original = accurate.AccurateSteps.run_once
+
+    def run_once(self, *, t_new, dt, **options):
+        if t_new < 0.3 and dt > 0.15:
+            raise TransientStepError("made to fail")
+        return original(self, t_new=t_new, dt=dt, **options)
+
+    monkeypatch.setattr(accurate.AccurateSteps, "run_once", run_once)
+    network, x = models.decay(x0=2.0, rate=3.0)
+    result = Transient(network).solve(dt=0.2, t_final=1.0, history="tracked", accuracy=1e-6)
+    assert np.allclose(result["time"], [0.0, 0.1, 0.2, 0.4, 0.6, 0.8, 1.0], rtol=0.0, atol=1e-12)
+    assert worst(result, "x", lambda t: 2.0 * np.exp(-3.0 * t)) < 2e-5
+
+
 def test_a_first_solve_ends_where_its_repeats_do(monkeypatch):
     """Python takes a script's first solve and compiled code the ones after."""
     series = relaxed("first in python", monkeypatch, solves=3)

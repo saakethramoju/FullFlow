@@ -177,6 +177,33 @@ def relaxation(stiffness=1000.0, a0=2.0, b0=0.0, opaque=False):
     return network, a, b
 
 
+class Robertson(Component):
+    """Three reacting amounts whose rates differ by nine orders: Robertson's problem."""
+
+    def __init__(self, name: str, network: Network, y1: State, y2: State, y3: State,
+                 d1: State = None, d2: State = None, d3: State = None):
+        self.setup()
+
+    def evaluate_states(self):
+        y1, y2, y3 = self.y1.value, self.y2.value, self.y3.value
+        self.d1.value = -0.04 * y1 + 1.0e4 * y2 * y3
+        self.d2.value = 0.04 * y1 - 1.0e4 * y2 * y3 - 3.0e7 * y2 * y2
+        self.d3.value = 3.0e7 * y2 * y2
+
+    @property
+    def dynamics(self):
+        return [(self.y1, self.d1), (self.y2, self.d2), (self.y3, self.d3)]
+
+
+def robertson():
+    network = Network("Robertson")
+    amounts = State(1.0), State(0.0), State(0.0)
+    Robertson("Reaction", network, *amounts)
+    for index, amount in enumerate(amounts):
+        network.track(f"y{index + 1}", amount)
+    return network, amounts
+
+
 def backward_euler_linear(matrix, x0, dt, steps):
     """Exact backward Euler for x' = A x."""
     matrix = np.asarray(matrix, dtype=float)

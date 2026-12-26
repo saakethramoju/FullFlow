@@ -1428,16 +1428,20 @@ class Switching:
             solved = self._counted(self._attempt(t_sub, h, control.tight, plain=True, fine=control.fine()))
             if not solved and self.why != _WHY[stepping.NEEDS_PYTHON] and self._far(before, t_sub, h):
                 raise Leave("a substep starts with an integrated State far from what it had stored")
+            closely = control.tight
             while not solved and control.tight < rtol \
                     and self.why in (_WHY[stepping.NO_DESCENT], _WHY[stepping.NOT_CONVERGED]):
-                # Newton stops where rounding stops it. Substeps are then solved as closely
-                # as this model allows, for the rest of the run.
+                # Newton stops where rounding stops it. Where a looser tolerance solves the
+                # substep, substeps are solved that closely for the rest of the run.
                 control.tight = min(rtol, 10.0 * control.tight)
                 self._restore(before)
                 self._restore_arrays(start[1])
                 self._forget()
                 solved = self._counted(self._attempt(t_sub, h, control.tight, plain=True, fine=control.fine()))
             if not solved:
+                # No tolerance solves it: the substep is too long, and the ones after it are
+                # held as closely as before.
+                control.tight = closely
                 if self.why == _WHY[stepping.NEEDS_PYTHON]:
                     # Not a substep that cannot be solved: one that Python solves.
                     raise Leave("a substep needs Python")

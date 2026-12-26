@@ -67,8 +67,11 @@ class Control:
     COARSEST = 1.0e-2
     # Accepted steps for which a step that could not be solved stays out of reach.
     PATIENCE = 8
-    # Steps, each a quarter of the last, that are tried where a substep does not converge.
+    # Steps, each a quarter of the last, that are tried where a step is shorter than a substep may be.
     TRIES = 4
+    # The same where a substep does not converge: down to a thousandth of the first. A model
+    # that Newton solves only in steps shorter than that would take them by the thousand.
+    DEPTH = 6
 
     def __init__(self, accuracy):
         self.accuracy = float(accuracy)
@@ -226,7 +229,8 @@ class Control:
         least = route.least()
         smallest = max(1.0e-6 * max(abs(dt), 1.0e-300), 2.0 * least)
         reach = self.reach if self.reach is not None else dt
-        unsolved = 0
+        short = 0           # steps in a row from this point that are shorter than a substep may be
+        unsolved = 0        # steps in a row from this point in which a substep did not converge
         tried = []          # (accuracy reached, step, rows) of the attempts from this point that gave rows to compare
         large = None        # the smallest step from this point that could not be solved, when no larger one had been
         forced = 0          # rows the next attempt may use beyond what its accuracy asks for
@@ -283,7 +287,8 @@ class Control:
                     self.coarsest = max(self.coarsest or 0.0, allowed)
                 # Past a stretch that could not be followed closely, the accuracy asked for is tried again.
                 allowed = self.accuracy
-                unsolved, tried, large, forced, stuck, firm, dead = 0, [], None, 0, False, None, {}
+                short, tried, large, forced, stuck, firm, dead = 0, [], None, 0, False, None, {}
+                unsolved = 0
                 continue
             if outcome == REJECTED or used:
                 firm = size if firm is None else max(firm, size)
@@ -292,25 +297,26 @@ class Control:
                 if outcome == SHORT and (tried or used):
                     # A step from this point was taken, this one or a larger one, and a
                     # shorter one has substeps that are shorter still: nothing closer can be.
-                    unsolved = self.TRIES
+                    short = self.TRIES
                 else:
                     # A substep that does not converge says nothing of shorter ones: they are
                     # tried before the stretch is followed less closely.
-                    unsolved += 1
+                    short += outcome == SHORT
+                    unsolved += outcome == UNSOLVED
                     reach = 0.25 * size
                     large = size
             else:
-                unsolved = 0
+                short = unsolved = 0
                 reach = size * max(0.1, 0.9 * error ** (-1.0 / used))
                 tried.append((allowed * best[0], size, best[1]))
-            if reach < smallest or unsolved >= self.TRIES:
+            if reach < smallest or short >= self.TRIES or unsolved >= self.DEPTH:
                 # No step small enough can be solved here, as where a switch starts a change too
                 # fast to follow. The run says so when it ends.
                 if allowed == self.accuracy:
                     self.misses += 1
                     if self.missed is None:
                         self.missed = now
-                unsolved = 0
+                short = unsolved = 0
                 if allowed < self.COARSEST:
                     # This stretch is followed ten times less closely.
                     allowed = min(float(f"{10.0 * allowed:.12g}"), self.COARSEST)
@@ -332,7 +338,8 @@ class Control:
                 now = t_new if step == left else now + step
                 reach = dt if step == left else step
                 allowed = self.accuracy
-                unsolved, tried, large, forced, stuck, firm, dead = 0, [], None, 0, False, None, {}
+                short, tried, large, forced, stuck, firm, dead = 0, [], None, 0, False, None, {}
+                unsolved = 0
         self.reach = reach
         return True
 
@@ -503,6 +510,7 @@ class AccurateSteps:
             if not index:
                 # Every row begins at the same point: as the first substep from it was found to start.
                 self.far = self.starts.get(now, False)
+            closely = control.tight
             while True:
                 tight = settings if control.tight >= settings.rtol else dataclasses.replace(
                     settings, rtol=control.tight)
@@ -516,10 +524,12 @@ class AccurateSteps:
                 except Exception:
                     # A step that fails leaves the network where it started.
                     if control.tight >= settings.rtol or (not self.general and step.stalled is False):
-                        # As closely as allowed already, or Newton did not get as far as rounding.
+                        # No tolerance solves it, or Newton did not get as far as rounding: the
+                        # substep is too long, and the ones after it are held as closely as before.
+                        control.tight = closely
                         return False
-                    # Newton stops where rounding stops it. Substeps are then solved as closely
-                    # as this model allows, for the rest of the run.
+                    # Newton stops where rounding stops it. Where a looser tolerance solves the
+                    # substep, substeps are solved that closely for the rest of the run.
                     control.tight = min(settings.rtol, 10.0 * control.tight)
                     self._matrix(start)
         return True

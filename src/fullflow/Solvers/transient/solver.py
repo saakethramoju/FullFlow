@@ -1276,6 +1276,10 @@ class Transient:
                     next_dt = 0.5 * trial_dt
                     retries += 1
                     trial_dt = next_dt
+                    if accuracy is not None and unfinished_endpoint is None:
+                        # With an accuracy, results are kept at the times asked for: the rest of
+                        # this interval is taken next, and the ones after it start where they would.
+                        unfinished_endpoint = current_time + dt_step
                     self.network.time.value = current_time
                     self._cache()
                 finally:

@@ -185,3 +185,25 @@ def test_a_repeat_of_a_model_that_reads_a_rate_is_the_first_solve(extra, route):
         network.restore(start)
         found.append(np.asarray(solver.solve(dt=0.01, t_final=1.0, history="tracked")["tracked"]["lag"]["values"]))
     assert np.array_equal(found[1], found[0]) and np.array_equal(found[2], found[0])
+
+
+class Still(Component):
+    """A value worked out from the time, and its rate: a network with no unknown."""
+
+    def __init__(self, name: str, network: Network, gain: State, out: State = None, rate: State = None):
+        self.setup()
+
+    def evaluate_states(self):
+        self.out.value = self.gain.value * np.sin(self.network.time.value)
+        self.rate.value = self.out.derivative.value
+
+
+@pytest.mark.parametrize("accuracy", [None, 1e-6])
+def test_a_network_with_no_unknown_reads_a_rate(accuracy, route):
+    """The compiled steps of such a network have no unknown to index with: the solve stopped there."""
+    network = Network("Still")
+    part = Still("Still", network, gain=3.0)
+    Transient(network).solve(dt=0.1, t_final=2.0, accuracy=accuracy, history="tracked")
+    assert part.out.value == pytest.approx(3.0 * np.sin(2.0), rel=1e-12)
+    # A rate over the last step without an accuracy, and the rate at the end with one.
+    assert part.rate.value == pytest.approx(3.0 * np.cos(2.0), rel=0.15 if accuracy is None else 1e-3)

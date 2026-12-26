@@ -249,7 +249,8 @@ class Lane:
         # What components read as the step size.
         self.dt_slots = np.array([slot.offset for key, slot in layout.slots.items()
                                   if key[1] == "_transient_dt" and slot.buffer == "values"], dtype=np.intp)
-        self.unknown_slots = np.array([layout.find(state, "_value").offset for state in compiled.unknowns])
+        self.unknown_slots = np.array([layout.find(state, "_value").offset for state in compiled.unknowns],
+                                      dtype=np.intp)
         self.record_slots = [layout.find(self.recorder, f"value_{index}") for index in range(len(self.tracked))]
         self.types = []
         for slot, source in zip(self.record_slots, self.tracked):
