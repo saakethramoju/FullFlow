@@ -313,3 +313,82 @@ def test_the_general_solver_takes_its_stages_on_compiled_rows(monkeypatch):
     for name in ("x", "y"):
         first, second = track(compiled[1], name), track(general[1], name)
         assert np.max(np.abs(first - second)) <= 1e-9 * np.max(np.abs(first)), name
+
+
+# ---- What a reviewer found ---------------------------------------------------------------------
+class Lag(Component):
+    """x follows a sine with a time constant far shorter than the results are kept at."""
+
+    def __init__(self, name: str, network: Network, x: State, fast: State, rate: State = None):
+        self.setup()
+
+    def evaluate_states(self):
+        self.rate.value = -self.fast.value * (self.x.value - math.sin(3.0 * self.network.time.value))
+
+    @property
+    def dynamics(self):
+        return [(self.x, self.rate)]
+
+
+def test_a_first_step_far_longer_than_the_input_changes_in_is_not_taken_whole(route):
+    """The first step of a run was judged a second time, more kindly: one step of 20 was 8,500 times the accuracy off."""
+    network, x = Network("Lag"), State(0.0)
+    Lag("Lag", network, x=x, fast=30.0)
+    network.track("x", x)
+    solver, result, said = solved(network, dt=20.0, t_final=20.0, accuracy=1e-5)
+    exact = reference(lambda t, y: [-30.0 * (y[0] - np.sin(3.0 * t))], [0.0], np.array([0.0, 20.0]))[0][-1]
+    assert abs(x.value - exact) < 1e-5 or said
+
+
+class Delayed(Component):
+    """A rate that reads its State a step ago: right only as the steps get shorter, which substeps make up for."""
+
+    def __init__(self, name: str, network: Network, x: State, rate: State = None):
+        self.setup()
+
+    def evaluate_states(self):
+        self.rate.value = -self.x.value + 0.5 * self.x.previous
+
+    @property
+    def dynamics(self):
+        return [(self.x, self.rate)]
+
+
+def test_a_rate_that_reads_the_step_before_keeps_its_substeps(route):
+    """Held through a step by stages, the value of the step before left the answer 180 times the accuracy off."""
+    network, x = Network("Delayed"), State(1.0)
+    Delayed("Delayed", network, x=x)
+    network.track("x", x)
+    solver, result, said = solved(network, dt=0.25, t_final=4.0, accuracy=1e-5)
+    times = np.asarray(result["time"], dtype=float)
+    assert off(track(result, "x"), np.exp(-0.5 * times)) < 1e-5
+    work = solver.work_statistics
+    assert work["accuracy_stage_steps"] == 0 and "step before" in work["accuracy_substeps_reason"]
+    assert work["residual_calls"] < 1500
+
+
+def test_an_equation_that_sets_the_rate_of_its_own_unknown_comes_to_its_curve(route):
+    """s starts at nothing, off the curve it settles on within a hundredth of the first step: 2.5 % off before."""
+    tau = 1.0e-4
+    network, m, s = Network("Settles"), State(1.0), State(0.0)
+    models.Decay("Decay", network, x=m, rate=1.0)
+    Balance("Settle", network, variable=s, function=s + tau * (2.0 * m + s).derivative)
+    network.track("s", s)
+    solver, result, said = solved(network, dt=0.01, t_final=0.1, accuracy=1e-5)
+    times = np.asarray(result["time"], dtype=float)
+    # s' = -(s + 2 tau m') / tau with m = exp(-t): s = 2 tau / (1 - tau) (exp(-t) - exp(-t / tau)).
+    exact = 2.0 * tau / (1.0 - tau) * (np.exp(-times) - np.exp(-times / tau))
+    assert np.max(np.abs(track(result, "s") - exact)[1:]) < 1e-5 * 1e-3
+
+
+def test_steps_that_a_located_switch_put_back_are_not_counted(route, monkeypatch):
+    import test_accuracy
+
+    taken = []
+    accepted = stages.Stages.accepted
+    monkeypatch.setattr(stages.Stages, "accepted", lambda self, route, end: (taken.append(end), accepted(self, route, end))[1])
+    solver = Transient(test_accuracy.thermostat(True))
+    result = solver.solve(dt=0.25, t_final=3.0, history="tracked", accuracy=1e-6)
+    counted = solver.work_statistics["accuracy_stage_steps"]
+    # Every result but the first is the end of a step, and the steps of the search are not among them.
+    assert len(result["time"]) - 1 <= counted < len(taken)

@@ -21,6 +21,7 @@ from fullflow.Solvers.state_copy import field_names
 from fullflow.System.State import State
 
 from . import stepping
+from .accurate import REMEMBERS, remembers
 
 
 class Leave(Exception):
@@ -1367,6 +1368,8 @@ class Switching:
         self.source_slots = np.zeros(0, dtype=np.intp)
         if any(key[1] == "_transient_dt" for key in lane.compiled.layout.slots):
             return "a component reads the step size"
+        if remembers(lane.compiled):
+            return REMEMBERS
         if self.chains:
             if len(self.histories) != len(self.chains) or self.restart is None:
                 return "a rate that the code does not read as a change over the step"
@@ -1436,6 +1439,26 @@ class Switching:
     def rated(self):
         return len(self.rate_slots)
 
+    def reads_last(self):
+        return self.lane.step._reads_last(self.lane.cache)
+
+    def lagged(self, now, against):
+        """``AccurateSteps.lagged``, on the buffers."""
+        from .accurate import _MOVED, _differ
+
+        buffers = self.lane.compiled.buffers
+        values = buffers["values"]
+        point = np.clip(values[self.judged] + _MOVED * against, self.lower, self.upper)
+        rates = self.rates() if len(self.rate_slots) else None
+        self.ready(rates is not None)
+        first = self.evaluate(point, now, rates)
+        if first is None:
+            return False
+        rows = first[0].copy()
+        buffers["previous"][self.restart_into] = values[self.restart_from]
+        second = self.evaluate(point, now, rates)
+        return second is not None and _differ(rows, second[0])
+
     def ready(self, given):
         """A step by stages begins: its evaluations read rates that are ``given``, or none."""
         # A step size below zero asks the rows for the rates themselves.
@@ -1481,7 +1504,10 @@ class Switching:
         self.total = [a + b for a, b in zip(self.total, (evaluations, matrices, iterations))]
 
     def arrive(self, start, unknowns, stored, end, rates=None, sources=None):
-        numbers = self.lane.compiled.buffers["values"].copy()
+        # From the point the step started at, as the network is put back to it: what a
+        # component in Python keeps from call to call is then of one evaluation at the end,
+        # and not of every stage.
+        numbers = start[0][0].copy()
         numbers[self.judged] = unknowns
         numbers[self.stored_slots] = stored
         if rates is not None:

@@ -690,8 +690,10 @@ class Transient:
         work = self.work_statistics
         work["accuracy_stage_steps"], work["accuracy_substep_steps"] = control.taken
         if control.why is not None:
-            # Why every step was worked out with substeps.
+            # Why steps were worked out with substeps.
             work["accuracy_substeps_reason"] = control.why
+        elif control.taken[1] and not control.taken[0]:
+            work["accuracy_substeps_reason"] = "no step by stages could be solved"
         if control.loose:
             work["accuracy_loose_steps"] = control.loose
             work["accuracy_loosest"] = control.loosest

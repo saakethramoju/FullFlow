@@ -35,6 +35,27 @@ SUBSTEPS = (1, 2, 3, 4, 5, 6, 7, 8)
 ACCEPTED, REJECTED, UNSOLVED, SHORT = 1, 2, 3, 4
 
 
+# What a component in Python keeps from call to call goes with the calls that are made: those
+# of a step by stages are at times that go back and forth.
+REMEMBERS = "a component in Python keeps values from call to call"
+
+
+def remembers(compiled):
+    """Whether a component that runs in Python gives itself a plain attribute, which it can keep from call to call."""
+    return any(not isinstance(slot.owner, State)
+               for index in compiled.python_steps for slot in compiled.python_io[index][1])
+
+
+# How far a point is moved, against the size of each unknown, to see whether rows hold the last step.
+_MOVED = 1.0e-4
+
+
+def _differ(first, second):
+    """Whether two sets of rows differ by more than rounding."""
+    return bool(np.max(np.abs(first - second), initial=0.0)
+                > 1.0e-9 * (np.max(np.abs(first), initial=0.0) + np.max(np.abs(second), initial=0.0)))
+
+
 def least_substep(context):
     """The shortest substep that backward differences can take in a model with the rates of ``context``.
 
@@ -93,6 +114,11 @@ class Control:
     # most steps for which that holds.
     REACH = 0.7
     LONGEST = 512
+    # Steps by stages between two results at the most, before substeps take the rest; and
+    # the steps among them that Newton could not solve with matrices made where they start,
+    # once those are more than one for every four that were taken.
+    MOST = 5000
+    STALLS = 32
     # Substeps solved less closely than this share of the accuracy leave too much in their combined answer.
     LOOSE = 0.01
     # Steps by stages from one point that may fail, other than in Newton, before substeps take the rest.
@@ -126,11 +152,12 @@ class Control:
         self.coarsest = None
 
     def report(self):
-        return self.misses, self.missed, self.coarsest, self.loose, self.loosest
+        return self.misses, self.missed, self.coarsest, self.loose, self.loosest, tuple(self.taken)
 
     def set_report(self, kept):
         """What the run has to say as it was at ``kept``: a step that is not taken leaves nothing to say."""
-        self.misses, self.missed, self.coarsest, self.loose, self.loosest = kept
+        self.misses, self.missed, self.coarsest, self.loose, self.loosest, taken = kept
+        self.taken = list(taken)
 
     def state(self):
         """What the run has learned and has to say, to put back where a step is given to another route.
@@ -280,7 +307,11 @@ class Control:
                 self.rest = min(2 ** (self.stuck - 1), self.REST)
         if self._substeps(route, now, t_new, dt, rtol):
             return True
+        # Nothing was learned of the steps, but where the stages got nowhere they are not
+        # tried again at once for the same stretch.
+        stuck, rest = self.stuck, self.rest
         self.set_state(begun)
+        self.stuck, self.rest = stuck, rest
         return False
 
     def _staged(self, route, now, t_new, dt):
@@ -299,14 +330,31 @@ class Control:
         # The stages are solved more closely than the error they are held to, and the more so
         # the smaller that is: what Newton leaves in them adds up over the steps too.
         close = max(10.0 * 2.220446049250313e-16 / held, min(self.CLOSE, math.sqrt(held)))
-        failures = 0
+        failures = taken = stalls = 0
         # Whether what is left of the way is shorter than a step by stages may be: substeps
         # take that, and it says nothing against the stages.
         self.brief = False
+        # Whether a rate feeds back into its own quantity; see ``Stages.attempt``.
+        fed = route.least() > 0.0
+        if route.reads_last():
+            # A component reads the values of the last accepted step. Where its equations
+            # change with the place of that step, they take the step for a substep: a rate
+            # that lags a step behind is right only as the substeps get shorter.
+            start = route.mark()
+            lagged = route.lagged(now, self.sizes(route.unknowns()))
+            route.back(start)
+            if lagged:
+                self.why = "the equations of a component change with the step before"
+                self.brief = True
+                return now
         while now < t_new:
             left = t_new - now
             if left < smallest:
                 self.brief = True
+                break
+            if taken >= self.MOST or (stalls > self.STALLS and 4 * stalls > taken):
+                # A model that cannot be followed, as one whose rate goes to and fro at every
+                # step: substeps take the rest, and say where they get no further either.
                 break
             if self.lid is not None and self.lid[1] > 0:
                 # Newton could not solve a step of this size a few steps ago.
@@ -319,7 +367,7 @@ class Control:
             start = route.mark()
             self.judged_against = self.sizes(route.unknowns())
             anew = stages.mass is None
-            found = stages.attempt(route, now, size, self.judged_against, held, close, self.CLOSE)
+            found = stages.attempt(route, now, size, self.judged_against, held, close, self.CLOSE, fed)
             if found is None:
                 route.back(start)
                 if anew and not stages.fresh:
@@ -333,6 +381,7 @@ class Control:
                     opening = stages.opening
                     shorter = 0.25 if opening is None or not opening > 0.0 else math.sqrt(0.1 / opening)
                     stride = size * min(max(shorter, 0.1), 0.5)
+                    stalls += 1
                     # A step of this size stays out of reach for some steps, and for twice as
                     # many where it was tried again as soon as it could be and failed again.
                     again = self.lid is not None and self.lid[1] <= 0 and size >= self.REACH * self.lid[0]
@@ -360,6 +409,7 @@ class Control:
             self.before = (max(error, 1.0e-10), size)
             self.peaks = np.maximum(self.peaks, np.abs(route.unknowns()))
             self.taken[0] += 1
+            taken += 1
             if self.lid is not None:
                 self.lid[1] -= 1
                 if self.lid[1] < -1:
@@ -523,6 +573,7 @@ class AccurateSteps:
         self.state_settings = None
         self.last = None        # diagnostics of the last substep
         self.rate_nodes = []    # (derivative, shape of its quantity) of the rates a step by stages gives the model
+        self.keeps = None       # whether a component keeps plain numbers from call to call, where no code says
         self.general = False    # whether the general solver takes a substep that Newton cannot solve
         self.far = False        # whether the last substep started far from what it had stored
         self.starts = {}        # the same for the first substep from each point of the step under way
@@ -658,6 +709,16 @@ class AccurateSteps:
         count = cache.iteration_count
         if self.solver.step_solver._reads_step_size(cache):
             return "a component reads the step size"
+        made = cache.__dict__.get("_compiled_transient")
+        if made is not None and made[1] is not None:
+            if remembers(made[1]):
+                return REMEMBERS
+        else:
+            # No code says what the components keep: they are evaluated once, a little later.
+            if self.keeps is None:
+                self.keeps = self._keeps()
+            if self.keeps:
+                return REMEMBERS
         context = self._context()
         self.rate_nodes = []
         if context is not None:
@@ -678,8 +739,47 @@ class AccurateSteps:
             return "a Sensor holds a value to its data"
         return None
 
+    def _keeps(self):
+        """Whether an evaluation at a later time changes a plain number that a component of the model holds."""
+        cache = self.solver._cache()
+        step = self.solver.step_solver
+
+        def held():
+            return [(name, value) for component in cache.component_list
+                    if not type(component).__module__.startswith("fullflow.")
+                    for name, value in vars(component).items()
+                    if type(value) in (float, int, bool) and name != "_transient_dt"]
+
+        before, mark = held(), self._checkpoint()
+        try:
+            step._stage_code = None
+            later = float(self.solver.network.time.value) + 1.0e-3 * (step.nominal_dt or 1.0)
+            step.rates_at(cache.iteration_value_array().copy(), later, self.state_settings)
+            return held() != before
+        finally:
+            self._restore(mark)
+
     def rated(self):
         return sum(int(np.prod(shape)) if shape else 1 for _, shape in self.rate_nodes)
+
+    def reads_last(self):
+        step = self.solver.step_solver
+        return step._reads_last(self.solver._cache())
+
+    def lagged(self, now, against):
+        """Whether the rows change when the point they are taken at is made the last accepted step."""
+        cache = self.solver._cache()
+        x = cache.iteration_value_array().copy()
+        lower, upper = self.bounds()
+        point = np.clip(x + _MOVED * against, lower, upper)
+        rates = self.rates() if self.rate_nodes else None
+        self.ready(rates is not None)
+        first = self.evaluate(point, now, rates)
+        if first is None:
+            return False
+        cache.store_previous_values()
+        second = self.evaluate(point, now, rates)
+        return second is not None and _differ(first[0], second[0])
 
     def ready(self, given):
         """A step by stages begins: compiled code evaluates its rows where there is some, as for a substep."""

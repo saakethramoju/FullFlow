@@ -377,7 +377,7 @@ def test_where_nothing_converges_the_stretch_is_given_up_as_it_was():
     assert not steps.advance(route, 0.0, 1.0, 1.0, 1e-10)
     assert route.y[0] == 1.0 and route.solves == 0 and route.singles == 0
     # Nothing was taken, so nothing is said about it, and nothing was learned from it.
-    assert steps.peaks[0] == 3.0 and steps.report() == (0, None, None, 0, None)
+    assert steps.peaks[0] == 3.0 and steps.report() == (0, None, None, 0, None, (0, 0))
     assert steps.reach is None and steps.barrier is None
 
 

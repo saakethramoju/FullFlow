@@ -121,11 +121,20 @@ def _names(code):
     return names
 
 
+_STEP_SIZE = frozenset({"dt", "_transient_dt"})
+_PREVIOUS = frozenset({"previous", "second_previous", "_previous", "_second_previous"})
+
+
 def _reads_dt(kind):
     """Whether the code of a component class, below ``Component``, names the step size."""
+    return _reads_names(kind, _STEP_SIZE)
+
+
+def _reads_names(kind, names):
+    """Whether the code of a component class, below ``Component``, uses one of ``names``."""
     from fullflow.System.Component import Component
 
-    found = _READS_DT.get(kind)
+    found = _READS_DT.get((kind, names))
     if found is None:
         found = False
         for base in kind.__mro__:
@@ -134,9 +143,9 @@ def _reads_dt(kind):
             for value in vars(base).values():
                 value = getattr(value, "fget", value)
                 code = getattr(getattr(value, "__func__", value), "__code__", None)
-                if code is not None and _names(code) & {"dt", "_transient_dt"}:
+                if code is not None and _names(code) & names:
                     found = True
-        _READS_DT[kind] = found
+        _READS_DT[(kind, names)] = found
     return found
 
 
@@ -1637,6 +1646,14 @@ class TransientStepSolve:
         if context is not None and context.stepped:
             return True
         return self._reads_step_size(cache)
+
+    def _reads_last(self, cache):
+        """Whether a component's own code reads the values of the last accepted step."""
+        found = cache.__dict__.get("_reads_previous")
+        if found is None:
+            found = cache._reads_previous = any(
+                _reads_names(type(component), _PREVIOUS) for component in cache.component_list)
+        return found
 
     def _reads_step_size(self, cache):
         """Whether a component's own code reads ``dt``."""
