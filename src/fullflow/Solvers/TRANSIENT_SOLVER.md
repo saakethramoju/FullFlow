@@ -217,6 +217,15 @@ A `try` is compiled as Python runs it. A statement of its block that fails while
 
 Python's own constructs are read as Python runs them, and where the code cannot do that, the component is run in Python: a `finally` whose handler leaves with `return`, `break` or `continue`; what `zip`, `map`, `filter`, `enumerate`, `reversed` or a generator gave, gone through a second time; a name given with `:=` in a part of an expression that a value of the solve may skip; a question about the kind of a number, such as `isinstance(y, int)`, where `y` is a whole number on one way through the code and a float on another; an array that was given to a State and is written into afterwards, since the State and the name hold one array in Python; and a `with np.errstate(...)` that makes NumPy raise. While `np.seterr` is set to raise for a division, an overflow, an underflow or an invalid value, nothing is compiled at all, because compiled code gives NaN or infinity there and goes on where Python stops with an error.
 
+An expression that gives one of a few texts is compiled as one that gives one of a few numbers is:
+
+```python
+FLUID = State("water")
+FLUID <<= lambda: "water" if CASE.value == 0 else "oil"
+```
+
+The code holds which of the two texts it is as a number, and works that out when it runs. A component can compare the text (`== "water"`, `in ("water", "oil")`), look it up in a dictionary, call a method of it such as `.startswith()`, write it into an f-string, and hand it to a function, to a `Lookup` or to `Map.from_hdf5(group=...)`: each is compiled for every text it can be. So is a name chosen inside `evaluate_states()`, as in `name = "a" if x > 0 else "b"`, and so are `None` and the members of an `Enum` in the place of a text. Giving `CASE` another value between solves compiles nothing again. A State holds one text through the steps the compiled loop takes; the step at which its text becomes another one is taken in Python, which keeps the State's history. A component that gives such a text to a State, or keeps it as an attribute, is run in Python.
+
 What a study changes between solves is followed also where a name stands between the code and the value: a built-in function, a module, a partial or a bound method that a module or a class of the model holds under a name, the default value of an argument, the key function of a `sorted`, and the `__str__`, `__repr__`, `__format__`, `__lt__` or `__iadd__` that a class of the model writes.
 
 A list or a dictionary that a function makes may be changed where it was made. Changed on one side of a test on a value of the solve, or inside a loop that is kept as a loop, it would be changed on every way through the code, so that side is left to Python.

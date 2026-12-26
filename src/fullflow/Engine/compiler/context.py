@@ -24,7 +24,7 @@ from fullflow.System.State import State
 from fullflow.Engine import shared_arrays
 from fullflow.Engine.expressions import BinaryExpression, ValueReference
 
-from .emit import D, DP, I64, Array, Scalar, Unsupported
+from .emit import D, DP, I64, Array, Chosen, Scalar, Unsupported, _place, same_options
 from .reader import LocalDict, LocalList, Super, _regions, python_method, runtime
 from . import outside
 
@@ -55,6 +55,10 @@ class Slot:
         self.size = math.prod(self.shape)
         self.owner = owner
         self.name = name
+
+
+# The name of the slot that says which of its options a State held when the buffers were filled.
+CHOICE = "_choice"
 
 
 def value_kind(value):
@@ -100,6 +104,12 @@ class Layout:
         # Keys of the float slots that a step in Python gives: a whole number or a truth value
         # is taken there as the float it equals, as Python takes the one for the other.
         self.any_number = set()
+        # States whose value is one of several texts, where the steps of the code keep to the one
+        # the State held when the buffers were filled: key of its slot -> (the State, its options, the slot).
+        self.choices = {}
+        # Ids of the States that follow a formula and hold one text through the steps of the code:
+        # a full history takes what such a State holds where the steps end.
+        self.held = set()
 
     def slot(self, owner, name, kind, shape, buffer=None, kept=False):
         """The slot of ``owner.name``; ``buffer`` "work" for arrays the solver itself fills and reads.
@@ -185,7 +195,25 @@ class Layout:
                 buffers[buffer][offsets] = found
             elif not self._gather(buffers, items):
                 return False
+        self._choose(buffers)
         return self._gather(buffers, rest)
+
+    def _choose(self, buffers):
+        """Say which of its options each State of ``choices`` holds now: its place among them and one more.
+
+        Zero stands for a value that is none of them, and for a slot that was never filled:
+        the code then takes no step.
+        """
+        work = buffers["work"]
+        for key, (state, options, slot) in self.choices.items():
+            if self.slots.get(key) is not slot:
+                # Of code that was read and not kept.
+                continue
+            try:
+                place = _place(state.value, options)
+            except Exception:  # noqa: BLE001 - a value that cannot be worked out now is none of them
+                place = None
+            work[slot.offset] = 0.0 if place is None else place + 1.0
 
     def _gather(self, buffers, items):
         soft = self.soft
@@ -1692,9 +1720,33 @@ class Context:
             return False
         return self.tangent_slots is None or (id(slot.owner), slot.name) in self.tangent_slots
 
+    def keeps_to(self, reader, state, chosen):
+        """Stop the code, for Python to go on, where ``state`` holds another of its options than
+        when the buffers were filled.
+
+        The history of such a State is Python's to keep. It keeps it right after a stretch of
+        steps in which the State held one value, so the code makes sure of that: a step at which
+        the value has become another is not taken by it.
+        """
+        layout, code = self.layout, reader.code
+        key = (id(state), CHOICE)
+        found = layout.choices.get(key)
+        slot = layout.find(state, CHOICE)
+        if slot is None or found is None or found[2] is not slot:
+            slot = layout.slot(state, CHOICE, "f", (), buffer="work")
+            layout.choices[key] = (state, chosen.options, slot)
+        elif not same_options(found[1], chosen.options):
+            raise Unsupported("a State that is one of several values, and of others where it is read again")
+        held = self.load_slot(reader, slot, read=False)
+        now = code.as_float(Scalar("i", code.builder.add(chosen.which.value, I64(1))))
+        code.fail(code.compare("!=", now, held).value, "python")
+        layout.held.add(id(state))
+
     def store_state(self, reader, state, value):
         code = reader.code
         layout = self.layout
+        if isinstance(value, Chosen):
+            raise Unsupported("giving a State a value that is one of several, which the code that runs decides")
         if type(value) is outside.Result:
             # Kept in the memo of the function that returned it.
             return

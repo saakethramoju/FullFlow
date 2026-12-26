@@ -30,9 +30,9 @@ import weakref
 
 import numpy as np
 
-from .emit import TWO_KINDS, Array, Callee, Record, Scalar, Table, Unsupported, kinds_of, of_two_kinds
+from .emit import TWO_KINDS, Array, Callee, Chosen, Record, Scalar, Table, Unsupported, kinds_of, of_two_kinds
 
-_RUNTIME = (Scalar, Array, Table, Record, Callee)
+_RUNTIME = (Scalar, Array, Table, Record, Callee, Chosen)
 
 
 def runtime(value):
@@ -728,6 +728,18 @@ class Reader:
     # ---- Calls ---------------------------------------------------------------------
     def call(self, function, args, kwargs=None):
         kwargs = kwargs or {}
+        if isinstance(function, Chosen):
+            return self.each(function, lambda option: self.call(option, args, kwargs))
+        if not self._read_from_its_code(function):
+            # Python's own functions, and the ones the compiler has code for, take a value that is
+            # there: each option of one that is chosen as the code runs, in turn.
+            for place, value in enumerate(args):
+                if isinstance(value, Chosen):
+                    return self.each(value, lambda option: self.call(
+                        function, list(args[:place]) + [option] + list(args[place + 1:]), kwargs))
+            for name, value in kwargs.items():
+                if isinstance(value, Chosen):
+                    return self.each(value, lambda option: self.call(function, args, {**kwargs, name: option}))
         known = self.library.known_result(function, args, kwargs)
         if known is not NotImplemented:
             return known
@@ -768,6 +780,74 @@ class Reader:
         if not any(contains_runtime(a) for a in args) and not any(contains_runtime(v) for v in kwargs.values()):
             return self.library.known_call(self, function, args, kwargs)
         raise Unsupported(f"call of {getattr(function, '__name__', function)!r}")
+
+    def _read_from_its_code(self, function) -> bool:
+        """Whether a call of ``function`` is read from the code it was written as, where a name can
+        stand for a value that is chosen as the code runs."""
+        if isinstance(function, types.MethodType):
+            function = function.__func__
+        if isinstance(function, functools.partial):
+            return self._read_from_its_code(function.func)
+        if isinstance(function, type):
+            return False
+        try:
+            if self.library.handler(function) is not None:
+                return False
+        except Exception:  # noqa: BLE001 - a callable that cannot be looked up has no code of the compiler's
+            pass
+        return isinstance(function, types.FunctionType) or isinstance(
+            getattr(type(function), "__call__", None), types.FunctionType)
+
+    def each(self, chosen, read):
+        """What ``read(option)`` gives for the option that ``chosen`` stands for where the code runs.
+
+        The code takes a way of its own for each option, on which the option is the known
+        value it is, and the ways are joined as the sides of a test are: numbers into a
+        number of the solve, texts that differ into a value that is chosen again.
+        """
+        code, options = self.code, chosen.options
+        paths = []
+        named = self.named
+        failed = None
+        for place, option in enumerate(options):
+            others = None
+            if place + 1 < len(options):
+                here, others = code.branch(code.compare("==", chosen.which, code.constant(place)))
+                code.goto(here)
+            self.context.enter_branch(chosen.which)
+            enter_region()
+            marks = None
+            if self.python_branches is not None:
+                marks = code.mark(), self.context.mark()
+            try:
+                value = read(option)
+                self._named_on_one_way(named)
+                paths.append((code.position(), {"value": value}))
+            except Exit:
+                # This option raises whatever else it is given: the others are all that go on.
+                failed = Exit()
+            except Exception as error:
+                # What cannot be done with this option, or what Python raises for it: Python's,
+                # where the code runs into it. A test before it may have left this option out.
+                if marks is None or isinstance(error, NeedsUnroll):
+                    raise conditional(error) from None
+                code.reset(marks[0])
+                self.context.reset(marks[1])
+                code.fail_now("python")
+                failed = conditional(error)
+                self.python_branches.append(describe(error))
+            finally:
+                leave_region()
+                self.context.leave_branch()
+            if others is not None:
+                code.goto(others)
+        if not paths:
+            raise failed
+        merged = code.merge(paths, self)["value"]
+        if isinstance(merged, Unbound):
+            raise Unsupported(f"what is done with a value that is one of several gives values that cannot be merged "
+                              f"({merged.reason})")
+        return merged
 
     def inline(self, function, args, kwargs):
         if self.kernel is not None and self.kernel.takes(function):
@@ -1633,6 +1713,8 @@ class Reader:
             return [self.library.getitem(self, value, i) for i in range(value.shape[0])]
         if isinstance(value, Scalar):
             raise Unsupported("iterating over a number")
+        if isinstance(value, Chosen):
+            raise Unsupported("iterating over a value that is one of several, which the code that runs decides")
         if isinstance(value, (str, bytes)):
             return list(value)
         try:
@@ -1707,12 +1789,22 @@ class Reader:
         return result
 
     def e_JoinedStr(self, node, frame):
+        # Each value once, in the order they are written; then the text, for each option of a
+        # value that is chosen as the code runs.
+        found = [None if isinstance(value, ast.Constant) else self.expression(value.value, frame)
+                 for value in node.values]
+        return self._joined(node, frame, found)
+
+    def _joined(self, node, frame, found):
+        for place, inner in enumerate(found):
+            if isinstance(inner, Chosen):
+                return self.each(inner, lambda option: self._joined(
+                    node, frame, found[:place] + [option] + found[place + 1:]))
         parts = []
-        for value in node.values:
+        for value, inner in zip(node.values, found):
             if isinstance(value, ast.Constant):
                 parts.append(str(value.value))
                 continue
-            inner = self.expression(value.value, frame)
             if contains_runtime(inner):
                 return OPAQUE
             spec = "" if value.format_spec is None else self.expression(value.format_spec, frame)
@@ -1763,6 +1855,8 @@ class Reader:
         if owner is OPAQUE:
             # The text itself is not there while the code is read: no method of it can be looked up.
             raise Unsupported("a text made from values of the solve is used for more than a message")
+        if isinstance(owner, Chosen):
+            return self.each(owner, lambda option: self.attribute(option, name))
         if runtime(owner):
             return self.library.runtime_attribute(self, owner, name)
         if name == "__class__" and type(owner) in (LocalList, LocalDict):
@@ -1773,6 +1867,9 @@ class Reader:
     def set_attribute(self, owner, name, value):
         if runtime(owner):
             raise Unsupported("attribute of a runtime value")
+        if isinstance(value, Chosen):
+            # What is kept is an object of Python, and which one it is, is known only as the code runs.
+            raise Unsupported("keeping a value that is one of several, which the code that runs decides")
         if self.library.made_elsewhere(owner):
             raise Unsupported("giving a value to an object the function made, on one side of a test on a value "
                               "of the solve, or in a loop, that was made before it")
@@ -1787,6 +1884,14 @@ class Reader:
             if not isinstance(owner, (Array, np.ndarray)) or np.shape(owner) != index.shape:
                 raise Unsupported("boolean mask of another shape")
             return owner
+        return self.item(owner, index)
+
+    def item(self, owner, index):
+        """``owner[index]``, for each option where one of them is chosen as the code runs."""
+        if isinstance(owner, Chosen):
+            return self.each(owner, lambda option: self.item(option, index))
+        if isinstance(index, Chosen):
+            return self.each(index, lambda option: self.item(owner, option))
         return self.library.getitem(self, owner, index)
 
     def index_expression(self, node, frame):
@@ -1811,6 +1916,8 @@ class Reader:
         return self.e_unary_value(op, operand)
 
     def e_unary_value(self, op, operand):
+        if isinstance(operand, Chosen):
+            return self.each(operand, lambda option: self.e_unary_value(op, option))
         if not runtime(operand):
             return self.library.known_unary(self, op, operand)
         if not of_two_kinds(operand):
@@ -1832,6 +1939,8 @@ class Reader:
         if isinstance(value, Unbound):
             raise Unsupported(f"name {value.name} is {value.reason}")
         for _ in range(8):
+            if isinstance(value, Chosen):
+                return self.each(value, self.boolean)
             if runtime(value):
                 if isinstance(value, Scalar) and value.kind == "b":
                     return value
@@ -1861,6 +1970,10 @@ class Reader:
     def binary(self, op, left, right, inplace=False):
         if isinstance(left, Unbound) or isinstance(right, Unbound):
             raise Unsupported("unbound name in arithmetic")
+        if isinstance(left, Chosen):
+            return self.each(left, lambda option: self.binary(op, option, right, inplace))
+        if isinstance(right, Chosen):
+            return self.each(right, lambda option: self.binary(op, left, option, inplace))
         if not contains_runtime(left) and not contains_runtime(right):
             return self.library.known_binary(self, _BINARY[op], left, right)
         if not of_two_kinds(left) and not of_two_kinds(right):
@@ -1905,16 +2018,25 @@ class Reader:
                     enter_region()
                 paths.append((stop, {"value": value}))
                 self.code.goto(go)
+        except Exit:
+            if not paths:
+                raise
+            # An operand that raises wherever it is reached: the ways that were settled before
+            # it are all that go on.
+            raised = True
         except Exception as error:
             if paths:
                 raise conditional(error) from None
             raise
+        else:
+            raised = False
         finally:
             if paths:
                 leave_region()
         if not paths:
             return value
-        paths.append((self.code.position(), {"value": value}))
+        if not raised:
+            paths.append((self.code.position(), {"value": value}))
         merged = self.code.merge(paths, self)["value"]
         if isinstance(merged, Unbound):
             raise Unsupported("and/or of values that cannot be merged")
@@ -1947,19 +2069,31 @@ class Reader:
                 elif not self.known_truth(result) and not last:
                     break
                 left = right
+        except Exit:
+            if not paths:
+                raise
+            # A comparison that raises wherever it is reached: the ways an earlier one settled go on.
+            raised = True
         except Exception as error:
             if paths:
                 raise conditional(error) from None
             raise
+        else:
+            raised = False
         finally:
             if paths:
                 leave_region()
         if not paths:
             return result
-        paths.append((self.code.position(), {"value": result}))
+        if not raised:
+            paths.append((self.code.position(), {"value": result}))
         return self.code.merge(paths, self)["value"]
 
     def compare(self, op, left, right):
+        if isinstance(left, Chosen):
+            return self.each(left, lambda option: self.compare(op, option, right))
+        if isinstance(right, Chosen):
+            return self.each(right, lambda option: self.compare(op, left, option))
         if not contains_runtime(left) and not contains_runtime(right):
             return self.library.known_compare(self, _COMPARE[op], left, right)
         if op in (ast.Is, ast.IsNot):
@@ -1995,14 +2129,19 @@ class Reader:
             self.context.enter_branch(test)
             enter_region()
             try:
-                paths.append((self.code.position(), {"value": self.expression(item, frame)}))
+                value = self.expression(item, frame)
                 self._named_on_one_way(named)
+                paths.append((self.code.position(), {"value": value}))
+            except Exit:
+                # This side raises whatever it is given: the other side is all that goes on.
+                pass
             except Exception as error:
                 raise conditional(error) from None
             finally:
                 leave_region()
                 self.context.leave_branch()
-            paths[-1] = (self.code.position(), paths[-1][1])
+        if not paths:
+            raise Exit
         merged = self.code.merge(paths, self)["value"]
         if isinstance(merged, Unbound):
             raise Unsupported("conditional expression values cannot be merged")
@@ -2020,6 +2159,9 @@ class Reader:
                 kwargs[keyword.arg] = self.expression(keyword.value, frame)
         if isinstance(function_node, ast.Attribute):
             owner = self.expression(function_node.value, frame)
+            if isinstance(owner, Chosen):
+                name = self.private(function_node.attr, frame)
+                return self.each(owner, lambda option: self._method(option, name, args, kwargs))
             if runtime(owner):
                 return self.library.runtime_method(self, owner, self.private(function_node.attr, frame), args, kwargs)
             if type(owner) is Super:
@@ -2028,6 +2170,9 @@ class Reader:
                     # The method of the class further up, not the object's own way to be evaluated.
                     return self.call(found.__func__, [found.__self__] + list(args), kwargs)
                 return self.call(found, args, kwargs)
+            if any(isinstance(value, Chosen) for value in args) and self.library.looks_for(
+                    owner, self.private(function_node.attr, frame)):
+                return self._method(owner, self.private(function_node.attr, frame), args, kwargs)
             method = self.library.known_method(self, owner, self.private(function_node.attr, frame), args, kwargs)
             if method is not NotImplemented:
                 return method
@@ -2039,6 +2184,19 @@ class Reader:
         if function is super:
             return self.super_of(frame, args, kwargs)
         return self.call(function, args, kwargs)
+
+    def _method(self, owner, name, args, kwargs):
+        """``owner.name(...)`` for a known ``owner``."""
+        if self.library.looks_for(owner, name):
+            # Python looks for the value itself: each option of one that is chosen as the code runs.
+            for place, value in enumerate(args):
+                if isinstance(value, Chosen):
+                    return self.each(value, lambda option: self._method(
+                        owner, name, list(args[:place]) + [option] + list(args[place + 1:]), kwargs))
+        method = self.library.known_method(self, owner, name, args, kwargs)
+        if method is not NotImplemented:
+            return method
+        return self.call(self.attribute(owner, name), args, kwargs)
 
     def super_of(self, frame, args, kwargs):
         """``super()`` and ``super(kind, instance)`` as a ``Super`` for the reader to look attributes up on."""

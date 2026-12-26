@@ -15,7 +15,7 @@ import types
 import numpy as np
 from llvmlite import ir
 
-from .emit import D, DP, I1, I32, I64, Array, Scalar, Unsupported
+from .emit import D, DP, I1, I32, I64, Array, Chosen, Scalar, Unsupported
 from .reader import LocalDict, LocalList
 
 # Rows of each memo: the point being solved, and one moved point of a difference.
@@ -349,6 +349,9 @@ def _build(plan, numbers, position):
         return value, position + size
     if kind == "o":
         return plan[1].run(numbers, position)
+    if kind == "c":
+        # One of several texts: the number says which.
+        return plan[1][int(numbers[position])], position + 1
     if kind == "d":
         result = {}
         for name, part in plan[1]:
@@ -379,6 +382,10 @@ def _plan(code, value, numbers):
     if isinstance(value, Result):
         numbers.extend(value.numbers)
         return ("o", value.outside), ("o", value.outside.number)
+    if isinstance(value, Chosen):
+        # The code gives the place of the option, and Python takes the option at that place.
+        numbers.append(code.as_float(value.which).value)
+        return ("c", value.options), ("c", tuple((type(option), option) for option in value.options))
     kind = type(value)
     if kind in (list, LocalList, tuple):
         parts = [_plan(code, item, numbers) for item in value]

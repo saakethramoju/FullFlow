@@ -1836,6 +1836,11 @@ compiles each choice once. A value of this kind that is new at every solve is
 compiled for at first. After seven solves in a row, the components that read it
 are evaluated in Python, and the rest of the model stays compiled.
 
+A text that an expression chooses is not such a value. In
+`LABEL <<= lambda: "a" if CASE.value == 0 else "b"` the code works out which
+text it is when it runs, as it would for two numbers, so a study can give
+`CASE` another value at every solve.
+
 Change such values between solves, or in a component's own
 `evaluate_states()`. A function given to a `Sequence` should return its command
 and leave the model alone: a plain attribute of a component that such a

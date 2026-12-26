@@ -15,6 +15,8 @@ from fullflow.System.Component import Component
 from fullflow.System.State import State, is_state_like
 
 _CONST = ("const",)
+# In place of a slot: a State that follows a formula and holds one text through the steps of the code.
+HELD = ("held",)
 _ATOMIC = frozenset((str, int, bool, type(None), bytes))
 _PLAIN = frozenset((float, int, str, bool, type(None)))
 _TIME = ("time",)
@@ -45,6 +47,8 @@ def _source(owner, name, value, listed, layout, written, clock, derived):
     if type(value) is State:
         if value._expr is not None:
             slot = derived.get(id(value))
+            if slot is HELD:
+                return _CONST
             return None if slot is None else ("slot", slot)
         if value is clock:
             return _TIME
@@ -69,6 +73,8 @@ def _maker(value, layout, written, clock, derived, depth):
     if kind is State:
         if value._expr is not None:
             slot = derived.get(id(value))
+            if slot is HELD:
+                return _CONST
             return None if slot is None else _slot_maker(slot)
         if value is clock:
             return _clock_value

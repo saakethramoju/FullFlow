@@ -980,6 +980,8 @@ def describe(compiled, contexts, ways, slots, text, before=None):
         raise Unkept("values that are read as the code runs")
     if any(getattr(context, "numbered", False) for context in contexts):
         raise Unkept("code that asks for the number an object has in this process")
+    if layout.choices or layout.held:
+        raise Unkept("a State that holds one of several texts, which the code that runs decides")
     ways.learn(contexts)
     # A slot is named by its place among all the slots of the layout, in the order they were made.
     place = {key: index for index, key in enumerate(layout.slots)}

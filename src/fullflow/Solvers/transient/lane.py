@@ -22,7 +22,7 @@ from fullflow.Engine import shared_arrays
 from fullflow.Engine.newton import DENSE_LIMIT, SINGLE_ITERATIONS
 from fullflow.System.State import State, is_state_like
 
-from .blocks import StepBlock, TrackedBlock, derived_states, record_sources, slot_value
+from .blocks import HELD, StepBlock, TrackedBlock, derived_states, record_sources, slot_value
 from .operations import rest_after
 
 
@@ -234,6 +234,7 @@ class Lane:
         except (CompileFailure, TypeError, ValueError):
             self.derive = None
         self.derived_slots = ({id(state): layout.find(self.deriver, f"value_{index}")
+                               or (HELD if id(state) in layout.held else None)
                                for index, state in enumerate(self.derived)} if self.derive is not None else {})
         self.compiled_history = {id(state) for state in history
                                  if layout.find(state, "_previous") is not None}

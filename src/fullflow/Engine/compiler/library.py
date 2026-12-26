@@ -26,7 +26,7 @@ import warnings
 import numpy as np
 from llvmlite import ir
 
-from .emit import (TWO_KINDS, D, DP, I1, I32, I64, Array, Record, Scalar, Table, Unsupported, kinds_of,
+from .emit import (TWO_KINDS, D, DP, I1, I32, I64, Array, Chosen, Record, Scalar, Table, Unsupported, kinds_of, nameable,
                    of_two_kinds)
 from .context import _same, followed, one_of_many, pin, value_kind
 from .reader import (OPAQUE, LocalDict, LocalList, LocalOnce, LocalView, Unbound, _is_installed, change,
@@ -1558,6 +1558,13 @@ class Library:
         made = self._made.get(id(owner))
         return made is not None and made[0] is owner and made[1] != reader_region()
 
+    @staticmethod
+    def looks_for(owner, name) -> bool:
+        """Whether ``owner.name(value)`` looks for the value itself: a method of a text, or one of
+        a list, a dictionary and the like that finds a value among what it holds."""
+        return isinstance(owner, (str, bytes)) or (
+            isinstance(owner, (dict, list, tuple, set, frozenset)) and name in _LOOKS_AT_VALUES)
+
     def known_method(self, reader, owner, name, args, kwargs):
         if isinstance(owner, LocalList):
             if name == "append":
@@ -2509,6 +2516,11 @@ class Library:
         if not assigned:
             return None
         value = reader.attribute(state, "value")
+        if isinstance(value, Chosen):
+            # One of several texts: no number to move, and Python keeps its history as that of
+            # any text, which holds while the text stays the one the steps began with.
+            self.context.keeps_to(reader, state, value)
+            return None
         if runtime(value):
             found = (value.dtype, value.shape) if isinstance(value, Array) else (value.kind, ())
         else:
@@ -2775,7 +2787,14 @@ class Library:
         """One tracked value into its slot on the recorder."""
         recorder, index, source = args
         value = reader.attribute(source, "value") if hasattr(source, "value") else source
+        if isinstance(value, Chosen) and isinstance(source, _State):
+            # A text is not kept by the code: the State holds it, the same through the steps.
+            self.context.keeps_to(reader, source, value)
+            return None
         reader.set_attribute(recorder, f"value_{index}", value)
+        if nameable(value) and value_kind(value) is None and isinstance(source, _State):
+            # A text that is known while the code is read: the State holds it at every step.
+            self.context.layout.held.add(id(source))
         return None
 
     # ---- Compiled step loops ---------------------------------------------------------

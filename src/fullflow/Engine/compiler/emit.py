@@ -7,6 +7,7 @@ including the errors Python raises, which end the evaluation with a status.
 
 from __future__ import annotations
 
+import enum
 import math
 import operator
 
@@ -68,6 +69,82 @@ class Scalar:
 
     def __repr__(self):
         return f"Scalar({self.kind}{', np' if self.numpy else ''})"
+
+
+class Chosen:
+    """One of a few known values, where only the code that runs knows which.
+
+    A test on a value of the solve that gives one text or another leaves such a
+    value: ``which`` is a whole number of the solve, the place in ``options`` of
+    the value it stands for. Nothing can be done with it as it is. Whatever the
+    code asks of it, the reader asks of each option in turn, on a way of its own,
+    and joins what they give; see ``Reader.each``. Used as a value of Python it
+    stops the reading, so that nothing takes it for the object it is not.
+    """
+
+    __slots__ = ("which", "options")
+
+    def __init__(self, which, options):
+        self.which = which
+        self.options = options
+
+    def __repr__(self):
+        return f"Chosen({', '.join(map(repr, self.options))})"
+
+    def _taken_as_a_value(self, *arguments, **named):
+        raise Unsupported("a value that is one of several, which the code that runs decides, used as it is")
+
+    __eq__ = __ne__ = __lt__ = __le__ = __gt__ = __ge__ = __hash__ = __bool__ = _taken_as_a_value
+    __len__ = __iter__ = __contains__ = __getitem__ = __call__ = _taken_as_a_value
+    __str__ = __format__ = __bytes__ = __int__ = __float__ = __index__ = _taken_as_a_value
+    __add__ = __radd__ = __mul__ = __rmul__ = __mod__ = __rmod__ = _taken_as_a_value
+
+
+def nameable(value) -> bool:
+    """Whether a known value can be one of the options of a ``Chosen``: a text, a number, None or a member of an Enum."""
+    return type(value) in (str, bytes, bool, int, float, type(None)) or isinstance(value, enum.Enum)
+
+
+def _same_option(first, second) -> bool:
+    """Whether two known values are one option: equal, of one type, and for floats of one sign."""
+    if type(first) is not type(second):
+        return False
+    if type(first) is float:
+        return (first != first and second != second) or (
+            first == second and math.copysign(1.0, first) == math.copysign(1.0, second))
+    return first is second or first == second
+
+
+def same_options(first, second) -> bool:
+    return len(first) == len(second) and all(_same_option(a, b) for a, b in zip(first, second))
+
+
+def _place(option, options):
+    """Where ``option`` is among ``options``, or None; an equal value of another type is another option."""
+    for place, other in enumerate(options):
+        if _same_option(other, option):
+            return place
+    return None
+
+
+def _options(values):
+    """The options of a value that is one of ``values`` on each path, or None where that is not such a value."""
+    options = []
+    for value in values:
+        if isinstance(value, Plan):
+            if value.kind != "chosen":
+                return None
+            found = value.options
+        elif isinstance(value, Chosen):
+            found = value.options
+        elif nameable(value):
+            found = (value,)
+        else:
+            return None
+        for option in found:
+            if _place(option, options) is None:
+                options.append(option)
+    return tuple(options)
 
 
 class Array:
@@ -1312,7 +1389,27 @@ class Emitter:
         if plan.kind == "sequence":
             return tuple(None if part.kind in ("same", "unbound") else self.conform(part, item, reader)
                          for part, item in zip(plan.parts, value))
+        if plan.kind == "chosen":
+            return (self._chosen_place(plan, value), None)
         raise Unsupported(f"merge {plan.kind}")
+
+    def _chosen_place(self, plan, value):
+        """The place among the options of ``plan`` of what ``value`` stands for on this path, as a 64-bit value."""
+        if not isinstance(value, Chosen):
+            places = [_place(value, plan.options)]
+        else:
+            if same_options(value.options, plan.options):
+                return value.which.value
+            places = [_place(option, plan.options) for option in value.options]
+        if None in places:
+            raise Unsupported("a value that is none of the values it was taken to be one of")
+        if not isinstance(value, Chosen):
+            return I64(places[0])
+        b = self.builder
+        found = I64(places[-1])
+        for place in range(len(places) - 2, -1, -1):
+            found = b.select(b.icmp_signed("==", value.which.value, I64(place)), I64(places[place]), found)
+        return found
 
     def join(self, plan, incoming):
         """Phi nodes for ``incoming`` [((value, tangent), block)]."""
@@ -1348,6 +1445,11 @@ class Emitter:
                 else:
                     items.append(self.join(part, [(value[index], block) for value, block in incoming]))
             return plan.container(items)
+        if plan.kind == "chosen":
+            phi = b.phi(I64)
+            for (value, _), block in incoming:
+                phi.add_incoming(value, block)
+            return Chosen(Scalar("i", phi), plan.options)
         raise Unsupported(f"join {plan.kind}")
 
     def zero_buffer(self, count):
@@ -1436,6 +1538,8 @@ class Emitter:
         if plan.kind == "sequence":
             return plan.container([plan_value(part) if part.kind in ("same", "unbound") else self.placeholder(part)
                                    for part in plan.parts])
+        if plan.kind == "chosen":
+            return Chosen(Scalar("i", ir.Constant(I64, ir.Undefined)), plan.options)
         return plan.value
 
     def loop(self, names, carried, one_pass, check=False, guessed=False):
@@ -1455,7 +1559,7 @@ class Emitter:
                 self.copy_into(storage, names[key] if isinstance(names.get(key), Array) else
                                self.reader.library.constant_array(self.reader, names[key]))
                 storages[key] = storage
-            elif plan.kind in ("scalar", "sequence"):
+            elif plan.kind in ("scalar", "sequence", "chosen"):
                 entry_values[key] = self.conform(plan, names[key], self.reader)
             else:
                 raise Unsupported("loop variable")
@@ -1510,6 +1614,8 @@ def _type_plan(value):
         return Plan("array", shape=value.shape, dtype=value.dtype)
     if type(value) in (bool, int, float):
         return Plan("scalar", scalar_kind=_scalar_kind(value), numpy=False)
+    if isinstance(value, Chosen):
+        return Plan("chosen", options=value.options)
     return None
 
 
@@ -1564,9 +1670,11 @@ def add_incoming(value, conformed, block):
         value.pointer.add_incoming(conformed[0], block)
         if value.tangent is not None:
             value.tangent.add_incoming(conformed[1], block)
+    elif isinstance(value, Chosen):
+        value.which.value.add_incoming(conformed[0], block)
     elif isinstance(value, (tuple, list)):
         for item, part in zip(value, conformed):
-            if isinstance(item, (Scalar, Array, tuple, list)):
+            if isinstance(item, (Scalar, Array, Chosen, tuple, list)):
                 add_incoming(item, part, block)
 
 
@@ -1576,6 +1684,8 @@ def _kind_key(value):
         return ("scalar", value.kind, value.numpy, value.tangent is not None, value.mixed)
     if isinstance(value, Array):
         return ("array", value.dtype, value.shape, value.tangent is not None)
+    if isinstance(value, Chosen):
+        return ("chosen",) + tuple((type(option).__name__, option) for option in value.options)
     if isinstance(value, (tuple, list)):
         return (type(value).__name__,) + tuple(_kind_key(item) for item in value)
     if value is None or isinstance(value, (bool, int, float, str)):
@@ -1594,8 +1704,9 @@ class Plan:
     """How values from several paths are joined."""
 
     def __init__(self, kind, value=None, scalar_kind=None, numpy=False, shape=None, dtype=None,
-                 parts=None, container=None, mixed=None):
+                 parts=None, container=None, mixed=None, options=None):
         self.kind = kind
+        self.options = options
         self.value = value
         self.scalar_kind = scalar_kind
         self.numpy = numpy
@@ -1615,6 +1726,8 @@ def same_plan(a, b):
         return a.shape == b.shape and a.dtype == b.dtype
     if a.kind == "sequence":
         return len(a.parts) == len(b.parts) and all(same_plan(x, y) for x, y in zip(a.parts, b.parts))
+    if a.kind == "chosen":
+        return same_options(a.options, b.options)
     return a.value is b.value
 
 
@@ -1744,4 +1857,8 @@ def merge_plan(values, name=""):
         if all(p.kind == "same" for p in parts) and container is tuple:
             return Plan("same", tuple(p.value for p in parts))
         return Plan("sequence", parts=parts, container=container)
+    # Texts and other names that differ from path to path: which one it is, is a number of the solve.
+    options = _options(resolved)
+    if options is not None and len(options) > 1:
+        return Plan("chosen", options=options)
     return Plan("unbound", Unbound(name, "set to different objects on different paths"))
