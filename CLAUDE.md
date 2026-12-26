@@ -33,7 +33,7 @@ The package that was called FullDOF. The name is `spaceshot`, all lowercase, eve
 | Branch | What it is | FullFlow |
 | --- | --- | --- |
 | `main` | The rocket built on `spaceshot`. Run `Flight.py`, or `Dispersion.py` for a Monte Carlo | 6.0.0 only. Compare it with the FullFlow commit before the change |
-| `rocketpy` | A solid and a liquid rocket flown by `spaceshot` and by RocketPy. Run `Validation.py`, `Staging.py` and `Dispersion.py`. Its README has the distances to expect | 6.0.0 only, and it needs RocketPy |
+| `rocketpy` | A solid and a liquid rocket flown by `spaceshot` and by RocketPy. Run `Validation.py`, `Staging.py` and `Dispersion.py`. Its README has the distances to expect | 6.0.0 only, and it needs RocketPy. It is made for the package as it was at commit `7e322c9` of `spaceshot`, so use a copy of that commit for it |
 
 `main` flies with `accuracy=1e-5`, located switches and a start from rest, so it shows most of what is still slow.
 
