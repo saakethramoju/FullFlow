@@ -1057,7 +1057,7 @@ class Lane:
         self._held_before = special.before if special is not None and by_special and full else []
         return self._finish(steps, model, scale_step, get("prior"), get("last"), float(inputs[4]),
                             float(inputs[5]), accepted_controls, older, summary, history,
-                            guards=not by_special, adjust=adjust)
+                            guards=not by_special, adjust=adjust, accurate=accuracy is not None)
 
     def _stops(self, now, breakpoints):
         """The next times a plain step must not cross: Sequence breakpoints and samples."""
@@ -1538,7 +1538,7 @@ class Lane:
                 set_context(dt=dt)
 
     def _finish(self, steps, model, scale_step, previous_x, accepted_x, accepted_dt, accepted_time,
-                accepted_controls, older, summary, history, guards=True, adjust=None):
+                accepted_controls, older, summary, history, guards=True, adjust=None, accurate=False):
         solver, step, cache, compiled, network = self.solver, self.step, self.cache, self.compiled, self.network
         compiled.layout.scatter(compiled.buffers)
         network.time.value = float(steps.times[-1])
@@ -1554,6 +1554,9 @@ class Lane:
         for state in loose:
             for _ in range(min(count, 2)):
                 state.store_previous()
+            if accurate and count:
+                # A step of a chosen accuracy leaves no value of two steps ago, as in Python.
+                state._second_previous = None
         if full and count > 1:
             written = compiled.layout.written
             for state in loose:

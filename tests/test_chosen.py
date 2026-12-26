@@ -134,6 +134,22 @@ class Rod(Component):
         elif way == "chosen again":
             other = label if self.temperature.value > 0.0 else "c"
             gain = self.gains[other]
+        elif way == "among the items of a tuple":
+            gain = 5.0 if "b" in (label, "q") else 7.0
+        elif way == "not among the items of a list":
+            gain = 5.0 if "b" not in [label, "q"] else 7.0
+        elif way == "among the values of a dictionary":
+            gain = 5.0 if "b" in {"first": label, "second": "q"}.values() else 7.0
+        elif way == "in a pair that is compared":
+            gain = 5.0 if (label, 1) == ("b", 1) else 7.0
+        elif way == "in pairs inside pairs":
+            gain = 5.0 if (label, (label, 2)) != ("b", ("b", 2)) else 7.0
+        elif way == "nothing among the items":
+            name = None if case < 0.5 else "b"
+            gain = 5.0 if None in (name, "q") else 7.0
+        elif way == "among chosen items":
+            name = "a" if case < 0.5 else "c"
+            gain = 5.0 if label in (name, "q") else 7.0
         elif way == "given to a State":
             self.shown.value = label
             gain = 5.0
@@ -150,7 +166,9 @@ WAYS = ["not read", "equal", "not equal", "looked up", "get", "branches", "one o
         "starts with", "its length", "its truth", "its kind", "added to", "written into a text",
         "chosen in the component", "chosen by a function", "chosen by statements", "a text or nothing",
         "a text or a number", "a member", "the number of a member", "in a pair", "through a loop",
-        "through a loop that is kept", "chosen again"]
+        "through a loop that is kept", "chosen again", "among the items of a tuple",
+        "not among the items of a list", "among the values of a dictionary", "in a pair that is compared",
+        "in pairs inside pairs", "nothing among the items", "among chosen items"]
 # What stays in Python, with the same numbers.
 IN_PYTHON = ["given to a State"]
 
@@ -369,7 +387,8 @@ def test_a_chosen_text_with_a_chosen_accuracy(switch):
     compiled, notes, _ = solved("looked up", True, cases=(0.0, 1.0), history="tracked", switch=switch, accuracy=1e-6)
     python, _, _ = solved("looked up", False, cases=(0.0, 1.0), history="tracked", switch=switch, accuracy=1e-6)
     for one, other in zip(compiled, python):
-        assert one["text"][:2] == other["text"][:2]
+        # A step of a chosen accuracy leaves no value of two steps ago, on either way.
+        assert one["text"] == other["text"] and one["text"][2] is None
         assert abs(one["end"] - other["end"]) <= 1e-6 * abs(other["end"])
     if switch is None:
         assert notes == []
@@ -486,6 +505,59 @@ def test_a_steady_solve_with_a_chosen_text(compiled, monkeypatch):
 
 # ---- A side that always raises ----------------------------------------------------------------------------
 
+class Beside(Component):
+    """Texts and nothing that are known, beside a value of the solve in what is compared."""
+
+    def __init__(self, name: str, network: Network, x: State, way: str, rate: State = None):
+        self.setup()
+        self.way = way
+
+    def evaluate_states(self):
+        x = self.x.value
+        if self.way == "two pairs":
+            gain = 2.0 if ("b", x > 1.0) == ("b", True) else 1.0
+        elif self.way == "two pairs with nothing":
+            gain = 2.0 if (None, x > 1.0) == (None, True) else 1.0
+        elif self.way == "two lists that differ":
+            gain = 2.0 if ["b", x > 1.0] != ["c", True] else 1.0
+        else:
+            gain = 2.0 if "b" in ("b", x) else 1.0
+        self.rate.value = -gain * x
+
+    @property
+    def dynamics(self):
+        return [(self.x, self.rate)]
+
+
+@pytest.mark.parametrize("way", ["two pairs", "two pairs with nothing", "two lists that differ", "among"])
+def test_known_texts_beside_values_of_the_solve_are_compared_as_python_compares_them(way):
+    """Two equal texts at one place of two tuples were taken for unequal, as a number and a text are:
+    the answer was that of Python only while the value beside them made it so."""
+    pytest.importorskip("llvmlite")
+
+    def run(compiled):
+        before = runtime.COMPILED
+        runtime.COMPILED = compiled
+        try:
+            network = Network("Beside")
+            x = State(2.0)
+            Beside("Beside", network, x, way)
+            network.track("x", x)
+            solver = Transient(network)
+            result = solver.solve(dt=0.01, t_final=1.0, verbose=False, history="tracked")
+            return np.asarray(result["tracked"]["x"]["values"], dtype=float), python_notes(solver._cache())
+        finally:
+            runtime.COMPILED = before
+
+    series, notes = run(True)
+    python, _ = run(False)
+    assert np.array_equal(series, python)
+    assert notes == []
+    if way in ("two pairs", "two pairs with nothing"):
+        # The rate changes where x falls below 1: the answer is not the same at every step.
+        assert 2.0 / 1.02 ** 100 < series[-1] < 2.0 / 1.01 ** 100
+
+
 class Guarded(Component):
     """One side of each expression raises whenever it is reached, and is never reached."""
 
@@ -548,5 +620,9 @@ def test_a_chosen_value_is_not_taken_for_a_value_of_python():
     assert merge_plan([1, 2.0]).kind == "scalar"
     assert merge_plan(["a", object()]).kind == "unbound"
     assert merge_plan(["a", np.float64(1.0)]).kind == "unbound"
+    # Zero with another sign is another value, and so is another object that is not a number.
+    other = float("nan")
+    assert merge_plan(["a", 0.0, -0.0, math.nan, other, math.nan]).options[1:] == (0.0, -0.0, math.nan, other)
+    assert [math.copysign(1.0, option) for option in merge_plan(["a", 0.0, -0.0]).options[1:]] == [1.0, -1.0]
     assert nameable("a") and nameable(None) and nameable(Kind.SLOW) and not nameable(("a",)) and not nameable([])
     assert same_options((1, "a"), (1, "a")) and not same_options((1,), (True,)) and not same_options((1,), (1.0,))

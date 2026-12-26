@@ -110,8 +110,8 @@ def _same_option(first, second) -> bool:
     if type(first) is not type(second):
         return False
     if type(first) is float:
-        return (first != first and second != second) or (
-            first == second and math.copysign(1.0, first) == math.copysign(1.0, second))
+        # A value that is not a number is told from another such value by which object it is.
+        return first is second or (first == second and math.copysign(1.0, first) == math.copysign(1.0, second))
     return first is second or first == second
 
 

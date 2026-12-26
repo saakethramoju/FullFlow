@@ -148,6 +148,7 @@ _COMPARE_NAMES = {
 _COMPARE_SYMBOL = {operator.lt: "<", operator.le: "<=", operator.gt: ">", operator.ge: ">=",
                    operator.eq: "==", operator.ne: "!="}
 _SYMBOL_OPERATOR = {v: k for k, v in _COMPARE_SYMBOL.items()}
+_SYMBOL_NODE = {"<": ast.Lt, "<=": ast.LtE, ">": ast.Gt, ">=": ast.GtE, "==": ast.Eq, "!=": ast.NotEq}
 _UNARY_NAMES = {ast.USub: "__neg__", ast.UAdd: "__pos__", ast.Invert: "__invert__"}
 
 # A call of something that is not written in Python cannot be read: it is made while the code
@@ -1411,7 +1412,13 @@ class Library:
 
     def compare(self, reader, symbol, left, right):
         code = reader.code
+        if isinstance(left, Chosen) or isinstance(right, Chosen):
+            # One of several known values, as an item of a list that is compared: each of them in turn.
+            return reader.compare(_SYMBOL_NODE[symbol], left, right)
         if left is None or right is None or isinstance(left, str) or isinstance(right, str):
+            if not runtime(left) and not runtime(right):
+                # Two known values, as two lists hold them at one place beside values of the solve.
+                return self.compare_values(reader, _SYMBOL_OPERATOR[symbol], left, right)
             # A number never equals None or a string.
             if symbol in ("==", "!="):
                 return symbol == "!="
