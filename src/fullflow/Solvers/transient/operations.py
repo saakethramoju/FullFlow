@@ -971,6 +971,31 @@ class TransientStepSolve:
                 f"Original error:\n{type(error).__name__}: {error}"
             ) from error
 
+    def rates_at(self, x, time, state_settings):
+        """The rows at ``x`` and ``time`` with the rate of each integrated State in place of its equation.
+
+        What a method that takes its steps by stages evaluates; see ``collect_residuals``.
+        None where the network cannot be evaluated there. Its components settle, as in a
+        step that the general solver takes: nothing has to be known of their order at a
+        point between two accepted ones.
+        """
+        cache = self._cache_getter()
+        self._active_time, self._active_dt = float(time), -1.0
+        self._active_state_settings = state_settings
+        self._active_cache = cache
+        self._last_valid_x = self._last_valid_residual = None
+        suspend(cache)
+        try:
+            rows = self.residual(x)
+        except SensorDataStop:
+            raise
+        except Exception:
+            return None
+        finally:
+            resume(cache)
+            self._active_cache = None
+        return None if self._last_debug_error is not None else rows
+
     def _invalid_trial_residual(self, x: np.ndarray) -> np.ndarray | None:
         """Preserve the existing directional penalty for invalid trial states."""
         return invalid_trial_residual(x, self._last_valid_x, self._last_valid_residual,
@@ -1553,6 +1578,10 @@ class TransientStepSolve:
         context = rates.context_for(self.network)
         if context is not None and context.stepped:
             return True
+        return self._reads_step_size(cache)
+
+    def _reads_step_size(self, cache):
+        """Whether a component's own code reads ``dt``."""
         found = cache.__dict__.get("_reads_dt")
         if found is None:
             found = cache._reads_dt = any(_reads_dt(type(component)) for component in cache.component_list)

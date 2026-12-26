@@ -1,12 +1,16 @@
 """Steps of a chosen accuracy.
 
-``Transient.solve(accuracy=...)`` works a step out with 1, 2, 3 and more backward
-Euler substeps and combines the answers so that their errors cancel. ``Control``
-chooses the steps and judges them. The substeps themselves are taken on the
-compiled buffers where the network allows it (``switching.Switching``) and by
-the general solver where it does not (``AccurateSteps``). Both are a route that
-``Control`` drives in the same way, so a run goes from one to the other between
-steps and keeps what it has learned.
+``Transient.solve(accuracy=...)`` takes its own steps between the times results are
+kept at, and holds the error of each below the accuracy. ``Control`` chooses the
+steps and judges them. A step is taken by stages (``stages.Stages``) where the model
+allows it. Where it does not, as where a component reads the step size, and where
+the stages get nowhere, the step is worked out with 1, 2, 3 and more backward Euler
+substeps whose answers are combined so that their errors cancel.
+
+The model is evaluated on the compiled buffers where the network allows it
+(``switching.Switching``) and by the general solver where it does not
+(``AccurateSteps``). Both are a route that ``Control`` drives in the same way, so a
+run goes from one to the other between steps and keeps what it has learned.
 """
 
 from __future__ import annotations
@@ -17,7 +21,10 @@ import math
 import numpy as np
 
 from fullflow.Exceptions import SensorDataStop, TransientStepError
+from fullflow.Solvers.rates import _current, _zero_like
 from fullflow.System.State import State
+
+from .stages import ITERATIONS, REAL, Stages
 
 # The substeps of each row. The error of a row falls in whole powers of the substep, so
 # combining the rows cancels one power after another.
@@ -59,6 +66,12 @@ class Control:
       which numbers are combined (None for all);
     - ``place(numbers, end)``: the combined answer made consistent, False when it cannot be;
     - ``single(end, h)``: one accepted backward Euler step of ``h`` as the last resort.
+
+    For steps by stages it gives what ``stages.Stages`` asks for, and:
+
+    - ``by_stages()``: why its steps cannot be taken by stages, or None where they can;
+    - ``arrive(start, unknowns, stored, end)``: the end of a step by stages made the accepted
+      point, consistent; False when it cannot be.
     """
 
     # A value that stays below this is held to an absolute error, of this times the accuracy.
@@ -72,6 +85,20 @@ class Control:
     # The same where a substep does not converge: down to a thousandth of the first. A model
     # that Newton solves only in steps shorter than that would take them by the thousand.
     DEPTH = 6
+    # The share of the accuracy that the error of one step by stages is held to.
+    SHARE = 0.25
+    # How far the stages of a step may be from solved at the most, as a share of that.
+    CLOSE = 0.03
+    # The share of a step that Newton could not solve which the next ones may take, and the
+    # most steps for which that holds.
+    REACH = 0.7
+    LONGEST = 512
+    # Substeps solved less closely than this share of the accuracy leave too much in their combined answer.
+    LOOSE = 0.01
+    # Steps by stages from one point that may fail, other than in Newton, before substeps take the rest.
+    FAILURES = 6
+    # Results that are kept by substeps, at the most, after a step in which the stages got nowhere.
+    REST = 64
 
     def __init__(self, accuracy):
         self.accuracy = float(accuracy)
@@ -80,19 +107,29 @@ class Control:
         self.tight = None       # how closely substeps are solved
         self.barrier = None     # [a step too large to solve, accepted steps it still holds for]
         self.judged_against = None      # what each unknown is judged against in the attempt at hand
+        self.stages = Stages()
+        self.stride = None      # the step by stages the last stretch showed can be taken
+        self.before = None      # (error, step) of the last step by stages that was taken
+        self.lid = None         # [step that Newton could not solve, steps it stays out of reach, as many again]
+        self.stuck = 0          # steps in a row, between results, in which the stages got nowhere
+        self.rest = 0           # such steps still to take by substeps before the stages are tried again
+        self.why = None         # why the steps of this run are not taken by stages, where they are not
+        self.taken = [0, 0]     # steps taken by stages and by substeps, for the statistics
         # What the run says when it ends: how many stretches could not be followed as closely as
         # asked, the first time that happened, and the least closely one of them was followed
         # (inf for one backward Euler step).
         self.misses = 0
         self.missed = None
+        self.loose = 0          # steps whose substeps could not be solved as closely as the accuracy needs
+        self.loosest = None     # the loosest they were solved
         self.coarsest = None
 
     def report(self):
-        return self.misses, self.missed, self.coarsest
+        return self.misses, self.missed, self.coarsest, self.loose, self.loosest
 
     def set_report(self, kept):
         """What the run has to say as it was at ``kept``: a step that is not taken leaves nothing to say."""
-        self.misses, self.missed, self.coarsest = kept
+        self.misses, self.missed, self.coarsest, self.loose, self.loosest = kept
 
     def state(self):
         """What the run has learned and has to say, to put back where a step is given to another route.
@@ -101,12 +138,16 @@ class Control:
         the tries before it found out.
         """
         return (self.reach, self.peaks, self.tight, None if self.barrier is None else list(self.barrier),
-                self.report())
+                self.report(), (self.stride, self.before, self.stuck, self.rest, list(self.taken),
+                                None if self.lid is None else list(self.lid)))
 
     def set_state(self, kept):
-        self.reach, self.peaks, self.tight, barrier, report = kept
+        self.reach, self.peaks, self.tight, barrier, report, staged = kept
         self.barrier = None if barrier is None else list(barrier)
         self.set_report(report)
+        self.stride, self.before, self.stuck, self.rest, taken, lid = staged
+        self.taken = list(taken)
+        self.lid = None if lid is None else list(lid)
 
     def rows(self, allowed):
         """More rows for a smaller error: each row cancels one more power of the step."""
@@ -218,13 +259,117 @@ class Control:
         """
         if self.peaks is None or np.shape(self.peaks) != np.shape(route.unknowns()):
             self.peaks = np.abs(route.unknowns())
-        allowed = self.accuracy
         # Substeps are solved more closely than the error they are combined to reach.
         if self.tight is None:
-            self.tight = max(min(rtol, 1.0e-3 * allowed), 1.0e-13)
+            self.tight = max(min(rtol, 1.0e-3 * self.accuracy), 1.0e-13)
         # Where no step can be solved, the run has learned nothing: the route that takes the
         # step next takes it as this one found it.
         begun = self.state()
+        self.why = route.by_stages()
+        if self.why is None and self.rest:
+            self.rest -= 1
+        elif self.why is None:
+            now = self._staged(route, now, t_new, dt)
+            if now >= t_new:
+                self.stuck = 0
+                return True
+            # The stages got no further: substeps take the rest, and the next steps too.
+            self.stuck += 1
+            self.rest = min(2 ** (self.stuck - 1), self.REST)
+        if self._substeps(route, now, t_new, dt, rtol):
+            return True
+        self.set_state(begun)
+        return False
+
+    def _staged(self, route, now, t_new, dt):
+        """Take the way from ``now`` towards ``t_new`` in steps by stages; the time they got to.
+
+        The route is left at that time, consistent, with that point as its history.
+        """
+        stages = self.stages
+        # No step shorter than the clock can tell from none. Where a rate feeds back into its
+        # own quantity, none so short that the slopes of the stages are taken over less than
+        # a substep may be; see ``least_substep``.
+        smallest = max(1.0e-12 * max(abs(now), abs(t_new), 1.0e-300), REAL * route.least())
+        stride = self.stride if self.stride is not None else dt
+        # The error of one step is held to a share of the accuracy: the errors of the steps add up.
+        held = self.SHARE * self.accuracy
+        # The stages are solved more closely than the error they are held to, and the more so
+        # the smaller that is: what Newton leaves in them adds up over the steps too.
+        close = max(10.0 * 2.220446049250313e-16 / held, min(self.CLOSE, math.sqrt(held)))
+        failures = 0
+        while now < t_new:
+            left = t_new - now
+            if self.lid is not None and self.lid[1] > 0:
+                # Newton could not solve a step of this size a few steps ago.
+                stride = min(stride, self.REACH * self.lid[0])
+            # The rest of the way in one step, or in two equal ones, rather than a sliver at the end.
+            whole = stride >= left * (1.0 - 1.0e-9)
+            size = left if whole else (0.5 * left if stride > 0.5 * left else stride)
+            if size < smallest or failures > self.FAILURES:
+                break
+            start = route.mark()
+            self.judged_against = self.sizes(route.unknowns())
+            anew = stages.mass is None
+            found = stages.attempt(route, now, size, self.judged_against, held, close, self.CLOSE)
+            if found is None:
+                route.back(start)
+                if anew and not stages.fresh:
+                    # No matrices could be made here, or the model could not be evaluated: a
+                    # shorter step is tried a few times.
+                    failures += 1
+                    stride = 0.25 * size
+                elif stages.fresh:
+                    # Newton fails with matrices made here: the step is too long for it. How
+                    # fast it closes in goes with the square of the step where the rates bend.
+                    opening = stages.opening
+                    shorter = 0.25 if opening is None or not opening > 0.0 else math.sqrt(0.1 / opening)
+                    stride = size * min(max(shorter, 0.1), 0.5)
+                    # A step of this size stays out of reach for some steps, and for twice as
+                    # many where it was tried again as soon as it could be and failed again.
+                    again = self.lid is not None and self.lid[1] <= 0 and size >= self.REACH * self.lid[0]
+                    wait = min(2 * self.lid[2], self.LONGEST) if again else self.PATIENCE
+                    self.lid = [size, wait, wait]
+                else:
+                    stages.mass = None
+                continue
+            unknowns, stored, error, iterations, rate, slopes, quantities = found
+            safety = 0.9 * (2 * ITERATIONS + 1) / (2 * ITERATIONS + iterations)
+            factor = error ** -0.25 if error > 0.0 else math.inf
+            if self.before is not None and error > 0.0:
+                # A step that follows a far better one is not trusted to keep its error.
+                factor *= min(1.0, size / self.before[1] * (self.before[0] / error) ** 0.25)
+            end = t_new if whole else now + size
+            if not error <= 1.0 or not route.arrive(start, unknowns, stored, end, slopes, quantities):
+                route.back(start)
+                failures += error <= 1.0
+                stride = size * (max(0.2, safety * factor) if error > 1.0 else 0.5)
+                continue
+            stages.accepted(route, end)
+            if iterations > 2 and rate is not None and rate > 1.0e-3:
+                # Newton needed long with these matrices: the next step makes its own.
+                stages.mass = None
+            self.before = (max(error, 1.0e-10), size)
+            self.peaks = np.maximum(self.peaks, np.abs(route.unknowns()))
+            self.taken[0] += 1
+            if self.lid is not None:
+                self.lid[1] -= 1
+                if self.lid[1] < -1:
+                    # Larger steps were solved since: the size is forgotten.
+                    self.lid = None
+            now, failures = end, 0
+            factor = min(10.0, max(0.2, safety * factor))
+            # A step cut short by where it has to end says nothing against the last size.
+            grown = size if factor < 1.2 and stages.mass is not None else size * factor
+            stride = max(grown, stride) if whole else grown
+        # Where the steps got no further, the next ones begin as a run does.
+        self.stride = stride if now >= t_new else None
+        return now
+
+    def _substeps(self, route, now, t_new, dt, rtol):
+        """``advance`` with every step worked out with backward Euler substeps whose answers are combined."""
+        begun = self.state()
+        allowed = self.accuracy
         # Two rows are the least to compare, and the second halves the step.
         least = route.least()
         smallest = max(1.0e-6 * max(abs(dt), 1.0e-300), 2.0 * least)
@@ -270,6 +415,12 @@ class Control:
                 large = None
             if outcome == ACCEPTED:
                 now = t_new if whole else now + size
+                self.taken[1] += 1
+                if self.tight > self.LOOSE * allowed:
+                    # The substeps were solved no closer than this: their combined answer
+                    # cannot be trusted to the accuracy. The run says so when it ends.
+                    self.loose += 1
+                    self.loosest = self.tight if self.loosest is None else max(self.loosest, self.tight)
                 if used < most:
                     # Fewer rows were enough: the step was smaller than this accuracy needs.
                     grown = 4.0 * size
@@ -334,6 +485,7 @@ class Control:
                     self.set_state(begun)
                     return False
                 self.coarsest = math.inf
+                self.taken[1] += 1
                 self.peaks = np.maximum(self.peaks, np.abs(route.unknowns()))
                 now = t_new if step == left else now + step
                 reach = dt if step == left else step
@@ -359,6 +511,7 @@ class AccurateSteps:
         self.settings = None    # the settings of the step under way
         self.state_settings = None
         self.last = None        # diagnostics of the last substep
+        self.rate_nodes = []    # (derivative, shape of its quantity) of the rates a step by stages gives the model
         self.general = False    # whether the general solver takes a substep that Newton cannot solve
         self.far = False        # whether the last substep started far from what it had stored
         self.starts = {}        # the same for the first substep from each point of the step under way
@@ -484,6 +637,122 @@ class AccurateSteps:
 
     def unknowns(self):
         return self.solver._cache().iteration_value_array().copy()
+
+    # What ``stages.Stages`` asks of a route, on the network.
+    def by_stages(self):
+        """Why the steps of this network are not taken by stages, or None where they can be."""
+        from .stages import LARGEST
+
+        cache = self.solver._cache()
+        count = cache.iteration_count
+        if self.solver.step_solver._reads_step_size(cache):
+            return "a component reads the step size"
+        context = self._context()
+        self.rate_nodes = []
+        if context is not None:
+            for node in context.nodes:
+                chain = context._chain(node)
+                if chain is None:
+                    continue
+                if chain[1] != 1:
+                    return "the rate of a rate is read"
+                try:
+                    self.rate_nodes.append((node, np.shape(_current(node.source))))
+                except Exception:
+                    return "a quantity whose rate is read has no value"
+        size = sum(int(np.prod(shape)) if shape else 1 for _, shape in self.rate_nodes)
+        if not count or count + size > LARGEST:
+            return f"it has more than {LARGEST} unknowns" if count else "it has no unknown"
+        if any(cache._is_sensor_anchor_owner(component) for component in cache.component_list):
+            return "a Sensor holds a value to its data"
+        return None
+
+    def rated(self):
+        return sum(int(np.prod(shape)) if shape else 1 for _, shape in self.rate_nodes)
+
+    def sources(self):
+        return np.concatenate([np.ravel(np.asarray(_current(node.source), dtype=float))
+                               for node, _ in self.rate_nodes])
+
+    def rates(self):
+        known = self._context().known
+        return np.concatenate([
+            np.ravel(np.asarray(known[id(node)], dtype=float)) if id(node) in known
+            else np.zeros(int(np.prod(shape)) if shape else 1) for node, shape in self.rate_nodes])
+
+    def _give(self, rates):
+        """Each rate that the model reads, from the numbers a step by stages has for them."""
+        given, position = {}, 0
+        for node, shape in self.rate_nodes:
+            size = int(np.prod(shape)) if shape else 1
+            part = rates[position:position + size]
+            given[id(node)] = float(part[0]) if not shape else np.array(part, dtype=float).reshape(shape)
+            position += size
+        return given
+
+    def integrated(self):
+        cache = self.solver._cache()
+        found = np.zeros(cache.iteration_count, dtype=bool)
+        found[[row for row, item in enumerate(cache.transient_items) if not item.force_steady]] = True
+        return found
+
+    def amounts(self):
+        return np.array([float(item.state.value) for item in self.solver._cache().transient_items
+                         if not item.force_steady], dtype=float)
+
+    def bounds(self):
+        cache = self.solver._cache()
+        return cache.lower_bound_array(), cache.upper_bound_array()
+
+    def evaluate(self, x, time, rates=None):
+        """The rates of the integrated States and the other rows at ``x`` and ``time``, and the stored values there.
+
+        With ``rates``, the model reads them as the rates of its quantities, and those quantities come third.
+        """
+        if rates is not None:
+            self._context().known.update(self._give(rates))
+        rows = self.solver.step_solver.rates_at(x, time, self.state_settings)
+        if rows is None or len(rows) != len(x):
+            return None
+        try:
+            return rows, self.amounts(), self.sources() if rates is not None else None
+        except SensorDataStop:
+            raise
+        except Exception:
+            return None
+
+    def worked(self, evaluations, matrices, iterations):
+        work = self.solver.step_solver.work_statistics
+        work["implicit_step_calls"] += 1
+        work["newton_jacobian_builds"] += matrices
+
+    def arrive(self, start, unknowns, stored, end, rates=None, sources=None):
+        # The network holds the last evaluation of a stage: the accepted point first, then the end.
+        self._restore(start[0])
+        parts = [unknowns, stored]
+        context = self._context()
+        if context is not None:
+            # ``place`` takes the rate of every derivative: those of the step, and the others as they are.
+            given = self._give(rates) if rates is not None else {}
+            for node in context.nodes:
+                rate = given.get(id(node), context.known.get(id(node)))
+                if rate is None:
+                    rate = _zero_like(_current(node.source))
+                parts.append(np.ravel(np.asarray(rate, dtype=float)))
+        placed = self.place(np.concatenate(parts), end)
+        if placed:
+            # What the step solver remembers of its last steps is of another point.
+            self.solver.step_solver.discard_trial()
+            self.last = self._arrived(end, len(unknowns))
+        return placed
+
+    def _arrived(self, end, count):
+        """Diagnostics of a step by stages, in place of those of its last substep."""
+        from .operations import StepDiagnostics
+
+        cache = self.solver._cache()
+        return StepDiagnostics(time=float(end), dt=0.0, x0=cache.iteration_value_array().copy(), sol=None,
+                               residual=np.zeros(count), elapsed_time=0.0)
 
     def numbers(self):
         """(unknowns, integrated States, stored rates) at the network's point, as one array."""

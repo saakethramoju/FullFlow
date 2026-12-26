@@ -38,7 +38,7 @@ def transient_residual(cache, steps, unknowns, values, dt, out):
 
 def rows(cache, dt):
     # A consistency solve runs the same code with dt = 0 and reads other rows.
-    return cache.collect_residuals(dt if dt > 0.0 else 1.0)
+    return cache.collect_residuals(dt if dt != 0.0 else 1.0)
 
 
 def steady_rows(cache):

@@ -983,7 +983,11 @@ class TransientRuntimeCache(RuntimeMetadata):
         append(resolve_numeric(residual_source))
 
     def collect_residuals(self, dt: float) -> np.ndarray:
-        """Collect transient, algebraic, and balance residuals."""
+        """Collect transient, algebraic, and balance residuals.
+
+        With a ``dt`` below zero, the row of an integrated State is its rate of change
+        itself: what a method that takes its steps by stages works with.
+        """
         residuals: list[float] = []
         append = residuals.append
         owner = None
@@ -1003,7 +1007,7 @@ class TransientRuntimeCache(RuntimeMetadata):
             previous = float(item.state.previous)
             flux = dt * derivative
             scale = max(abs(state), abs(previous), abs(flux), 1.0)
-            append(((state - previous - flux) / scale) / dt)
+            append(((state - previous - flux) / scale) / dt if dt > 0.0 else derivative)
 
         self._collect_algebraic_residuals(append)
         return np.asarray(residuals, dtype=float)

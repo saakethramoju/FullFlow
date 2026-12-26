@@ -2385,9 +2385,10 @@ class CompiledTransient:
         return True
 
     def residual(self, x):
-        """Rows at ``x``, or None when Python must evaluate this point."""
+        """Rows at ``x``, or None when Python must evaluate this point; ``stopped`` is the status they ended with."""
         self.buffers["x"][:len(x)] = x
-        if self._call(self.plain):
+        self.stopped = self._call(self.plain)
+        if self.stopped:
             return None
         return self.buffers["out"][:self.rows].copy()
 

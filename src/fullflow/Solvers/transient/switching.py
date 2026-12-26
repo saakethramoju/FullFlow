@@ -1349,6 +1349,37 @@ class Switching:
         # The error is judged on the unknowns. Rates that derivatives report jump where a
         # quantity has a kink, and no step is small enough for a jump.
         self.judged = np.asarray(lane.unknown_slots, dtype=np.intp)
+        # Steps by stages: where the integrated States are, and which rows are theirs.
+        self.stored_slots = np.array([slot.offset for slot in self.reference_slots if slot is not None], dtype=np.intp)
+        self.integrated_rows = np.zeros(compiled.rows, dtype=bool)
+        self.integrated_rows[[row for row, slot in enumerate(self.reference_slots) if slot is not None]] = True
+        self.no_stages = self._no_stages()
+        return None
+
+    def _no_stages(self):
+        """Why the steps of this network are not taken by stages, or None where they can be."""
+        from .stages import LARGEST
+
+        lane = self.lane
+        # The rates that the model reads of quantities that are not integrated: a step by
+        # stages gives them, and takes the quantities back.
+        self.rate_slots = np.zeros(0, dtype=np.intp)
+        self.source_slots = np.zeros(0, dtype=np.intp)
+        if any(key[1] == "_transient_dt" for key in lane.compiled.layout.slots):
+            return "a component reads the step size"
+        if self.chains:
+            if len(self.histories) != len(self.chains) or self.restart is None:
+                return "a rate that the code does not read as a change over the step"
+            self.rate_slots = np.concatenate([
+                np.arange(known.offset, known.offset + known.size) for _, known in self.histories]).astype(np.intp)
+            self.source_slots = np.concatenate([
+                np.arange(history.offset, history.offset + history.size) for history, _ in self.histories]).astype(np.intp)
+        if lane.compiled.rows != len(lane.unknown_slots) or not len(lane.unknown_slots):
+            return "it has other equations than unknowns"
+        if len(lane.unknown_slots) + len(self.rate_slots) > LARGEST:
+            return f"it has more than {LARGEST} unknowns"
+        if any(lane.cache._is_sensor_anchor_owner(component) for component in lane.cache.component_list):
+            return "a Sensor holds a value to its data"
         return None
 
     def start_accuracy(self, control):
@@ -1388,6 +1419,72 @@ class Switching:
 
     def numbers(self):
         return self.lane.compiled.buffers["values"].copy()
+
+    # What ``stages.Stages`` asks of a route, on the buffers.
+    def by_stages(self):
+        return self.no_stages
+
+    def integrated(self):
+        return self.integrated_rows
+
+    def amounts(self):
+        return self.lane.compiled.buffers["values"][self.stored_slots]
+
+    def bounds(self):
+        return self.lower, self.upper
+
+    def rated(self):
+        return len(self.rate_slots)
+
+    def sources(self):
+        return self.lane.compiled.buffers["values"][self.source_slots]
+
+    def rates(self):
+        return self.lane.compiled.buffers["values"][self.rate_slots]
+
+    def evaluate(self, x, time, rates=None):
+        """The rates of the integrated States and the other rows at ``x`` and ``time``, and the stored values there.
+
+        With ``rates``, the model reads them as the rates of its quantities, and those quantities come third.
+        """
+        lane = self.lane
+        compiled = lane.compiled
+        values = compiled.buffers["values"]
+        # A step size below zero asks the rows for the rates themselves.
+        self._context(-1.0, rates is not None)
+        if rates is not None:
+            values[self.rate_slots] = rates
+        values[lane.clock_slot.offset] = time
+        if not compiled.call_entry(lane.commands):
+            raise Leave("commands need Python")
+        rows = compiled.residual(x)
+        if rows is None:
+            if compiled.stopped == stepping._PYTHON:
+                raise Leave("a stage needs Python")
+            # An error that Python would raise at this point: the model cannot be evaluated there.
+            return None
+        if rates is None:
+            return rows, values[self.stored_slots], None
+        if not compiled.call_entry(self.restart):
+            raise Leave("derivative histories need Python")
+        return rows, values[self.stored_slots], values[self.source_slots]
+
+    def worked(self, evaluations, matrices, iterations):
+        work = self.lane.step.work_statistics
+        work["implicit_step_calls"] += 1
+        work["residual_calls"] += evaluations
+        work["newton_jacobian_builds"] += matrices
+        self.total = [a + b for a, b in zip(self.total, (evaluations, matrices, iterations))]
+
+    def arrive(self, start, unknowns, stored, end, rates=None, sources=None):
+        numbers = self.lane.compiled.buffers["values"].copy()
+        numbers[self.judged] = unknowns
+        numbers[self.stored_slots] = stored
+        if rates is not None:
+            # The rates the stages end with are those of the point; its quantities are taken there again.
+            numbers[self.rate_slots] = rates
+            numbers[self.source_slots] = sources
+        return self.place(numbers, end)
 
     def _counted(self, solved):
         self.total = [a + b for a, b in zip(self.total, self.counts)]

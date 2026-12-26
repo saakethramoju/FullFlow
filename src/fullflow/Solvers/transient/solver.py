@@ -685,8 +685,24 @@ class Transient:
             cache._early_steps = compiled
 
     def _report_missed_accuracy(self, accuracy, accurate):
-        """Say, when a solve ends, where the accuracy asked for was not reached and how close it came."""
+        """Say, when a solve ends, how its steps were taken, and where the accuracy asked for was not reached."""
         control = accurate.control
+        work = self.work_statistics
+        work["accuracy_stage_steps"], work["accuracy_substep_steps"] = control.taken
+        if control.why is not None:
+            # Why every step was worked out with substeps.
+            work["accuracy_substeps_reason"] = control.why
+        if control.loose:
+            work["accuracy_loose_steps"] = control.loose
+            work["accuracy_loosest"] = control.loosest
+            single = control.loose == 1
+            warnings.warn(
+                f"accuracy={accuracy:g} is too close to how closely the equations can be solved: in "
+                f"{control.loose} step{'' if single else 's'} the substeps were solved to {control.loosest:.3g} "
+                "at best, and their combined answer can be off by more than the accuracy. Ask for a looser "
+                "accuracy, or a smaller rtol where the model can be solved to it. "
+                "work_statistics['accuracy_loose_steps'] counts them.",
+                RuntimeWarning, stacklevel=5)
         if not control.misses:
             return
         count = control.misses

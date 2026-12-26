@@ -232,7 +232,20 @@ class TransientPrinter:
             table.add_row(_plain("Last nonlinear message"), _plain(last_message))
         requested_dt_text = f"{float(requested_dt):.9g}"
 
-        table.add_row(_plain("Time stepping"), _plain("Backward Euler, fixed nominal step"))
+        by_stages = work_statistics.get("accuracy_stage_steps") if work_statistics else None
+        if by_stages is None:
+            table.add_row(_plain("Time stepping"), _plain("Backward Euler, fixed nominal step"))
+        else:
+            by_substeps = work_statistics.get("accuracy_substep_steps", 0)
+            ways = []
+            if by_stages:
+                ways.append(f"{by_stages} by three stages of order 5")
+            if by_substeps or not by_stages:
+                ways.append(f"{by_substeps} by backward Euler substeps whose answers are combined")
+            table.add_row(_plain("Time stepping"), _plain("Steps of a chosen accuracy: " + ", ".join(ways)))
+            reason = work_statistics.get("accuracy_substeps_reason")
+            if reason:
+                table.add_row(_plain("Substeps because"), _plain(reason))
         table.add_row(
             _plain("Nonlinear solver"),
             _plain("Newton with Broyden updates"),

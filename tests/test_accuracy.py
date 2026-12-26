@@ -57,10 +57,10 @@ def test_the_error_falls_as_the_setting_is_tightened(name, route):
         errors.append(worst(result, tracked, exact))
     plain, rest = errors[0], errors[1:]
     assert rest[0] < 0.1 * plain
-    # Each setting is met to within a small factor, and each is closer than the one before.
+    # Each setting is met, and a closer one is no further off than rounding.
     for accuracy, error in zip((1e-3, 1e-5, 1e-7, 1e-9), rest):
-        assert error < 20.0 * accuracy, (name, accuracy, error)
-    assert all(later < 0.2 * earlier for earlier, later in zip(rest, rest[1:])), (name, rest)
+        assert error < accuracy, (name, accuracy, error)
+    assert all(later <= 1.001 * earlier + 1e-12 for earlier, later in zip(rest, rest[1:])), (name, rest)
 
 
 def test_an_algebraic_unknown_is_as_accurate_as_the_states_it_follows(route):
@@ -251,6 +251,10 @@ class Line:
         return self.shortest
 
     @staticmethod
+    def by_stages():
+        return "its steps are worked out with substeps here"
+
+    @staticmethod
     def smooth():
         return None
 
@@ -373,7 +377,7 @@ def test_where_nothing_converges_the_stretch_is_given_up_as_it_was():
     assert not steps.advance(route, 0.0, 1.0, 1.0, 1e-10)
     assert route.y[0] == 1.0 and route.solves == 0 and route.singles == 0
     # Nothing was taken, so nothing is said about it, and nothing was learned from it.
-    assert steps.peaks[0] == 3.0 and steps.report() == (0, None, None)
+    assert steps.peaks[0] == 3.0 and steps.report() == (0, None, None, 0, None)
     assert steps.reach is None and steps.barrier is None
 
 
@@ -496,6 +500,8 @@ def test_where_newton_solves_no_step_the_general_solver_takes_them(monkeypatch):
 
     monkeypatch.setattr(newton, "newton_solve", failing)
     monkeypatch.setattr(accurate.AccurateSteps, "_substep", watched)
+    # The substeps are what is looked at.
+    monkeypatch.setattr(accurate.AccurateSteps, "by_stages", lambda self: "substeps are asked for")
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         result = Transient(network).solve(dt=0.1, t_final=1.0, history="tracked", accuracy=1e-6)
