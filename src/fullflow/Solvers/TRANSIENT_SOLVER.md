@@ -55,12 +55,34 @@ each one below that fraction of each unknown. `dt` then sets only how often
 results are kept. A looser setting such as `1e-3` already removes most of the
 timestep error; a tighter one takes more work.
 
-Each step is worked out several times, with 1, 2, 3 and more backward Euler
-substeps, and the answers are combined so that their errors cancel. The last two
-combinations show how large the remaining error is. If it is too large the step
-is taken again, shorter. Every substep is an ordinary backward Euler step, so
-algebraic equations, bounds, switches, samples and Sensor events work as they
-do without `accuracy`.
+A step is taken with three stages: the equations are met at three times inside
+the step at once, and the last of them is its end (the Radau IIA method of
+order 5). The same stages give a second answer of lower order, and the
+difference between the two shows how large the error is. If it is too large
+the step is taken again, shorter. The method is made for stiff models and for
+models with algebraic equations, and for the same error it evaluates the model
+far less often than backward Euler does.
+
+Some models cannot take such a step. For them a step is worked out several
+times instead, with 1, 2, 3 and more backward Euler substeps, and the answers
+are combined so that their errors cancel. These are:
+
+- a component whose code reads `self.dt`;
+- equations that change with the step before, as a rate that reads `.previous`.
+  A value that is only carried on from the last accepted step, as
+  `total.value = total.previous + (change.value - change.previous)`, takes
+  the stages;
+- a component that runs in Python and works out a plain number from what that
+  number was at its last call;
+- the `.derivative` of a `.derivative`;
+- a `Sensor` that is held to its data;
+- a model with more than 200 unknowns;
+- a stretch in which the stages cannot be solved.
+
+`work_statistics["accuracy_stage_steps"]` and
+`work_statistics["accuracy_substep_steps"]` count the steps taken each way, and
+`work_statistics["accuracy_substeps_reason"]` says why a model keeps the
+substeps. The statistics that `statistics=True` prints show the same.
 
 What to know:
 
@@ -70,37 +92,57 @@ What to know:
 - A first solve, which runs in Python, and the repeats on compiled code take the
   same steps.
 - "That fraction of each unknown" is measured against the largest size the
-  unknown has had in the run. An unknown that stays below 0.001 is held to an
-  absolute error of 0.001 times `accuracy`.
+  unknown has had in the run, the step at hand included. An unknown that stays
+  below 0.001 is held to an absolute error of 0.001 times `accuracy`.
+- The error of one step is held to a quarter of `accuracy`, because the errors
+  of the steps add up. The results are then within `accuracy` in most runs, and
+  no solver can promise it for all: a model that swings for thousands of
+  periods drifts further.
 - A `Sequence` function that acts on the last accepted values of its inputs,
   with neither `event=True` nor `sample_rate`, acts once for each `dt`, and its
   command is held in between. Without `accuracy` it acts once for each step,
   which is the same thing.
-- `.derivative` values are combined in the same way but are not part of the
-  error estimate, because a rate jumps wherever its quantity has a kink.
+- A `.derivative` that the equations read is the slope of the step's own curve
+  at each stage. A `.derivative` that is only tracked is the slope of that
+  curve where the step ends, which is less close than the values: expect ten
+  to a hundred times `accuracy`. Rates are not part of the error estimate,
+  because a rate jumps wherever its quantity has a kink.
+- A rate with a kink or a jump, as one held between two limits, is followed by
+  shorter steps around it. A rate that goes to and fro at every step, as dry
+  friction at rest written with a sign, cannot be followed: the solve ends
+  with `TransientStepError`, as it does without `accuracy`.
+- A model with a fast swing that nothing damps is followed through every
+  swing, which can take far more steps than `dt` suggests. Backward Euler,
+  and the substeps, step over such a swing and give a smooth answer.
 - Substeps are solved to a thousandth of `accuracy` where the model allows it,
-  and never less closely than `rtol`: in their equations, and until Newton's
-  next step would move no unknown by more than that share of what the unknown
-  is judged against. Where a model cannot be solved more closely than `rtol`,
-  an `accuracy` within about a hundred times `rtol` is not reached everywhere.
-- A step that cannot be solved is made shorter, down to a thousandth of it.
-  Right after a switch or a kink, a model can change faster than any step
-  FullFlow is able to solve. Such a stretch is followed ten times less closely,
-  then ten times again, down to 0.01, and at the last as one backward Euler
-  step. When the solve ends it gives one `RuntimeWarning` that says how many
-  stretches these were, where the first one was and how closely the worst of
-  them was followed. `work_statistics["accuracy_missed_steps"]` and
+  and never less closely than `rtol`. Where they can only be solved less
+  closely than a hundredth of `accuracy`, the combined answer can be off by
+  more than it: the solve then says so in a `RuntimeWarning` when it ends, and
+  `work_statistics["accuracy_loose_steps"]` counts the steps. Stages are solved
+  as closely as `accuracy` needs, whatever `rtol` is.
+- A step that cannot be solved is made shorter. Right after a switch or a
+  kink, a model can change faster than any step FullFlow is able to solve.
+  Such a stretch is followed ten times less closely, then ten times again,
+  down to 0.01, and at the last as one backward Euler step. When the solve ends
+  it gives one `RuntimeWarning` that says how many stretches these were, where
+  the first one was and how closely the worst of them was followed.
+  `work_statistics["accuracy_missed_steps"]` and
   `work_statistics["accuracy_coarsest"]` hold the same; the second is `inf`
   where a stretch was taken as one backward Euler step.
 - Where a rate is read back into the equations that set its quantity, no
-  substep is shorter than four times the feedback time of the rates (see
+  step is shorter than a few times the feedback time of the rates (see
   [Time derivatives](#time-derivatives)), because a shorter one has no sensible
-  solution. A stretch that would need shorter substeps is followed as closely
+  solution. A stretch that would need shorter steps is followed as closely
   as these reach, and one too short to be cut in two is taken as one backward
   Euler step; the warning counts both.
 - It works on every network. Steps that the compiled code does not take are
   taken by the general solver in the same way, more slowly, and a run goes from
   one to the other as it needs to.
+- Python directs each step by stages. For a small model whose results are kept
+  at every short step that costs more than the model does, and a repeated
+  solve can take up to 1.7 times as long as it did, though it evaluates the
+  model less often. Most models whose evaluation is the larger cost, as
+  those that call property packages, gain.
 
 ## Equations
 

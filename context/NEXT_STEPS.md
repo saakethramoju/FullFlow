@@ -11,7 +11,7 @@ Wrong numbers come before speed. Finish these before any other item, in this ord
 2. **Item 29.** Components that give wrong numbers, and the new natural convection components. See [COMPONENTS.md](COMPONENTS.md).
 3. **Item 30.** Make the version 6.0.0. See "The Version" in [TODO.md](TODO.md).
 
-All three are done, and so are items 2 to 5, 32, 31 and 41. **Next is item 25**, and then the rest of the table from the top, which starts with item 33. Item 25 was moved ahead of 33 because `accuracy` can still give a wrong number without saying so. Item 8 compiles the steps of the method that item 25 leaves, so it stays after it.
+All three are done, and so are items 2 to 5, 32, 31, 41 and 25. **Next is the rest of the table from the top, which starts with item 33.** Item 8 compiles the steps of the method that item 25 left, which Python directs for now, so it stays after it.
 
 
 ## How to Work
@@ -67,7 +67,7 @@ The computer this is done on has no internet. Everything that was needed so far 
 | 31 | An expression that chooses between two texts keeps the solve in Python. See "Choose Between Two Texts" in `TODO.md` | core | The rod in `TODO.md` takes no longer than with a choice between two numbers, and gives the same result | done |
 | | **Wrong numbers with `accuracy`** | | | |
 | 41 | A first solve with `accuracy` ends somewhere else than its repeats. See "A First Solve Ends Somewhere Else" in `TODO.md` | core | Every solve of `first_solve_differs.py` ends at 1.48457, with the same points kept, also when no code can be made for the component | done. What its reviewer found beyond it, and what is left open, is in `PROGRESS.md` |
-| 25 | A better method for `accuracy`. See "A Better Method for `accuracy`" in `TODO.md`. With it, the four answers that are off with no warning: the first three points under "Open from item 41" in `PROGRESS.md`, and the first one under the reviewer of item 1 | core | On the four problems of `methods.py`, at most twice the evaluations that SciPy's Radau needs for the same actual error, and no example that takes more than it does now. Every solve of `accuracy_tolerance.py`, `saturating_rate.py` and `stiff_long_steps.py` ends within the accuracy asked for, or its warning says that it did not reach it | |
+| 25 | A better method for `accuracy`. See "A Better Method for `accuracy`" in `TODO.md`. With it, the four answers that are off with no warning: the first three points under "Open from item 41" in `PROGRESS.md`, and the first one under the reviewer of item 1 | core | On the four problems of `methods.py`, at most twice the evaluations that SciPy's Radau needs for the same actual error, and no example that takes more than it does now. Every solve of `accuracy_tolerance.py`, `saturating_rate.py` and `stiff_long_steps.py` ends within the accuracy asked for, or its warning says that it did not reach it | done, but for one example that takes more: `13heat_exchanger`, whose old answer was off. That, what its reviewer found and what is left open is in `PROGRESS.md` |
 | | **Saving, for first and repeated solves** | | | |
 | 33 | Keeping results copies everything the components hold, at every step. See "Keep Results Without Copying the Model" in `TODO.md` | core | In `saving.py`, a full history takes at most three times as long as a minimal one, with the table of 1,000 rows as with that of 10, and with an input that is an expression | |
 | | **Components: 34 and 35 in one session** | | | |

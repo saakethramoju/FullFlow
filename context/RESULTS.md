@@ -1208,6 +1208,105 @@ The four now give the same series to the last bit, also with results every 5 s a
 
 Tests: `tests/test_accuracy.py` (53), `tests/test_rates.py`.
 
+## Steps of a chosen accuracy by stages
+
+Item 25. With `accuracy`, a step was worked out with 1, 2, 3 and more backward Euler substeps whose answers are combined. It is now taken with the three stages of the Radau IIA method of order 5 where the model allows it (`Solvers/transient/stages.py`). The rows of a model give the rates of its integrated States for it, the matrices are made by differences where a step starts and kept while Newton closes in fast with them, and the error of a step is held to a quarter of the accuracy. A rate that the model reads of a quantity that is not integrated is the slope of the curve through the stages: the quantity at each stage joins the unknowns of the step. Python directs the stages, on compiled rows and in Python alike. A solve without `accuracy` is untouched: all 40 example scripts give every series to the last bit.
+
+**Evaluations for the same actual error** (`context/benchmarks/problems/methods.py`; an evaluation of SciPy's Radau counts its matrices as one for each unknown):
+
+| Problem | Error | Before | Now | SciPy's Radau |
+| --- | --- | --- | --- | --- |
+| Predator and prey | 1e-4, 1e-5, 1e-6 | 27,382, 35,531, 49,401 | 2,148, 3,372, 5,502 | 3,063, 3,063, 4,903 |
+| Orbit | 1e-4, 1e-5, 1e-6 | 8,597, 15,933, 15,933 | 752, 1,201, 2,139 | 1,100, 1,927, 1,927 |
+| Van der Pol, stiff | 1e-4, 1e-5, 1e-6 | 1,767, 2,042, 2,515 | 283, 376, 568 | 192, 381, 586 |
+| Robertson, stiff | 1e-4, 1e-5, 1e-6 | 3,214, 4,861, 5,005 | 578, 578, 841 | 335, 523, 828 |
+
+The most is 1.73 times Radau (Robertson at 1e-4), where the target was twice.
+
+**The three answers that were off with no warning** (`context/benchmarks/problems`), as times the accuracy asked for, with the evaluations:
+
+| Script | Before | Now |
+| --- | --- | --- |
+| `accuracy_tolerance.py`, 1e-6, 1e-7, 1e-8, 1e-9 | 0.4, 0.3, 7.7, 36.5 times; 5,929, 5,849, 10,326, 16,616 | 0.0 times each; 1,270, 2,020, 3,292, 5,581 |
+| `saturating_rate.py`, gain 50 and 5,000 | 76.6 and 41.5 times; 2,141 and 2,895 | 0.1 and 0.1 times; 2,478 and 1,881 |
+| `stiff_long_steps.py` | 57.4 times; 89,499, with 1,214 solves by the general solver | 0.0 times; 340, with none |
+
+None of them warns, and none needs to. The oscillator of the last with its three turns (stiffness 1,000, results every 100 s to 3,000 s) took 55,394 evaluations and ended 8.5 times the accuracy off with a warning; it takes 5,964 and ends 0.09 times off.
+
+**The examples with `accuracy=1e-5`**, each script once, with code made at its first solve. The times are of one pass each, on a machine whose times move by a tenth between passes:
+
+| Example | Evaluations before | Now | Seconds before | Now | Steps by stages | By substeps |
+| --- | --- | --- | --- | --- | --- | --- |
+| `arrays/1draining_tank` | 721 | 482 | 0.17 | 0.11 | 80 | 0 |
+| `arrays/2thermal_cells` | 718 | 201 | 0.18 | 0.14 | 50 | 0 |
+| `arrays/3vector_math` | 257 | 40 | 0.19 | 0.15 | 10 | 0 |
+| `linearization/2transient` | 993 | 232 | 0.19 | 0.21 | 32 | 0 |
+| `testing/1test_data_anchoring` | 2,926 | 2,926 | 0.81 | 0.95 | 0 | 325 |
+| `testing/2sensor_events` | 1,560 | 1,560 | 0.37 | 0.43 | 0 | 260 |
+| `testing/3sequences_and_commands` | 4,112 | 739 | 0.64 | 0.50 | 202 | 0 |
+| `transient/10custom_component` | 6,203 | 1,220 | 0.15 | 0.18 | 400 | 0 |
+| `transient/12heat_transfer` | 8,421 | 2,705 | 0.34 | 0.38 | 900 | 0 |
+| `transient/13heat_exchanger` | 7,086 | 86,369 | 1.11 | 17.78 | 12,176 | 0 |
+| `transient/14force_steady_heat_transfer` | 2,084 | 637 | 0.16 | 0.19 | 204 | 0 |
+| `transient/15force_steady_fluid` | 13,052 | 2,396 | 0.18 | 0.25 | 388 | 0 |
+| `transient/16piston_cylinder` | 25,618 | 3,428 | 0.63 | 0.55 | 1,000 | 0 |
+| `transient/17balloon` | 18,057 | 3,077 | 0.26 | 0.36 | 1,002 | 0 |
+| `transient/18relief_valve` | 40,329 | 7,649 | 0.44 | 0.64 | 2,508 | 0 |
+| `transient/1simple_pipe` | 3,533 | 1,769 | 0.18 | 0.23 | 512 | 0 |
+| `transient/20cavitating_venturi` | 13,166 | 2,635 | 3.75 | 2.88 | 628 | 0 |
+| `transient/21gas_turbine` | 19,207 | 4,636 | 0.35 | 0.45 | 1,508 | 0 |
+| `transient/22heatsink_tca` | 5,953 | 768 | 1.42 | 1.02 | 130 | 0 |
+| `transient/23water_hammer` | 39,535 | 4,632 | 1.71 | 0.85 | 690 | 0 |
+| `transient/24closed_loop_control` | 3,096 | 1,273 | 0.12 | 0.15 | 360 | 0 |
+| `transient/25sudden_valve_opening` | 214,164 | 53,374 | 9.00 | 4.97 | 2,607 | 122 |
+| `transient/26engine_startup` | 28,389 | 17,259 | 7.06 | 9.05 | 1,171 | 11 |
+| `transient/27pid_throttle` | 7,877 | 2,189 | 3.99 | 3.23 | 551 | 0 |
+| `transient/28reaction_control` | 8,334 | 5,290 | 0.61 | 0.86 | 266 | 0 |
+| `transient/29thrust_vectoring_lqr` | 2,147 | 1,640 | 0.15 | 0.20 | 238 | 0 |
+| `transient/2node_inertia` | 14,803 | 5,943 | 6.79 | 6.75 | 847 | 0 |
+| `transient/31cruise_control` | 29,790 | 4,870 | 0.33 | 0.46 | 1,600 | 0 |
+| `transient/32stock_market` | 119,906 | 16,265 | 0.76 | 1.03 | 4,015 | 0 |
+| `transient/33predator_prey` | 183,097 | 36,012 | 1.69 | 1.96 | 12,000 | 0 |
+| `transient/3shock_tube` | 3,221 | 905 | 0.19 | 0.21 | 300 | 0 |
+| `transient/4copv_blowdown` | 40,315 | 18,489 | 5.70 | 4.27 | 3,899 | 0 |
+| `transient/5component_coupling` | 1,521 | 157 | 0.10 | 0.11 | 50 | 0 |
+| `transient/6bang_bang_control` | 1,131,497 | 126,579 | 64.96 | 23.09 | 19,851 | 0 |
+| `transient/7pump_transient` | 8,987 | 2,635 | 0.22 | 0.25 | 616 | 0 |
+| `transient/8flow_mixer` | 51,389 | 6,078 | 17.44 | 4.98 | 2,004 | 0 |
+| `transient/9flow_splitter` | 23,859 | 4,609 | 2.62 | 1.03 | 1,500 | 0 |
+| All 37 | 2,085,923 | 431,668 | 135.0 | 90.9 | | |
+
+`13heat_exchanger` is the one that takes more; `PROGRESS.md` says why under "Open". Against runs at `accuracy=1e-8`, the answers at 1e-5 that had moved are nearer than they were: `23water_hammer` 3.4e-6 of a peak where it was 6.1e-4, `33predator_prey` 7.6e-7 where it was 2.4e-4, `31cruise_control` 4.0e-8 where it was 3.2e-5, `15force_steady_fluid` 1.3e-6 where it was 8.6e-5, `22heatsink_tca` 7.2e-6 where it was 3.8e-5, `28reaction_control` 2.9e-7 where it was 1.4e-5.
+
+**Repeats of small models take longer.** Where results are kept at every short step, each step by stages is one that Python directs, and that costs more than the evaluations it saves. First solve and fastest of three repeats, before and now:
+
+| Example | First solve, s | Repeat, ms | Evaluations of a repeat |
+| --- | --- | --- | --- |
+| `15force_steady_fluid` | 0.195, 0.183 | 54.6, 79.7 | 13,052, 2,396 |
+| `17balloon` | 0.236, 0.274 | 136.2, 178.4 | 18,057, 3,077 |
+| `18relief_valve` | 0.438, 0.499 | 317.8, 387.3 | 40,329, 7,649 |
+| `1simple_pipe` | 0.166, 0.174 | 65.2, 82.1 | 3,533, 1,769 |
+| `21gas_turbine` | 0.332, 0.365 | 185.5, 202.3 | 19,207, 4,636 |
+| `24closed_loop_control` | 0.109, 0.120 | 37.9, 52.0 | 3,096, 1,273 |
+| `28reaction_control` | 0.587, 0.752 | 417.5, 593.6 | 8,334, 5,290 |
+| `29thrust_vectoring_lqr` | 0.134, 0.172 | 53.0, 91.5 | 2,147, 1,640 |
+| `31cruise_control` | 0.306, 0.373 | 191.3, 261.9 | 29,790, 4,870 |
+| `32stock_market` | 0.715, 0.843 | 563.9, 706.8 | 119,906, 16,265 |
+| `33predator_prey` | 0.637, 0.799 | 636.7, 793.3 | 77,806, 18,006 |
+| `7pump_transient` | 0.189, 0.206 | 83.7, 112.2 | 8,987, 2,635 |
+| `26engine_startup` | 6.36, 7.61 | 5,690, 6,759 | 28,389, 17,259 |
+| `20cavitating_venturi` | 3.68, 2.45 | 3,205, 1,974 | 13,166, 2,635 |
+| `2node_inertia` | 6.29, 6.00 | 6,117, 5,881 | 14,803, 5,943 |
+| `4copv_blowdown` | 5.63, 3.93 | 5,228, 3,782 | 40,315, 18,489 |
+
+Three ways to make a step cheaper were tried and kept: the routines that factor and solve are called without their wrappers and the curve that the stages start from is worked out once for a ratio of steps; the three stages of a model with few unknowns are solved as one system, the rows are set up once for a step and commands are applied only where there are Sequences; a move is held to the bounds only where there are bounds. They took the first solve of `18relief_valve` from 0.63 s to 0.51 s, before what the reviewer found added to each step again. What is left is for item 8, which compiles the steps.
+
+**Private models**, before and now. The flight of a private vehicle model without `accuracy`: every series the same to the last bit, and the same time. With `accuracy=1e-5`: 0.31 of the evaluations, 0.75 of the time of a first solve and 0.71 of a repeat; nine in ten of its steps go by stages. Against a run at 1e-7 it is as near as before or nearer (the middle series 2.7e-7 of its peak off where it was 4.6e-7). An older private flight, a private engine model and a private tank model with `accuracy=1e-5`: 0.51, 0.51 and 0.28 of the evaluations and 0.83, 0.88 and 0.70 of the time; without it, and in the steady solve of a private engine model, the same numbers as before.
+
+**Compiled code and Python** take the stages through the same code, and differ where the rows do: of 37 examples that run both ways, 11 give the same series to the last bit, 29 within 1e-9 of a peak, 31 within 1e-8 and 35 within 1e-6 (20 to the last bit and 32 within 1e-8 of 38 with the substeps).
+
+Tests: `tests/test_stages.py` (38). Of its first 27, 25 fail on the code before; the 8 for what the reviewer found fail on the code the reviewer was given.
+
 ## Components
 
 The numbers of `COMPONENTS.md` are tests (`tests/test_components.py`): each table in Python and on compiled code, and a sweep of every correlation from no flow to full flow that looks for a value that is not finite, is below zero, or differs between the two.

@@ -306,19 +306,19 @@ Candidates are Radau IIA of order 5, and a stiffly accurate ESDIRK of order 4 or
 
 The method has to hold for every model, and not only for ordinary differential equations:
 
-- [ ] Equations written as `(variable, stored, rate)`, where the stored value is a formula, and equations with a `Balance`. The error of the algebraic unknowns counts too, and they are solved at the end of every step
-- [ ] Stiff models, and models that are not stiff
-- [ ] `.derivative` in the model's own equations. The slopes that the method uses inside a step must fit it
-- [ ] Switches, samples and Sensors, at the same instants as now. Results between steps, for locating a switch, come from the method's own curve where that is accurate enough
-- [ ] Components that read `self.dt` or `.previous` assume backward Euler. They must still get right answers: keep the present way for them, or find a better one, and say in the statistics which was used
-- [ ] Reading `.previous` does not always mean that. A component can carry on from the last accepted step with `total.value = total.previous + (change.value - change.previous)`, where `change` is integrated and `total` is set to something else while a switch is off. That is right at every stage of any one-step method, as long as both `.previous` are of the last accepted step. Such a model has to get the better method too. Put one in the tests, with the switch turning on during the run
-- [ ] A step that cannot be solved, a value that jumps, and a start from zero, as in items 1, 2 and 41
-- [ ] The step that is accepted on three rows that agree and are all off, in `PROGRESS.md`
-- [ ] The first three points under "Open from item 41" in `PROGRESS.md`: `accuracy_tolerance.py`, `saturating_rate.py` and `stiff_long_steps.py`. What only item 37 can finish may stay, if the run says that it is off
-- [ ] **A run that does not reach the accuracy asked for says so in the warning at its end**, also where the accuracy is too close to `rtol`. This belongs to the item, so it does not have to be proposed first
-- [ ] Take the old method out if nothing needs it any more
+- [x] Equations written as `(variable, stored, rate)`, where the stored value is a formula, and equations with a `Balance`. The error of the algebraic unknowns counts too, and they are solved at the end of every step
+- [x] Stiff models, and models that are not stiff
+- [x] `.derivative` in the model's own equations. The slopes that the method uses inside a step must fit it. Done for the rate of a quantity. The rate of a rate keeps the substeps, and the statistics say so
+- [x] Switches, samples and Sensors, at the same instants as now. Results between steps, for locating a switch, come from the method's own curve where that is accurate enough. The steps end where they did. A switch is still located by taking steps to the times tried, and not from the curve of a step; a model with a Sensor that is held to its data keeps the substeps
+- [x] Components that read `self.dt` or `.previous` assume backward Euler. They must still get right answers: keep the present way for them, or find a better one, and say in the statistics which was used. They keep the substeps, and `work_statistics["accuracy_substeps_reason"]` says why
+- [x] Reading `.previous` does not always mean that. A component can carry on from the last accepted step with `total.value = total.previous + (change.value - change.previous)`, where `change` is integrated and `total` is set to something else while a switch is off. That is right at every stage of any one-step method, as long as both `.previous` are of the last accepted step. Such a model has to get the better method too. Put one in the tests, with the switch turning on during the run. `tests/test_stages.py` has the meter, whose switch turns on during the run. Whether the equations change with the step before is asked of the model where a run starts and after each change that no step led to
+- [x] A step that cannot be solved, a value that jumps, and a start from zero, as in items 1, 2 and 41
+- [x] The step that is accepted on three rows that agree and are all off, in `PROGRESS.md`
+- [x] The first three points under "Open from item 41" in `PROGRESS.md`: `accuracy_tolerance.py`, `saturating_rate.py` and `stiff_long_steps.py`. What only item 37 can finish may stay, if the run says that it is off. All three end within the accuracy
+- [x] **A run that does not reach the accuracy asked for says so in the warning at its end**, also where the accuracy is too close to `rtol`. This belongs to the item, so it does not have to be proposed first. Where substeps are solved less closely than a hundredth of the accuracy the run says so. A step by stages is solved as closely as its accuracy needs, whatever `rtol` is
+- [ ] Take the old method out if nothing needs it any more. Not taken out: it is needed for the models above that keep it, for more than 200 unknowns, and where the stages give a stretch up
 
-`accuracy=1e-5` stays the only thing a user writes. A solve without `accuracy` is backward Euler at `dt`, as before, with the same numbers.
+Done but for the last point, with what is open in `PROGRESS.md`. `accuracy=1e-5` stays the only thing a user writes. A solve without `accuracy` is backward Euler at `dt`, as before, with the same numbers.
 
 ### A Smooth `Map`
 
