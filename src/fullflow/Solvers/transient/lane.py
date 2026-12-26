@@ -172,8 +172,10 @@ class Lane:
             if not isinstance(value, np.ndarray) and type(value) not in (float, int, bool, np.float64):
                 raise _NoLane("a tracked value that is not a number or an array" if recorded is None
                               else "a stored value that is not a number or an array")
+            # A flag or a whole number keeps its kind: the code records it as that.
             setattr(self.recorder, f"value_{index}",
-                    np.array(value, dtype=float) if isinstance(value, np.ndarray) else float(value))
+                    np.array(value, dtype=float) if isinstance(value, np.ndarray)
+                    else value if type(value) in (bool, int) else float(value))
         clock = network.time
         # Derivatives are compiled as they are read inside a step.
         saved = (context.trial, context.h) if context is not None else None
