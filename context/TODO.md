@@ -207,7 +207,10 @@ The first solve of the bodies above takes about 1 s longer than a repeat for one
 
 The small steps that `accuracy` takes are still directed from Python, and `RESULTS.md` says that this is a large part of the time. Every run that uses `accuracy` would gain from it. The rod under "Choose Between Two Texts", with a text that is given, takes 0.0023 s with `dt=0.1` and 0.19 s with `accuracy=1e-5` as well, for the median of its third to fifth runs. It has one unknown, so almost none of that is arithmetic. A second-order method is not needed as well: on a spinning body, `accuracy=1e-5` had about 20 times less error than one, with a quarter of the steps.
 
+A step that starts with an integrated value at or near zero is the slowest kind, because it is handed to the general solver in Python. "Open" in [PROGRESS.md](PROGRESS.md) says how such a step is solved. In a private vehicle model that is let go from rest, three steps out of 408 took 20 of 29 s, and each of the others took 0.019 s. Those three made 10,654 evaluations. With the same model already moving, the same stretch took 0.7 s instead of 16 s on its second solve. Measured at `f379b9f` with `accuracy=1e-5`, once each. A small cart that is pushed from rest does not show it, so the example for this one has to be larger.
+
 - [ ] Direct the small steps, their combination and the choice of the next step from compiled code
+- [ ] Take a step that starts at or near zero on compiled code too, as with anything that starts from rest or empty
 
 ### Run Many Cases at Once
 
