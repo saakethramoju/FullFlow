@@ -11,7 +11,7 @@ Wrong numbers come before speed. Finish these before any other item, in this ord
 2. **Item 29.** Components that give wrong numbers, and the new natural convection components. See [COMPONENTS.md](COMPONENTS.md).
 3. **Item 30.** Make the version 6.0.0. See "The Version" in [TODO.md](TODO.md).
 
-All three are done, and so are items 2 to 5, 32, 31 and 41. Next is item 33, and then the rest of the table from the top. **Item 8 is no longer the one after that:** item 25 may replace the method whose steps item 8 compiles, so it comes first.
+All three are done, and so are items 2 to 5, 32, 31 and 41. **Next is item 25**, and then the rest of the table from the top, which starts with item 33. Item 25 was moved ahead of 33 because `accuracy` can still give a wrong number without saying so. Item 8 compiles the steps of the method that item 25 leaves, so it stays after it.
 
 
 ## How to Work
@@ -65,15 +65,15 @@ The computer this is done on has no internet. Everything that was needed so far 
 | | **32 and 31 in one session** | | | |
 | 32 | A dense model of more than 200 unknowns can end the process. See "A Large Dense Model Ends the Process" in `TODO.md` | core | The model of 215 unknowns runs 30 times without ending the process, and each run gives the right numbers or a clear message | done, on a model of 215 unknowns made for it: the reviewer's own scripts were out of reach. See `PROGRESS.md` |
 | 31 | An expression that chooses between two texts keeps the solve in Python. See "Choose Between Two Texts" in `TODO.md` | core | The rod in `TODO.md` takes no longer than with a choice between two numbers, and gives the same result | done |
-| | **A wrong number** | | | |
+| | **Wrong numbers with `accuracy`** | | | |
 | 41 | A first solve with `accuracy` ends somewhere else than its repeats. See "A First Solve Ends Somewhere Else" in `TODO.md` | core | Every solve of `first_solve_differs.py` ends at 1.48457, with the same points kept, also when no code can be made for the component | done. What its reviewer found beyond it, and what is left open, is in `PROGRESS.md` |
+| 25 | A better method for `accuracy`. See "A Better Method for `accuracy`" in `TODO.md`. With it, the four answers that are off with no warning: the first three points under "Open from item 41" in `PROGRESS.md`, and the first one under the reviewer of item 1 | core | On the four problems of `methods.py`, at most twice the evaluations that SciPy's Radau needs for the same actual error, and no example that takes more than it does now. Every solve of `accuracy_tolerance.py`, `saturating_rate.py` and `stiff_long_steps.py` ends within the accuracy asked for, or its warning says that it did not reach it | |
 | | **Saving, for first and repeated solves** | | | |
 | 33 | Keeping results copies everything the components hold, at every step. See "Keep Results Without Copying the Model" in `TODO.md` | core | In `saving.py`, a full history takes at most three times as long as a minimal one, with the table of 1,000 rows as with that of 10, and with an input that is an expression | |
 | | **Components: 34 and 35 in one session** | | | |
 | 34 | A valve with a length that closes, and the area of its line. See "Close a Valve That Has a Length" in `TODO.md` | | All four cases of `closed_valve.py` run, and the closed ones end with no flow | |
 | 35 | No private names in the components that stand for physical parts, and nothing physical left in the backend. See "Private Names and Physical Words" in `TODO.md` | | `private_names.py` prints nothing, a test holds both rules, and every example gives the same numbers and the same saved names | |
 | | **`accuracy`** | | | |
-| 25 | A better method for `accuracy`. See "A Better Method for `accuracy`" in `TODO.md`. With it, the step that is accepted on three rows that agree and are all off: the first entry under "Open" in `PROGRESS.md` | core | On the four problems of `methods.py`, at most twice the evaluations that SciPy's Radau needs for the same actual error, and no example that takes more than it does now | |
 | 36 | A `Map` that is smooth between its points. See "A Smooth `Map`" in `TODO.md` | core | Fewer evaluations than with straight lines on a table of a smooth curve, no value outside its neighbours, and a `Map` without the option gives the same numbers as before | |
 | | **8 and 37 in one session** | | | |
 | 8 | Compile the steps of `accuracy` | core | At least twice as fast on the rod in `TODO.md`, on the examples when they are run with `accuracy`, and on the private flights that use it, with the same numbers | |
@@ -98,7 +98,7 @@ The computer this is done on has no internet. Everything that was needed so far 
 | 27 | The final checks below | | All pass, or the owner knows why not | |
 | 28 | README, guides, changelog and version. Then remove what must not reach `main`. Keep it for the version after, on a branch of its own | | The owner has read them | |
 
-Items 1 to 4, 29 and 41 are wrong numbers, 32 is a crash, and most of the others are the owner's first goal: fast first solves, and fast repeated ones, for every kind of solve. The aim for the private flights is still 300 to 500 times 5.0.1.
+Items 1 to 4, 25, 29 and 41 are wrong numbers, 32 is a crash, and most of the others are the owner's first goal: fast first solves, and fast repeated ones, for every kind of solve. The aim for the private flights is still 300 to 500 times 5.0.1.
 
 The owner added items 33 to 40 and moved 20, 21, 22, 25 and a part of 14 into 6.0.0, so that it can be the version that does not have to change again. Item 41 was found while they were written down. The wrong number with `accuracy` that is open in `PROGRESS.md` is dealt with in item 25.
 
