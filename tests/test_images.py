@@ -1333,3 +1333,53 @@ def test_what_was_kept_and_gives_other_numbers_than_python_is_dropped_and_the_mo
     monkeypatch.setattr(operations.TransientStepSolve, "_rows_agree", real)
     after, _ = solve(cell()[0])
     assert after.image[0] == "kept"
+
+
+# ---- The function a Lookup calls -------------------------------------------------------------
+
+def even(temperature):
+    return 5.0 + 0.0 * temperature
+
+
+def stepped(temperature):
+    """The same as ``even`` where a solve starts, and another value below 880."""
+    return 5.0 + 0.0 * temperature if temperature > 880.0 else 7.0 + 0.0 * temperature
+
+
+class Cooled(Component):
+    def __init__(self, name, network, temperature, gain, rate=None):
+        self.setup()
+
+    def evaluate_states(self):
+        self.rate.value = -self.gain.value * (self.temperature.value - 300.0) / 50.0
+
+    @property
+    def dynamics(self):
+        return [(self.temperature, self.rate)]
+
+
+def cooled(function):
+    from fullflow import Lookup
+
+    network = Network("Cooled")
+    temperature = State(900.0)
+    look = Lookup("Conductivity", network, function, temperature=temperature)
+    Cooled("Cooled", network, temperature, look.output)
+    network.track("temperature", temperature)
+    return network, look
+
+
+def test_a_lookup_with_another_function_is_another_model():
+    """Which function a Lookup calls is part of what the code assumes: the code of one that calls
+    another function was taken, wherever the two gave the same at the start of the solve."""
+    first, values = solve(cooled(even)[0])
+    assert first.image[0] == "kept", first.image
+    other, other_values = solve(cooled(stepped)[0])
+    assert other.image[0] == "kept", other.image
+    assert same(other_values, read(cooled, stepped))
+    assert not same(values, other_values)
+    # Each finds its own again.
+    again, again_values = solve(cooled(even)[0])
+    assert again.image[0] == "taken" and same(again_values, values)
+    again, again_values = solve(cooled(stepped)[0])
+    assert again.image[0] == "taken" and same(again_values, other_values)

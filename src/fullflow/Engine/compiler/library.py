@@ -2737,7 +2737,9 @@ class Library:
             mark, context_mark = code.mark(), context.mark()
             guards = len(context.guards)
             try:
-                result = reader.call(component.callable, list(call_args), dict(call_kwargs))
+                # Read as an attribute, so that the code is for a Lookup that holds this function:
+                # another model of the same make may hold another one.
+                result = reader.call(reader.attribute(component, "callable"), list(call_args), dict(call_kwargs))
                 if runtime(result) or (not contains_runtime(result) and (
                         value_kind(result) is not None or _same(component.output._value, result))):
                     return result
