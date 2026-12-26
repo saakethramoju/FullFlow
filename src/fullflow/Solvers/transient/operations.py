@@ -2007,7 +2007,7 @@ class TransientStepSolve:
                 if guess is not None:
                     guess = self._quadratic_guess(cache, x0, dt, guess)
             if pointed and guess is None:
-                # The start would be the accepted point, which the caller has tried.
+                # The last steps point nowhere: the caller takes the step another way.
                 cache.clear_sequence_command_pending()
                 restore_states(cache, accepted_snapshot)
                 self.network.time.value = accepted_time

@@ -401,7 +401,6 @@ WAYS = ("python", "compiled", "the general solver on compiled rows", "a componen
 def relaxed(way, monkeypatch, solves=1):
     """The stiff oscillator with its steps taken one way: the tracked values of each solve."""
     from fullflow.Engine import runtime
-    from fullflow.Solvers.transient import lane
 
     if way != "python":
         pytest.importorskip("llvmlite")
@@ -410,6 +409,8 @@ def relaxed(way, monkeypatch, solves=1):
         if way == "python":
             patch.setattr(runtime, "COMPILED", False)
         elif way == "the general solver on compiled rows":
+            from fullflow.Solvers.transient import lane
+
             patch.setattr(lane, "ENABLED", False)
         elif way == "first in python":
             patch.setattr(runtime, "COMPILED", False)
