@@ -8,7 +8,7 @@ FullFlow builds networks of components that share states, then solves them stead
 2. [context/TODO.md](context/TODO.md): the part for your item
 3. [context/PROGRESS.md](context/PROGRESS.md): what was done from the list, and what is open
 
-"Do the next item" means the first item in the list that is not marked done. Do that one, and stop when it is done. The four bugs go together in one session.
+"Do the next item" means the first item in the list that is not marked done. Do that one, and stop when it is done. Items that the table puts in one session go together.
 
 **This computer has no internet.** If you need a wheel or anything else from the internet, stop and ask the owner for it. `NEXT_STEPS.md` says how. Do not fetch or push.
 
@@ -27,7 +27,7 @@ FullFlow builds networks of components that share states, then solves them stead
 
 - Work only on `performance`. Never commit to, merge into, or push `main`. Do not open a pull request, tag, or publish a release.
 - Ask the owner before changing anything a model author can see: a class, argument, method, default, result layout, or error that code may catch. The decisions already made are in `GOALS.md`, and everything in `TODO.md` is approved in the form it shows.
-- The backend must not know about physical components. It may treat `Sensor`, `Sequence`, `Lookup` and `Map` specially, and nothing else. A component a user writes today must get the same speed as a built-in one.
+- The backend must not know about physical components. It may treat `Sensor`, `Sequence`, `Lookup` and `Map` specially, and nothing else. A component a user writes today must get the same speed as a built-in one. Only those four may have names that begin with an underscore: every other component is written as a user would write it.
 - Any model that works in 5.0.1 must still work. The only exceptions are the ones under "The Version" in `TODO.md`. Code the new engine cannot handle runs in Python, gives the same answer, and is named in the solver statistics.
 - Never trade accuracy for speed without saying so. No looser tolerances, skipped checks, or fewer saved points.
 - Do not write about tools, assistants, commits, or releases in code, comments, docstrings, or user documentation. The changelog is the one place that names a version.

@@ -25,7 +25,11 @@
 - **First solves before repeated solves.** A very fast first solve matters at least as much as a fast repeat: 10x, 100x, 1000x or more. Repeated solves, as in a Monte Carlo study where a few things change and the network stays the same, must stay fast too.
 - **Robust and general** comes before fast for one model.
 - **Finish it.** The work has to come to an end. [NEXT_STEPS.md](NEXT_STEPS.md) has the list for 6.0.0, which is done when that list is, and a second list for after it. As fast as physically possible is still the aim of each item, within the limits that file sets on how long to try.
-- **Constraints, events, arrays and studies** as in [TODO.md](TODO.md), and the rest of the speed goals, in the version after 6.0.0. The owner chose to have 6.0.0 sooner, with the bugs and the main speed goals.
+- **Every kind of solve.** Transient and steady solves, `initialize()`, `linearize()`, and runs with `event=True` Sequences are all to be as fast as possible, first solves before repeated ones.
+- **FullFlow gets faster for all its uses,** and not for one model. It is a general, modular solver of differential and algebraic equations.
+- **No private names in physical components.** Only `Sequence`, `Map`, `Sensor` and `Lookup` may have names that begin with an underscore. Every other component is written as a user would write one.
+- **The user side stays simple.** The backend may be changed freely. A change that a model author can see goes to the owner first.
+- **Constraints, arrays, studies and values that jump** as in [TODO.md](TODO.md) come in the version after 6.0.0, with what is left of the speed goals. The owner first chose to have 6.0.0 sooner, and has since moved the method of `accuracy`, steady solves, linearization and outside packages into it, so that it can be the version that does not have to change again.
 
 ## Decisions
 
@@ -35,7 +39,11 @@
 | `dt` in `Transient.solve` | Same meaning and same backward Euler steps as today |
 | Faster route to an accurate answer | One optional argument, `accuracy`, described below. **Approved.** |
 | `llvmlite` | A normal dependency where it has a wheel. Elsewhere FullFlow runs in Python. **Approved.** |
-| Choosing, tuning or switching off compilation | No public setting. FullFlow decides. |
+| Choosing, tuning or switching off compilation | FullFlow decides. The one setting is `compile=False` in `solve()`, for finding faults in a component. Nothing forces compilation, and nothing sets where code is kept. **Approved.** |
+| The area of the line of a valve with a length | `DischargeCoefficient(..., line_area=...)`, optional. **Approved.** |
+| A table that is smooth between its points | `Map(..., interpolation="smooth")`, off unless asked for. **Approved.** |
+| Stopping a run at an instant the model finds | `Sequence.abort(STATE)`, when that State becomes 1. No `stop` argument in `solve()`. **Approved.** |
+| The method behind `accuracy` | FullFlow's to choose. There is no choice of method or order for the user. A solve without `accuracy` stays backward Euler at `dt`. |
 | Version | 6.0.0 |
 | History that keeps a few named values | `history="minimal"` with a `store` argument, described below. It replaces `history="summary"`, which no longer exists. **Approved.** |
 | A Map whose group changes between solves | `Map.from_hdf5(group=STATE)`: the State is the owner's own and holds the name of the group in use, described below. FullFlow keeps no list of groups and picks nothing itself. **Approved.** |
@@ -114,6 +122,9 @@ These are the least to reach, not the point to stop. Compare with 5.0.1 using `c
 | Monte Carlo sample (restore, set inputs, `initialize()`, `solve()`) | No compilation from the second sample on; within 10% of a plain repeat |
 | `verbose=True`, `statistics=True` | Same solve time as a quiet run, plus printing |
 | With `accuracy` | The actual error falls as the setting is tightened, on every model with a known answer |
+| Evaluations with `accuracy` | At most twice those of SciPy's Radau for the same actual error, on the four problems of `context/benchmarks/problems/methods.py` |
+| Keeping a full history | At most three times as long as a minimal one, whatever the components hold |
+| `linearize()`, steady solves and `initialize()` | A tenth of the time at `f379b9f`, first calls and repeats, or a measured reason |
 | Separate parts in one network | 20 copies of a model take no more than 20 times as long as one |
 | The same script run again | The same numbers to the last digit, whatever the speed of the machine |
 

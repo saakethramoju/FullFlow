@@ -2,7 +2,7 @@
 
 What to change, with examples. [NEXT_STEPS.md](NEXT_STEPS.md) has the order, which of them are for 6.0.0, and when each one is done. The owner approved all of these.
 
-The problems were all seen on `performance`. None of the solutions have been tried, so the speeds to expect are estimates.
+The problems were all seen on `performance`. None of the solutions have been tried, so the speeds to expect are estimates. Times without another note are from two cores and Python 3.13, at `f379b9f`, once each: measure them again before you start.
 
 
 ## Bugs
@@ -16,6 +16,21 @@ The reviewer's scripts are in `item5_review_scripts`, in the working folder of t
 - [ ] Find out why a matrix that is exactly singular is made here, and whether the model really has one
 - [ ] Never hand one to SciPy in a way that can end the process. Use another way to solve it, or fail the step as any other step fails.
 
+
+### A First Solve Ends Somewhere Else
+
+The first solve of a script runs in Python and its repeats on compiled code. With `accuracy`, the two can end in different places. `context/benchmarks/problems/first_solve_differs.py` is a stiff oscillator, at `accuracy=1e-5` with results kept every 20 s. SciPy's Radau at 1e-11 ends at 1.4845757:
+
+| Solve | Ends at | Points kept | Evaluations | Warning |
+| --- | --- | --- | --- | --- |
+| First, in Python | -1.5091930 | 32 | 16,041 | One stretch missed |
+| Second and later | 1.4845746 | 31 | 2,042 | None |
+
+In Python, no step from the start is small enough to be solved, so the first 20 s are one backward Euler step, which lands on the other branch. An extra point is kept at 25 s. With results every 5 s or every 1 s, both are right. A start at 1e-6 instead of 0 for the second value is right too. A component that cannot be compiled takes the wrong way at every solve. Measured at `f379b9f`.
+
+- [ ] Find out why the steps in Python cannot be solved where the compiled ones can
+- [ ] Take the same steps both ways, and keep results at the same times
+- [ ] Do not take a long stretch as one backward Euler step when shorter ones can still be tried
 
 ### A Step Fails When a Value Jumps Up From Zero
 
@@ -126,7 +141,57 @@ The owner decided on 6.0.0 instead of 5.0.2, because some models from 5.0.1 stop
 - [x] Do not tag or publish it. The owner does that.
 
 
+### Close a Valve That Has a Length
+
+A `DischargeCoefficient` with a `length` divides by the square of its coefficient times its area. A valve that closes during a run therefore stops the solve, by its coefficient or by its area, and also when it is only nearly closed. Without a `length` it works. `context/benchmarks/problems/closed_valve.py` shows the four cases.
+
+Its inertia also uses the area of the opening, where the liquid that has to speed up is in the line. A new, optional input gives that area:
+
+```python
+DischargeCoefficient(..., length=2.0, line_area=5e-4)
+```
+
+- [ ] A closed valve has no flow, and one that is nearly closed is solved. The equation must stay well behaved as the opening goes to zero, also with `accuracy`
+- [ ] `line_area` at the end of the signature. Left out, the results are what they are now
+- [ ] An opening that closes by its area works when `line_area` is given, and also when it is not
+- [ ] The README, the docstring and a test
+
+### Private Names and Physical Words
+
+The owner's rule: only `Lookup`, `Map`, `Sequence` and `Sensor` may be known to the backend, and only they may have names that begin with an underscore. Everything else is written as a user would write a component of their own.
+
+Checked at `f379b9f`: the backend imports and names no other component, and copies of the components of three examples, in a file of their own, gave the same numbers and the same speed. Two things are left:
+
+- [ ] Six components have private methods or attributes: `Composition`, `IsentropicNozzle`, `Bartz`, `Colebrook`, `Solid` and `Volume`. `context/benchmarks/problems/private_names.py` lists them. Give each a public name, make it a plain function of its module, or write it where it is used, whichever is simplest to read
+- [ ] A name that becomes public must not turn up in what a run saves, or in `print(component)`
+- [ ] `Solvers/steady_state/diagnostics.py` prints any list of pairs whose second item is a dictionary as `mdot=... x=...`. Print what is there, with no names of its own. Nothing but the printing changes
+- [ ] `tests/test_backend_is_general.py` holds both rules, and also looks for such words in the text of the backend
+- [ ] A test that copies a component into a file of its own, and compares its numbers and that it is compiled
+
+
 ## Speed
+
+### Keep Results Without Copying the Model
+
+A full history keeps every plain value that a component holds, at every kept point, as a copy. A table that a component was given is copied again and again, though nobody changes it. It is worst when an input is an expression, because every point is then put back into the Python objects after the run and recorded there.
+
+From `context/benchmarks/problems/saving.py`, a tank with 2,000 steps, the twelfth solve, at `f379b9f`:
+
+| Inputs | Rows in the table | Full history | Minimal history |
+| --- | --- | --- | --- |
+| Plain States | 10 | 0.015 s | 0.003 s |
+| Plain States | 1,000 | 1.5 s | 0.004 s |
+| One is an expression | 10 | 0.30 s | 0.003 s |
+| One is an expression | 1,000 | 12 s | 0.004 s |
+
+Full is what a script gets that says nothing about its history, so every first solve pays for this.
+
+What was found: `blocks.record_sources` returns None as soon as one recorded value is an expression that compiled code does not keep, and `_replay` then goes through all steps. `checkpoints.captured` copies what the components hold at each point.
+
+- [ ] Copy a value again only when it has changed, and find that out without going through all of it at each point
+- [ ] Record inputs that are expressions, alone or in a `StateArray`, from what compiled code already works out
+- [ ] Keep only what a later `linearize()` at that point needs, and make the rest when it is asked for
+- [ ] A value that a component does change during a run is still right at every point
 
 ### Choose Between Two Texts
 
@@ -203,14 +268,113 @@ The first solve of the bodies above takes about 1 s longer than a repeat for one
 
 - [ ] Compile a class once, and use it for every component that is made from it in the same way. The time to make code then grows with the number of classes and not with the number of components, which `PROGRESS.md` has as open
 
+### The First Code of a Large Model
+
+The first code of a model is made quickly and runs slowly. For a small model that is right. For one with much arithmetic the first solve then runs on slow code to its end, and the second one waits while the faster code is made beside it.
+
+| | Solve 1 | 2 | 3 | 4 and later |
+| --- | --- | --- | --- | --- |
+| `context/benchmarks/problems/first_code.py`, 40 cells of 200 terms | 4.1 s | 3.2 s | 1.7 s | 1.5 s |
+| The same, 100 cells of 100 terms | 6.0 s | 4.1 s | 2.5 s | 2.6 s |
+| A private vehicle model, against its later solves | 7.5 | 8.5 | 1.0 | 1.0 |
+
+In the private model, the first solve's evaluations took 5.5 times as long as those of the later ones, and reading and compiling were about half of that solve. Nearly half of the second solve was spent waiting for LLVM: it asked for one more small entry while the thread was in the middle of a large build.
+
+- [ ] Compile a class once for all components made from it (item 6), and see what is left of these numbers before doing more
+- [ ] Give the arithmetic of a model better code from the start where the solve ahead is long enough to earn it. A forecast by counted work, not by the clock
+- [ ] A solve never waits for the faster code. Build in pieces small enough to let a waiting solve in between, or make what later solves need before the long build begins
+- [ ] Small models are no slower at their first solve
+
+### A Better Method for `accuracy`
+
+`accuracy` takes 1, 2, 3 and more backward Euler substeps for each step and combines the answers. It is reliable, but it evaluates the model far more often than other methods do for the same actual error. From `context/benchmarks/problems/methods.py`, evaluations for an error of 1e-5 of each value's largest:
+
+| Problem | `accuracy` now | Radau | Best of the others tried |
+| --- | --- | --- | --- |
+| Predator and prey | 35,531 | 3,063 | 1,315 |
+| Orbit | 11,243 | 1,927 | 557 |
+| Van der Pol, stiff | 2,042 | 381 | 275 |
+| Robertson, stiff | 4,861 | 523 | 464 |
+
+A second-order method is not the answer. One that chooses its own steps (two implicit stages, L-stable) was written for this comparison and needs 88,000, 98,000, 1,300 and 12,600 evaluations for the four.
+
+Candidates are Radau IIA of order 5, and a stiffly accurate ESDIRK of order 4 or 5. `DESIGN.md` says why a one-step method fits: it starts again cleanly after a switch. Multi-step methods such as BDF have to build up again after each one.
+
+The method has to hold for every model, and not only for ordinary differential equations:
+
+- [ ] Equations written as `(variable, stored, rate)`, where the stored value is a formula, and equations with a `Balance`. The error of the algebraic unknowns counts too, and they are solved at the end of every step
+- [ ] Stiff models, and models that are not stiff
+- [ ] `.derivative` in the model's own equations. The slopes that the method uses inside a step must fit it
+- [ ] Switches, samples and Sensors, at the same instants as now. Results between steps, for locating a switch, come from the method's own curve where that is accurate enough
+- [ ] Components that read `self.dt` or `.previous` assume backward Euler. They must still get right answers: keep the present way for them, or find a better one, and say in the statistics which was used
+- [ ] A step that cannot be solved, a value that jumps, and a start from zero, as in items 1, 2 and 41
+- [ ] The step that is accepted on three rows that agree and are all off, in `PROGRESS.md`
+- [ ] Take the old method out if nothing needs it any more
+
+`accuracy=1e-5` stays the only thing a user writes. A solve without `accuracy` is backward Euler at `dt`, as before, with the same numbers.
+
+### A Smooth `Map`
+
+A `Map` draws straight lines between its points. The kinks cut short the steps of any method that takes long ones. In `context/benchmarks/problems/smooth_table.py`, a smooth table takes 1.8 to 2.8 times fewer evaluations at the same tolerance.
+
+```python
+Map(..., interpolation="smooth")
+Map.from_hdf5(..., interpolation="smooth")
+```
+
+- [ ] Off unless it is asked for. Other values of `interpolation` give a clear error
+- [ ] Continuous slopes, and never a value beyond the two points on either side of it, so that a density or a flow cannot go below zero. That has a price at the top of a curve: the monotone form in the script is ten times closer on average, but no closer at the worst place. Compare a few forms and tell the owner which one was taken and why
+- [ ] Any number of inputs, logarithmic and uneven axes, extrapolation, and a group that changes
+- [ ] On compiled code, with exact derivatives where straight lines have them
+- [ ] Say in the guide when not to use it: a table with real corners
+
 ### Compile the Steps of `accuracy`
 
-The small steps that `accuracy` takes are still directed from Python, and `RESULTS.md` says that this is a large part of the time. Every run that uses `accuracy` would gain from it. The rod under "Choose Between Two Texts", with a text that is given, takes 0.0023 s with `dt=0.1` and 0.19 s with `accuracy=1e-5` as well, for the median of its third to fifth runs. It has one unknown, so almost none of that is arithmetic. A second-order method is not needed as well: on a spinning body, `accuracy=1e-5` had about 20 times less error than one, with a quarter of the steps.
+**After item 25.** Compile the steps of the method that it leaves.
 
-A step that starts with an integrated value at or near zero is the slowest kind, because it is handed to the general solver in Python. "Open" in [PROGRESS.md](PROGRESS.md) says how such a step is solved. In a private vehicle model that is let go from rest, three steps out of 408 took 20 of 29 s, and each of the others took 0.019 s. Those three made 10,654 evaluations. With the same model already moving, the same stretch took 0.7 s instead of 16 s on its second solve. Measured at `f379b9f` with `accuracy=1e-5`, once each. A small cart that is pushed from rest does not show it, so the example for this one has to be larger.
+The small steps that `accuracy` takes are still directed from Python, and `RESULTS.md` says that this is a large part of the time. Every run that uses `accuracy` would gain from it. The rod under "Choose Between Two Texts", with a text that is given, takes 0.0023 s with `dt=0.1` and 0.19 s with `accuracy=1e-5` as well, for the median of its third to fifth runs. It has one unknown, so almost none of that is arithmetic.
 
 - [ ] Direct the small steps, their combination and the choice of the next step from compiled code
-- [ ] Take a step that starts at or near zero on compiled code too, as with anything that starts from rest or empty
+
+### Hard Steps on Compiled Code
+
+A step that compiled code cannot solve is handed to the general solver, which evaluates the model in Python. A few such steps can take most of a run. The commonest kind starts with an integrated value at or near zero, as with anything that starts from rest or empty. "Open" in [PROGRESS.md](PROGRESS.md) says how such a step is solved.
+
+`context/benchmarks/problems/from_zero.py` solves one model twice, started at zero and away from it, with `accuracy=1e-5`. A repeat takes:
+
+| Cells | Started at 1,000 | Started at 0 |
+| --- | --- | --- |
+| 1 | 0.011 s | 0.25 s |
+| 20 | 0.05 s | 2.1 s |
+| 60 | 0.16 to 0.28 s | 8.0 to 8.6 s |
+
+Of the 39,000 evaluations with 60 cells, 9,400 are in Python and take nearly all of the time. In a private vehicle model that is let go from rest, three steps of about 400 take four fifths of a repeat.
+
+- [ ] The general solver evaluates through compiled code wherever the model has it, whatever kind of step it is working on: `_reach`, `_try_modified_newton`, least squares, and the consistency solve at a switch
+- [ ] Fewer evaluations for a step that starts at zero
+- [ ] The statistics say how many evaluations ran in Python, and why
+
+### Located Switches
+
+A `Sequence` with `event=True` finds the instant of its switch. In `context/benchmarks/problems/thermostat.py`, with about a hundred switches and one unknown, a repeat goes from 4 to 5 ms to 210 to 220 ms, with only a fifth more evaluations: 6,187 and 7,448. The time is Python directing the trial steps. With `accuracy=1e-6` it goes from 0.54 s to 1.1 s.
+
+- [ ] Direct the search, the short steps after a switch and the consistency solve from compiled code
+- [ ] The first solve too: its code for special steps is made when a switch needs it
+
+### Every Kind of Solve
+
+Steady solves, `initialize()` and `linearize()` are as much a part of FullFlow as transient solves. From `context/benchmarks/problems/each_solve.py`, a chain of cells written as a user would write it:
+
+| | 10 cells, first | repeat | 60 cells, first | repeat |
+| --- | --- | --- | --- | --- |
+| Steady | 8 ms | 4 ms | 19 ms | 8 to 13 ms |
+| `linearize()` | 11 to 19 ms | 8 to 12 ms | 130 to 250 ms | 120 to 170 ms |
+| `initialize()` | 3 to 5 ms | 1 ms | 8 ms | 4 ms |
+
+- [ ] `linearize()` still runs in Python, column by column. With 60 cells nearly all of its time is evaluations and the work around each, so compiled code and columns taken together where they do not touch each other should gain most here
+- [ ] Steady solves and `initialize()` are mostly bookkeeping. `RESULTS.md` has where it goes. Do it once for a network, and not again while nothing in it has changed
+- [ ] First calls count as much as repeats. Code that a transient solve has made is used by the others too, and the other way round
+- [ ] Try for ten times. Where that cannot be reached, write down what was tried, what each gained, and what the rest of the time is
 
 ### Run Many Cases at Once
 
@@ -316,9 +480,33 @@ For a bounce, a refuel or bodies that join. A State that is integrated cannot be
 
 ### Stop a Run When a State Becomes 1
 
-`Sequence.abort` needs the condition of a `Sensor`.
+A run can stop at an instant that the model finds, but it takes a `Sequence` that marks it, a `Sensor` that reads the mark, a line to compare it with, and an abort. `Sequence.abort` takes a State instead:
 
-- [ ] Let it take a State, such as one that a `Sequence` with `event=True` sets at touchdown
+```python
+LANDED = State(0.0)
+LANDING = Sequence(
+    "Landing", NETWORK, target=LANDED,
+    function=lambda t, height, landed: 1.0 if height <= 0.0 else landed,
+    inputs=[HEIGHT, LANDED], event=True,
+)
+LANDING.abort(LANDED)       # the run stops when LANDED becomes 1
+```
+
+- [ ] With `event=True`, the run ends at the located instant, and the last point kept is that instant. Without it, at the end of the step
+- [ ] `delay` and `message` work as they do for the other conditions, and so do several aborts
+- [ ] Any State that is or becomes 1, also one that a component or an expression sets
+
+### Solve Without Compiled Code
+
+Once a model runs on compiled code, a breakpoint or a `print` that is put into a component is hardly ever reached. For finding faults:
+
+```python
+solver.solve(dt=0.1, t_final=10.0, compile=False)
+```
+
+- [ ] An argument of `SteadyState.solve()` and `Transient.solve()`. Every evaluation runs in Python, and gives the numbers of a normal solve
+- [ ] The default is `True`, which means what happens now: FullFlow decides when code pays. It does not force anything, and the guide says so
+- [ ] No other setting. Where code is kept, and when it is made, stay FullFlow's to decide. The folder can be deleted at any time
 
 ### How Much Each Input Changes a Result
 
