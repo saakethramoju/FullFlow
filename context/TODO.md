@@ -353,7 +353,7 @@ A step that compiled code cannot solve is handed to the general solver, which ev
 Of the 39,000 evaluations with 60 cells, 9,400 are in Python and take nearly all of the time. In a private vehicle model that is let go from rest, three steps of about 400 take four fifths of a repeat.
 
 - [ ] The general solver evaluates through compiled code wherever the model has it, whatever kind of step it is working on: `_reach`, `_try_modified_newton`, least squares, and the consistency solve at a switch
-- [ ] Fewer evaluations for a step that starts at zero
+- [ ] Fewer evaluations for a step that starts at zero. In a model of 215 unknowns, one step in which totals jump up from zero takes 4 to 20 s: see "Open from items 32 and 31" in `PROGRESS.md`
 - [ ] The statistics say how many evaluations ran in Python, and why
 
 ### Located Switches

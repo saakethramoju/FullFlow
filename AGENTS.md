@@ -10,7 +10,9 @@ FullFlow builds networks of components that share states, then solves them stead
 
 "Do the next item" means the first item in the list that is not marked done. Do that one, and stop when it is done. Items that the table puts in one session go together.
 
-**This computer has no internet.** If you need a wheel or anything else from the internet, stop and ask the owner for it. `NEXT_STEPS.md` says how. Do not fetch or push.
+**The folder that this repository is in may have a `CLAUDE.md` of its own.** Read it first. It says which other projects are there for testing, which of their branches to use, and where the wheels are. You have access to all of it. What it says stays out of this repository.
+
+**This computer has no internet.** Look among the owner's wheels first. If you still need a wheel or anything else from the internet, stop and ask the owner for it. `NEXT_STEPS.md` says how. Do not fetch or push.
 
 **Look up when you need it.** These are long, so search them and do not read them through:
 
@@ -33,7 +35,7 @@ FullFlow builds networks of components that share states, then solves them stead
 - Do not write about tools, assistants, commits, or releases in code, comments, docstrings, or user documentation. The changelog is the one place that names a version.
 - Keep the current comment style: a short docstring, and a comment only where the reason is not obvious.
 - User documentation is for engineers, not numerical analysts. Use short sentences, common words and an example.
-- FullFlow is public. If a private model is in the environment, use it for testing only. Never put its name, code, data or results in this repository. Call it "a private vehicle model" and give only speedups and relative differences.
+- FullFlow is public. If private models are in the environment, use them for testing only. Never put their names, code, data or results in this repository. Call one "a private vehicle model" or "a private engine model", and give only speedups and relative differences.
 - Report what you measured, including what did not work. Never state a speed or accuracy figure you did not run.
 
 ## Commands
