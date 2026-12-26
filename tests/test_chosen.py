@@ -626,3 +626,19 @@ def test_a_chosen_value_is_not_taken_for_a_value_of_python():
     assert [math.copysign(1.0, option) for option in merge_plan(["a", 0.0, -0.0]).options[1:]] == [1.0, -1.0]
     assert nameable("a") and nameable(None) and nameable(Kind.SLOW) and not nameable(("a",)) and not nameable([])
     assert same_options((1, "a"), (1, "a")) and not same_options((1,), (True,)) and not same_options((1,), (1.0,))
+
+
+def test_a_lambda_is_found_by_what_its_body_holds():
+    """A body that is a conditional expression has no instruction of its own on some versions of Python."""
+    pytest.importorskip("llvmlite")
+    import ast
+
+    from fullflow.Engine.compiler.reader import function_tree
+
+    pair = [lambda x: x + 1.0 if x > 0.0 else 2.0, lambda: (lambda y: y * 2.0 if y else 3.0)]
+    first = function_tree(pair[0])
+    assert isinstance(first.body, ast.IfExp) and [argument.arg for argument in first.args.args] == ["x"]
+    outer = function_tree(pair[1])
+    assert isinstance(outer.body, ast.Lambda)
+    inner = function_tree(pair[1]())
+    assert inner is outer.body and isinstance(inner.body, ast.IfExp)

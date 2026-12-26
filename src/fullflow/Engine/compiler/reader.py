@@ -516,11 +516,38 @@ def _is_what_runs(tree, code):
     return False
 
 
+def _within(code, tree) -> bool:
+    """Whether everything the code of a lambda does is written inside the body of the lambda ``tree``.
+
+    The code says for each instruction where in the file it was written. Not every
+    Python gives an instruction the place of the whole body, as of one that is a
+    conditional expression, so the body is found by what lies inside it.
+    """
+    body = tree.body
+    start, end = (body.lineno, body.col_offset), (body.end_lineno, body.end_col_offset)
+    found = False
+    for line, last, column, stop in code.co_positions():
+        if None in (line, last, column, stop) or (column == 0 and stop == 0):
+            # No place, or the line the lambda starts on.
+            continue
+        if (line, column) < start or (last, stop) > end:
+            return False
+        found = True
+    return found
+
+
+def _span(tree):
+    body = tree.body
+    return (body.end_lineno - body.lineno, body.end_col_offset - body.col_offset)
+
+
 def _is_at(code, tree):
     """Whether ``code``, compiled from a whole file, is the lambda ``tree`` and not another one on its line."""
-    body = tree.body
-    place = (body.lineno, body.end_lineno, body.col_offset, body.end_col_offset)
-    return any(position == place for position in code.co_positions())
+    if not _within(code, tree):
+        return False
+    # A lambda written inside this one holds less of the line: it is not this one's code if it holds it all.
+    return not any(isinstance(node, ast.Lambda) and node is not tree and _within(code, node)
+                   for node in ast.walk(tree))
 
 
 def _own_lines(code):
@@ -583,10 +610,8 @@ def function_tree(function):
         raise Unsupported(f"no source for {code.co_name}")
     functions, lambdas = index
     if code.co_name == "<lambda>":
-        positions = {p for p in code.co_positions() if p[0] is not None}
-        found = [node for node in lambdas.get(code.co_firstlineno, ())
-                 if (node.body.lineno, node.body.end_lineno, node.body.col_offset,
-                     node.body.end_col_offset) in positions]
+        # The lambda of that line whose body holds all the code does, and the innermost such one.
+        found = sorted((node for node in lambdas.get(code.co_firstlineno, ()) if _within(code, node)), key=_span)[:1]
     else:
         found = functions.get((code.co_name, code.co_firstlineno), ())
     if len(found) != 1:
