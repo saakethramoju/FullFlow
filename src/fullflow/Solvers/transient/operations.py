@@ -188,7 +188,10 @@ def invalid_trial_residual(x, last_valid_x, last_valid_residual, gain=10.0):
 
 
 class _Reached(Exception):
-    """Carries the unknowns a step was solved to out of the solve, which is undone as a failed one is."""
+    """Carries the unknowns a step was solved to out of the solve, which is undone as a failed one is.
+
+    True in their place where it was only asked whether the step starts far from what was stored.
+    """
 
     def __init__(self, unknowns):
         super().__init__("solved")
@@ -276,6 +279,10 @@ class TransientStepSolve:
         self.stalled = None
         # True while such a step is taken only where it starts far from what was stored; see ``far``.
         self._only_far = False
+        # True while it is only asked whether a step starts so.
+        self._asked = False
+        # Whether the last step by itself was taken as one that starts so; the caller sets it back.
+        self.started_far = False
         # The sizes of the step under way, and whether every step is first solved with such sizes.
         self._sizes = None
         self._help = False
@@ -296,7 +303,7 @@ class TransientStepSolve:
         finally:
             self._help = False
 
-    def _reach(self, only_far, options):
+    def _reach(self, only_far, options, ask=False):
         """Where a step ends when the size of each integrated equation is kept as it is at the step's start.
 
         The unknowns there, or None when the step cannot be solved so. Python takes it,
@@ -304,10 +311,10 @@ class TransientStepSolve:
         were: the step is then taken the usual way from the point that was found, where no
         integrated value is far from where its equation wants it any more. With
         ``only_far`` the step is looked at only where it starts with a new value that sets
-        the size (``far``).
+        the size (``far``), and with ``ask`` it is not solved: True says that it starts so.
         """
         kept = {name: getattr(self, name) for name in self._SIZED}
-        self.held_sizes, self._only_far = True, only_far
+        self.held_sizes, self._only_far, self._asked = True, only_far, ask
         self._clear_newton_jacobian()
         self._accepted_equation_scales = None
         try:
@@ -319,7 +326,7 @@ class TransientStepSolve:
         except Exception:
             return None
         finally:
-            self.held_sizes = self._only_far = False
+            self.held_sizes = self._only_far = self._asked = False
             self._sizes = None
             for name, value in kept.items():
                 setattr(self, name, value)
@@ -1015,6 +1022,7 @@ class TransientStepSolve:
         far: bool = False,
         general: bool = True,
         single: bool = False,
+        expected: bool = False,
     ) -> StepDiagnostics:
         """Solve an implicit timestep; optionally defer acceptance for event checks.
 
@@ -1035,7 +1043,8 @@ class TransientStepSolve:
         ``general`` False leaves it unsolved where Newton cannot solve it: the compiled code
         has Newton alone, and the caller makes such a step shorter. A step that Newton was
         not given, as where the order of the components changes under it, is the general
-        solver's either way.
+        solver's either way. ``expected`` says that the step before this one started far from
+        what it had stored (``started_far``), so that this one is first taken as such a step.
         """
         rates = self.network.__dict__.get("_rate_context")
         span = None
@@ -1046,18 +1055,43 @@ class TransientStepSolve:
         helped = self._help
         if not self.held_sizes:
             self.stalled = None
+        options = dict(t_new=t_new, dt=dt, least_squares_settings=least_squares_settings,
+                       state_settings=state_settings, commit=commit, trial_guess=trial_guess,
+                       ahead=ahead, fine=fine, single=single)
+        held = dict(t_new=t_new, dt=dt, least_squares_settings=least_squares_settings,
+                    state_settings=state_settings, commit=False, long_rates=long_rates)
+
+        def newton(options):
+            if rates is not None:
+                rates.over = None
+            return self._engine_steps(options) if span is None else self._short_step(options, rates, span)
+
+        # Whether Newton was given the step, and whether it starts far from what was stored,
+        # where that was asked.
+        given, starts = False, None
         if engine_enabled() and not self.held_sizes and not helped:
-            options = dict(t_new=t_new, dt=dt, least_squares_settings=least_squares_settings,
-                           state_settings=state_settings, commit=commit, trial_guess=trial_guess,
-                           ahead=ahead, fine=fine, single=single)
-            diagnostics = (self._engine_steps(options) if span is None
-                           else self._short_step(options, rates, span))
+            # A step by itself that starts far from what it stored is Python's on either route.
+            # Newton may solve it from where the last steps point to, at a fraction of what
+            # the sizes kept as they are cost. That is tried once the step is known to start
+            # so, and before anything else where the step before it did.
+            pointed = dict(options, single=False, pointed=True)
+            first = bool(single and far and expected)
+            diagnostics = newton(pointed if first else options)
             if diagnostics is not None:
+                if first:
+                    self.started_far = True
                 return diagnostics
-        if (far or helped) and not self.held_sizes:
-            reached = self._reach(not helped, dict(
-                t_new=t_new, dt=dt, least_squares_settings=least_squares_settings,
-                state_settings=state_settings, commit=False, long_rates=long_rates))
+            given = first or self.stalled is not None
+            if single and far and given:
+                starts = self._reach(True, held, ask=True) is True
+                self.started_far = starts
+                if starts != first:
+                    # From the accepted point where the step does not start so after all.
+                    diagnostics = newton(pointed if starts else options)
+                    if diagnostics is not None:
+                        return diagnostics
+        if (far or helped) and not self.held_sizes and starts is not False:
+            reached = self._reach(not helped, held)
             if rates is not None:
                 rates.over = None
             if reached is not None:
@@ -1074,7 +1108,7 @@ class TransientStepSolve:
                         rates.over = None
                 finally:
                     self._help = helped
-        if not general and self.stalled is not None and not helped and not self.held_sizes:
+        if not general and given:
             raise TransientStepError("Newton could not solve the step.")
         self.work_statistics["implicit_step_calls"] += 1
         least_squares_settings.validate()
@@ -1110,6 +1144,8 @@ class TransientStepSolve:
             cache.validate_residual_count(r0)
             if self._only_far and (self._last_debug_error is not None or not self.far(cache, dt)):
                 raise TransientStepError("No integrated State starts this step with a new value that sets the size of its equation.")
+            if self._asked:
+                raise _Reached(True)
 
             self._active_equation_scaling = self._scaling_for_step(
                 cache, x0, accepted_time, dt, len(r0),
@@ -1880,8 +1916,12 @@ class TransientStepSolve:
         return bool(np.all(np.abs(code[0] - python[0]) <= allowed) and np.all(np.abs(code[1] - python[1]) <= allowed))
 
     def _engine_run_once(self, *, t_new, dt, least_squares_settings, state_settings, commit, trial_guess,
-                         ahead=False, fine=None, single=False):
-        """Modified Newton on the scheduled residual; None hands the step to the general solver."""
+                         ahead=False, fine=None, single=False, pointed=False):
+        """Modified Newton on the scheduled residual; None hands the step to the general solver.
+
+        ``single`` takes the step as the compiled code takes one by itself; see ``run_once``.
+        ``pointed`` takes it only where the last steps point somewhere to start it from.
+        """
         from fullflow.Engine.newton import SINGLE_ITERATIONS, NewtonFailure, NewtonStalled, newton_solve
         from fullflow.Engine.runtime import compiled_program
 
@@ -1966,6 +2006,13 @@ class TransientStepSolve:
                                                     self._accepted_residual_count)
                 if guess is not None:
                     guess = self._quadratic_guess(cache, x0, dt, guess)
+            if pointed and guess is None:
+                # The start would be the accepted point, which the caller has tried.
+                cache.clear_sequence_command_pending()
+                restore_states(cache, accepted_snapshot)
+                self.network.time.value = accepted_time
+                handed_over = True
+                return None
             start = x0 if guess is None else guess
             lower, upper = cache.lower_bound_array(), cache.upper_bound_array()
             self.work_statistics["implicit_step_calls"] += 1

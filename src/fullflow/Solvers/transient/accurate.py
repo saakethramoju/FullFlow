@@ -353,6 +353,8 @@ class AccurateSteps:
         self.state_settings = None
         self.last = None        # diagnostics of the last substep
         self.general = False    # whether the general solver takes a substep that Newton cannot solve
+        self.far = False        # whether the last substep started far from what it had stored
+        self.starts = {}        # the same for the first substep from each point of the step under way
         self.judged = slice(0, 0)
         self._rates = None      # the stored rates at the accepted point the step under way left
         self._report = None     # what the run had to say at that point
@@ -498,11 +500,16 @@ class AccurateSteps:
         step = self.solver.step_solver
         for index in range(count):
             t_sub = end if index == count - 1 else now + (index + 1) * h
+            if not index:
+                # Every row begins at the same point: as the first substep from it was found to start.
+                self.far = self.starts.get(now, False)
             while True:
                 tight = settings if control.tight >= settings.rtol else dataclasses.replace(
                     settings, rtol=control.tight)
                 try:
                     self.last = self._substep(t_sub, h, tight, fine=control.fine())
+                    if not index:
+                        self.starts[now] = self.far
                     break
                 except SensorDataStop:
                     raise
@@ -526,9 +533,15 @@ class AccurateSteps:
     def _substep(self, t_sub, h, settings, long_rates=False, fine=None):
         """One backward Euler substep, accepted: histories and rates move on, commands do not."""
         step = self.solver.step_solver
-        diagnostics = step.run_once(t_new=t_sub, dt=h, least_squares_settings=settings,
-                                    state_settings=self.state_settings, commit=False, long_rates=long_rates,
-                                    fine=fine, far=True, general=self.general, single=True)
+        step.started_far = False
+        try:
+            diagnostics = step.run_once(t_new=t_sub, dt=h, least_squares_settings=settings,
+                                        state_settings=self.state_settings, commit=False, long_rates=long_rates,
+                                        fine=fine, far=True, general=self.general, single=True, expected=self.far)
+        finally:
+            # The compiled code hands a step with such a substep to Python, so what follows it
+            # in the step is Python's on either route.
+            self.far = step.started_far
         step.accept_trial(commands=False)
         return diagnostics
 
@@ -611,6 +624,7 @@ class AccurateSteps:
             # solve is one to make shorter. The general solver takes what Newton cannot only
             # where no step from here is one that Newton solves.
             for self.general in (False, True):
+                self.far, self.starts = False, {}
                 solved = self.control.advance(self, t_new - dt, t_new, dt, least_squares_settings.rtol)
                 if solved:
                     break
