@@ -311,7 +311,6 @@ The method has to hold for every model, and not only for ordinary differential e
 - [ ] `.derivative` in the model's own equations. The slopes that the method uses inside a step must fit it
 - [ ] Switches, samples and Sensors, at the same instants as now. Results between steps, for locating a switch, come from the method's own curve where that is accurate enough
 - [ ] Components that read `self.dt` or `.previous` assume backward Euler. They must still get right answers: keep the present way for them, or find a better one, and say in the statistics which was used
-- [ ] Reading `.previous` does not always mean that. A component can carry on from the last accepted step with `total.value = total.previous + (change.value - change.previous)`, where `change` is integrated and `total` is set to something else while a switch is off. That is right at every stage of any one-step method, as long as both `.previous` are of the last accepted step. Such a model has to get the better method too. Put one in the tests, with the switch turning on during the run
 - [ ] A step that cannot be solved, a value that jumps, and a start from zero, as in items 1, 2 and 41
 - [ ] The step that is accepted on three rows that agree and are all off, in `PROGRESS.md`
 - [ ] The first three points under "Open from item 41" in `PROGRESS.md`: `accuracy_tolerance.py`, `saturating_rate.py` and `stiff_long_steps.py`. What only item 37 can finish may stay, if the run says that it is off
