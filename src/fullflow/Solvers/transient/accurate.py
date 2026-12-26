@@ -42,12 +42,13 @@ REMEMBERS = "a component in Python keeps values from call to call"
 
 def remembers(compiled):
     """Whether a component that runs in Python gives itself a plain attribute, which it can keep from call to call."""
-    return any(not isinstance(slot.owner, State)
+    return any(not type(slot.owner).__module__.startswith("fullflow.")
                for index in compiled.python_steps for slot in compiled.python_io[index][1])
 
 
-# How far a point is moved, against the size of each unknown, to see whether rows hold the last step.
-_MOVED = 1.0e-4
+# How far a point is moved, against the size of each unknown, to see whether rows hold the last
+# step: less where the model cannot be evaluated that far off.
+_MOVED = (1.0e-4, 1.0e-6, 1.0e-8)
 
 
 def _differ(first, second):
@@ -138,6 +139,7 @@ class Control:
         self.before = None      # (error, step) of the last step by stages that was taken
         self.lid = None         # [step that Newton could not solve, steps it stays out of reach, as many again]
         self.brief = False      # whether the stages stopped at a stretch too short for them
+        self.lagged = None      # whether the equations change with the step before, where a component reads it
         self.stuck = 0          # steps in a row, between results, in which the stages got nowhere
         self.rest = 0           # such steps still to take by substeps before the stages are tried again
         self.why = None         # why the steps of this run are not taken by stages, where they are not
@@ -339,11 +341,13 @@ class Control:
         if route.reads_last():
             # A component reads the values of the last accepted step. Where its equations
             # change with the place of that step, they take the step for a substep: a rate
-            # that lags a step behind is right only as the substeps get shorter.
-            start = route.mark()
-            lagged = route.lagged(now, self.sizes(route.unknowns()))
-            route.back(start)
-            if lagged:
+            # that lags a step behind is right only as the substeps get shorter. It is
+            # looked at where the run starts and wherever no step by stages led to.
+            if self.lagged is None or stages.arrived != now:
+                start = route.mark()
+                self.lagged = route.lagged(now, self.sizes(route.unknowns()))
+                route.back(start)
+            if self.lagged:
                 self.why = "the equations of a component change with the step before"
                 self.brief = True
                 return now
@@ -771,15 +775,20 @@ class AccurateSteps:
         cache = self.solver._cache()
         x = cache.iteration_value_array().copy()
         lower, upper = self.bounds()
-        point = np.clip(x + _MOVED * against, lower, upper)
         rates = self.rates() if self.rate_nodes else None
         self.ready(rates is not None)
-        first = self.evaluate(point, now, rates)
-        if first is None:
-            return False
-        cache.store_previous_values()
-        second = self.evaluate(point, now, rates)
-        return second is not None and _differ(first[0], second[0])
+        mark = self._checkpoint()
+        for moved in _MOVED:
+            point = np.clip(x + moved * against, lower, upper)
+            first = self.evaluate(point, now, rates)
+            if first is not None:
+                cache.store_previous_values()
+                second = self.evaluate(point, now, rates)
+                if second is not None:
+                    return _differ(first[0], second[0])
+            self._restore(mark)
+        # The model cannot be evaluated beside the point: nothing says that it does not lag.
+        return True
 
     def ready(self, given):
         """A step by stages begins: compiled code evaluates its rows where there is some, as for a substep."""

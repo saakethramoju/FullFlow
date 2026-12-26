@@ -1448,16 +1448,26 @@ class Switching:
 
         buffers = self.lane.compiled.buffers
         values = buffers["values"]
-        point = np.clip(values[self.judged] + _MOVED * against, self.lower, self.upper)
+        start = values[self.judged].copy()
         rates = self.rates() if len(self.rate_slots) else None
         self.ready(rates is not None)
-        first = self.evaluate(point, now, rates)
-        if first is None:
-            return False
-        rows = first[0].copy()
-        buffers["previous"][self.restart_into] = values[self.restart_from]
-        second = self.evaluate(point, now, rates)
-        return second is not None and _differ(rows, second[0])
+        for moved in _MOVED:
+            point = np.clip(start + moved * against, self.lower, self.upper)
+            try:
+                first = self.evaluate(point, now, rates)
+                if first is None:
+                    continue
+                rows = first[0].copy()
+                buffers["previous"][self.restart_into] = values[self.restart_from]
+                second = self.evaluate(point, now, rates)
+            except Leave:
+                continue
+            if second is not None:
+                self.lane.step.work_statistics["residual_calls"] += 2
+                self.total[0] += 2
+                return _differ(rows, second[0])
+        # The model cannot be evaluated beside the point: nothing says that it does not lag.
+        return True
 
     def ready(self, given):
         """A step by stages begins: its evaluations read rates that are ``given``, or none."""
