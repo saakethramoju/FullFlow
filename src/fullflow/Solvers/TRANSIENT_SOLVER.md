@@ -65,7 +65,10 @@ do without `accuracy`.
 What to know:
 
 - Results are kept at the same times as without `accuracy`: every `dt`, and at
-  switches and command boundaries.
+  switches and command boundaries. A step that cannot be taken whole is taken in
+  two, and the end of the first half is kept as well.
+- A first solve, which runs in Python, and the repeats on compiled code take the
+  same steps.
 - "That fraction of each unknown" is measured against the largest size the
   unknown has had in the run. An unknown that stays below 0.001 is held to an
   absolute error of 0.001 times `accuracy`.
@@ -80,7 +83,8 @@ What to know:
   next step would move no unknown by more than that share of what the unknown
   is judged against. Where a model cannot be solved more closely than `rtol`,
   an `accuracy` within about a hundred times `rtol` is not reached everywhere.
-- Right after a switch or a kink, a model can change faster than any step
+- A step that cannot be solved is made shorter, down to a thousandth of it.
+  Right after a switch or a kink, a model can change faster than any step
   FullFlow is able to solve. Such a stretch is followed ten times less closely,
   then ten times again, down to 0.01, and at the last as one backward Euler
   step. When the solve ends it gives one `RuntimeWarning` that says how many

@@ -28,9 +28,11 @@ The first solve of a script runs in Python and its repeats on compiled code. Wit
 
 In Python, no step from the start is small enough to be solved, so the first 20 s are one backward Euler step, which lands on the other branch. An extra point is kept at 25 s. With results every 5 s or every 1 s, both are right. A start at 1e-6 instead of 0 for the second value is right too. A component that cannot be compiled takes the wrong way at every solve. Measured at `f379b9f`.
 
-- [ ] Find out why the steps in Python cannot be solved where the compiled ones can
-- [ ] Take the same steps both ways, and keep results at the same times
-- [ ] Do not take a long stretch as one backward Euler step when shorter ones can still be tried
+Now every solve ends at 1.4845746 with 31 points kept and no warning, in 2,042 evaluations on compiled code and 2,045 in Python, also with the component in Python.
+
+- [x] Find out why the steps in Python cannot be solved where the compiled ones can. They can be, from the same point. On neither route does Newton solve a backward Euler step of 1.25 s or more from the start, and on both it solves one of a third of a second. The compiled steps went on to shorter ones. Python had the general solver, which solved the step of 20 s to a point past the turn of the curve; the row after it failed, and that was taken to mean that shorter steps cannot be solved.
+- [x] Take the same steps both ways, and keep results at the same times. A substep in Python is taken as the compiled code takes one: from the accepted point, with the same limit of iterations, and with Newton alone. The general solver takes what Newton cannot only where no step from the kept point is one that Newton solves. Every way of taking the steps gives the oscillator the same series to the last bit. A step that had to be made shorter leaves the rest of its interval to take, so the results after it are kept at the times asked for.
+- [x] Do not take a long stretch as one backward Euler step when shorter ones can still be tried. A step in which a substep does not converge is followed by one a quarter as long, down to a thousandth of it, before the stretch is followed less closely.
 
 ### A Step Fails When a Value Jumps Up From Zero
 

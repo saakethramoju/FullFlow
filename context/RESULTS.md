@@ -1153,6 +1153,61 @@ A model of 215 unknowns that all read each other, in which the stored totals of 
 
 Tests: `tests/test_singular.py` (15, two of them slow).
 
+## The same steps in Python and on compiled code
+
+A script's first solve runs in Python and its repeats on compiled code. With `accuracy` the two took their substeps in different ways, and on a stiff oscillator that starts off its slow curve (`context/benchmarks/problems/first_solve_differs.py`, results every 20 s; SciPy's Radau at 1e-11 ends at 1.4845757) they ended in different places:
+
+| How the steps are taken | Before | | | Now | | |
+| --- | --- | --- | --- | --- | --- | --- |
+| | Ends at | Points | Evaluations | Ends at | Points | Evaluations |
+| Compiled code | 1.4845746 | 31 | 2,042 | 1.4845746 | 31 | 2,042 |
+| Python: no code, or a first solve | -1.5091930, with a warning | 32 | 15,708 | 1.4845746 | 31 | 2,045 |
+| The general solver on compiled rows | -1.5091930, with a warning | 32 | 15,708 | 1.4845746 | 31 | 2,045 |
+| The component in Python in the step loop | -1.5091930, with a warning | 32 | 15,708 | 1.4845746 | 31 | 2,045 |
+
+The four now give the same series to the last bit, also with results every 5 s and every 1 s. The three evaluations more in Python ask whether a substep that failed starts far from what it stored, which the compiled code asks without counting.
+
+- **Why Python ended elsewhere.** On neither route does Newton solve a backward Euler step of 1.25 s or more from the start, where the second value is off its slow curve. The compiled steps went on to shorter ones and solved a third of a second. Python gave the step of 20 s to the general solver, which solved it to a point past the turn of the curve. The row of two substeps then failed, which was taken to mean that shorter steps cannot be solved, and the 20 s stayed one backward Euler step. From its end no step of 0.3 s or more could be solved, the step was halved by the loop that takes plain steps, and a point was kept at 25 s.
+- **What differed, substep by substep.** Python started a substep from where the last steps point to, and the compiled code from the accepted point: from the prediction, a step of 20 s that the compiled code solves could not be solved. Python had 12 iterations where the compiled attempt has 40, kept the matrix an attempt left where the compiled code puts back the one the attempt began with, and loosened the tolerance on any failure where the compiled code does only where Newton went as far as it could. All four are now as on compiled code.
+- **Where the general solver comes in.** With Newton alone first. Only where no step from the kept point is one that Newton solves is the way taken again with the general solver for what Newton cannot solve. A step that Newton is not given, as where the order of the components changes under it (`32stock_market`), is the general solver's as before.
+- **A substep that starts far from what it stored** (the jump up from zero of "The four bugs") is one the compiled code hands to Python. Newton solves it from where the last steps point to at a fraction of what the sizes kept as they are cost, so that is tried once the substep is known to start so, and first for the substeps after it while they do. Without this the 21 steps that Python takes of a private vehicle model's flight with `accuracy` took 2.4 times as long; with it they take 0.95 of the time, with 0.71 of the evaluations.
+
+**Examples with `accuracy=1e-5`**, the 38 scripts with a transient solve that finish in Python within two minutes, each tracked series against its own peak:
+
+| Python against compiled code | Before | Now |
+| --- | --- | --- |
+| The same series to the last bit | 7 | 20 |
+| Within 1e-9, with the same counts of evaluations | 3 | 22 |
+| Within 1e-8 | 16 | 32 |
+| Within 1e-6 | 29 | 35 |
+| Furthest apart, but for `25sudden_valve_opening` | 3.4e-4 (`9flow_splitter`) | 5.5e-6 (`9flow_splitter`) |
+
+- `25sudden_valve_opening` has `rtol=1e-5` and a property package, and differs by 1e-3 between any two ways of solving it, as between `accuracy=1e-5` and `1e-7` on compiled code.
+- **On compiled code, before and now:** 32 of 39 scripts give every series to the last bit with the same counts. The other seven hand steps to Python. `9flow_splitter` was 3.5e-4 from its `accuracy=1e-7` run, with a warning: a stretch of 0.01 s across a kink was one backward Euler step. It is 1.7e-7 from it with no warning, for 1.34 times the evaluations. `4copv_blowdown` no longer misses its one stretch. The other five moved by 7e-7 or less.
+- **Without `accuracy`** every number of all 40 scripts is the same to the last bit, on compiled code and in Python.
+- **What it costs in Python.** A substep from the accepted point takes more Newton iterations than one from a prediction: 1.0 to 1.6 times the evaluations, which are now those of the compiled code (`18relief_valve`: 28,222 before, 40,329 now and on compiled code). Ten scripts take 1.03 to 1.18 times as long in Python, `25sudden_valve_opening` 0.39 and `26engine_startup` 0.67 of the time, where the general solver no longer solves long steps, and all of them together 0.84. On compiled code the times are as they were.
+
+**What the reviewer found**, with SciPy's Radau as the reference:
+
+| Case | Before | Now |
+| --- | --- | --- |
+| Robertson's problem, results every 100 s, `accuracy=1e-7` | 11 times the accuracy off on compiled code, no warning | 0.3 times, both routes |
+| The same at `1e-8` and `1e-9` | 69 and 320 times on compiled code; 0.4 and 1.4 in Python | 7.7 and 36 times, both routes: open |
+| The oscillator started at (2, -5) | -1.5092604 on both routes, with a warning, results at 0, 20, 25, 45 s | 1.4814821 (SciPy 1.4814832), at the times asked for |
+| The oscillator with `rtol=1e-4` and `accuracy=1e-7` | 2,750,164 evaluations, 165 times the accuracy off | 3,587 evaluations, within the accuracy |
+| A stored total that a component in Python gives, raised by a `Sequence` | 1.2e-2 of the peak off | 1.4e-6, as compiled and as in Python |
+| A network with no unknown that reads a `.derivative`, on compiled code | stops | solves, as in Python |
+| A rate that saturates, at a gain of 50 and of 5,000 | 64 times the accuracy off; 304 times in Python and, with a warning, 6,291 times on compiled code | 64 and 41 times, both routes, no warning: open |
+| The oscillator a thousand times stiffer, results every 20,000 s | 25 times the accuracy off, no warning | 57 times: open |
+
+- **The tolerance of the substeps.** A substep that Newton could not solve had the tolerance loosened tenfold, up to `rtol`, for the rest of the run, also where no tolerance solved it because the substep was too long. It is kept loosened only where that solved the substep. Below `accuracy=1e-7` Newton does stop short of what is asked on Robertson's problem, at 1e-9 of a row, and the answer is further off than asked for with no warning: `context/benchmarks/problems/accuracy_tolerance.py`.
+- **How far a step is made shorter.** A step in which a substep does not converge is followed by one a quarter as long. That stopped after four, and it now goes on to a thousandth of the step. Down to the smallest step, the oscillator a thousand times stiffer is right at 19.7 million evaluations, 36 s on compiled code and hours in Python: Newton solves no step longer than a third of a second of its 20,000 s. So the limit stays, and the general solver takes that model's long steps: `stiff_long_steps.py`.
+- **The times results are kept at.** A step of a chosen accuracy that cannot be taken whole is halved by the loop that takes plain steps. The results after it were all kept half a step late; the rest of the interval is now taken next.
+
+**A private vehicle model.** At its present revision the flight gives every series to the last bit, without `accuracy` and with `accuracy=1e-5`, in the same time. At the revision that flew with `accuracy`, where Python takes 21 steps of the flight, the series are within 7e-7 of a peak of what they were, first solve and repeat are 5.6e-7 apart (7.6e-7 before), and a repeat takes 0.98 of the time. Its first solve takes 1.17 times as long: see "Open" in `PROGRESS.md`. An older private flight, with `accuracy` and without, two private transient models and the steady solve of a private engine model give the same numbers to the last bit.
+
+Tests: `tests/test_accuracy.py` (53), `tests/test_rates.py`.
+
 ## Components
 
 The numbers of `COMPONENTS.md` are tests (`tests/test_components.py`): each table in Python and on compiled code, and a sweep of every correlation from no flow to full flow that looks for a value that is not finite, is below zero, or differs between the two.
@@ -1212,6 +1267,8 @@ Decided since, and built: `history="minimal"` with `store` in place of `history=
 Decided since: a step of fewer than four feedback times takes its rates over a probe step from the start (`FEEDBACK_TIMES = 4.0` in `Solvers/rates.py`). Without it such a step is only treated that way once Newton has failed on it, and where Newton does find a solution it can be the far one of the table under "Very short steps". The numbers at those steps are then no longer 5.0.1's, which were errors, far solutions, or a solution of the step's own equations that was slightly off.
 
 Decided since: no function is offered for a custom component's own tables. They are read where they lie once a study is seen to change them, without anything written in the model for it.
+
+Open, for the owner to decide, from item 41: **a warning where the substeps of a run with `accuracy` had to be solved less closely than the accuracy needs.** Today the guide says that an accuracy within a hundred times `rtol` is not reached everywhere, and the run says nothing: Robertson's problem at `accuracy=1e-8` ends 7.7 times further off than asked for. The warning would be a second sentence in the one a run gives when it ends, and `work_statistics` would hold the tolerance that was reached. And **when a first solve asks for its thorough code:** as soon as the solve is expected to outlast the build, in place of once the first code has lost half of what the build costs. With thorough code from the start, a private flight's first solve with `accuracy` takes 0.79 of the time; what asking earlier gives would be measured on every example first.
 
 Open, asked of the owner: **two Sequences that write one State, with the component that reads it made before them.** Python finds the order of the components from one evaluation at the start. A command that starts later writes nothing then, so its Sequence stays where it was made, after the reader, and the reader never sees the command: a table writes `u`, a command overrides `u` from t = 0.5 to 0.7, and the plant made before both ends at 1.019 in Python, as in the released version. Compiled code puts every Sequence before what reads its targets, and the plant ends at 1.713, as it does either way when the Sequences are made first. A model built so gives one answer where its solve is short enough to stay in Python and the other where it is compiled. Either both follow the commands (Python's order would take in what Sequences declare, and such a model would give another answer than the released version) or both keep the released order.
 
