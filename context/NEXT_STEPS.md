@@ -41,7 +41,7 @@ Do not estimate hours. The time that earlier sessions took is the only guide.
 
 ## No Internet
 
-The computer this is done on has no internet. Everything that was needed so far has been copied to it, and the `CLAUDE.md` in the folder that this repository is in says where. Look there before you ask.
+The computer this is done on has no internet. Everything that was needed so far has been copied to it, and [CLAUDE.md](../CLAUDE.md) says where. Look there before you ask.
 
 - **Stop and ask the owner for anything that is missing.** This goes for a package, a wheel, a newer version, a page of documentation, or anything else from the internet. Do not work around it, and do not write your own version of it.
 - For a wheel, give the name, the version, the Python version and the platform, and the exact name of the file, such as `scipy-1.16.0-cp314-cp314-macosx_14_0_arm64.whl`. Name everything it needs that is missing too, so that the owner has to fetch it only once.

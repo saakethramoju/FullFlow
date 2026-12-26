@@ -61,9 +61,9 @@ Three examples cannot repeat a solve in 5.0.1, and a fourth repeats it different
 
 ## Private models
 
-The `CLAUDE.md` in the folder that this repository is in says which ones there are, and what each is good for: steady solves, transients with property packages, or flights. If any is in the environment, work on a scratch copy and leave its repository unchanged. Test it as it is, without rewriting it to suit FullFlow.
+[CLAUDE.md](../CLAUDE.md) says which ones there are, and what each is good for: steady solves, transients with property packages, or flights. If any is in the environment, work on a scratch copy and leave its repository unchanged. Test it as it is, without rewriting it to suit FullFlow.
 
-Use the branch that file or the prompt names, and check it is the one checked out, because a clone may start on another. Fetch it, note the commit, and stay on that commit for every comparison. If newer commits have arrived by the end, test the newest one too, against 5.0.1 results from that same commit.
+Use the branch that `CLAUDE.md` or the prompt names, and check it is the one checked out, because a clone may start on another. Fetch it, note the commit, and stay on that commit for every comparison. If newer commits have arrived by the end, test the newest one too, against 5.0.1 results from that same commit.
 
 A model that needs 6.0.0 cannot run on 5.0.1. Compare it with the commit before the change.
 

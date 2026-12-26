@@ -10,7 +10,7 @@ FullFlow builds networks of components that share states, then solves them stead
 
 "Do the next item" means the first item in the list that is not marked done. Do that one, and stop when it is done. Items that the table puts in one session go together.
 
-**The folder that this repository is in may have a `CLAUDE.md` of its own.** Read it first. It says which other projects are there for testing, which of their branches to use, and where the wheels are. You have access to all of it. What it says stays out of this repository.
+**[CLAUDE.md](CLAUDE.md) says what else is on this computer.** Read it first: which other projects are there for testing, which of their branches to use, and where the wheels are. You have access to all of it. It is the only file here that may name those projects.
 
 **This computer has no internet.** Look among the owner's wheels first. If you still need a wheel or anything else from the internet, stop and ask the owner for it. `NEXT_STEPS.md` says how. Do not fetch or push.
 
