@@ -284,3 +284,32 @@ def test_substeps_that_cannot_be_solved_closely_enough_are_told_of_when_the_run_
     work = solver.work_statistics
     assert work["accuracy_loose_steps"] >= 10 and work["accuracy_loosest"] == pytest.approx(1e-9)
     assert work["accuracy_substeps_reason"] == "substeps are asked for"
+
+
+# ---- Bounds, and the general solver on compiled rows ----------------------------------------------
+def test_an_unknown_that_comes_to_rest_on_its_bound_does_not_stop_the_steps(route):
+    """The tank is empty at t = 8 and stays so: a move of the stages that leads below nothing ends at nothing."""
+    network, height = Network("Draining Tank"), State(4.0, bounds=(0.0, None))
+    models.DrainingTank("Tank", network, height=height, k=0.5)
+    network.track("height", height)
+    solver, result, said = solved(network, dt=0.5, t_final=12.0, accuracy=1e-5)
+    times = np.asarray(result["time"], dtype=float)
+    exact = np.where(times < 8.0, (2.0 - 0.25 * times) ** 2, 0.0)
+    assert np.max(np.abs(track(result, "height") - exact)) < 4.0 * 1e-4
+    assert np.all(track(result, "height") >= 0.0)
+    assert solver.work_statistics["residual_calls"] < 4000
+
+
+def test_the_general_solver_takes_its_stages_on_compiled_rows(monkeypatch):
+    """Where the compiled step loop is not used, the rows of a step by stages are still those of compiled code."""
+    pytest.importorskip("llvmlite")
+    from fullflow.Solvers.transient import lane
+
+    compiled = solved(dragged(), dt=0.25, t_final=4.0, accuracy=1e-6)
+    monkeypatch.setattr(lane, "ENABLED", False)
+    general = solved(dragged(), dt=0.25, t_final=4.0, accuracy=1e-6)
+    assert general[0].work_statistics["accuracy_stage_steps"] == compiled[0].work_statistics["accuracy_stage_steps"] > 0
+    assert general[0].step_solver.engine_statistics["python_points"] == 0
+    for name in ("x", "y"):
+        first, second = track(compiled[1], name), track(general[1], name)
+        assert np.max(np.abs(first - second)) <= 1e-9 * np.max(np.abs(first)), name

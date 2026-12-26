@@ -111,6 +111,7 @@ class Control:
         self.stride = None      # the step by stages the last stretch showed can be taken
         self.before = None      # (error, step) of the last step by stages that was taken
         self.lid = None         # [step that Newton could not solve, steps it stays out of reach, as many again]
+        self.brief = False      # whether the stages stopped at a stretch too short for them
         self.stuck = 0          # steps in a row, between results, in which the stages got nowhere
         self.rest = 0           # such steps still to take by substeps before the stages are tried again
         self.why = None         # why the steps of this run are not taken by stages, where they are not
@@ -273,9 +274,10 @@ class Control:
             if now >= t_new:
                 self.stuck = 0
                 return True
-            # The stages got no further: substeps take the rest, and the next steps too.
-            self.stuck += 1
-            self.rest = min(2 ** (self.stuck - 1), self.REST)
+            if not self.brief:
+                # The stages got no further: substeps take the rest, and the next steps too.
+                self.stuck += 1
+                self.rest = min(2 ** (self.stuck - 1), self.REST)
         if self._substeps(route, now, t_new, dt, rtol):
             return True
         self.set_state(begun)
@@ -298,8 +300,14 @@ class Control:
         # the smaller that is: what Newton leaves in them adds up over the steps too.
         close = max(10.0 * 2.220446049250313e-16 / held, min(self.CLOSE, math.sqrt(held)))
         failures = 0
+        # Whether what is left of the way is shorter than a step by stages may be: substeps
+        # take that, and it says nothing against the stages.
+        self.brief = False
         while now < t_new:
             left = t_new - now
+            if left < smallest:
+                self.brief = True
+                break
             if self.lid is not None and self.lid[1] > 0:
                 # Newton could not solve a step of this size a few steps ago.
                 stride = min(stride, self.REACH * self.lid[0])
@@ -362,8 +370,11 @@ class Control:
             # A step cut short by where it has to end says nothing against the last size.
             grown = size if factor < 1.2 and stages.mass is not None else size * factor
             stride = max(grown, stride) if whole else grown
-        # Where the steps got no further, the next ones begin as a run does.
-        self.stride = stride if now >= t_new else None
+        if now < t_new and not self.brief:
+            # Where the steps got no further, the next ones begin as a run does.
+            self.stride = self.lid = None
+        else:
+            self.stride = stride
         return now
 
     def _substeps(self, route, now, t_new, dt, rtol):
@@ -671,7 +682,9 @@ class AccurateSteps:
         return sum(int(np.prod(shape)) if shape else 1 for _, shape in self.rate_nodes)
 
     def ready(self, given):
-        """A step by stages begins; each evaluation sets the network up for itself."""
+        """A step by stages begins: compiled code evaluates its rows where there is some, as for a substep."""
+        step = self.solver.step_solver
+        step.stage_code(step.nominal_dt or 1.0, self.state_settings)
 
     def sources(self):
         return np.concatenate([np.ravel(np.asarray(_current(node.source), dtype=float))

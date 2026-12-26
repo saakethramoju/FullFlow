@@ -55,11 +55,15 @@ _DIFFERENCE = 2.220446049250313e-16 ** (1.0 / 3.0)
 LARGEST = 200
 # A move of the stages below this share of how close they have to be is not looked at further.
 _NOTHING = 1.0e-3
-# Newton iterations of one step at the most.
+# Newton iterations of one step at the most, and where each leaves less than ``_FAST`` of the last.
 ITERATIONS = 6
+_LONGEST = 12
+_FAST = 0.3
 # A quantity whose rate is read is judged against the largest it has been, and not less than this.
 _SMALL = 1.0e-3
 _NONE = np.zeros(0)
+# How far past a bound a move may have led, against the size of its unknown, and be rounding.
+_ROUNDING = 1.0e-12
 # The most unknowns of a model whose three stages are solved as one system.
 _FEW = 8
 
@@ -235,10 +239,11 @@ class Stages:
             values = np.concatenate([x, sources])
         else:
             rates, values = _NONE, np.array(x, dtype=float)
-        scale = accuracy * against
         begun = self.begun
         if begun is None or begun[0] != now or begun[1].shape != values.shape or not np.array_equal(begun[1], values):
-            begun, self.fresh = None, False
+            # Not the point that the last step left, as after a command that changed there.
+            begun, self.fresh, self.arrived = None, False, None
+        jumped = self.arrived != now
         if begun is None or (self.mass is None and not begun[4]):
             # The rates where the step starts; those the last step ended with do where no matrix is made.
             before = route.amounts()
@@ -263,21 +268,23 @@ class Stages:
             return None
         lower, upper = route.bounds()
         stages = self._guess(values, now, size)
+        if np.any(x + stages[:, :count] < lower) or np.any(x + stages[:, :count] > upper):
+            # The curve of the last step leads past a bound: the stages start where the step does.
+            stages = np.zeros((3, total))
         times = now + TIMES * size
         change = np.zeros((3, total))
+        past = 0.0
         known = self.contraction
         self.opening = None
         norm_before = rate = move = None
         solved = False
         iterations = 0
-        for iteration in range(ITERATIONS):
+        for iteration in range(_LONGEST):
             iterations = iteration + 1
             right = np.empty((3, total))
             slopes = (INVERSE @ stages[:, count:]) / size if extra else None
             for i in range(3):
-                point = x + stages[i, :count]
-                found = None if np.any(point < lower) or np.any(point > upper) else route.evaluate(
-                    point, times[i], slopes[i] if extra else None)
+                found = route.evaluate(x + stages[i, :count], times[i], slopes[i] if extra else None)
                 evaluations += found is not None
                 if found is None:
                     route.worked(evaluations, matrices, iterations)
@@ -296,9 +303,17 @@ class Stages:
                 first = _solved(dgetrs, self.real, split[0])
                 others = _solved(zgetrs, self.pair, split[1] + 1j * split[2])
                 move = SPLIT @ np.array([first, others.real, others.imag])
-            # A value that is not a number, in the rows or in what is stored, shows here.
-            norm = float(np.max(np.abs(move) / scale))
-            if not math.isfinite(norm):
+            # An unknown is judged against the size it comes to in the step, as one that starts
+            # from nothing is. A value that is not a number, in the rows or in what is stored,
+            # shows here.
+            reach = np.maximum(against, np.max(np.abs(values + stages + move), axis=0))
+            # A move that leads an unknown past a bound ends at the bound. How far it was cut
+            # counts against the step where it is more than what rounding leaves.
+            inside = np.clip(x + stages[:, :count] + move[:, :count], lower, upper) - x - stages[:, :count]
+            past = float(np.max(np.abs(move[:, :count] - inside) / reach[:count]))
+            move[:, :count] = inside
+            norm = float(np.max(np.abs(move) / (accuracy * reach)))
+            if not math.isfinite(norm) or not math.isfinite(past):
                 break
             if norm_before is not None:
                 rate = norm / norm_before
@@ -308,7 +323,12 @@ class Stages:
                 rate = None if rate is None or rate >= 1.0 else rate
                 solved = True
                 break
-            if rate is not None and (rate >= 1.0 or rate ** (ITERATIONS - iterations) / (1.0 - rate) * norm > close):
+            # From a start that no step left, Newton may go on for longer where it closes in
+            # fast: a first move can be large there, as where a value jumps, and no shorter
+            # step makes it smaller.
+            most = _LONGEST if jumped and rate is not None and rate < _FAST else ITERATIONS
+            if rate is not None and (rate >= 1.0 or iterations > most
+                                     or rate ** (most - iterations) / (1.0 - rate) * norm > close):
                 # Newton does not get as close as asked. Where it is within ``enough``, that is
                 # what the evaluations of the model leave, and the stages are as they can be.
                 solved = norm < enough and norm_before < enough
@@ -329,6 +349,9 @@ class Stages:
                 break
             norm_before = norm
         route.worked(evaluations, matrices, iterations)
+        if solved and past > _ROUNDING:
+            # The stages rest on a bound, which their equations would have them pass.
+            solved = False
         if not solved:
             self.opening = None if norm_before is None or not norm_before > 0.0 else norm / norm_before
             return None
@@ -350,10 +373,12 @@ class Stages:
             reads = size * (self.rated @ (lower_slopes - rates))
             right[integrated] += reads[integrated[:count]]
         apart = _solved(dgetrs, self.real, right)
+        end = values + stages[2]
+        scale = accuracy * np.maximum(against, np.abs(end))
         error = float(np.max(np.abs(apart[:count]) / scale[:count]))
         if not math.isfinite(error):
             error = math.inf
-        if 1.0 <= error < math.inf and self.arrived != now:
+        if 1.0 <= error < math.inf and jumped:
             # A start that is off the curve the model settles on, as the first point of a run
             # or the point after a jump can be, shows in this estimate at any size of step.
             # From the rates where the estimate leads to, it is what the step itself leaves.
@@ -371,7 +396,6 @@ class Stages:
                 if np.all(np.isfinite(again)):
                     error = float(np.max(np.abs(again[:count]) / scale[:count]))
         self.taken = (size, stages, change)
-        end = values + stages[2]
         if extra:
             return (end[:count], before + change[2, integrated], error, iterations, rate,
                     (INVERSE[2] @ stages[:, count:]) / size, end[count:])

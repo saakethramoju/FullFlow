@@ -263,6 +263,8 @@ class TransientStepSolve:
         self.engine_statistics = {"fallbacks": 0, "rescales": 0, "compiled_jacobians": 0,
                                   "python_points": 0, "long_rates": 0}
         self._active_compiled = None
+        # Compiled code for the rows of a step by stages; see ``stage_code``.
+        self._stage_code = None
         self._compiled_stale = False
         self._compiled_last = False
         # Steps in a row whose compiled rows handed a point to Python, and the steps Python
@@ -982,6 +984,13 @@ class TransientStepSolve:
         cache = self._cache_getter()
         self._active_time, self._active_dt = float(time), -1.0
         self._active_state_settings = state_settings
+        compiled = self._stage_code
+        if compiled is not None:
+            rows = self._rates_from_code(compiled, cache, x)
+            if rows is not None:
+                return rows
+            # Python evaluates this point, and the ones after it in the step.
+            self._stage_code = None
         self._active_cache = cache
         self._last_valid_x = self._last_valid_residual = None
         suspend(cache)
@@ -995,6 +1004,55 @@ class TransientStepSolve:
             resume(cache)
             self._active_cache = None
         return None if self._last_debug_error is not None else rows
+
+    def stage_code(self, dt, state_settings):
+        """Choose what evaluates the rows of a step by stages that starts where the network is.
+
+        Compiled code where there is some that was compared with Python, as for a
+        backward Euler step; else Python.
+        """
+        from fullflow.Engine.runtime import compiled_program
+
+        self._stage_code = None
+        if not engine_enabled():
+            return
+        cache = self._cache_getter()
+        made = cache.__dict__.get("_compiled_transient")
+        if made is not None and made[1] is not None and made[1].python_steps:
+            # A component that runs in Python keeps what it remembers from call to call on
+            # the network: its evaluations stay there, as the rest of a step in Python is.
+            return
+        try:
+            compiled = compiled_program(cache, state_settings.max_passes, state_settings.tolerance, dt)
+            if compiled is not None and not compared(compiled):
+                self.check_code(dt=dt, state_settings=state_settings)
+                compiled = compiled_program(cache, state_settings.max_passes, state_settings.tolerance, dt)
+        except SensorDataStop:
+            raise
+        except Exception:
+            return
+        if compiled is not None and compared(compiled) and not compiled.python_steps:
+            self._stage_code = compiled
+
+    def _rates_from_code(self, compiled, cache, x):
+        """``rates_at`` on compiled code, which leaves the network at the point; None where Python has to."""
+        try:
+            # As ``residual`` sets the network up for a point.
+            self.network.time.value = self._active_time
+            cache.set_transient_context(dt=-1.0)
+            cache.apply_sequence_commands(self._active_time)
+            if not compiled.load(-1.0, every=False) or compiled.layout.soft_failed:
+                return None
+            rows = compiled.residual(x)
+            if rows is None or not compiled.store():
+                return None
+        except SensorDataStop:
+            raise
+        except Exception:
+            return None
+        self.work_statistics["residual_calls"] += 1
+        self._last_debug_error = None
+        return rows
 
     def _invalid_trial_residual(self, x: np.ndarray) -> np.ndarray | None:
         """Preserve the existing directional penalty for invalid trial states."""
