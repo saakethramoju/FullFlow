@@ -286,6 +286,7 @@ class Stages:
         times = now + TIMES * size
         change = np.zeros((3, total))
         past = 0.0
+        bounded = bool(np.isfinite(lower).any() or np.isfinite(upper).any())
         known = self.contraction
         self.opening = None
         norm_before = rate = move = move_before = None
@@ -321,9 +322,10 @@ class Stages:
             reach = np.maximum(against, np.max(np.abs(values + stages + move), axis=0))
             # A move that leads an unknown past a bound ends at the bound. How far it was cut
             # counts against the step where it is more than what rounding leaves.
-            inside = np.clip(x + stages[:, :count] + move[:, :count], lower, upper) - x - stages[:, :count]
-            past = float(np.max(np.abs(move[:, :count] - inside) / reach[:count]))
-            move[:, :count] = inside
+            if bounded:
+                inside = np.clip(x + stages[:, :count] + move[:, :count], lower, upper) - x - stages[:, :count]
+                past = float(np.max(np.abs(move[:, :count] - inside) / reach[:count]))
+                move[:, :count] = inside
             norm = float(np.max(np.abs(move) / (accuracy * reach)))
             if not math.isfinite(norm) or not math.isfinite(past):
                 break

@@ -744,22 +744,44 @@ class AccurateSteps:
         return None
 
     def _keeps(self):
-        """Whether an evaluation at a later time changes a plain number that a component of the model holds."""
+        """Whether a component of the model holds a plain number that it works out from what that number was.
+
+        Each such number is moved, and the model evaluated a little later: a number that is
+        only given anew comes out the same.
+        """
         cache = self.solver._cache()
         step = self.solver.step_solver
 
         def held():
-            return [(name, value) for component in cache.component_list
+            return [(component, name, value) for component in cache.component_list
                     if not type(component).__module__.startswith("fullflow.")
                     for name, value in vars(component).items()
                     if type(value) in (float, int, bool) and name != "_transient_dt"]
 
-        before, mark = held(), self._checkpoint()
-        try:
+        def later():
             step._stage_code = None
-            later = float(self.solver.network.time.value) + 1.0e-3 * (step.nominal_dt or 1.0)
-            step.rates_at(cache.iteration_value_array().copy(), later, self.state_settings)
-            return held() != before
+            at = float(self.solver.network.time.value) + 1.0e-3 * (step.nominal_dt or 1.0)
+            step.rates_at(cache.iteration_value_array().copy(), at, self.state_settings)
+            return {(id(component), name): value for component, name, value in held()}
+
+        before, mark = held(), self._checkpoint()
+        if not before:
+            return False
+        try:
+            first = later()
+            # The numbers that the evaluation gave anew.
+            given = [(component, name, value) for component, name, value in before
+                     if first.get((id(component), name)) != value]
+            if len(first) != len(before):
+                return True
+            if not given:
+                return False
+            self._restore(mark)
+            for component, name, value in given:
+                setattr(component, name, (not value) if type(value) is bool else value + 1)
+            second = later()
+            return any(second.get((id(component), name)) != first[(id(component), name)]
+                       for component, name, _ in given)
         finally:
             self._restore(mark)
 
