@@ -89,6 +89,11 @@ The owner asked that `.derivative` be made sure of in general. Open from the sev
 - A script whose solve was once timed slower on compiled code than in Python stays in Python until a solve outgrows that time; a time that was off, as on a busy machine, is never measured again. Trying the compiled start again after eight such runs, then sixteen, would heal it.
 - A new script on a model whose code is kept reads the model once to find the order of its components, which the note of another script already holds: the note is kept under the script's name.
 
+Open from a model that was made to test another package:
+
+- A model that has nothing to solve for stops with `arrays used as indices must be of integer (or boolean) type` when a component reads a `.derivative` that needs the probe of the rates at the start. `lane.py` makes `unknown_slots` with `np.array([...])`, which is an array of floats when the list is empty, and `probe_samples` uses it as an index. Two small models with a `.derivative` and no unknown did not show it, so it takes more than that. One equation of any kind in the model avoids it.
+
+
 ## Tried, and not kept
 
 - **The step program's machine code made on a thread while a model is read.** LLVM lets one thread in at a time, and reading asks it for small things too: the script's thread waited, and 0 to 5 ms of 25 were gained.
