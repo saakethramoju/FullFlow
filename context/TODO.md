@@ -13,8 +13,8 @@ A dense model of more than 200 unknowns can end the whole Python process inside 
 
 The reviewer's scripts are in `item5_review_scripts`, in the working folder of the session that did item 5.
 
-- [ ] Find out why a matrix that is exactly singular is made here, and whether the model really has one
-- [ ] Never hand one to SciPy in a way that can end the process. Use another way to solve it, or fail the step as any other step fails.
+- [x] Find out why a matrix that is exactly singular is made here, and whether the model really has one. It has none: an equation whose stored total jumps up from zero answers to no unknown at the first guess after the jump (the bug above this one), its row of the matrix is all zeros, and a matrix of more than 200 unknowns is kept by its entries that are not zero, so the row holds nothing. SciPy's sparse solver reads past its memory on a matrix whose rows and columns cannot be paired off by their entries; one that is singular in its numbers alone it refuses.
+- [x] Never hand one to SciPy in a way that can end the process. Such a matrix fails as any singular matrix does, before the sparse solver sees it, and the step goes on the way a failed step does.
 
 
 ### A First Solve Ends Somewhere Else
@@ -196,6 +196,8 @@ What was found: `blocks.record_sources` returns None as soon as one recorded val
 ### Choose Between Two Texts
 
 A model with an expression that gives one of two texts is solved in Python, at every run, though the text never changes. The same choice between two numbers is not. Any model that picks a group of a `Map`, a fluid or a material this way is slow.
+
+- [x] Done. Which text it is, is a number of the solve to the code; see `PROGRESS.md` and "A text that an expression chooses" in `RESULTS.md`.
 
 ```python
 from time import perf_counter

@@ -1106,6 +1106,53 @@ The one reviewer of these changes ran 26 more models of other kinds against SciP
 
 **The built-in `Actuator`.** With only the component swapped, on the solver as it was, `29thrust_vectoring_lqr` gives every series within 1.7e-15 of its peak and `27pid_throttle` within 3.5e-15, with 263 of 266 series the same to the last digit. A repeat of `27pid_throttle` takes 1.48 s where it took 2.32 s (the median of four each), 1.6 times faster; `29thrust_vectoring_lqr` takes what it took.
 
+## A text that an expression chooses
+
+The rod of `TODO.md`: one State that cools over 1,000 steps, beside a State that follows `lambda: "a" if CASE.value == 0 else "b"` and that no component reads. Each number is the median of three runs of the script, each in a folder of its own, of the median of its third to fifth solve (Python 3.14):
+
+| `LABEL` | `dt=0.1` before | now | `accuracy=1e-5` before | now |
+| --- | --- | --- | --- | --- |
+| A choice between two texts | 0.172 s | 0.0012 s | 0.80 s | 0.108 s |
+| A choice between two numbers | 0.0012 s | 0.0012 s | 0.111 s | 0.109 s |
+| A text that is given | 0.0012 s | 0.0012 s | 0.106 s | 0.106 s |
+
+The temperature ends at 300.0286277672352 in every plain run and at 300.02724361042317 with `accuracy`, with texts as with numbers. Before, the run with texts and `accuracy` ended at 300.0272521207035: it went the way of Python, which agrees with the compiled way to the accuracy asked for and not to the last digit.
+
+The same change reaches further than the rod, measured the same way:
+
+| | before | now |
+| --- | --- | --- |
+| A component reads the text (`5.0 if self.label.value == "a" else 7.0`), and a study gives `CASE` another value at every solve | 0.135 s | 0.0010 s |
+| The State follows a formula that gives one text, `lambda: "a"`, with the default history | 0.0375 s | 0.0012 s |
+| The text is given to a `Lookup` whose function runs in Python (200 steps, the last three solves) | 0.050 s | 0.0051 s |
+| The text is the group of a `Map` (200 steps, the last three solves) | 0.048 s | 0.001 to 0.002 s |
+| The rod on Python 3.11, with texts and with numbers (one run of the script each) | 0.19 s | 0.0012 s |
+
+- **What was slow.** The equations of the rod were compiled. The step loop was not: after each step it reads every State to keep its history, and two texts on two ways through a formula could not be joined. Where a component read the text, the model was compiled with the number that decides the text as part of the code, which held only while that number stayed the same from solve to solve; a study that changed it ran in Python.
+- **What is done now.** A value that is one of several known texts is a whole number of the solve: which one. Whatever the code asks of it, it asks of each text on a way of its own and joins what they give, as the two sides of a test are joined. That covers `==`, `!=`, `is`, `in` both ways, dictionary lookups and `.get`, the methods of a text, `len`, `isinstance`, truth, `+`, f-strings, and a function the compiler has code for; a function of the model is read with the value in it. `None`, the members of an `Enum`, and numbers beside texts are joined the same way, and a name can be chosen by `if` statements, a conditional expression, `and`/`or`, the returns of a function, or a loop. An option that cannot be read, or for which Python raises, is left to Python where the code runs into it, so `5.0 if name is None else table[name]` is compiled though `table[None]` is not there.
+- **The steps.** The code does not hold the text of a State. It checks at each step that the State still holds the text it held when the buffers were filled, and hands the step to Python where it does not. Python keeps the history, so `previous`, `second_previous` and every record of a full history are the ones of a solve in Python: compared record by record for a text that changes at the first step, the last, twice in a row, back and forth, at a located switch and with a `Sensor`.
+- **Python 3.11.** The code of a lambda was looked for by an instruction with the place of its whole body. Before Python 3.12 a body that is a conditional expression has none, so no such formula was compiled there. It is found by what lies inside its body.
+- **Wrong numbers on the way.** Three were in the code before this: the function of a `Lookup` was not part of what kept code assumes (`tests/test_images.py`); two equal texts at one place of two tuples that also held a value of the solve were taken for unequal; and the side of a conditional expression that does not raise, where the other always does, was left as a place the code could not get to. The reviewer found one in the new code: a text looked for among the items of a tuple that held a chosen value was taken for a number. All four have tests.
+
+Tests: `tests/test_chosen.py` (76): the rod four ways with a full and a tracked history; 33 things a model does with a chosen text, each on compiled code against Python to the last bit over three solves with other choices, with the code made once; three texts; a text that changes in the middle of a solve, with every record compared; a minimal history; `accuracy`; a `Lookup` of a function that is read and of one that runs in Python; a steady solve; the sides that always raise; and the value itself.
+
+## A matrix that the sparse solver cannot take
+
+A model of 215 unknowns that all read each other, in which the stored totals of 204 jump up from zero at one step (`tests/singular_check.py`), in a process of its own each time:
+
+| | Runs that ended the process | Runs with the right numbers |
+| --- | --- | --- |
+| Before | 20 of 30 (19 segmentation faults, one abort) | 10 of 30 |
+| Now | 0 of 30 | 30 of 30, within 3.2e-14 of the exact answer |
+
+- **Why the matrix is singular.** The model has no singular matrix. At the first guess after the jump, an equation whose stored total started at zero gives the same error whatever the unknowns are (the first bug of "The four bugs"), so its row of the matrix is all zeros. A model of more than 200 unknowns keeps the matrix by its entries that are not zero: the row then holds nothing.
+- **What SciPy does with it.** Given SciPy alone: 840 matrices that are singular in their numbers, with every row and column holding entries, were all refused with an error the solver takes. Matrices with rows that hold nothing print "DGEMV parameter number 2 had an illegal value" in most processes, and with freed memory filled (`MALLOC_PERTURB_`) a matrix of 215 columns of which exactly 11 rows hold anything ends the process every time. 5.0.1 prints the same message on this model.
+- **What is done now.** Before the sparse solver is called, the rows and columns must pair off by their entries (`scipy.sparse.csgraph.structural_rank`); a matrix that fails is a singular one to the solver, in the step matrix and in the general Newton iteration, and the step goes on as a failed step does. The check takes 0.14 ms for 215 unknowns that all read each other, where the factorization takes 0.84 ms, and 0.04 ms for a chain of 1,000, where it takes 0.11 ms.
+- Also run with freed memory filled: the same model through `initialize()`, with `accuracy`, and a steady solve of 215 unknowns of which twenty equations answer to nothing at the start. All give the right numbers.
+- **The model of the reviewer of item 5 was not at hand**, so this one was made to do what that one was said to do. If that one does something else, it is still open.
+
+Tests: `tests/test_singular.py` (15, two of them slow).
+
 ## Components
 
 The numbers of `COMPONENTS.md` are tests (`tests/test_components.py`): each table in Python and on compiled code, and a sweep of every correlation from no flow to full flow that looks for a value that is not finite, is below zero, or differs between the two.
