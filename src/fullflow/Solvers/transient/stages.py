@@ -60,6 +60,8 @@ ITERATIONS = 6
 # A quantity whose rate is read is judged against the largest it has been, and not less than this.
 _SMALL = 1.0e-3
 _NONE = np.zeros(0)
+# The most unknowns of a model whose three stages are solved as one system.
+_FEW = 8
 
 
 def _factored(routine, matrix):
@@ -87,7 +89,7 @@ class Stages:
         self.mass = None        # d stored / d unknowns, a row of zeros where an equation integrates nothing
         self.slopes = None      # d rows / d unknowns
         self.rated = None       # d rows / d rates that the model reads, where it reads any
-        self.real = self.pair = None
+        self.real = self.pair = self.whole = None
         self.factored = None    # the step the two systems are factored for
         self.fresh = False      # whether the matrices were made where the step under way starts
         self.contraction = None     # how fast Newton closed in at the last step, with the matrices at hand
@@ -146,7 +148,7 @@ class Stages:
         if not (np.all(np.isfinite(mass)) and np.all(np.isfinite(slopes)) and np.all(np.isfinite(rated))):
             return False
         self.mass, self.slopes, self.rated, self.fresh = mass, slopes, rated, True
-        self.real = self.pair = self.factored = self.contraction = None
+        self.real = self.pair = self.whole = self.factored = self.contraction = None
         return True
 
     def _factor(self, size, integrated):
@@ -162,10 +164,23 @@ class Stages:
             block = -self.rated
             block[~integrated[:count]] /= size
             mass[:count, count:] = block
-        self.real = self.pair = self.factored = None
+        self.real = self.pair = self.factored = self.whole = None
         real = _factored(dgetrf, REAL * mass - slopes)
+        if real is None:
+            return False
+        total = len(slopes)
+        if total <= _FEW:
+            # A small model: the system of the three stages is inverted once, whole.
+            try:
+                whole = np.linalg.inv(np.kron(INVERSE, mass) - np.kron(np.eye(3), slopes))
+            except np.linalg.LinAlgError:
+                return False
+            if not np.all(np.isfinite(whole)):
+                return False
+            self.real, self.whole, self.factored = real, whole, size
+            return True
         pair = _factored(zgetrf, PAIR * mass - slopes)
-        if real is None or pair is None:
+        if pair is None:
             return False
         self.real, self.pair, self.factored = real, pair, size
         return True
@@ -210,6 +225,7 @@ class Stages:
         integrated = np.zeros(total, dtype=bool)
         integrated[:count] = route.integrated()
         evaluations = matrices = 0
+        route.ready(extra > 0)
         if extra:
             sources, rates = route.sources(), route.rates()
             if self.heights is None or len(self.heights) != extra:
@@ -263,7 +279,7 @@ class Stages:
                 found = None if np.any(point < lower) or np.any(point > upper) else route.evaluate(
                     point, times[i], slopes[i] if extra else None)
                 evaluations += found is not None
-                if found is None or not np.all(np.isfinite(found[0])) or not np.all(np.isfinite(found[1])):
+                if found is None:
                     route.worked(evaluations, matrices, iterations)
                     return None
                 right[i, :count] = found[0]
@@ -273,13 +289,17 @@ class Stages:
             # What each stage's equations leave: the rates over the step against the stored change.
             right[:, integrated] *= size
             right -= INVERSE @ change
-            split = SPLIT_BACK @ right
-            first = _solved(dgetrs, self.real, split[0])
-            others = _solved(zgetrs, self.pair, split[1] + 1j * split[2])
-            move = SPLIT @ np.array([first, others.real, others.imag])
-            if not np.all(np.isfinite(move)):
-                break
+            if self.whole is not None:
+                move = (self.whole @ right.ravel()).reshape(3, total)
+            else:
+                split = SPLIT_BACK @ right
+                first = _solved(dgetrs, self.real, split[0])
+                others = _solved(zgetrs, self.pair, split[1] + 1j * split[2])
+                move = SPLIT @ np.array([first, others.real, others.imag])
+            # A value that is not a number, in the rows or in what is stored, shows here.
             norm = float(np.max(np.abs(move) / scale))
+            if not math.isfinite(norm):
+                break
             if norm_before is not None:
                 rate = norm / norm_before
             if norm < _NOTHING * close:
@@ -330,7 +350,9 @@ class Stages:
             reads = size * (self.rated @ (lower_slopes - rates))
             right[integrated] += reads[integrated[:count]]
         apart = _solved(dgetrs, self.real, right)
-        error = float(np.max(np.abs(apart[:count]) / scale[:count])) if np.all(np.isfinite(apart)) else math.inf
+        error = float(np.max(np.abs(apart[:count]) / scale[:count]))
+        if not math.isfinite(error):
+            error = math.inf
         if 1.0 <= error < math.inf and self.arrived != now:
             # A start that is off the curve the model settles on, as the first point of a run
             # or the point after a jump can be, shows in this estimate at any size of step.

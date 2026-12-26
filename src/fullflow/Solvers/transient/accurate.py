@@ -670,6 +670,9 @@ class AccurateSteps:
     def rated(self):
         return sum(int(np.prod(shape)) if shape else 1 for _, shape in self.rate_nodes)
 
+    def ready(self, given):
+        """A step by stages begins; each evaluation sets the network up for itself."""
+
     def sources(self):
         return np.concatenate([np.ravel(np.asarray(_current(node.source), dtype=float))
                                for node, _ in self.rate_nodes])

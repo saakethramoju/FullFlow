@@ -1436,6 +1436,11 @@ class Switching:
     def rated(self):
         return len(self.rate_slots)
 
+    def ready(self, given):
+        """A step by stages begins: its evaluations read rates that are ``given``, or none."""
+        # A step size below zero asks the rows for the rates themselves.
+        self._context(-1.0, given)
+
     def sources(self):
         return self.lane.compiled.buffers["values"][self.source_slots]
 
@@ -1450,12 +1455,11 @@ class Switching:
         lane = self.lane
         compiled = lane.compiled
         values = compiled.buffers["values"]
-        # A step size below zero asks the rows for the rates themselves.
-        self._context(-1.0, rates is not None)
         if rates is not None:
             values[self.rate_slots] = rates
         values[lane.clock_slot.offset] = time
-        if not compiled.call_entry(lane.commands):
+        # Commands change with the time only where there are Sequences.
+        if lane.sequences and not compiled.call_entry(lane.commands):
             raise Leave("commands need Python")
         rows = compiled.residual(x)
         if rows is None:
