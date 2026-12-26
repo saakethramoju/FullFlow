@@ -8,9 +8,10 @@ import warnings
 
 import numpy as np
 from scipy import linalg, sparse
-from scipy.sparse.linalg import MatrixRankWarning, splu
+from scipy.sparse.linalg import MatrixRankWarning
 from scipy.optimize import OptimizeResult
 
+from fullflow.Engine.newton import NewtonFailure, sparse_lu
 from fullflow.Solvers.equation_scaling import EquationScaling
 from fullflow.Solvers.jacobian import JacobianStructure
 from fullflow.Solvers.nonlinear import column_scale, damped_direction, difference_step
@@ -52,7 +53,10 @@ class _FactoredNewtonMatrix:
                        and len(self.column_scale) >= 48
                        and np.count_nonzero(scaled) < 0.12 * scaled.size)
         if self.sparse:
-            self.factor = splu(sparse.csc_matrix(scaled))
+            try:
+                self.factor = sparse_lu(sparse.csc_matrix(scaled))
+            except NewtonFailure as failure:
+                raise linalg.LinAlgError(str(failure)) from None
         else:
             with warnings.catch_warnings():
                 warnings.simplefilter("error", linalg.LinAlgWarning)

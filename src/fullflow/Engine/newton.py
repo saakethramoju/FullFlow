@@ -39,6 +39,28 @@ def _dense_lu(matrix, check_finite):
         return lu_factor(matrix, check_finite=check_finite)
 
 
+def sparse_lu(matrix):
+    """Sparse LU factors of a matrix; NewtonFailure for a singular one.
+
+    The sparse solver is given a matrix only where each row can be paired with a
+    column of its own in which it holds an entry. Handed any other, such as one
+    with a row that holds nothing, it reads past what it was given, and that can
+    end the process. A matrix that is singular in its numbers alone it refuses.
+    """
+    from scipy.sparse.csgraph import structural_rank
+
+    matrix = sparse.csc_matrix(matrix)
+    if not np.all(np.isfinite(matrix.data)):
+        raise NewtonFailure("non-finite iteration matrix")
+    rows, columns = matrix.shape
+    if rows == columns and structural_rank(matrix) < rows:
+        raise NewtonFailure("singular iteration matrix: an equation or an unknown with no entry of its own")
+    try:
+        return splu(matrix)
+    except RuntimeError as error:
+        raise NewtonFailure(f"singular iteration matrix: {error}") from None
+
+
 def fit_row_scales(matrix: np.ndarray, mask: np.ndarray) -> np.ndarray:
     """Row scales for algebraic rows (mask True); same rule as the general solver's equation scaling."""
     if sparse.issparse(matrix):
@@ -73,12 +95,7 @@ class JacobianModel:
         self.mask = None
         if sparse.issparse(matrix):
             matrix = sparse.csc_matrix(matrix)
-            if not np.all(np.isfinite(matrix.data)):
-                raise NewtonFailure("non-finite iteration matrix")
-            try:
-                self.lu = splu(matrix)
-            except RuntimeError as error:
-                raise NewtonFailure(f"singular iteration matrix: {error}") from None
+            self.lu = sparse_lu(matrix)
             self.updates = []
         else:
             self.lu = _dense_lu(matrix, check_finite=True)
