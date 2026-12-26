@@ -1,6 +1,7 @@
 """Small networks with answers that can be worked out by hand."""
 
 import math
+import random
 
 import numpy as np
 
@@ -140,6 +141,40 @@ def gas_bottle(p0=2.0e6, volume=0.05, gas_constant=287.0, temperature=300.0, k=1
     network.track("pressure", p)
     network.track("mass", bottle.mass)
     return network, p
+
+
+class Relaxation(Component):
+    """A stiff oscillator, ``a'' = stiffness (1 - a^2) a' - a``: slow stretches with a sudden turn between them.
+
+    ``opaque`` makes it run in Python.
+    """
+
+    opaque = False
+
+    def __init__(self, name: str, network: Network, a: State, b: State, stiffness: State,
+                 a_dot: State = None, b_dot: State = None):
+        self.setup()
+
+    def evaluate_states(self):
+        if self.opaque:
+            # Not written in Python, and it changes what it is called on: no code is made of it.
+            random.random()
+        a, b = self.a.value, self.b.value
+        self.a_dot.value = b
+        self.b_dot.value = self.stiffness.value * (1.0 - a * a) * b - a
+
+    @property
+    def dynamics(self):
+        return [(self.a, self.a_dot), (self.b, self.b_dot)]
+
+
+def relaxation(stiffness=1000.0, a0=2.0, b0=0.0, opaque=False):
+    network = Network("Relaxation")
+    a, b = State(a0), State(b0)
+    part = Relaxation("Oscillator", network, a=a, b=b, stiffness=stiffness)
+    part.opaque = opaque
+    network.track("a", a)
+    return network, a, b
 
 
 def backward_euler_linear(matrix, x0, dt, steps):

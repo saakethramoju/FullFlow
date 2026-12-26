@@ -9,6 +9,7 @@ the evaluated point is at or below ``rtol``.
 
 from __future__ import annotations
 
+import copy
 import math
 import warnings
 
@@ -30,6 +31,13 @@ _MAX_UPDATES = 50
 
 class NewtonFailure(Exception):
     pass
+
+
+class NewtonStalled(NewtonFailure):
+    """The iteration went as far as it could: the residual fell no further, or the iterations ran out.
+
+    A solve that ends so may still meet a looser tolerance.
+    """
 
 
 def _dense_lu(matrix, check_finite):
@@ -117,6 +125,16 @@ class JacobianModel:
         else:
             matrix = scaled / row_scale[:, None]
         return cls(matrix, column_scale, row_scale, dt, key)
+
+    def copy(self):
+        """The same matrix, which updates of this one do not reach."""
+        copied = copy.copy(self)
+        if self.updates is None:
+            copied.matrix = self.matrix.copy()
+            copied.lu = (self.lu[0].copy(), self.lu[1].copy())
+        else:
+            copied.updates = list(self.updates)
+        return copied
 
     def _solve(self, rhs: np.ndarray) -> np.ndarray:
         if self.updates is None:
@@ -343,7 +361,7 @@ def newton_solve(fun, x_start, *, model_getter, rtol, lower, upper, max_iteratio
             alpha *= 0.5
         if not moved:
             if here:
-                raise NewtonFailure("line search failed with a current Jacobian")
+                raise NewtonStalled("line search failed with a current Jacobian")
             model, here = model_getter(x, r, True)
             builds += 1
             scaled = r / model.row_scale
@@ -362,7 +380,7 @@ def newton_solve(fun, x_start, *, model_getter, rtol, lower, upper, max_iteratio
             builds += 1
             scaled = r / model.row_scale
             norm = float(np.max(np.abs(scaled)))
-    raise NewtonFailure("Newton did not converge")
+    raise NewtonStalled("Newton did not converge")
 
 
 def polish(fun, x, r, *, model_getter, lower, upper, max_builds=6, step_tolerance=1.0e-12):

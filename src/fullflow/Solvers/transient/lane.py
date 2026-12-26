@@ -1905,15 +1905,7 @@ def _apply_commands(sequences):
 
 
 def _copy_model(model):
-    if model is None:
-        return None
-    copied = copy.copy(model)
-    if model.updates is None:
-        copied.matrix = model.matrix.copy()
-        copied.lu = (model.lu[0].copy(), model.lu[1].copy())
-    else:
-        copied.updates = list(model.updates)
-    return copied
+    return None if model is None else model.copy()
 
 
 def rate_module_view(context):

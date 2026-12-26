@@ -1508,7 +1508,7 @@ class Switching:
                 {name: getattr(switches.consistency, name) for name in (
                     "reconciliation_residual_calls", "engine_solves", "compiled_rows",
                     "max_residual", "max_scaled_residual")},
-                self.control.report() if self.control is not None else None)
+                self.control.state() if self.control is not None else None)
 
     def _before(self, kept):
         """What a step changed outside the buffers, as it was before: (object, {name: what it held}).
@@ -1544,7 +1544,7 @@ class Switching:
         for name, value in kept[12].items():
             setattr(switches.consistency, name, value)
         if kept[13] is not None:
-            self.control.set_report(kept[13])
+            self.control.set_state(kept[13])
         if self.synced:
             self._unsync()
 

@@ -23,7 +23,9 @@ from fullflow.System.State import State
 # combining the rows cancels one power after another.
 SUBSTEPS = (1, 2, 3, 4, 5, 6, 7, 8)
 
-ACCEPTED, REJECTED, UNSOLVED = 1, 2, 3
+# How an attempt ended. SHORT: its rows stopped where their substeps would be shorter than
+# rates that feed back allow, before two of them were there to compare.
+ACCEPTED, REJECTED, UNSOLVED, SHORT = 1, 2, 3, 4
 
 
 def least_substep(context):
@@ -65,7 +67,7 @@ class Control:
     COARSEST = 1.0e-2
     # Accepted steps for which a step that could not be solved stays out of reach.
     PATIENCE = 8
-    # Steps, each a quarter of the last, that are tried where even one substep does not converge.
+    # Steps, each a quarter of the last, that are tried where a substep does not converge.
     TRIES = 4
 
     def __init__(self, accuracy):
@@ -88,6 +90,20 @@ class Control:
     def set_report(self, kept):
         """What the run has to say as it was at ``kept``: a step that is not taken leaves nothing to say."""
         self.misses, self.missed, self.coarsest = kept
+
+    def state(self):
+        """What the run has learned and has to say, to put back where a step is given to another route.
+
+        The other route then takes the step as it would have from the start, whatever
+        the tries before it found out.
+        """
+        return (self.reach, self.peaks, self.tight, None if self.barrier is None else list(self.barrier),
+                self.report())
+
+    def set_state(self, kept):
+        self.reach, self.peaks, self.tight, barrier, report = kept
+        self.barrier = None if barrier is None else list(barrier)
+        self.set_report(report)
 
     def rows(self, allowed):
         """More rows for a smaller error: each row cancels one more power of the step."""
@@ -138,8 +154,9 @@ class Control:
         otherwise the route is as it was. REJECTED: the rows that were worked out do
         not agree closely enough, and ``closest`` is (the smallest error among them,
         the rows that took). UNSOLVED: a substep did not converge before two rows were
-        there to compare; ``rows`` is then the row that stopped. ``wanted`` rows are
-        worked out whatever the first ones show.
+        there to compare; ``rows`` is then the row that stopped. SHORT: the same, where
+        the row that stopped is one whose substeps are too short to take. ``wanted``
+        rows are worked out whatever the first ones show.
         """
         judged = route.judged
         smooth = route.smooth()
@@ -147,12 +164,13 @@ class Control:
         first = route.unknowns()
         self.judged_against = self.sizes(first)
         table, errors = [], []
-        accepted = False
+        accepted = short = False
         least = route.least()
         for j in range(most):
             count = SUBSTEPS[j]
             if size / count < least:
                 # Substeps too short for backward differences of rates that feed back are not taken.
+                short = True
                 break
             if j:
                 route.again(start)
@@ -185,7 +203,7 @@ class Control:
             return UNSOLVED, math.inf, 1, None
         route.back(start)
         if not errors:
-            return UNSOLVED, math.inf, len(table), None
+            return (SHORT if short else UNSOLVED), math.inf, len(table), None
         best = int(np.argmin(errors))
         return REJECTED, errors[-1], len(table), (errors[best], best + 2)
 
@@ -197,11 +215,13 @@ class Control:
         """
         if self.peaks is None or np.shape(self.peaks) != np.shape(route.unknowns()):
             self.peaks = np.abs(route.unknowns())
-        peaks, report = self.peaks, self.report()
         allowed = self.accuracy
         # Substeps are solved more closely than the error they are combined to reach.
         if self.tight is None:
             self.tight = max(min(rtol, 1.0e-3 * allowed), 1.0e-13)
+        # Where no step can be solved, the run has learned nothing: the route that takes the
+        # step next takes it as this one found it.
+        begun = self.state()
         # Two rows are the least to compare, and the second halves the step.
         least = route.least()
         smallest = max(1.0e-6 * max(abs(dt), 1.0e-300), 2.0 * least)
@@ -219,8 +239,7 @@ class Control:
             if left < 2.0 * least:
                 # Too short to be cut in two: the rest of the way is one step, and the run says so.
                 if not route.single(t_new, left):
-                    self.peaks = peaks
-                    self.set_report(report)
+                    self.set_state(begun)
                     return False
                 self.misses += 1
                 if self.missed is None:
@@ -234,13 +253,13 @@ class Control:
             size = left if whole else (0.5 * left if reach > 0.5 * left else reach)
             if size in dead:
                 # Tried from this point already; how closely the rows must agree changes nothing in it.
-                outcome, error, used, best = UNSOLVED, math.inf, dead[size], None
+                (outcome, used), error, best = dead[size], math.inf, None
             else:
                 outcome, error, used, best = self.attempt(route, now, size, t_new if whole else now + size,
                                                           allowed, most, forced)
-                if outcome == UNSOLVED:
-                    dead[size] = used
-            if outcome != UNSOLVED and large is not None and size < large:
+                if outcome in (UNSOLVED, SHORT):
+                    dead[size] = outcome, used
+            if outcome in (ACCEPTED, REJECTED) and large is not None and size < large:
                 # A smaller step from the same point could be solved: that one was too large, and
                 # is not tried again at once.
                 self.barrier = [large, self.PATIENCE]
@@ -268,13 +287,15 @@ class Control:
                 continue
             if outcome == REJECTED or used:
                 firm = size if firm is None else max(firm, size)
-            if outcome == UNSOLVED:
+            if outcome in (UNSOLVED, SHORT):
                 stuck = stuck or (whole and used == 0)
-                if tried or used:
-                    # A step from this point was solved, this one or a larger one: it is the
-                    # small ones that cannot be.
+                if outcome == SHORT and (tried or used):
+                    # A step from this point was taken, this one or a larger one, and a
+                    # shorter one has substeps that are shorter still: nothing closer can be.
                     unsolved = self.TRIES
                 else:
+                    # A substep that does not converge says nothing of shorter ones: they are
+                    # tried before the stretch is followed less closely.
                     unsolved += 1
                     reach = 0.25 * size
                     large = size
@@ -304,8 +325,7 @@ class Control:
                 # one failed, of the largest step from here that was solved.
                 step = firm if stuck else left
                 if step is None or not route.single(t_new if step == left else now + step, step):
-                    self.peaks = peaks
-                    self.set_report(report)
+                    self.set_state(begun)
                     return False
                 self.coarsest = math.inf
                 self.peaks = np.maximum(self.peaks, np.abs(route.unknowns()))
@@ -332,6 +352,7 @@ class AccurateSteps:
         self.settings = None    # the settings of the step under way
         self.state_settings = None
         self.last = None        # diagnostics of the last substep
+        self.general = False    # whether the general solver takes a substep that Newton cannot solve
         self.judged = slice(0, 0)
         self._rates = None      # the stored rates at the accepted point the step under way left
         self._report = None     # what the run had to say at that point
@@ -432,12 +453,25 @@ class AccurateSteps:
         return None
 
     def mark(self):
-        return self._checkpoint()
+        """The point an attempt starts from, and the matrix Newton has for it."""
+        step = self.solver.step_solver
+        model = step._engine_jacobian
+        return (self._checkpoint(), None if model is None else model.copy(),
+                getattr(step, "_engine_scale_step", None))
 
     def again(self, start):
-        self._restore(start)
+        """Another row from the point of ``start``, with the matrix the last row left."""
+        self._restore(start[0])
 
-    back = again
+    def back(self, start):
+        self._restore(start[0])
+        self._matrix(start)
+
+    def _matrix(self, start):
+        """Newton's matrix as it was at ``start``, as the compiled buffers keep it for an attempt."""
+        step = self.solver.step_solver
+        step._engine_jacobian = None if start[1] is None else start[1].copy()
+        step._engine_scale_step = start[2]
 
     def unknowns(self):
         return self.solver._cache().iteration_value_array().copy()
@@ -461,6 +495,7 @@ class AccurateSteps:
 
     def substeps(self, start, now, h, end, count):
         control, settings = self.control, self.settings
+        step = self.solver.step_solver
         for index in range(count):
             t_sub = end if index == count - 1 else now + (index + 1) * h
             while True:
@@ -473,11 +508,13 @@ class AccurateSteps:
                     raise
                 except Exception:
                     # A step that fails leaves the network where it started.
-                    if control.tight >= settings.rtol:
+                    if control.tight >= settings.rtol or (not self.general and step.stalled is False):
+                        # As closely as allowed already, or Newton did not get as far as rounding.
                         return False
                     # Newton stops where rounding stops it. Substeps are then solved as closely
                     # as this model allows, for the rest of the run.
                     control.tight = min(settings.rtol, 10.0 * control.tight)
+                    self._matrix(start)
         return True
 
     def least(self):
@@ -491,7 +528,7 @@ class AccurateSteps:
         step = self.solver.step_solver
         diagnostics = step.run_once(t_new=t_sub, dt=h, least_squares_settings=settings,
                                     state_settings=self.state_settings, commit=False, long_rates=long_rates,
-                                    fine=fine, far=True)
+                                    fine=fine, far=True, general=self.general, single=True)
         step.accept_trial(commands=False)
         return diagnostics
 
@@ -570,13 +607,19 @@ class AccurateSteps:
         start_x = cache.iteration_value_array().copy()
         self.last = None
         try:
-            solved = self.control.advance(self, t_new - dt, t_new, dt, least_squares_settings.rtol)
+            # With Newton alone first, as the compiled steps are taken: a substep it cannot
+            # solve is one to make shorter. The general solver takes what Newton cannot only
+            # where no step from here is one that Newton solves.
+            for self.general in (False, True):
+                solved = self.control.advance(self, t_new - dt, t_new, dt, least_squares_settings.rtol)
+                if solved:
+                    break
+                self._restore(begun)
         except BaseException:
             self._restore(begun)
             self.control.set_report(self._report)
             raise
         if not solved:
-            self._restore(begun)
             raise TransientStepError(
                 f"A step of accuracy {self.control.accuracy:g} to t = {t_new:.9g} could not be solved.")
         cache = solver._cache()

@@ -233,13 +233,14 @@ def test_no_warning_where_the_accuracy_is_reached(route):
 class Line:
     """A route for ``Control`` over y' = -rate y, whose substeps are backward Euler steps worked out here.
 
-    A substep shorter than ``floor`` or longer than ``ceiling`` does not converge.
+    A substep shorter than ``floor`` or longer than ``ceiling`` does not converge, and neither
+    does one between the two lengths of ``gap``.
     """
 
     judged = slice(0, 1)
 
-    def __init__(self, rate=1.0, floor=0.0, ceiling=math.inf, shortest=0.0):
-        self.rate, self.floor, self.ceiling = rate, floor, ceiling
+    def __init__(self, rate=1.0, floor=0.0, ceiling=math.inf, shortest=0.0, gap=(math.inf, math.inf)):
+        self.rate, self.floor, self.ceiling, self.gap = rate, floor, ceiling, gap
         # The shortest substep that is known to be safe, as where rates feed back: none shorter is asked for.
         self.shortest = shortest
         self.t, self.y = 0.0, np.array([1.0])
@@ -269,7 +270,7 @@ class Line:
 
     def _solve(self, h):
         assert h >= self.shortest * (1.0 - 1e-12)
-        if not self.floor <= h <= self.ceiling:
+        if not self.floor <= h <= self.ceiling or self.gap[0] < h < self.gap[1]:
             return False
         self.y = self.y / (1.0 + self.rate * h)
         self.solves += 1
@@ -331,6 +332,15 @@ def test_where_only_the_whole_step_converges_it_is_one_backward_euler_step():
     assert route.solves == 2
 
 
+def test_shorter_steps_are_tried_before_a_stretch_is_one_backward_euler_step():
+    """The whole stretch converges as one substep and its halves do not: a quarter of it does, in any number."""
+    steps, route = control(1e-6), Line(gap=(0.3, 0.6))
+    assert steps.advance(route, 0.0, 1.0, 1.0, 1e-10)
+    assert route.t == 1.0 and abs(route.y[0] - math.exp(-1.0)) < 1e-6
+    assert steps.misses == 0 and route.singles == 0
+    assert max(route.sizes) <= 0.3
+
+
 def test_no_substep_shorter_than_the_route_allows_is_asked_for():
     """As in a model whose rates feed back: a shorter substep would be solved, to a wrong answer."""
     steps, route = control(1e-6), Line(shortest=0.3)
@@ -362,8 +372,9 @@ def test_where_nothing_converges_the_stretch_is_given_up_as_it_was():
     steps.peaks = np.array([3.0])
     assert not steps.advance(route, 0.0, 1.0, 1.0, 1e-10)
     assert route.y[0] == 1.0 and route.solves == 0 and route.singles == 0
-    # Nothing was taken, so nothing is said about it.
+    # Nothing was taken, so nothing is said about it, and nothing was learned from it.
     assert steps.peaks[0] == 3.0 and steps.report() == (0, None, None)
+    assert steps.reach is None and steps.barrier is None
 
 
 @pytest.mark.parametrize("history", ["tracked", "full"])
@@ -378,3 +389,60 @@ def test_after_a_located_switch_the_points_are_back_on_the_times_asked_for(route
     others = np.flatnonzero(~on_the_grid)
     assert 4 <= len(others) <= 8
     assert all(power[index] != power[index - 1] for index in others)
+
+
+# ---- The same steps, however they are taken ---------------------------------------------------
+# A stiff oscillator that starts off its slow curve: no backward Euler step of a second or more
+# can be solved from the start by Newton, and the general solver solves one of 20 s to a point
+# on the other side of the turn. SciPy's Radau at 1e-11 ends at 1.4845757.
+WAYS = ("python", "compiled", "the general solver on compiled rows", "a component in python")
+
+
+def relaxed(way, monkeypatch, solves=1):
+    """The stiff oscillator with its steps taken one way: the tracked values of each solve."""
+    from fullflow.Engine import runtime
+    from fullflow.Solvers.transient import lane
+
+    if way != "python":
+        pytest.importorskip("llvmlite")
+    series = []
+    with monkeypatch.context() as patch:
+        if way == "python":
+            patch.setattr(runtime, "COMPILED", False)
+        elif way == "the general solver on compiled rows":
+            patch.setattr(lane, "ENABLED", False)
+        elif way == "first in python":
+            patch.setattr(runtime, "COMPILED", False)
+        network, a, b = models.relaxation(opaque=way == "a component in python")
+        solver, start = Transient(network), network.snapshot()
+        for index in range(solves):
+            if way == "first in python" and index == 1:
+                patch.setattr(runtime, "COMPILED", True)
+            network.restore(start)
+            with warnings.catch_warnings():
+                warnings.simplefilter("error")
+                result = solver.solve(dt=20.0, t_final=600.0, history="tracked", accuracy=1e-5)
+            assert "accuracy_missed_steps" not in solver.work_statistics
+            # Results are kept at the times asked for, and at no other.
+            assert np.array_equal(result["time"], np.arange(31) * 20.0)
+            series.append(track(result, "a"))
+    return series
+
+
+@pytest.mark.parametrize("way", WAYS)
+def test_a_start_that_no_long_step_is_solved_from_is_taken_in_short_ones(way, monkeypatch):
+    values = relaxed(way, monkeypatch)[0]
+    assert abs(values[-1] - 1.4845757) < 2e-5
+
+
+@pytest.mark.parametrize("way", WAYS[1:])
+def test_every_way_of_taking_the_steps_takes_the_same_ones(way, monkeypatch):
+    values, python = relaxed(way, monkeypatch)[0], relaxed("python", monkeypatch)[0]
+    assert np.max(np.abs(values - python)) < 1e-7
+
+
+def test_a_first_solve_ends_where_its_repeats_do(monkeypatch):
+    """Python takes a script's first solve and compiled code the ones after."""
+    series = relaxed("first in python", monkeypatch, solves=3)
+    assert abs(series[0][-1] - 1.4845757) < 2e-5
+    assert all(np.max(np.abs(values - series[0])) < 1e-7 for values in series)

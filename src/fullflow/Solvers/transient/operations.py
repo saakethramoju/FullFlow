@@ -270,6 +270,10 @@ class TransientStepSolve:
         # True while a step measures each integrated equation against the size it had at the
         # step's start; see ``_reach``.
         self.held_sizes = False
+        # How Newton ended on the step under way where it could not solve it: whether it went
+        # as far as it could (``NewtonStalled``). None where Newton is not what failed, as
+        # where the order of the components changed under it.
+        self.stalled = None
         # True while such a step is taken only where it starts far from what was stored; see ``far``.
         self._only_far = False
         # The sizes of the step under way, and whether every step is first solved with such sizes.
@@ -1009,6 +1013,8 @@ class TransientStepSolve:
         ahead: bool = False,
         fine: np.ndarray | None = None,
         far: bool = False,
+        general: bool = True,
+        single: bool = False,
     ) -> StepDiagnostics:
         """Solve an implicit timestep; optionally defer acceptance for event checks.
 
@@ -1021,6 +1027,15 @@ class TransientStepSolve:
         integrated equations kept as they are at its start, where it starts with a new value
         that sets a size (``_reach``), and then taken from the point that gives, before the
         general solver tries it as it is.
+
+        ``single`` and ``general`` are for a step that the compiled code would take by itself
+        (``stepping.attempt``), so that both take it the same way. ``single`` starts it from
+        the point the network holds and not from where the last steps point to, with the
+        longer limit of iterations and with a new matrix weighed at what it costs.
+        ``general`` False leaves it unsolved where Newton cannot solve it: the compiled code
+        has Newton alone, and the caller makes such a step shorter. A step that Newton was
+        not given, as where the order of the components changes under it, is the general
+        solver's either way.
         """
         rates = self.network.__dict__.get("_rate_context")
         span = None
@@ -1029,10 +1044,12 @@ class TransientStepSolve:
             if long_rates:
                 span = rates.long_step(dt)
         helped = self._help
+        if not self.held_sizes:
+            self.stalled = None
         if engine_enabled() and not self.held_sizes and not helped:
             options = dict(t_new=t_new, dt=dt, least_squares_settings=least_squares_settings,
                            state_settings=state_settings, commit=commit, trial_guess=trial_guess,
-                           ahead=ahead, fine=fine)
+                           ahead=ahead, fine=fine, single=single)
             diagnostics = (self._engine_steps(options) if span is None
                            else self._short_step(options, rates, span))
             if diagnostics is not None:
@@ -1057,6 +1074,8 @@ class TransientStepSolve:
                         rates.over = None
                 finally:
                     self._help = helped
+        if not general and self.stalled is not None and not helped and not self.held_sizes:
+            raise TransientStepError("Newton could not solve the step.")
         self.work_statistics["implicit_step_calls"] += 1
         least_squares_settings.validate()
         state_settings.validate()
@@ -1861,9 +1880,9 @@ class TransientStepSolve:
         return bool(np.all(np.abs(code[0] - python[0]) <= allowed) and np.all(np.abs(code[1] - python[1]) <= allowed))
 
     def _engine_run_once(self, *, t_new, dt, least_squares_settings, state_settings, commit, trial_guess,
-                         ahead=False, fine=None):
+                         ahead=False, fine=None, single=False):
         """Modified Newton on the scheduled residual; None hands the step to the general solver."""
-        from fullflow.Engine.newton import NewtonFailure, newton_solve
+        from fullflow.Engine.newton import SINGLE_ITERATIONS, NewtonFailure, NewtonStalled, newton_solve
         from fullflow.Engine.runtime import compiled_program
 
         least_squares_settings.validate()
@@ -1942,7 +1961,7 @@ class TransientStepSolve:
             # Quasi-steady sweeps (every row forced steady) start from the accepted
             # point, which is kept when it already meets the tolerance.
             sweep = all(item.force_steady for item in cache.transient_items)
-            if guess is None and self._accepted_residual_count is not None and not sweep:
+            if guess is None and self._accepted_residual_count is not None and not sweep and not single:
                 guess = self._predict_initial_guess(cache, x0, accepted_time, dt,
                                                     self._accepted_residual_count)
                 if guess is not None:
@@ -1961,7 +1980,10 @@ class TransientStepSolve:
                     points[1] = np.array(xv, dtype=float)
                 return self._compiled_residual(xv)
 
-            if self._active_compiled is not None:
+            if single:
+                # One evaluation for each unknown, as ``lane.matrix_cost`` counts it.
+                rebuild_cost = len(x0)
+            elif self._active_compiled is not None:
                 rebuild_cost = self._active_compiled.jacobian_cost
             elif self._engine_colored:
                 rebuild_cost = len(self._engine_colored[1].colors)
@@ -1985,6 +2007,7 @@ class TransientStepSolve:
                 return newton_solve(
                     fun, start, rtol=rtol, lower=lower, upper=upper, r_start=rows,
                     model_getter=model_getter, rebuild_cost=rebuild_cost,
+                    max_iterations=SINGLE_ITERATIONS if single else 12,
                     start_rtol=self.start_rtol(cache, dt, rtol),
                     fine=self.fine(cache, dt, rtol, x0, ahead) if fine is None else fine,
                 )
@@ -2027,6 +2050,7 @@ class TransientStepSolve:
                     # the last digits.
                     raise ScheduleChanged("a value compiled as fixed changed during the step")
                 self.engine_statistics["fallbacks"] += 1
+                self.stalled = isinstance(failure, NewtonStalled)
                 return None
             self.work_statistics["newton_attempts"] += 1
             self._active_equation_scaling = EquationScaling(
