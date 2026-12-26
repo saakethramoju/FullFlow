@@ -1339,6 +1339,11 @@ class Switching:
             slot = layout.slots.get(key)
             if slot is not None and slot.buffer == "values" and slot.kind == "f" and key not in kept:
                 smooth[slot.offset:slot.offset + slot.size] = True
+        # What is integrated is the answer of a step, whichever code gives it: the combined
+        # answer is made consistent with it.
+        for slot in self.reference_slots:
+            if slot is not None and slot.kind == "f":
+                smooth[slot.offset:slot.offset + slot.size] = True
         # Whole numbers, flags and what is remembered are not combined: they keep the finest answer.
         self.smooth_slots = smooth
         # The error is judged on the unknowns. Rates that derivatives report jump where a

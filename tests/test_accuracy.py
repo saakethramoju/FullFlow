@@ -525,6 +525,23 @@ def test_a_step_that_had_to_be_made_shorter_leaves_later_results_where_they_were
     assert worst(result, "x", lambda t: 2.0 * np.exp(-3.0 * t)) < 2e-5
 
 
+@pytest.mark.parametrize("opaque", [False, True])
+def test_a_total_that_a_component_in_python_stores_is_combined_as_any_other_is(opaque):
+    """What is integrated is the answer of a step, whichever code gives it: left as the last row had it, it was 1.2 % off."""
+    pytest.importorskip("llvmlite")
+    network, x = models.leak(opaque=opaque)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        result = Transient(network).solve(dt=0.05, t_final=1.0, history="tracked", accuracy=1e-5)
+    # 14 x' = -40 x - 25000 while the total is raised, and 14 x' = -40 x after it.
+    rate, top = 40.0 / 14.0, -625.0 * (1.0 - math.exp(-0.2 * 40.0 / 14.0))
+
+    def exact(t):
+        return np.where(t <= 0.2, -625.0 * (1.0 - np.exp(-rate * t)), top * np.exp(-rate * (t - 0.2)))
+
+    assert worst(result, "x", exact) < 2e-5
+
+
 def test_a_first_solve_ends_where_its_repeats_do(monkeypatch):
     """Python takes a script's first solve and compiled code the ones after."""
     series = relaxed("first in python", monkeypatch, solves=3)

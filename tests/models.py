@@ -5,7 +5,7 @@ import random
 
 import numpy as np
 
-from fullflow import Balance, Component, Network, State
+from fullflow import Balance, Component, Network, Sequence, State
 
 
 class Decay(Component):
@@ -202,6 +202,37 @@ def robertson():
     for index, amount in enumerate(amounts):
         network.track(f"y{index + 1}", amount)
     return network, amounts
+
+
+class Leak(Component):
+    """A stored total, ``14 x + jump``, that leaks at ``k x``. ``opaque`` makes it run in Python."""
+
+    opaque = False
+
+    def __init__(self, name: str, network: Network, jump: State, x: State, k: State,
+                 total: State = None, leak: State = None):
+        self.setup()
+
+    def evaluate_states(self):
+        if self.opaque:
+            # Not written in Python, and it changes what it is called on: no code is made of it.
+            random.random()
+        self.total.value = 14.0 * self.x.value + self.jump.value
+        self.leak.value = -self.k.value * self.x.value
+
+    @property
+    def dynamics(self):
+        return [(self.x, self.total, self.leak)]
+
+
+def leak(opaque=False):
+    """The leaking total with ``jump`` raised to 5000 over the first 0.2 s."""
+    network, jump = Network("Leak"), State(0.0)
+    Sequence("Ramp", network, target=jump, times=[0.0, 0.2, 5.0], values=[0.0, 5000.0, 5000.0])
+    part = Leak("Leak", network, jump=jump, x=0.0, k=40.0)
+    part.opaque = opaque
+    network.track("x", part.x)
+    return network, part.x
 
 
 def backward_euler_linear(matrix, x0, dt, steps):
