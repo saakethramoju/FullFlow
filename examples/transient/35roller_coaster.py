@@ -184,7 +184,7 @@ ride = solver.solve(dt=dt, t_final=t_final, adaptive=True, filename=filename, gr
 
 Park.restore(start)
 drag_coefficient.value = 0.0
-check = solver.solve(dt=dt, t_final=t_final, adaptive=1.0e-4, filename=filename, group="no_drag")
+check = solver.solve(dt=dt, t_final=t_final, adaptive=True, filename=filename, group="no_drag")
 
 
 def values(result, name):
