@@ -6,8 +6,10 @@ from collections.abc import Callable
 from typing import Any
 from contextlib import nullcontext
 
+from fullflow.Solvers import clock as _clock
 from fullflow.Solvers.iteration_restore import IterationRestorer
 from fullflow.Engine.runtime import engine_enabled, run_evaluation
+from fullflow.Engine.shared_arrays import forget_verified
 
 from fullflow.Exceptions import FullFlowConfigurationError
 from .equations import _is_unassigned_state_error, _callable_name
@@ -29,6 +31,13 @@ class DerivedStateEvaluator:
     ) -> None:
         """Evaluate components until non-unknown states settle."""
         cache = cache or self._cache_getter()
+        # The model's own code runs here, and a branch only Python takes may change what a component
+        # holds: compiled code looks at every assumption again before its next use. Running the
+        # schedule again at an accepted point is not such a place; compiled code was at that point.
+        held = cache.__dict__
+        held.pop("_checked_compiled", None)
+        held.pop("_entries_checked", None)
+        forget_verified()
         if engine_enabled() and run_evaluation(cache, max_passes, tolerance):
             return
         # Components can write derived outputs, but the current nonlinear unknowns
@@ -56,11 +65,15 @@ class DerivedStateEvaluator:
                 pending: list[Callable[[], None]] = []
                 evaluated_count = 0
 
+                clock = _clock.ACTIVE
                 for evaluate_states in all_callables:
                     try:
                         if restorer is not None:
                             restorer.active = True
-                        evaluate_states()
+                        if clock is None:
+                            evaluate_states()
+                        else:
+                            _clock.run_component(clock, evaluate_states)
                     except Exception as error:
                         if _is_unassigned_state_error(error):
                             pending.append(evaluate_states)

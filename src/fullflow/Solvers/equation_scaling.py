@@ -7,7 +7,9 @@ based on the Jacobian with respect to magnitude-scaled iteration variables.
 from __future__ import annotations
 
 import numpy as np
-from scipy.optimize._numdiff import approx_derivative
+
+from fullflow.Engine.newton import median
+from fullflow.Engine.scipy_parts import differences
 
 
 class EquationScaling:
@@ -28,6 +30,13 @@ class EquationScaling:
     def transient(cls, cache, residual_count: int, scales=None):
         """Exclude already-normalized backward-Euler integration equations."""
         mask = np.ones(residual_count, dtype=bool)
+        if getattr(cache, "wide", None) is not None:
+            # A State that holds an array has a row for each of its numbers.
+            held = cache.transient_row_mask()
+            if len(held) > residual_count:
+                raise ValueError("Inconsistent transient residual layout.")
+            mask[:len(held)] = held
+            return cls(mask, scales)
         dynamic_rows = tuple(cache.transient_items)
         if len(dynamic_rows) > residual_count:
             raise ValueError("Inconsistent transient residual layout.")
@@ -44,7 +53,7 @@ class EquationScaling:
             row_size = np.max(np.abs(matrix), axis=1, initial=0.0)
             scales = np.ones(len(self.mask), dtype=float)
             valid = self.mask & np.isfinite(row_size) & (row_size >= 1.0e-10)
-            typical = float(np.median(row_size[valid])) if np.any(valid) else 1.0
+            typical = median(row_size[valid]) if np.any(valid) else 1.0
             largest = min(1.0e12, max(1.0e-10, typical * 1000.0))
             scales[valid] = np.clip(row_size[valid], 1.0e-10, largest)
             self.scales = scales
@@ -58,10 +67,11 @@ class EquationScaling:
         values = np.asarray(normalized, dtype=float)
         return values if self.scales is None else values * self.scales
 
-    def initialize(self, fun, x: np.ndarray, method: str, *, bounds=None):
+    def initialize(self, fun, x: np.ndarray, method: str, *, bounds=None, structure=None):
         """Build scales only if the fast solver did not already build them.
 
-        Return the first raw Jacobian so SciPy can reuse it at its initial point.
+        Return the first raw Jacobian so SciPy can reuse it at its initial point. With a
+        ``structure`` whose groups are known, it is made from them, with the same numbers.
         """
         if self.scales is not None:
             return None
@@ -72,6 +82,8 @@ class EquationScaling:
         kw = {}
         if bounds is not None:
             kw['bounds'] = bounds
-        raw_jac = np.atleast_2d(np.asarray(approx_derivative(fun, x, method=method, **kw), dtype=float))
+        raw_jac = structure.dense_by_groups(fun, x, method, bounds) if structure is not None else None
+        if raw_jac is None:
+            raw_jac = np.atleast_2d(np.asarray(differences.approx_derivative(fun, x, method=method, **kw), dtype=float))
         self.fit(raw_jac * np.maximum(np.abs(x), 1.0)[None, :])
         return raw_jac

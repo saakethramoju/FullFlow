@@ -151,3 +151,42 @@ def build_schedule(components, reads: dict[int, set], writes: dict[int, set], un
     if len(blocks) != len(groups):
         raise RuntimeError("Component schedule is incomplete.")
     return blocks, successors
+
+
+def one_pass_schedule(members):
+    """Calls, by member position, after which every stored slot holds its settled value.
+
+    ``members`` gives each member's {stored key: keys it depends on}. A call
+    settles each slot whose inputs from the group have settled. Returns None
+    when some value depends on itself.
+    """
+    writer = {}
+    for index, stores in enumerate(members):
+        for key in stores:
+            if key in writer:
+                return None
+            writer[key] = index
+    needs = [{key: set(depends) & writer.keys() for key, depends in stores.items()} for stores in members]
+    for stores in needs:
+        for key, depends in stores.items():
+            if key in depends:
+                return None
+    settled, schedule = set(), []
+    while len(settled) < len(writer):
+        best = None
+        for index, stores in enumerate(needs):
+            ready = {key for key, depends in stores.items() if key not in settled and depends <= settled}
+            if not ready:
+                continue
+            complete = all(key in settled or key in ready for key in stores)
+            score = (complete, len(ready))
+            if best is None or score > best[0]:
+                best = (score, index, ready)
+            if complete:
+                break
+        if best is None:
+            return None
+        _, index, ready = best
+        schedule.append(index)
+        settled |= ready
+    return tuple(schedule)

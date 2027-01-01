@@ -1,254 +1,200 @@
-# FullFlow Exports folder overview
+# Result Files
 
-The `Exports` folder contains the helpers that write and read FullFlow data files. FullFlow primarily uses HDF5 files because HDF5 can store many named arrays, tables, attributes, and groups in one file.
+FullFlow writes its results to HDF5 files. One HDF5 file holds many named arrays,
+in groups, as folders hold files. It can keep a whole run, many runs, or a table
+for a `Map`.
 
-There are two major uses of HDF5 in FullFlow:
+To look into a file and draw it, see [PLOTTING.md](../plotting/PLOTTING.md).
+Any other HDF5 reader, such as `h5py`, works too.
 
-```text
-1. Solver output files
-   Steady-state and transient results from a Network.
+## Save a Solve
 
-2. Generated map files
-   Tabulated property or performance maps used by Map.from_hdf5().
-```
-
-## Why HDF5
-
-FullFlow models can produce many outputs:
-
-```text
-component attributes
-tracked values
-time histories
-diagnostics
-map axes
-map outputs
-map status arrays
-metadata
-```
-
-A plain CSV file is not a good fit for this because CSV is one table. FullFlow HDF5 files are hierarchical. They can store a complete network result or a complete multidimensional map in one organized file.
-
-## HDF5.py
-
-`HDF5.py` contains the low-level export helpers used by the solvers and map generator.
-
-Important public helpers include:
-
-```text
-hdf5_path()
-    Normalize a filename and add .h5 when omitted.
-
-hdf5_filename()
-    Same idea, but returns a string.
-
-safe_group_name()
-    Convert a user object name into a safe HDF5 group or dataset name.
-
-run_group_path()
-    Build the standard HDF5 path for steady-state or transient solver runs.
-
-write_solution()
-    Write steady-state network results.
-
-write_transient_solution()
-    Write transient network history and final state.
-
-write_tables()
-    Write simple diagnostic tables.
-```
-
-Most users do not call these functions directly. They are called when a solver is run with `filename=...`:
+Give a solve a `filename`. FullFlow adds `.h5` when it is left out. The solve
+returns the same results with a file as without one.
 
 ```python
-SteadyState(network).solve(filename="my_result")
-Transient(network).solve(dt=0.01, t_final=1.0, filename="my_result")
+from fullflow import *
+
+network = Network("Pipe")
+tank_pressure = State(3.0e5)                    # Pa
+pipe = DarcyWeisbach(
+    "Pipe", network,
+    mass_flow=0.0,                              # kg/s: the water starts at rest
+    upstream_pressure=tank_pressure,
+    downstream_pressure=1.0e5,                  # Pa
+    length=5.0, hydraulic_diameter=0.0127, cross_sectional_area=1.27e-4,
+    density=1000.0, friction_factor=0.02,
+)
+network.track("Flow", pipe.mass_flow)
+
+transient = Transient(network)
+transient.solve(dt=0.01, t_final=2.0, filename="pipe")
 ```
 
-## Solver-output layout
-
-The standard steady-state layout is:
+The file `pipe.h5` holds this:
 
 ```text
-/<network_name>
-    attrs: kind="network", name="original network name"
-    /steady_state
-        /metadata
-        /components/<component>/<attribute>
-        /tracks/<tracked_name>
-        /table/<column>
-        /diagnostics/<column>
-```
-
-The standard transient layout is:
-
-```text
-/<network_name>
-    /transient
-        /metadata
+/Pipe                                     the network, by its name
+    /transient                            or /steady_state
         /time
         /components/<component>/<attribute>
-        /tracks/<tracked_name>
-        /table/<column>
-        /diagnostics/<column>
-        /final/components/<component>/<attribute>
-        /final/tracks/<tracked_name>
-        /final/table/<column>
+        /tracks/<track>
+        /sensors/<sensor>                 what each Sensor saw, and when
+        /events                           the limits of each Sensor that were met, and when
+        /final/...                        the components, tracks and sensors at the end of the run
+        /diagnostics                      how each step or solve went
+        /metadata/key, /metadata/value    the kind of solve, its history, and the solver's counts
 ```
 
-By default, FullFlow stores one result per Network and solver type. Use `group`
-to keep multiple simulations in the same file:
+Each value of each component is kept at every saved time, as an array with
+time first. A value that is an array, such as a `StateArray` of 40 cells, gives
+an array of shape `(times, 40)`. A State that holds more than 16 numbers, such
+as the positions or the profile along a rod, is kept only in `final`, at the
+end of the run, unless it is tracked: `network.track("Profile", rod.profile)`
+keeps it under `tracks` at every saved time. The `kept_at_the_end` attribute of
+the component's group names those left out. A name keeps the form HDF5 allows: a space or a
+slash becomes `_`, and the `name` attribute of the dataset holds it as it was
+written. Each component's group holds the run's `time` too; a value of the
+component called `time` is kept beside it as `time_(attribute)`.
+
+The `history` of a solve says how much is kept, in the file as in the result: see [TRANSIENT_SOLVER.md](../Solvers/TRANSIENT_SOLVER.md#results).
+
+With `"minimal"`, the run's group holds only the groups that `store` gives, with
+one dataset for each name. How the solve went (`success`, `stop_reason`,
+`final_time` and the counts of steps) is kept as attributes of the run's group.
+So thousands of runs fit in one file.
+
+## Many Runs in One File
+
+`group` keeps each run apart:
 
 ```python
-SteadyState(network).solve(filename="results", group="flight_01")
-Transient(network).solve(dt=0.01, t_final=1.0, filename="results", group="flight_01")
+for pressure in (2.0e5, 4.0e5):
+    tank_pressure.value = pressure
+    pipe.mass_flow.value = 0.0
+    transient.solve(dt=0.01, t_final=network.time.value + 2.0,
+                    filename="cases", group=f"tank_{pressure / 1e5:.0f}_bar")
 ```
 
-These results are stored at `/<network_name>/flight_01/steady_state` and
-`/<network_name>/flight_01/transient`. Nested names such as `campaign/flight_01`
-are supported. Names follow the same HDF5 normalization as Networks and tracks;
-`steady_state`, `transient`, and `linearization` are reserved as the first group
-segment. Omitting `group` preserves the default layout above.
+The runs are at `/Pipe/tank_2_bar/transient` and `/Pipe/tank_4_bar/transient`.
+A group may have parts, such as `"campaign_1/run_7"`. It may not begin with
+`steady_state`, `transient` or `linearization`.
 
-Repeating a solve replaces only that group and solver type. Other groups,
-Networks, solver types, and maps in the file are preserved.
+Saving a run again replaces only that group of that solver. Other groups, other
+networks and maps in the file stay as they are.
 
-For parallel simulations, each worker owns its Network and solver. Solve first,
-then use `transient.save(filename)` under a shared process lock to serialize only
-the file writes. The saved result retains the group passed to `solve()`; pass
-`group=...` to `save()` to select a different destination. See
-[`30monte_carlo.py`](../../../examples/transient/30monte_carlo.py).
+`transient.save(filename)` writes the last solve again, to another file or with
+`group=...` to another group. `network.save(filename)` writes the values the
+network holds now, without a solve, as a steady point. Save a run before you
+change or restore the network.
 
-Time derivatives are tracked and exported like any other State:
+Several processes can save to one file at the same time. Each write waits
+until no other process writes to the file. A write also waits up to 10 seconds
+for another program that has the file open, such as a plot of it.
+
+## Start from a Saved Run
+
+`network.load` fills the States of a network from a file, and returns how many
+it filled. Build the network as before, and load the end of a run:
 
 ```python
-network.track("acceleration", velocity.derivative)
+count = network.load("pipe.h5")
+print(count, "States loaded")
 ```
-
-Linearization results are stored under
-`/<network_name>/linearization/<solver_type>/`. Multiple operating points use
-its `points/<index>/` subgroup.
-
-Exports use HDF5 schema version 8. Solver results use the paths above.
-
-## HDF5 map files
-
-Plotting and map-generation utilities live in the independent `fullplot`
-package.
-
-FullFlow still contains the `Map` component. `Map.from_hdf5(...)` reads a
-simple rectangular-grid HDF5 map layout. FullPlot's `generate_map()` is one
-convenient way to create that layout, but it is not required. Users can create
-compatible map files with any HDF5 writer.
-
-## Map.from_hdf5()
-
-`Map.from_hdf5()` loads a map group with this generic layout:
 
 ```text
-/<map_group>
-    attrs:
-        axis_order = '["pressure", "temperature"]'   optional but recommended
-
-    /axes
-        /pressure
-        /temperature
-
-    /outputs
-        /density
-        /enthalpy
+10 States loaded
 ```
 
-Each axis dataset must be one-dimensional and strictly increasing. Every output
-dataset must be a rectangular array whose shape matches the axis lengths in the
-same order. For example, with `pressure.shape == (5,)` and
-`temperature.shape == (6,)`, every output should have shape `(5, 6)`.
+Then solve on. A transient takes up where the run ended: give it the time you
+want to reach. To start at another saved time, give `time`:
 
-Optional attributes such as `units`, `spacing`, `constants`, `metadata`, and
-`status` are useful for inspection and generated-map bookkeeping, but the core
-reader only needs the axes and outputs. A `spacing="log"` axis attribute tells
-FullFlow to interpolate in `log(axis_value)` while users still supply physical
-values.
+```python
+network.load("pipe.h5", time=0.5)
+transient.solve(dt=0.01, t_final=1.0)
+```
 
-A minimal compatible file can be written directly with `h5py`:
+A steady point that was saved is a good first guess for the next steady solve,
+and a start for a transient.
+
+- FullFlow matches components, balances and their values by name, and tracks by
+  their names. Each State is filled once, also those in a `StateArray`. A State
+  that is an expression is left alone, and so is one that the file does not hold.
+- A transient run also sets the clock. Choose a time that the run kept. Where a
+  value jumps, or a switch falls on a time that is kept, the run keeps two points at that
+  time, and the one after is loaded.
+- A full history can start at any saved time. A tracked history gives every value
+  at the end, and only the tracks before it. A minimal history gives what it
+  saved at the end, under the names of the tracks. A largest or smallest value is
+  not a starting value.
+- The end of a transient run also holds what its Sensors and Sequences had done:
+  which conditions a Sensor had crossed, which commands were on, the clock and
+  the `memory` of a sampled Sequence, and an abort that was due. A new network
+  that loads the end goes on as the one that saved it would: a valve that a
+  Sensor closed stays closed. From an earlier time, the next solve starts a new
+  run from the loaded values. So it does where the network has other Sensors or
+  Sequences, and a warning says so. A file of an older version loads as before.
+- The file holds the values of States. What a component keeps in its own
+  attributes, a `memory` that is an object of your own, and objects from other
+  packages are not in it. A number cannot give back a text State such as `"002"`.
+- Use the same `dt` to go on with a run. The numbers then agree within the
+  tolerance of the solver, not to the last digit.
+
+Where a file holds several runs, name the one you want:
+
+```python
+network.load(HDF5Target("cases.h5", "tank_4_bar/transient"))
+```
+
+Without a name, FullFlow takes `transient`, and else `steady_state`, of the
+network with the same name, or the only run in the file.
+
+## Linearizations
+
+`result.save(filename)` keeps a linearization at
+`/<network>/linearization/<solver>/`, with `points/<index>/` for several times.
+[LINEARIZATION.md](../Solvers/LINEARIZATION.md#files) says what it holds, and
+how to read it back.
+
+## Map Files
+
+A `Map` can read its table from an HDF5 file. FullFlow makes such files with
+`generate_map` and `Map.from_function`, and you can write one with any HDF5
+writer. A table is a group with this layout:
+
+```text
+/<map group>
+    attrs: axis_order = '["pressure", "temperature"]'     the order of the inputs
+    /axes/pressure                                         one dimension, increasing
+    /axes/temperature
+    /outputs/density                                       shape (pressure, temperature)
+    /outputs/enthalpy
+```
+
+Each axis is one-dimensional, and its values grow. Each output has one dimension
+for each axis, in the same order. An axis with the attribute `spacing="log"` is
+interpolated in the logarithm of its values. Other attributes, such as `units`,
+are kept for you and not read.
+
+A table of an ideal gas, written with `h5py`:
 
 ```python
 import json
+
 import h5py
 import numpy as np
 
 pressure = np.linspace(1.0e5, 5.0e5, 5)
 temperature = np.linspace(250.0, 500.0, 6)
-
-density = np.empty((len(pressure), len(temperature)))
-enthalpy = np.empty_like(density)
-
-for i, p in enumerate(pressure):
-    for j, t in enumerate(temperature):
-        density[i, j] = p / (287.0 * t)
-        enthalpy[i, j] = 1005.0 * t
+p, t = np.meshgrid(pressure, temperature, indexing="ij")
 
 with h5py.File("property_map.h5", "w") as file:
     group = file.create_group("ideal_gas")
     group.attrs["axis_order"] = json.dumps(["pressure", "temperature"])
-
-    axes = group.create_group("axes")
-    axes.create_dataset("pressure", data=pressure)
-    axes.create_dataset("temperature", data=temperature)
-
-    outputs = group.create_group("outputs")
-    outputs.create_dataset("density", data=density)
-    outputs.create_dataset("enthalpy", data=enthalpy)
+    group.create_dataset("axes/pressure", data=pressure)
+    group.create_dataset("axes/temperature", data=temperature)
+    group.create_dataset("outputs/density", data=p / (287.0 * t))
+    group.create_dataset("outputs/enthalpy", data=1005.0 * t)
 ```
 
-Then load it in FullFlow:
-
-```python
-GasMap = Map.from_hdf5(
-    "Gas Map",
-    network,
-    filename="property_map.h5",
-    group="ideal_gas",
-    inputs={
-        "pressure": pressure_state,
-        "temperature": temperature_state,
-    },
-)
-```
-
-## Numerical field histories
-
-When a Component exposes a fixed-shape numeric `State` or a `StateArray`
-group, both export to native HDF5 numeric datasets. No individual field cells
-need to be tracked or exported separately. The storage representation does not
-indicate whether the numbers came from calculated values or separate physical
-solver unknowns.
-
-In a full transient run, the dataset shape is `(n_time, *field_shape)`, so a
-40-cell mass distribution becomes `(n_time, 40)` and a three-component force
-at 40 stations becomes `(n_time, 40, 3)`. Fields are stored at these paths:
-
-```text
-/<network>/transient/time
-/<network>/transient/components/<component>/<attribute>
-/<network>/transient/tracks/<name>
-```
-
-Native field datasets carry `time_axis=0` and a `time_dataset` path to help
-FullPlot understand their orientation. Separate spatial-coordinate arrays and
-units should be supplied by the model; they are not invented by the exporter.
-Fields recorded with missing time records use NaN fill values when a common
-numeric shape is available. Irregular-shape and nonnumeric histories remain
-text/JSON with the `encoding=text_or_json` marker. The writer uses schema version 8.
-
-`history="full"` retains the accepted-step field histories. With
-`history="tracked"`, only registered track histories and final values are
-written. With `history="summary"`, only final values and available summary statistics are
-written, not a fabricated time series. Summary statistics for tracked array
-fields are stored as native datasets. Solution-table cells that correspond to
-array results contain references to native datasets instead of duplicating
-large arrays as JSON in the table.
-
-FullPlot can plot these time-first numeric arrays directly with `map()`,
-`plot()` and `surface()`. It can also read numeric array histories stored
-as JSON.
+[MAP.md](../System/Components/MAP.md) shows how a `Map` reads it.

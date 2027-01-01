@@ -48,7 +48,7 @@ bubbles and crashes, and the tanh limit on their orders holds the cycle at a
 finite size.
 """
 
-import fullplot as fplt
+import fullflow.plotting as fplt
 
 from fullflow import *
 

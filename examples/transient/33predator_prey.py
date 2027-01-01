@@ -47,7 +47,7 @@ Backward Euler slowly drains V in the classic run; halving dt roughly halves
 that drift.
 """
 
-import fullplot as fplt
+import fullflow.plotting as fplt
 
 from fullflow import *
 

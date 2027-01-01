@@ -11,6 +11,7 @@ import numpy as np
 
 from fullflow.Exceptions import DerivativeError, UnassignedStateError
 from fullflow.Engine.expressions import binary_expression, ValueReference
+from fullflow.Engine import shared_arrays
 
 
 __all__ = [
@@ -21,6 +22,14 @@ __all__ = [
     "is_assignable_state_like",
     "label_state_refs",
 ]
+
+# Names that a State of 5.0.1 had, and that only the solver uses now. Without this, a State
+# would look them up on its value, and say that a float has no such attribute.
+_HIDDEN = {
+    "add_label": "", "clear_previous": "", "code": "", "label": "", "labels": "", "store_previous": "",  # the old name
+    "numeric_value": ": read float(state.value)",  # the old name
+}
+
 
 @runtime_checkable
 class StateLike(Protocol):
@@ -36,7 +45,7 @@ class StateLike(Protocol):
     def is_assigned(self) -> bool: ...
 
     @property
-    def numeric_value(self) -> float: ...
+    def _numeric_value(self) -> float: ...
 
     @property
     def lower_bound(self) -> float: ...
@@ -76,7 +85,7 @@ def resolve_value(value: Any) -> Any:
 def resolve_numeric(value: Any) -> float:
     """Return a float from a State-like or plain numeric value."""
     if is_state_like(value):
-        return float(value.numeric_value)
+        return float(value._numeric_value)
     return float(value)
 
 
@@ -85,10 +94,16 @@ def is_assignable_state_like(value: Any) -> bool:
     if not is_state_like(value):
         return False
 
+    if type(value) is State:
+        value._let_go()
     try:
         return not bool(value.is_derived)
     except Exception:
         return True
+
+
+# Label of a State -> what to do where it is read before it has a value, as a Map says for its outputs.
+UNASSIGNED_HINTS: dict[str, str] = {}
 
 
 class StateValueOperations:
@@ -158,6 +173,9 @@ class State(StateValueOperations):
 
         if value is not None:
             self.value = value
+            if is_state_like(self._value):
+                # ``State(a + b)`` follows its expression until it is given a value of its own.
+                self._expr = ValueReference(self._value, loose=True)
 
     @classmethod
     def _derived(cls, expr: Callable[[], Any]) -> "State":
@@ -260,7 +278,7 @@ class State(StateValueOperations):
 
         return lower, upper
 
-    def add_label(self, label: str) -> "State":
+    def _add_label(self, label: str) -> "State":
         """Attach a non-unique diagnostic label to this State."""
         label = str(label)
 
@@ -270,17 +288,25 @@ class State(StateValueOperations):
         return self
 
     @property
-    def labels(self) -> tuple[str, ...]:
+    def _all_labels(self) -> tuple[str, ...]:
         """Non-unique diagnostic labels attached by components, balances, and tracking."""
         return tuple(self._labels)
 
     @property
-    def label(self) -> str:
+    def _label(self) -> str:
         """Primary diagnostic label, falling back to the internal identity code."""
         if self._labels:
             return self._labels[0]
 
         return self._code
+
+    def _hint(self) -> str:
+        """What to do about a read of this State before it has a value, where its maker says."""
+        for label in self._labels:
+            hint = UNASSIGNED_HINTS.get(label)
+            if hint is not None:
+                return f" {hint}"
+        return ""
 
     def _diagnostic_name(self) -> str:
         if not self._labels:
@@ -361,7 +387,7 @@ class State(StateValueOperations):
                 raise
 
         if self._value is None:
-            raise UnassignedStateError(f"State {self._diagnostic_name()} has no assigned value.")
+            raise UnassignedStateError(f"State {self._diagnostic_name()} has no assigned value.{self._hint()}")
 
         if self._array_shape is not None:
             self._validate_array(self._value)
@@ -370,7 +396,9 @@ class State(StateValueOperations):
     @value.setter
     def value(self, value: Any) -> None:
         if self._expr is not None:
-            raise AttributeError("Cannot assign to a derived State.")
+            self._let_go()
+            if self._expr is not None:
+                raise AttributeError("Cannot assign to a derived State.")
 
         if isinstance(value, np.ndarray):
             if self._requires_numeric_value():
@@ -396,10 +424,13 @@ class State(StateValueOperations):
         if observer is not None and observer.active:
             observer.record(self)
 
+    def _let_go(self) -> None:
+        """Follow no longer what the State was made from: whoever calls gives it a value of its own."""
+        if type(self._expr) is ValueReference and self._expr.loose:
+            self._expr = None
+
     def set(self, value: Any) -> "State":
-        """Assign a value and return this State for fluent setup."""
-        self.value = value
-        return self
+        raise AttributeError("state.set(value) is state.value = value now.")
 
     def derive_from(self, source: Any) -> "State":
         """Make this State derive its value from another State-like object or callable."""
@@ -432,14 +463,32 @@ class State(StateValueOperations):
 
     @property
     def previous(self) -> Any:
-        """Value from the most recently accepted transient step."""
+        """Value from the most recently accepted transient step; the State's own value before the first one."""
         if self._previous is None:
-            raise ValueError(
-                f"State {self._diagnostic_name()} has no previous. "
-                "Transient history has not been initialized."
-            )
+            return self._before_history()
 
         return self._previous
+
+    def _before_history(self) -> Any:
+        """What ``previous`` is while no step was accepted yet: the value the run starts from."""
+        if self._expr is None:
+            if self._value is not None:
+                return self._value
+        else:
+            from fullflow.Engine import trace
+
+            # Read past what is followed: a value of the step before is no input of this evaluation.
+            trace._stack.append(trace._Frame())
+            try:
+                return self.value
+            except UnassignedStateError:
+                pass
+            finally:
+                trace._stack.pop()
+        raise ValueError(
+            f"State {self._diagnostic_name()} has no previous. "
+            "Transient history has not been initialized."
+        )
 
     @property
     def second_previous(self) -> Any:
@@ -452,23 +501,27 @@ class State(StateValueOperations):
 
         return self._second_previous
 
-    def store_previous(self) -> None:
+    def _store_previous(self) -> None:
         """Store the current value as transient history."""
         if self.is_assigned:
             self._second_previous = self._previous
             value = self.value
-            self._previous = value.copy() if isinstance(value, np.ndarray) else value
+            self._previous = shared_arrays.history_copy(value, np.ndarray.copy) if isinstance(value, np.ndarray) else value
 
-    def clear_previous(self) -> None:
+    def _clear_previous(self) -> None:
         """Clear stored transient history."""
         self._previous = None
         self._second_previous = None
 
     @property
-    def numeric_value(self) -> float:
+    def _numeric_value(self) -> float:
         value = self.value
         if isinstance(value, np.ndarray) and value.ndim > 0:
-            raise TypeError("Array-valued State cannot be a scalar solver unknown; use StateArray of scalar States.")
+            raise TypeError(
+                f"State {self._diagnostic_name()} holds an array of shape {value.shape}, and one number is needed here. "
+                "clip, maximum, sqrt and the other functions of a State take one number. For an array, let a State "
+                "follow the NumPy function: limited <<= lambda: np.clip(state.value, 0.0, 1.0). "
+                "What a solver finds is one number too: use a StateArray for several.")
         if (type(value) is float and self._lower_bound == -math.inf
                 and self._upper_bound == math.inf and not self._keep_feasible):
             return value
@@ -477,20 +530,16 @@ class State(StateValueOperations):
         return numeric
 
     @property
-    def code(self) -> str:
-        return self._code
-
-    @property
     def is_numeric(self) -> bool:
         try:
-            self.numeric_value
+            self._numeric_value
             return True
         except Exception:
             return False
 
     @property
     def is_derived(self) -> bool:
-        return self._expr is not None
+        return self._expr is not None and not (type(self._expr) is ValueReference and self._expr.loose)
 
     @property
     def is_assigned(self) -> bool:
@@ -517,7 +566,7 @@ class State(StateValueOperations):
         return self._keep_feasible
 
     def is_within_bounds(self, value: Any = None) -> bool:
-        numeric_value = self.numeric_value if value is None else self._as_numeric(value)
+        numeric_value = self._numeric_value if value is None else self._as_numeric(value)
         return self._lower_bound <= numeric_value <= self._upper_bound
 
     def set_bounds(
@@ -554,7 +603,7 @@ class State(StateValueOperations):
         return str(self._value)
 
     def __float__(self) -> float:
-        return self.numeric_value
+        return self._numeric_value
 
     def __index__(self) -> int:
         return int(self.value)
@@ -571,6 +620,9 @@ class State(StateValueOperations):
     def __getattr__(self, name: str) -> Any:
         if name.startswith("_"):
             raise AttributeError(name)
+        if name in _HIDDEN:
+            raise AttributeError(f"State.{name} is for FullFlow itself since 6.0.0{_HIDDEN[name]}. See \"What only "
+                                 "the solver calls is out of sight\" in the CHANGELOG.")
 
         try:
             value = self.value
@@ -588,13 +640,13 @@ class State(StateValueOperations):
         return np.asarray(self.value, dtype=dtype)
 
     def __format__(self, format_spec: str) -> str:
-        return format(self.numeric_value, format_spec)
+        return format(self._numeric_value, format_spec)
 
     def __str__(self) -> str:
         value = self._value_string_for_display()
         if self.has_bounds:
-            return f"State(label={self.label!r}, code={self._code}, value={value}, bounds={self.bounds})"
-        return f"State(label={self.label!r}, code={self._code}, value={value})"
+            return f"State(label={self._label!r}, code={self._code}, value={value}, bounds={self.bounds})"
+        return f"State(label={self._label!r}, code={self._code}, value={value})"
 
     def __repr__(self) -> str:
         return str(self)
@@ -698,7 +750,7 @@ class State(StateValueOperations):
         return State._derived(lambda: abs(self._math_value()))
 
     def _compare(self, other: Any, op: Callable[[float, float], bool]) -> bool:
-        return op(self.numeric_value, resolve_numeric(other))
+        return op(self._numeric_value, resolve_numeric(other))
 
     def __lt__(self, other: Any) -> bool:
         return self._compare(other, lambda a, b: a < b)
@@ -713,7 +765,7 @@ class State(StateValueOperations):
         return self._compare(other, lambda a, b: a >= b)
 
     def _unary(self, func: Callable[[float], float]) -> "State":
-        return State._derived(lambda: func(self.numeric_value))
+        return State._derived(lambda: func(self._numeric_value))
 
     def sqrt(self) -> "State": return self._unary(math.sqrt)
 
@@ -767,13 +819,13 @@ class State(StateValueOperations):
     def maximum(a: Any, b: Any) -> "State":
         a = State._coerce(a)
         b = State._coerce(b)
-        return State._derived(lambda: max(a.numeric_value, b.numeric_value))
+        return State._derived(lambda: max(a._numeric_value, b._numeric_value))
 
     @staticmethod
     def minimum(a: Any, b: Any) -> "State":
         a = State._coerce(a)
         b = State._coerce(b)
-        return State._derived(lambda: min(a.numeric_value, b.numeric_value))
+        return State._derived(lambda: min(a._numeric_value, b._numeric_value))
 
     def clip(self, lower: Any = None, upper: Any = None) -> "State":
         result = self
@@ -785,8 +837,8 @@ class State(StateValueOperations):
 
     def modf(self) -> tuple["State", "State"]:
         return (
-            State._derived(lambda: math.modf(self.numeric_value)[0]),
-            State._derived(lambda: math.modf(self.numeric_value)[1]),
+            State._derived(lambda: math.modf(self._numeric_value)[0]),
+            State._derived(lambda: math.modf(self._numeric_value)[1]),
         )
 
     def fmod(self, other: Any) -> "State":
@@ -818,7 +870,7 @@ def label_state_refs(value: Any, label: str, seen: set[int] | None = None) -> No
         return
 
     if isinstance(value, State):
-        value.add_label(label)
+        value._add_label(label)
 
         try:
             inner_value = value.value

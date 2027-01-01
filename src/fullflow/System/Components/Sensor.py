@@ -64,7 +64,7 @@ class SensorEvent:
 
 @dataclass(slots=True)
 class SensorCondition:
-    """One FullPlot line trace attached to a ``Sensor`` for event checks."""
+    """One line trace attached to a ``Sensor`` for event checks."""
 
     trace: Trace
     role: str
@@ -108,7 +108,7 @@ class Sensor(Component):
 
         self.setup()
 
-        # FullPlot traces remain external objects rather than solver states.
+        # Traces remain external objects rather than solver states.
         self.data = data
         self.conditions = tuple(condition_list)
         self.trigger_all = tuple(trigger_all_list)
@@ -136,7 +136,7 @@ class Sensor(Component):
     def _validate_trace_object(sensor_name: str, trace: Any, *, purpose: str) -> None:
         if not isinstance(trace, _TraceType):
             raise SolverSetupError(
-                f"Sensor {sensor_name!r} {purpose} must be a fullplot.Trace object. "
+                f"Sensor {sensor_name!r} {purpose} must be a Trace made with fullflow.plotting. "
                 f"Got {type(trace).__name__}."
             )
 
@@ -166,8 +166,8 @@ class Sensor(Component):
                 traces = list(conditions)
             except TypeError as exc:
                 raise SolverSetupError(
-                    f"Sensor {sensor_name!r} conditions must be a fullplot.Trace object "
-                    "or a list/tuple of fullplot.Trace objects."
+                    f"Sensor {sensor_name!r} conditions must be a Trace made with fullflow.plotting, "
+                    "or a list/tuple of Traces."
                 ) from exc
 
         normalized: list[SensorCondition] = []
@@ -215,8 +215,8 @@ class Sensor(Component):
                 traces = list(trigger_all)
             except TypeError as exc:
                 raise SolverSetupError(
-                    f"Sensor {sensor_name!r} trigger_all must be a fullplot.Trace object "
-                    "or a list/tuple of fullplot.Trace objects."
+                    f"Sensor {sensor_name!r} trigger_all must be a Trace made with fullflow.plotting, "
+                    "or a list/tuple of Traces."
                 ) from exc
 
         normalized: list[Trace] = []
@@ -297,22 +297,18 @@ class Sensor(Component):
         return bool(self._resolved(self.extend, default=True))
 
     @property
-    def has_data(self) -> bool:
+    def _has_data(self) -> bool:
         return self.data is not None
 
     @property
-    def has_variable(self) -> bool:
+    def _has_variable(self) -> bool:
         return is_assignable_state_like(self.variable) and self.variable.is_assigned
 
     @property
-    def is_anchor(self) -> bool:
-        return self.has_data and self.has_variable
+    def _is_anchor(self) -> bool:
+        return self._has_data and self._has_variable
 
-    @property
-    def has_conditions(self) -> bool:
-        return bool(self.conditions)
-
-    def condition(self, name: str) -> SensorCondition | None:
+    def _condition(self, name: str) -> SensorCondition | None:
         """Return a named condition attached to this Sensor, if present."""
         name = str(name)
         for condition in self.conditions:
@@ -320,9 +316,9 @@ class Sensor(Component):
                 return condition
         return None
 
-    def has_condition(self, name: str) -> bool:
+    def _has_condition(self, name: str) -> bool:
         """Return True when this Sensor owns a condition with this name."""
-        return self.condition(name) is not None
+        return self._condition(name) is not None
 
     @staticmethod
     def _finite_number(value: Any) -> float:
@@ -336,7 +332,7 @@ class Sensor(Component):
     def _trace_arrays_for(trace: Trace, sensor_name: str, purpose: str) -> tuple[np.ndarray, np.ndarray]:
         if not isinstance(trace, _TraceType):
             raise SolverSetupError(
-                f"Sensor {sensor_name!r} {purpose} must be a fullplot.Trace object. "
+                f"Sensor {sensor_name!r} {purpose} must be a Trace made with fullflow.plotting. "
                 f"Got {type(trace).__name__}."
             )
 
@@ -345,30 +341,30 @@ class Sensor(Component):
 
         if x_array.ndim != 1 or y_array.ndim != 1:
             raise SolverSetupError(
-                f"Sensor {sensor_name!r} FullPlot Trace {getattr(trace, 'name', '<unnamed>')!r} "
+                f"Sensor {sensor_name!r} Trace {getattr(trace, 'name', '<unnamed>')!r} "
                 "x and y arrays must be one-dimensional."
             )
 
         if x_array.shape != y_array.shape:
             raise SolverSetupError(
-                f"Sensor {sensor_name!r} FullPlot Trace {getattr(trace, 'name', '<unnamed>')!r} "
+                f"Sensor {sensor_name!r} Trace {getattr(trace, 'name', '<unnamed>')!r} "
                 f"x and y arrays must have the same length. Got {len(x_array)} and {len(y_array)}."
             )
 
         if len(x_array) == 0:
             raise SolverSetupError(
-                f"Sensor {sensor_name!r} FullPlot Trace {getattr(trace, 'name', '<unnamed>')!r} is empty."
+                f"Sensor {sensor_name!r} Trace {getattr(trace, 'name', '<unnamed>')!r} is empty."
             )
 
         if not np.all(np.isfinite(x_array)):
             raise SolverSetupError(
-                f"Sensor {sensor_name!r} FullPlot Trace {getattr(trace, 'name', '<unnamed>')!r} "
+                f"Sensor {sensor_name!r} Trace {getattr(trace, 'name', '<unnamed>')!r} "
                 "time values must be finite."
             )
 
         if len(x_array) > 1 and np.any(np.diff(x_array) <= 0.0):
             raise SolverSetupError(
-                f"Sensor {sensor_name!r} FullPlot Trace {getattr(trace, 'name', '<unnamed>')!r} "
+                f"Sensor {sensor_name!r} Trace {getattr(trace, 'name', '<unnamed>')!r} "
                 "time values must be strictly increasing."
             )
 
@@ -380,7 +376,7 @@ class Sensor(Component):
         return self._trace_arrays_for(self.data, self.name, "data")
 
     def _sample_trace_previous(self, time_value: float) -> float:
-        """Sample the FullPlot data Trace using the previous data point."""
+        """Sample the data Trace using the previous data point."""
         if self.data is None or not math.isfinite(time_value):
             return math.nan
 
@@ -411,19 +407,19 @@ class Sensor(Component):
                 return math.nan
             return self._finite_number(y[index])
 
-    def target_value(self, time_value: float | None = None) -> float:
+    def _target_value(self, time_value: float | None = None) -> float:
         """Return the time-sampled target value used by this instrumentation object."""
         if time_value is None:
             time_value = float(self.network.time.value)
         return self._sample_trace_previous(float(time_value))
 
     def _variable_numeric_value(self) -> float:
-        if not self.has_variable:
+        if not self._has_variable:
             return math.nan
-        return self._finite_number(self.variable.numeric_value)
+        return self._finite_number(self.variable._numeric_value)
 
     def _hold_variable_value(self) -> float:
-        if not self.has_variable:
+        if not self._has_variable:
             return math.nan
 
         try:
@@ -432,25 +428,25 @@ class Sensor(Component):
             return self._variable_numeric_value()
 
     def _update_outputs(self, *, stop_on_missing: bool = False) -> float:
-        target = self.target_value()
+        target = self._target_value()
         has_target = math.isfinite(target)
-        has_data = self.has_data
-        has_variable = self.has_variable
+        _has_data = self._has_data
+        _has_variable = self._has_variable
 
-        self.data_value.value = target if has_data else math.nan
+        self.data_value.value = target if _has_data else math.nan
         self.variable_value.value = self._variable_numeric_value()
-        self.active.value = bool(has_target and has_variable and has_data)
+        self.active.value = bool(has_target and _has_variable and _has_data)
 
-        if has_data and not has_target:
+        if _has_data and not has_target:
             self.error.value = math.nan
             if stop_on_missing and not self._extend_enabled:
                 raise SensorDataStop(
-                    f"Sensor {self.name!r} has no finite FullPlot Trace value at "
+                    f"Sensor {self.name!r} has no finite Trace value at "
                     f"time {float(self.network.time.value):.9g}."
                 )
             return math.nan
 
-        if has_data and has_target:
+        if _has_data and has_target:
             self.error.value = self._finite_number(self.reading.value - target)
         else:
             self.error.value = math.nan
@@ -465,7 +461,7 @@ class Sensor(Component):
     @property
     def balances(self) -> list[tuple[State, Any]]:
         """Return algebraic equations contributed by this component."""
-        if not self.is_anchor:
+        if not self._is_anchor:
             return []
         return [(self.variable, self.residual)]
 
@@ -480,7 +476,7 @@ class Sensor(Component):
         hold_value = self._hold_variable_value()
         if not math.isfinite(hold_value):
             return 0.0
-        return float(self.variable.numeric_value) - hold_value
+        return float(self.variable._numeric_value) - hold_value
 
     @staticmethod
     def _crossing_direction(previous_error: float, current_error: float, tolerance: float) -> str:
@@ -502,7 +498,7 @@ class Sensor(Component):
             return False
         return previous_error * current_error < 0.0
 
-    def reset_condition_history(self, time_value: float | None = None) -> None:
+    def _reset_condition_history(self, time_value: float | None = None) -> None:
         """Initialize condition crossing memory without creating events."""
         if time_value is None:
             time_value = float(self.network.time.value)
@@ -515,7 +511,7 @@ class Sensor(Component):
             condition.was_active = False
             condition.triggered = False
 
-    def check_conditions(self, time_value: float | None = None) -> list[SensorEvent]:
+    def _check_conditions(self, time_value: float | None = None) -> list[SensorEvent]:
         """Return condition-crossing events at the current accepted timestep."""
         if time_value is None:
             time_value = float(self.network.time.value)

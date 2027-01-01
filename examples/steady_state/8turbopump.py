@@ -120,7 +120,7 @@ import numpy as np
 from scipy.constants import *
 
 from fullflow import *
-from fullplot import Axis, generate_map
+from fullflow.plotting import Axis, generate_map
 from thermoprop import *
 
 
@@ -553,7 +553,7 @@ OxRichTurbine = GasTurbine(
     flow_parameter=TurbineMap.flow_parameter,
     upstream_total_pressure=TurbineUpstreamTotalPressure,
     upstream_total_temperature=TurbineUpstreamTotalTemperature,
-    downstream_pressure=TurbineDownstreamPressure,
+    discharge_pressure=TurbineDownstreamPressure,
     gas_constant=Preburner.gas_constant,
     specific_heat_ratio=Preburner.gamma,
     upstream_total_enthalpy=Preburner.enthalpy,

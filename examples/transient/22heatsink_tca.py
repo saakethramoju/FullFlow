@@ -91,10 +91,8 @@ TP map:
 Map generation note
 -------------------
 
-Generating the equilibrium maps can take time. This example includes optional
-multiprocessing using ProcessPoolExecutor. Multiprocessing can use several CPU
-cores, so it may require noticeable computing power while the maps are being
-generated.
+Generating the equilibrium maps can take time. generate_map works out several
+points at the same time, each in a process of its own.
 
 For normal runs, leave:
 
@@ -104,20 +102,19 @@ To regenerate the maps, set:
 
     make_map = True
 
-The if __name__ == "__main__" guard is required for multiprocessing to work
-reliably on Windows and macOS, and it is also safe on Linux.
+The if __name__ == "__main__" guard is needed for that: each process runs this
+file again to get at its functions.
 """
 
 
 from pathlib import Path
 
-from concurrent.futures import ProcessPoolExecutor
 import os
 import numpy as np
 from scipy.constants import *
 
 from fullflow import *
-from fullplot import Axis, generate_map
+from fullflow.plotting import Axis, generate_map
 from thermoprop import *
 
 
@@ -141,93 +138,8 @@ map_filename = "maps/22heatsink_tca"
 # Set this to True only when the maps need to be regenerated.
 make_map = False
 
-# Multiprocessing options used only during map generation.
-use_multiprocessing = True
+# Map points that are worked out at the same time, each in a process of its own.
 map_workers = min(4, os.cpu_count() or 1)
-map_chunksize = 25
-
-
-# ---------------------------------------------------------------------------
-# Multiprocessing map helper
-# ---------------------------------------------------------------------------
-
-def _evaluate_map_job(job):
-    """
-    Evaluate one thermochemistry map point in a worker process.
-
-    The worker receives the map function, the axis values, any constant inputs,
-    and the multi-dimensional index for the point it should evaluate.
-
-    It returns a key and the computed property dictionary. The main process
-    stores those values and writes the HDF5 map.
-    """
-
-    evaluate, axis_names, axis_values, constants, input_names, index = job
-
-    inputs = dict(constants)
-
-    for name, values, i in zip(axis_names, axis_values, index):
-        inputs[name] = float(values[i])
-
-    key = tuple(inputs[name] for name in input_names)
-
-    return key, evaluate(**inputs)
-
-
-def generate_map_mp(
-    filename,
-    group,
-    axes,
-    evaluate,
-    constants=None,
-    workers=4,
-    chunksize=25,
-    **kwargs,
-):
-    """
-    Generate a FullFlow map using multiprocessing.
-
-    The expensive thermochemistry evaluations are done in worker processes.
-    The HDF5 file is written only in the main process. This avoids multiple
-    processes writing to the same HDF5 file at the same time.
-    """
-
-    constants = {} if constants is None else dict(constants)
-
-    axis_names = [axis.name for axis in axes]
-    axis_values = [axis.values for axis in axes]
-    input_names = tuple(list(constants.keys()) + axis_names)
-
-    shape = tuple(len(values) for values in axis_values)
-
-    jobs = [
-        (evaluate, axis_names, axis_values, constants, input_names, index)
-        for index in np.ndindex(shape)
-    ]
-
-    print(f"{group}: evaluating {len(jobs)} map points with {workers} workers...")
-
-    precomputed = {}
-
-    with ProcessPoolExecutor(max_workers=workers) as pool:
-        for counter, (key, values) in enumerate(pool.map(_evaluate_map_job, jobs, chunksize=chunksize), start=1):
-            precomputed[key] = values
-
-            if counter % 100 == 0 or counter == len(jobs):
-                print(f"{group}: completed {counter} / {len(jobs)}")
-
-    def precomputed_map(**inputs):
-        key = tuple(inputs[name] for name in input_names)
-        return precomputed[key]
-
-    return generate_map(
-        filename=filename,
-        group=group,
-        axes=axes,
-        evaluate=precomputed_map,
-        constants=constants,
-        **kwargs,
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -371,22 +283,12 @@ if __name__ == "__main__":
     # -----------------------------------------------------------------------
 
     if make_map:
-        if use_multiprocessing:
-            map_generator = generate_map_mp
-            map_options = {
-                "workers": map_workers,
-                "chunksize": map_chunksize,
-            }
-        else:
-            map_generator = generate_map
-            map_options = {}
-
         # TP map used for heat-transfer film-property lookups.
         #
         # This map must cover the chamber, throat, and exit pressures, and it
         # must cover the gas/wall mean temperatures that occur while the wall
         # heats up.
-        map_generator(
+        generate_map(
             filename=map_filename,
             group="products_tp",
             axes=[
@@ -415,14 +317,14 @@ if __name__ == "__main__":
             evaluate=rp1_lox_tp_map,
             overwrite=True,
             raise_errors=True,
-            **map_options,
+            workers=map_workers,
         )
 
         # SP map used for the nozzle expansion.
         #
         # The entropy axis is centered around the chamber entropy. The throat
         # and exit lookups use this entropy to represent an isentropic nozzle.
-        map_generator(
+        generate_map(
             filename=map_filename,
             group="products_sp",
             axes=[
@@ -454,7 +356,7 @@ if __name__ == "__main__":
             evaluate=rp1_lox_sp_map,
             overwrite=True,
             raise_errors=True,
-            **map_options,
+            workers=map_workers,
         )
 
 
@@ -856,7 +758,7 @@ if __name__ == "__main__":
             Heatsink,
             mass_flow=Conv.mass_flow,
             hydraulic_diameter=inner_diameter,
-            chamber_specific_heat_cp=Chamber.specific_heat_cp,
+            chamber_specific_heat=Chamber.specific_heat_cp,
             chamber_prandtl_number=Chamber.prandtl,
             chamber_dynamic_viscosity=Chamber.dynamic_viscosity,
             local_freestream_density=gas_density,
@@ -905,7 +807,7 @@ if __name__ == "__main__":
             temperature=air_film_temperature,
         )
 
-        AirNaturalConvection = NaturalConvection(
+        AirNaturalConvection = VerticalPlateConvection(
             f"{station_name} Outer Wall Air Natural Convection",
             Heatsink,
             wall_temperature=WallNode3.temperature,

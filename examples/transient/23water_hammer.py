@@ -103,7 +103,7 @@ time step, wave speed modeling, and the component equations being used.
 
 from fullflow import *
 from thermoprop import *
-import fullplot as fplt
+import fullflow.plotting as fplt
 
 import numpy as np
 from scipy.constants import *
@@ -487,7 +487,7 @@ Transient(WaterHammer).solve(
 
 
 # -----------------------------------------------------------------------------
-# Plot with FullPlot
+# Plot
 # -----------------------------------------------------------------------------
 
 result = fplt.open(filename).at(

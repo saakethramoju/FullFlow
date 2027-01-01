@@ -13,6 +13,7 @@ from rich.table import Table
 from rich.text import Text
 
 from fullflow.Exports.HDF5 import HDF5Target, run_group_path, safe_group_name, write_tables
+from fullflow.Solvers import clock as _clock
 
 
 def _plain(value: Any) -> Text:
@@ -81,10 +82,11 @@ class SolverStatistics:
                 ]
             )
 
-        variable_labels = self._variable_labels(cache)
+        every_label = cache.labels_of(cache.iteration_variables)
+        variable_labels = ["\n".join(labels) for labels in every_label]
         for i, state in enumerate(cache.iteration_variables):
             label = variable_labels[i] if i < len(variable_labels) else f"x[{i}]"
-            labels = cache.find_variable_labels(state)
+            labels = every_label[i]
             lower_bound = self._safe_float(getattr(state, "lower_bound", math.nan))
             upper_bound = self._safe_float(getattr(state, "upper_bound", math.nan))
             self.variable_metadata.append(
@@ -165,12 +167,7 @@ class SolverStatistics:
     @staticmethod
     def _variable_labels(cache) -> list[str]:
         """Return labels for solver iteration variables."""
-        labels: list[str] = []
-
-        for variable in cache.iteration_variables:
-            labels.append("\n".join(cache.find_variable_labels(variable)))
-
-        return labels
+        return ["\n".join(labels) for labels in cache.labels_of(cache.iteration_variables)]
 
     @staticmethod
     def _residual_labels(cache, residual_count: int) -> list[str]:
@@ -641,6 +638,7 @@ class SolverStatistics:
             for row in wide.values()
         ]
 
+    @_clock.timed(_clock.SAVING)
     def export(self, filename: str | HDF5Target | None) -> None:
         """Export collected solver statistics to HDF5."""
         if not self.enabled or filename is None:

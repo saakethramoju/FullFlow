@@ -31,7 +31,7 @@ from pathlib import Path
 import h5py
 
 from fullflow import *
-import fullplot as fplt
+import fullflow.plotting as fplt
 
 
 # -----------------------------------------------------------------------------

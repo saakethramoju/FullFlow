@@ -15,7 +15,14 @@ class Colebrook(Component):
     """Darcy friction factor for developed flow in rough internal passages.
 
     Use Colebrook in turbulent flow when relative roughness matters. Below the
-    configured transition Reynolds number, the component uses a laminar relation."""
+    configured transition Reynolds number, the component uses a laminar relation, and
+    the friction factor jumps there: at 2,300 in a smooth round pipe from 0.028 to 0.047.
+
+    ``poiseuille_number`` is the laminar ``f Re`` in Fanning's form, 16 for a round pipe,
+    as ``RectanglePoiseuille`` and the others give it: the laminar Darcy factor is
+    ``4 * poiseuille_number / Re``. In turbulent flow the Colebrook equation takes the
+    laminar-equivalent diameter ``16 * hydraulic_diameter / poiseuille_number``, for the
+    roughness too, and ``reynolds_number`` is then that of this diameter."""
 
     def __init__(
         self,
@@ -39,11 +46,14 @@ class Colebrook(Component):
         A = self.cross_sectional_area.value
         Dh = self.hydraulic_diameter.value
         Po = self.poiseuille_number.value
-        e = self.roughness.value
+        # A wall that a trial point makes smoother than smooth is smooth.
+        e = max(self.roughness.value, 0.0)
 
-        Re_Dh = mdot * Dh / (mu * A)
+        # A passage that a trial point closes passes nothing, nor does a fluid there without viscosity.
+        passes = Dh > 0.0 and mu > 0.0 and mu * A > 0.0
+        Re_Dh = mdot * Dh / (mu * A) if passes else 0.0
         Deff = 16.0 * Dh / Po
-        Re_eff = mdot * Deff / (mu * A)
+        Re_eff = mdot * Deff / (mu * A) if passes else 0.0
 
         Re_Dh = max(Re_Dh, 1e-12)
         Re_eff = max(Re_eff, 1e-12)
@@ -57,11 +67,12 @@ class Colebrook(Component):
             f = 4*Po/Re_Dh
         else:
             self.reynolds_number.value = Re_eff
-            f = self._colebrook_explicit(Re_eff, e, Deff)
+            f = self.colebrook_explicit(Re_eff, e, Deff)
 
         self.friction_factor.value = f
 
-    def _colebrook_explicit(self, Re, roughness, hydraulic_diameter):
+    def colebrook_explicit(self, Re, roughness, hydraulic_diameter):
+        """The Colebrook equation, solved exactly with the Wright omega function."""
         a = 2.51 / Re
         b = roughness / (3.7 * hydraulic_diameter)
         c = 0.5 * math.log(10.0)
@@ -78,7 +89,11 @@ class Churchill(Component):
     """Continuous Darcy friction factor from laminar through turbulent flow.
 
     Use it when a simulation crosses the transition regime and a smooth correlation
-    is more useful numerically than switching abruptly between separate formulas."""
+    is more useful numerically than switching abruptly between separate formulas.
+    ``poiseuille_number`` is the laminar ``f Re`` in Fanning's form, 16 for a round pipe:
+    the Reynolds number and the roughness are those of the laminar-equivalent diameter
+    ``16 * hydraulic_diameter / poiseuille_number``, with which the laminar Darcy factor
+    is ``4 * poiseuille_number / Re`` of the hydraulic diameter."""
 
     def __init__(
         self,
@@ -98,15 +113,19 @@ class Churchill(Component):
 
     def evaluate_states(self):
         self.Deff = 16 * self.hydraulic_diameter.value / self.poiseuille_number.value
+        mu = self.dynamic_viscosity.value
+        # A passage that a trial point closes passes nothing, nor does a fluid there without viscosity.
+        passes = self.Deff > 0.0 and mu > 0.0 and mu * self.cross_sectional_area.value > 0.0
         self.reynolds_number.value = (
             abs(self.mass_flow.value)
             * self.Deff
-            / (self.dynamic_viscosity.value * self.cross_sectional_area.value)
-        )
+            / (mu * self.cross_sectional_area.value)
+        ) if passes else 0.0
 
         self.reynolds_number.value = max(self.reynolds_number.value, 1e-12)
         Re = self.reynolds_number.value
-        relative_roughness = self.roughness.value / self.Deff
+        # A wall that a trial point makes smoother than smooth is smooth.
+        relative_roughness = max(self.roughness.value, 0.0) / self.Deff if passes else 0.0
 
         A = (2.457 * math.log(1.0 / ((7.0 / Re) ** 0.9 + 0.27 * relative_roughness))) ** 16
         B = (37530.0 / Re) ** 16
@@ -126,7 +145,11 @@ class PetukhovFriction(Component):
     """Darcy friction factor for smooth, developed internal flow.
 
     Use it for turbulent smooth-wall tubes, particularly alongside the Petukhov or
-    Gnielinski heat-transfer correlations; use Colebrook when roughness matters."""
+    Gnielinski heat-transfer correlations; use Colebrook when roughness matters. It is
+    ``(0.790 ln(Re) - 1.64)**-2`` above ``reynolds_number_threshold``, and below it the
+    laminar ``4 * poiseuille_number / Re``, where ``poiseuille_number`` is the laminar
+    ``f Re`` in Fanning's form, 16 for a round pipe. The factor jumps at the threshold:
+    at 2,300 from 0.028 to 0.050."""
 
     def __init__(
         self,
@@ -150,7 +173,8 @@ class PetukhovFriction(Component):
         Dh = self.hydraulic_diameter.value
         Po = self.poiseuille_number.value
 
-        Re = mdot * Dh / (mu * A)
+        # A passage that a trial point closes passes nothing, nor does a fluid there without viscosity.
+        Re = mdot * Dh / (mu * A) if Dh > 0.0 and mu > 0.0 and mu * A > 0.0 else 0.0
         Re = max(Re, 1e-12)
 
         self.reynolds_number.value = Re

@@ -4,16 +4,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Callable
-import warnings
 
 import numpy as np
-from scipy import linalg, sparse
-from scipy.sparse.linalg import MatrixRankWarning, splu
-from scipy.optimize import OptimizeResult
 
+from fullflow.Engine.newton import NewtonFailure, median, sparse_lu
+from fullflow.Engine.scipy_parts import Solution, linalg, lu_factor, lu_solve, sparse, sparse_linalg
 from fullflow.Solvers.equation_scaling import EquationScaling
 from fullflow.Solvers.jacobian import JacobianStructure
-from fullflow.Solvers.nonlinear import damped_direction, difference_step
+from fullflow.Solvers.nonlinear import column_scale, damped_direction, difference_step
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,36 +40,36 @@ class _FactoredNewtonMatrix:
         column_norm = np.max(np.abs(matrix), axis=0)
         positive = column_norm[column_norm > 0.0]
         if not len(positive):
-            raise linalg.LinAlgError("Zero Jacobian")
-        reference = float(np.median(positive))
-        self.column_scale = np.clip(
-            reference / np.maximum(column_norm, np.finfo(float).tiny),
-            1.0e-8, 1.0e8,
-        )
+            raise np.linalg.LinAlgError("Zero Jacobian")
+        reference = median(positive)
+        self.column_scale = column_scale(column_norm, reference)
         scaled = matrix * self.column_scale[np.newaxis, :]
         if not np.all(np.isfinite(scaled)):
-            raise linalg.LinAlgError("Non-finite scaled Jacobian")
+            raise np.linalg.LinAlgError("Non-finite scaled Jacobian")
         self.sparse = (matrix.shape[0] == matrix.shape[1]
                        and len(self.column_scale) >= 48
                        and np.count_nonzero(scaled) < 0.12 * scaled.size)
         if self.sparse:
-            self.factor = splu(sparse.csc_matrix(scaled))
+            try:
+                self.factor = sparse_lu(sparse.csc_matrix(scaled))
+            except NewtonFailure as failure:
+                raise np.linalg.LinAlgError(str(failure)) from None
         else:
-            with warnings.catch_warnings():
-                warnings.simplefilter("error", linalg.LinAlgWarning)
-                self.factor = linalg.lu_factor(scaled, check_finite=False)
+            self.factor, singular = lu_factor(scaled, check_finite=False)
+            if singular:
+                raise np.linalg.LinAlgError("Singular matrix")
         self.corrections = []
 
     def solve(self, rhs: np.ndarray) -> np.ndarray:
         if self.sparse:
             direction = self.factor.solve(rhs)
         else:
-            direction = linalg.lu_solve(self.factor, rhs, check_finite=False)
+            direction = lu_solve(self.factor, rhs)
         direction = self.column_scale * direction
         for action, row, denominator in self.corrections:
             direction -= action * (float(np.dot(row, direction)) / denominator)
         if not np.all(np.isfinite(direction)):
-            raise linalg.LinAlgError("Non-finite Newton direction")
+            raise np.linalg.LinAlgError("Non-finite Newton direction")
         return direction
 
     def update(self, column: np.ndarray, row: np.ndarray) -> bool:
@@ -98,7 +96,7 @@ def solve_modified_newton(
     equation_scaling: EquationScaling | None = None,
     on_jacobian_build: Callable[[], None] | None = None,
     jacobian_structure: JacobianStructure | None = None,
-) -> OptimizeResult:
+) -> Solution:
     """Solve an unbounded system using modified Newton and Broyden updates."""
     opt = options or ModifiedNewtonOptions()
     x0 = np.asarray(x0, dtype=float)
@@ -213,13 +211,10 @@ def solve_modified_newton(
                 column_norm = np.max(np.abs(matrix), axis=0)
                 positive_norm = column_norm[column_norm > 0.0]
                 if not len(positive_norm):
-                    raise linalg.LinAlgError("Zero Jacobian")
-                reference = float(np.median(positive_norm))
-                column_scale = np.clip(
-                    reference / np.maximum(column_norm, np.finfo(float).tiny),
-                    1.0e-8, 1.0e8,
-                )
-                scaled_matrix = matrix * column_scale[np.newaxis, :]
+                    raise np.linalg.LinAlgError("Zero Jacobian")
+                reference = median(positive_norm)
+                scale_of_columns = column_scale(column_norm, reference)
+                scaled_matrix = matrix * scale_of_columns[np.newaxis, :]
                 if len(f) == len(y):
                     scaled_direction = linalg.solve(
                         scaled_matrix, -f, check_finite=False, assume_a="gen",
@@ -230,9 +225,9 @@ def solve_modified_newton(
                         lapack_driver="gelsy",
                     )
                     if rank < len(y):
-                        raise linalg.LinAlgError("Rank-deficient Jacobian")
-                direction = column_scale * scaled_direction
-        except (linalg.LinAlgError, MatrixRankWarning, ValueError, FloatingPointError, OverflowError, RuntimeError):
+                        raise np.linalg.LinAlgError("Rank-deficient Jacobian")
+                direction = scale_of_columns * scaled_direction
+        except (np.linalg.LinAlgError, sparse_linalg.MatrixRankWarning, ValueError, FloatingPointError, OverflowError, RuntimeError):
             direction = damped_direction(matrix, f)
             if not np.any(direction):
                 if fresh_matrix or builds >= opt.max_jacobian_builds:
@@ -301,7 +296,7 @@ def solve_modified_newton(
             if factorization is not None:
                 try:
                     stable = factorization.update(update_column, update_row)
-                except (linalg.LinAlgError, ValueError, FloatingPointError, OverflowError):
+                except (np.linalg.LinAlgError, ValueError, FloatingPointError, OverflowError):
                     stable = False
                 if not stable:
                     matrix = None
@@ -320,7 +315,7 @@ def solve_modified_newton(
         raise ModifiedNewtonFailure("Modified Newton did not reach the residual tolerance.")
 
     raw_f = equation_scaling.raw(f) if equation_scaling is not None else f
-    return OptimizeResult(
+    return Solution(
         x=y * scale,
         fun=raw_f.copy(),
         scaled_fun=f.copy(),

@@ -11,6 +11,7 @@ build/
 *.egg-info/
 
 .pytest_cache/
+fullflow_cache/
 .ruff_cache/
 .mypy_cache/
 

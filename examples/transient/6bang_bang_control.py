@@ -59,7 +59,7 @@ volume evolves from mass conservation.
 """
 
 import numpy as np
-import fullplot as fplt
+import fullflow.plotting as fplt
 from scipy.constants import *
 
 from fullflow import *

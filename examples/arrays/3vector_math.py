@@ -90,11 +90,16 @@ Vehicle.track("Force Magnitude [N]", force_magnitude)
 Vehicle.track("Position [m]", position)
 Vehicle.track("Velocity [m/s]", velocity)
 
+# Only the values named in ``store`` are kept and written, each in its group.
 Transient(Vehicle).solve(
     dt=dt,
     t_final=t_final,
     filename=filename,
-    history="summary",
+    history="minimal",
+    store={
+        "loads": {"Force Body [N]": "final", "Moment Body [N m]": "final", "Force Magnitude [N]": "max"},
+        "motion": {"Position [m]": "final", "Velocity [m/s]": "final"},
+    },
 )
 
 print("Body force [N]:", force_body.value)

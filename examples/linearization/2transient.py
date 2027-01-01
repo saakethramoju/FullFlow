@@ -4,7 +4,7 @@ Transient gas feed system with two volumes and an adjustable outlet valve.
 
 from types import SimpleNamespace
 
-import fullplot as fplt
+import fullflow.plotting as fplt
 from fullflow import *
 
 

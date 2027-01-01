@@ -11,11 +11,13 @@ from typing import Any
 import numpy as np
 
 from fullflow.System.Component import Component
+from fullflow.Engine import shared_arrays
 from fullflow.Solvers.workspace import CompactStatePlan
 from fullflow.System.StateArray import StateArray
 from fullflow.Solvers.state_copy import (
     _SCALAR_TYPES,
-    snapshot_triplet, array_state_change, copy_state_value, output_owners, snapshot_state, adopt_copy,
+    array_state_change, copy_state_value, output_owners, snapshot_state, adopt_copy,
+    restore_state, restored_results,
 )
 from fullflow.System.State import (
     State,
@@ -24,8 +26,10 @@ from fullflow.System.State import (
     resolve_numeric,
 )
 from fullflow.Solvers.runtime_metadata import RuntimeMetadata
+
+# Values that hold no other object.
 from fullflow.Solvers.balance_filtering import filter_user_balances
-from fullflow.Exceptions import SolverSetupError
+from fullflow.Exceptions import FullFlowConfigurationError, SolverSetupError
 from fullflow.Solvers.equations import (
     _balance_entries,
     _dynamic_entries,
@@ -49,6 +53,8 @@ class TransientItem:
     derivative_label: str
     owner: Any
     force_steady: bool = False
+    # How many numbers the State holds where it holds an array, each an unknown and a row; None for one.
+    size: int | None = None
 
     @property
     def label(self) -> str:
@@ -66,6 +72,17 @@ class IterationItem:
     label: str
     owner_kind: str
     owner: Any
+
+
+# Sets of links a cache remembers as checked.
+_KEPT_LINKS = 4
+
+
+def array_size(state: Any) -> int | None:
+    """How many numbers a State holds where it holds an array; None where it holds one."""
+    if type(state) is not State or not state._array_shape:
+        return None
+    return math.prod(state._array_shape)
 
 
 class TransientRuntimeCache(RuntimeMetadata):
@@ -91,7 +108,7 @@ class TransientRuntimeCache(RuntimeMetadata):
 
     def refresh(self) -> None:
         """Rebuild transient items, algebraic items, callables, and bounds."""
-        self.network.validate_component_references()
+        self.network._validate_component_references()
         self.component_list = tuple(self.network.component_list)
         self.balance_list, self.ignored_balance_list = filter_user_balances(
             self.network.balance_list,
@@ -102,9 +119,9 @@ class TransientRuntimeCache(RuntimeMetadata):
         self._transient_context_hooks = tuple(
             component.set_transient_context for component in self.component_list
         )
-        self._apply_command_hooks = self._collect_component_hooks("apply_commands")
-        self._commit_command_hooks = self._collect_component_hooks("commit_commands")
-        self._clear_command_hooks = self._collect_component_hooks("clear_command_pending")
+        self._apply_command_hooks = self._collect_component_hooks("_apply_due_commands")
+        self._commit_command_hooks = self._collect_component_hooks("_commit_commands")
+        self._clear_command_hooks = self._collect_component_hooks("_clear_command_pending")
 
 
         self.set_transient_context(dt=0.0)
@@ -123,8 +140,6 @@ class TransientRuntimeCache(RuntimeMetadata):
         self.transient_items = tuple(self._collect_transient_items())
         self.transient_variables = tuple(item.variable for item in self.transient_items)
         self.transient_states = tuple(item.state for item in self.transient_items)
-        self.transient_ids = {id(state) for state in self.transient_variables}
-        self.transient_state_ids = {id(state) for state in self.transient_states}
         self.transient_history_states = tuple(
             self._collect_transient_history_states()
         )
@@ -146,6 +161,7 @@ class TransientRuntimeCache(RuntimeMetadata):
         self.iteration_ids = {id(state) for state in self.iteration_variables}
         self.iteration_labels = tuple(item.label for item in self.iteration_items)
         self.iteration_count = len(self.iteration_variables)
+        self._lay_out_arrays()
 
         self.pre_evaluation_callables = tuple(
             component.pre_evaluation for component in self.component_list
@@ -168,7 +184,7 @@ class TransientRuntimeCache(RuntimeMetadata):
 
         self.all_state_refs = self._collect_all_state_refs()
         self._history_state_refs = self._states_with_history()
-        self.version = self.network.version
+        self.version = self.network._version
 
     def prepare_reused_run(self) -> bool:
         """Validate the equation layout before reusing cached solver metadata."""
@@ -180,10 +196,23 @@ class TransientRuntimeCache(RuntimeMetadata):
                 or any(a is not b for a, b in zip(self.component_list, self.network.component_list))):
             return False
 
-        self.network.validate_component_references()
+        # While no component, balance or State has been given another object to hold, the
+        # checks that walk every object the network reaches have nothing new to find.
+        # A study that restores a snapshot before each run moves between a few sets of
+        # links, such as the restored network and the one a solve leaves: each is kept.
+        links = self._links()
+        checked = self.__dict__.setdefault("_checked_links", [])
+        linked = links in checked
+        if not linked:
+            self.network._validate_component_references()
         self.set_transient_context(dt=0.0)
         self.apply_sequence_commands(float(self.network.time.value))
-        evaluate_components_for_equation_discovery(self.component_list, solve_mode="transient")
+        try:
+            evaluate_components_for_equation_discovery(self.component_list, solve_mode="transient")
+        except FullFlowConfigurationError:
+            # A restored network may hold no value yet for what the last solve computed: the
+            # layout is found again as for a first solve.
+            return False
         validate_group_ownership(self.component_list + self.balance_list)
 
         for component in self.component_list:
@@ -220,14 +249,23 @@ class TransientRuntimeCache(RuntimeMetadata):
                        in zip(balance_equations, previous_balances))):
             return False
 
-        # A replaced State may affect convergence even if it is not an unknown.
-        current_states = self._collect_all_state_refs()
-        if (len(current_states) != len(self.all_state_refs)
-                or any(a is not b for a, b in zip(current_states, self.all_state_refs))):
-            return False
-        self._active_sensor_balance_owner_ids.clear()
-        self._direct_sensor_balance_owner_ids.clear()
-        self._sensor_balance_configured = False
+        if not linked:
+            # A replaced State may affect convergence even if it is not an unknown.
+            current_states = self._collect_all_state_refs()
+            if (len(current_states) != len(self.all_state_refs)
+                    or any(a is not b for a, b in zip(current_states, self.all_state_refs))):
+                return False
+            # Evaluating may itself link States; what holds now is what the next run starts from.
+            for found in (links, self._links()):
+                if found not in checked:
+                    checked.append(found)
+            del checked[:-_KEPT_LINKS]
+        if self._active_sensor_balance_owner_ids or self._direct_sensor_balance_owner_ids \
+                or not self._sensor_balance_configured:
+            self._active_sensor_balance_owner_ids.clear()
+            self._direct_sensor_balance_owner_ids.clear()
+            self._sensor_balance_configured = False
+        # With no Sensor balance in force the lists just checked are the ones to use again.
         return True
 
     def configure_sensor_balances(self, time_value: float, *, stop_on_missing: bool = True) -> None:
@@ -248,10 +286,13 @@ class TransientRuntimeCache(RuntimeMetadata):
 
     def _rebuild_iteration_metadata(self) -> None:
         """Rebuild algebraic and iteration lists after sensor activation changes."""
-        self.algebraic_component_items = tuple(
-            self._collect_algebraic_component_items()
-        )
-        self.balance_items = tuple(self._collect_balance_items())
+        from fullflow.Solvers.rates import listing
+
+        with listing(self.network):
+            self.algebraic_component_items = tuple(
+                self._collect_algebraic_component_items()
+            )
+            self.balance_items = tuple(self._collect_balance_items())
 
         self._validate_no_transient_state_overlap()
 
@@ -265,6 +306,7 @@ class TransientRuntimeCache(RuntimeMetadata):
         self.iteration_ids = {id(state) for state in self.iteration_variables}
         self.iteration_labels = tuple(item.label for item in self.iteration_items)
         self.iteration_count = len(self.iteration_variables)
+        self._lay_out_arrays()
 
         self.state_refs = self._collect_state_refs()
         self._setup_settling_groups()
@@ -511,20 +553,26 @@ class TransientRuntimeCache(RuntimeMetadata):
                         f"{component.name}: dynamic integrated state {index} must be a State."
                     )
 
-                if not callable(getattr(state, "store_previous", None)):
+                if not callable(getattr(state, "_store_previous", None)):
                     raise SolverSetupError(
                         f"{component.name}: dynamic integrated state {index} must support "
-                        "store_previous(). Use a State for dynamic integrated states."
+                        "_store_previous(). Use a State for dynamic integrated states."
                     )
 
-                if not callable(getattr(state, "clear_previous", None)):
+                if not callable(getattr(state, "_clear_previous", None)):
                     raise SolverSetupError(
                         f"{component.name}: dynamic integrated state {index} must support "
-                        "clear_previous(). Use a State for dynamic integrated states."
+                        "_clear_previous(). Use a State for dynamic integrated states."
                     )
 
                 variable_label = self.state_label(component, variable)
                 state_label = self.state_label(component, state)
+                size = array_size(variable)
+                if size is not None or array_size(state) is not None:
+                    if array_size(state) != size or (state is not variable and size is not None):
+                        raise SolverSetupError(
+                            f"{component.name}: dynamics[{index}]: a State that holds an array is "
+                            f"integrated as (state, rate); {variable_label} and {state_label} differ.")
 
                 items.append(
                     TransientItem(
@@ -536,10 +584,41 @@ class TransientRuntimeCache(RuntimeMetadata):
                         derivative_label=f"{component.name}:dynamics[{index}]",
                         owner=component,
                         force_steady=id(component) in force_steady_ids,
+                        size=size,
                     )
                 )
 
         return items
+
+    def _lay_out_arrays(self) -> None:
+        """Where an integrated State holds an array, give each of its numbers a place among the unknowns.
+
+        ``wide`` is None where every unknown is one number, and then nothing else changes.
+        Otherwise it holds, for each State among ``iteration_variables``, where its numbers
+        begin and end, and how many it holds or None; ``iteration_count`` counts numbers.
+        """
+        sizes = {id(item.variable): item.size for item in self.transient_items if item.size is not None}
+        self.wide = None
+        self.transient_rows = len(self.transient_items)
+        if not sizes:
+            return
+        for item in self.transient_items:
+            if item.size is not None and item.force_steady:
+                raise SolverSetupError(f"{item.state_label} holds an array, and cannot be held steady.")
+        layout, start = [], 0
+        for state in self.iteration_variables:
+            size = sizes.get(id(state))
+            stop = start + (1 if size is None else size)
+            layout.append((state, start, stop, size))
+            start = stop
+        self.wide = tuple(layout)
+        self.iteration_count = start
+        self.transient_rows = sum(1 if item.size is None else item.size for item in self.transient_items)
+
+    def transient_row_mask(self) -> np.ndarray:
+        """For each row of the integrated equations, whether it is held steady."""
+        return np.repeat(np.array([bool(item.force_steady) for item in self.transient_items], dtype=bool),
+                         [1 if item.size is None else item.size for item in self.transient_items])
 
     def _collect_transient_history_states(self) -> list[Any]:
         """Collect integrated States whose previous values define BE residuals."""
@@ -550,8 +629,8 @@ class TransientRuntimeCache(RuntimeMetadata):
             """Add a unique transient-history state and its owner."""
             if not is_state_like(state):
                 raise SolverSetupError(f"{owner.name}: dynamic integrated state must be State-like.")
-            if not callable(getattr(state, "store_previous", None)):
-                raise SolverSetupError(f"{owner.name}: dynamic integrated state must support store_previous().")
+            if not callable(getattr(state, "_store_previous", None)):
+                raise SolverSetupError(f"{owner.name}: dynamic integrated state must support _store_previous().")
             state_id = id(state)
             if state_id in seen:
                 return
@@ -659,6 +738,9 @@ class TransientRuntimeCache(RuntimeMetadata):
 
         for item in self.transient_items:
             suffix = "steady" if item.force_steady else "integration"
+            if item.size is not None:
+                labels.extend(f"{item.state_label}[{k}].{suffix}" for k in range(item.size))
+                continue
             labels.append(f"{item.state_label}.{suffix}")
 
         for owner in self.algebraic_residual_owners:
@@ -703,14 +785,20 @@ class TransientRuntimeCache(RuntimeMetadata):
 
     def iteration_value_array(self) -> np.ndarray:
         """Current numeric unknown vector for SciPy."""
+        if self.wide is not None:
+            return np.concatenate([np.ravel(np.asarray(state.value, dtype=float)) if size is not None
+                                   else np.array([state._numeric_value], dtype=float)
+                                   for state, _, _, size in self.wide])
         return np.fromiter(
-            (state.numeric_value for state in self.iteration_variables),
+            (state._numeric_value for state in self.iteration_variables),
             dtype=float,
             count=self.iteration_count,
         )
 
     def lower_bound_array(self) -> np.ndarray:
         """Lower State bounds as a NumPy array aligned with the unknown vector."""
+        if self.wide is not None:
+            return self._spread(state.lower_bound for state in self.iteration_variables)
         return np.fromiter(
             (state.lower_bound for state in self.iteration_variables),
             dtype=float,
@@ -719,6 +807,8 @@ class TransientRuntimeCache(RuntimeMetadata):
 
     def upper_bound_array(self) -> np.ndarray:
         """Upper State bounds as a NumPy array aligned with the unknown vector."""
+        if self.wide is not None:
+            return self._spread(state.upper_bound for state in self.iteration_variables)
         return np.fromiter(
             (state.upper_bound for state in self.iteration_variables),
             dtype=float,
@@ -727,14 +817,44 @@ class TransientRuntimeCache(RuntimeMetadata):
 
     def keep_feasible_array(self) -> np.ndarray:
         """SciPy keep-feasible flags aligned with the unknown vector."""
+        if self.wide is not None:
+            return self._spread((state.keep_feasible for state in self.iteration_variables), bool)
         return np.fromiter(
             (state.keep_feasible for state in self.iteration_variables),
             dtype=bool,
             count=self.iteration_count,
         )
 
+    def iteration_values(self) -> list:
+        """The value of each State among ``iteration_variables``: a copy of the array of one that holds one."""
+        found = self.iteration_value_array()
+        if self.wide is None:
+            return list(found)
+        return [found[start] if size is None else found[start:stop].copy() for _, start, stop, size in self.wide]
+
+    def integrated_values(self) -> np.ndarray:
+        """The numbers of the integrated States that are not held steady, one after another."""
+        return np.concatenate([np.ravel(np.asarray(item.state.value, dtype=float))
+                               for item in self.transient_items if not item.force_steady] or [np.zeros(0)])
+
+    def _spread(self, flags, dtype=float) -> np.ndarray:
+        """One value for each State, repeated for each number that it holds."""
+        return np.repeat(np.fromiter(flags, dtype=dtype, count=len(self.wide)),
+                         [stop - start for _, start, stop, _ in self.wide])
+
     def assign_iteration_values(self, values: Iterable[float]) -> None:
         """Write a SciPy vector back into transient/algebraic/balance States."""
+        if self.wide is not None:
+            values = np.asarray(values, dtype=float)
+            if len(values) != self.iteration_count:
+                raise SolverSetupError(
+                    f"Length mismatch: got {len(values)} iteration values "
+                    f"but expected {self.iteration_count}."
+                )
+            for state, start, stop, size in self.wide:
+                state.value = (values[start] if size is None
+                               else values[start:stop].reshape(state._array_shape).copy())
+            return
         try:
             value_count = len(values)  # type: ignore[arg-type]
         except TypeError:
@@ -783,18 +903,18 @@ class TransientRuntimeCache(RuntimeMetadata):
 
         return tuple(snapshot)
 
-    @staticmethod
-    def restore_mutable_states(snapshot: tuple[tuple[Any, ...], ...]) -> None:
+    def restore_mutable_states(self, snapshot: tuple[tuple[Any, ...], ...]) -> None:
         """Restore a snapshot created by :meth:`snapshot_mutable_states`."""
+        owners = output_owners(self)
         for item in snapshot:
             kind = item[0]
 
             if kind == "state":
                 _, state, value, previous, second_previous = item
-                state._value, state._previous, state._second_previous = snapshot_triplet(
-                    value, previous, second_previous,
-                    copy_state_value,
-                )
+                before = state._value
+                restore_state(state, value, previous, second_previous)
+                if owners:
+                    restored_results(owners, state, before)
                 continue
 
             _, state, value = item
@@ -840,13 +960,13 @@ class TransientRuntimeCache(RuntimeMetadata):
                 time_value = 0.0
 
         current_time = float(time_value)
-        for component, apply_commands in self._apply_command_hooks:
-            apply_commands(component, current_time)
+        for component, _apply_due_commands in self._apply_command_hooks:
+            _apply_due_commands(component, current_time)
 
     def commit_sequence_commands(self) -> None:
         """Commit command samples after a timestep is accepted."""
-        for component, commit_commands in self._commit_command_hooks:
-            commit_commands(component)
+        for component, _commit_commands in self._commit_command_hooks:
+            _commit_commands(component)
 
     def clear_sequence_command_pending(self) -> None:
         """Clear unaccepted command samples after a failed timestep."""
@@ -869,7 +989,7 @@ class TransientRuntimeCache(RuntimeMetadata):
         for state in self.transient_history_states + self.all_state_refs:
             if not is_state_like(state):
                 continue
-            if not callable(getattr(state, "store_previous", None)):
+            if not callable(getattr(state, "_store_previous", None)):
                 continue
             state_id = id(state)
             if state_id in seen:
@@ -882,18 +1002,32 @@ class TransientRuntimeCache(RuntimeMetadata):
     def store_previous_values(self) -> None:
         """Store accepted values after initialization or an accepted timestep."""
         for state in self._history_state_refs:
-            state.store_previous()
+            state._store_previous()
         rates = self.network.__dict__.get("_rate_context")
         if rates is not None:
             rates.accept()
 
-    def replace_previous_values(self) -> None:
-        """Replace the accepted value at the same time without shifting history."""
+    def replace_previous_values(self, formulas=None) -> None:
+        """Replace the accepted value at the same time without shifting history.
+
+        ``formulas`` may give the current values of formula States, by id.
+        """
         owners = output_owners(self)
         for state in self._history_state_refs:
+            if type(state) is State:
+                if state._expr is None:
+                    if type(state._value) is float and state._array_shape is None:
+                        state._previous = state._value
+                        continue
+                elif formulas is not None:
+                    value = formulas.get(id(state))
+                    if value is not None:
+                        state._previous = value
+                        continue
             if isinstance(state, State) and state.is_assigned:
                 value = state.value
-                state._previous = copy_state_value(value)
+                if not shared_arrays.alike(state._previous, value):
+                    state._previous = shared_arrays.history_copy(value, copy_state_value)
                 if id(state) in owners and state._previous is not value:
                     # Transient history is replaced, never changed in place.
                     adopt_copy(value, state._previous)
@@ -904,7 +1038,7 @@ class TransientRuntimeCache(RuntimeMetadata):
     def clear_previous_values(self) -> None:
         """Clear stored accepted-step history."""
         for state in self._history_state_refs:
-            state.clear_previous()
+            state._clear_previous()
 
     def _derivative_value(
         self,
@@ -912,6 +1046,10 @@ class TransientRuntimeCache(RuntimeMetadata):
         derivatives: list[Any] | None = None,
     ) -> float:
         """Return a derivative evaluated at the current nonlinear trial state."""
+        if item.size is not None:
+            if derivatives is None:
+                derivatives = self._component_transient_derivatives(item.owner)
+            return self._wide_derivative(item, derivatives).reshape(item.state._array_shape)
         derivative = self._current_derivative(item, derivatives)
         return derivative if type(derivative) is float else resolve_numeric(derivative)
 
@@ -939,7 +1077,13 @@ class TransientRuntimeCache(RuntimeMetadata):
         append(resolve_numeric(residual_source))
 
     def collect_residuals(self, dt: float) -> np.ndarray:
-        """Collect transient, algebraic, and balance residuals."""
+        """Collect transient, algebraic, and balance residuals.
+
+        With a ``dt`` below zero, the row of an integrated State is its rate of change
+        itself: what a method that takes its steps by stages works with.
+        """
+        if self.wide is not None:
+            return self._wide_rows(dt)[0]
         residuals: list[float] = []
         append = residuals.append
         owner = None
@@ -959,13 +1103,53 @@ class TransientRuntimeCache(RuntimeMetadata):
             previous = float(item.state.previous)
             flux = dt * derivative
             scale = max(abs(state), abs(previous), abs(flux), 1.0)
-            append(((state - previous - flux) / scale) / dt)
+            append(((state - previous - flux) / scale) / dt if dt > 0.0 else derivative)
 
         self._collect_algebraic_residuals(append)
         return np.asarray(residuals, dtype=float)
 
+    def collect_held_residuals(self, dt: float, sizes=None):
+        """``collect_residuals`` with each integrated equation measured against a size that is given; and the sizes.
+
+        Without ``sizes``, each is what ``collect_residuals`` measures against at what the
+        network holds: the largest of the new value, the stored one, the change and 1.
+        Given again for the evaluations that follow, they do not move with the guess, where
+        those of ``collect_residuals`` give every guess that puts an integrated value far
+        from what was stored about the same error.
+        """
+        if self.wide is not None:
+            return self._wide_rows(dt, sizes, held=True)
+        residuals: list[float] = []
+        append = residuals.append
+        made = [] if sizes is None else None
+        owner = None
+        derivatives = None
+        for position, item in enumerate(self.transient_items):
+            if item.owner is not owner:
+                owner = item.owner
+                derivatives = self._component_transient_derivatives(owner)
+            derivative = self._derivative_value(item, derivatives)
+            if item.force_steady:
+                append(derivative)
+                if made is not None:
+                    made.append(1.0)
+                continue
+            state = float(item.state.value)
+            previous = float(item.state.previous)
+            flux = dt * derivative
+            if made is not None:
+                made.append(max(abs(state), abs(previous), abs(flux), 1.0))
+                size = made[-1]
+            else:
+                size = sizes[position]
+            append(((state - previous - flux) / size) / dt)
+        self._collect_algebraic_residuals(append)
+        return np.asarray(residuals, dtype=float), (sizes if made is None else made)
+
     def collect_consistency_residuals(self, references, indices) -> np.ndarray:
         """Preserve integrated quantities while satisfying algebraic equations."""
+        if self.wide is not None:
+            return self._wide_rows(0.0, indices=indices, references=references)[0]
         residuals = []
         owner = None
         derivatives = None
@@ -981,6 +1165,78 @@ class TransientRuntimeCache(RuntimeMetadata):
                 residuals.append((float(item.state.value) - reference) / max(abs(reference), 1.0))
         self._collect_algebraic_residuals(residuals.append)
         return np.asarray(residuals, dtype=float)
+
+    def _wide_derivative(self, item: TransientItem, derivatives: list[Any]) -> np.ndarray:
+        """The rate of each number of an integrated State, as ``collect_residuals`` reads it."""
+        if item.size is None:
+            return np.array([self._derivative_value(item, derivatives)], dtype=float)
+        if len(derivatives) <= item.derivative_index:
+            raise SolverSetupError(
+                f"{item.owner.name}: dynamics derivative changed length during the solve. "
+                f"Expected at least {item.derivative_index + 1} entries."
+            )
+        derivative = derivatives[item.derivative_index]
+        if is_state_like(derivative):
+            derivative = derivative.value
+        try:
+            rates = np.asarray(derivative, dtype=float)
+        except (TypeError, ValueError):
+            raise SolverSetupError(
+                f"{item.owner.name}: dynamics derivative[{item.derivative_index}] of {item.state_label} "
+                f"must be numbers. Got {type(derivative).__name__}.") from None
+        if rates.size == 1:
+            return np.full(item.size, float(rates.reshape(())))
+        if rates.size != item.size:
+            raise SolverSetupError(
+                f"{item.owner.name}: dynamics derivative[{item.derivative_index}] gives {rates.size} rates "
+                f"for the {item.size} numbers of {item.state_label}.")
+        return rates.reshape(item.size)
+
+    def _wide_rows(self, dt: float, sizes=None, held=False, indices=None, references=None):
+        """``collect_residuals``, ``collect_held_residuals`` and ``collect_consistency_residuals``
+        where a State holds an array: its rows are worked out together, each as for one number."""
+        parts, made = [], []
+        owner = None
+        derivatives = None
+        row = 0
+        chosen = None if indices is None else set(indices)
+        for position, item in enumerate(self.transient_items):
+            count = 1 if item.size is None else item.size
+            if chosen is not None and position not in chosen:
+                row += count
+                continue
+            if item.owner is not owner:
+                owner = item.owner
+                derivatives = self._component_transient_derivatives(owner)
+            if chosen is not None and not item.force_steady:
+                reference = np.ravel(np.asarray(references[position], dtype=float))
+                state = np.ravel(np.asarray(item.state.value, dtype=float))
+                parts.append((state - reference) / np.maximum(np.abs(reference), 1.0))
+                row += count
+                continue
+            derivative = self._wide_derivative(item, derivatives)
+            if item.force_steady:
+                parts.append(derivative)
+                made.append(np.ones(count))
+                row += count
+                continue
+            state = np.ravel(np.asarray(item.state.value, dtype=float))
+            previous = np.ravel(np.asarray(item.state.previous, dtype=float))
+            flux = dt * derivative
+            if sizes is None:
+                size = np.maximum(np.maximum(np.abs(state), np.abs(previous)), np.maximum(np.abs(flux), 1.0))
+                made.append(size)
+            else:
+                size = sizes[row:row + count]
+            parts.append(((state - previous - flux) / size) / dt if dt > 0.0 or held else derivative)
+            row += count
+        algebraic: list[float] = []
+        self._collect_algebraic_residuals(algebraic.append)
+        parts.append(np.asarray(algebraic, dtype=float))
+        rows = np.concatenate(parts)
+        if not held:
+            return rows, None
+        return rows, (sizes if sizes is not None else np.concatenate(made) if made else np.zeros(0))
 
     def _collect_algebraic_residuals(self, append) -> None:
         append_residuals = self._append_residuals
@@ -998,15 +1254,9 @@ class TransientRuntimeCache(RuntimeMetadata):
     def validate_residual_count(self, residuals: np.ndarray) -> None:
         """Fail early if there are fewer equations than unknowns."""
         if len(residuals) < len(self.iteration_variables):
-            raise SolverSetupError(
-                "Transient solve requires at least as many residuals as solver variables. "
-                f"Got {len(self.iteration_variables)} solver variables and "
-                f"{len(residuals)} residuals.\n\n"
-                "Common causes:\n"
-                "  - A component balance lists a variable but no residual.\n"
-                "  - A dynamic component is missing a derivative in dynamics.\n"
-                "  - A Balance variable was added without enough equations."
-            )
+            error = SolverSetupError("There are fewer equations than unknowns.")
+            error._attempt = (self, {})
+            raise error
 
     def _collect_all_state_refs(self) -> tuple[Any, ...]:
         return self._discover_state_refs((), include_time=True)

@@ -1,5 +1,5 @@
 """
-Pressure-fed rocket Monte Carlo with reusable networks and parallel processes.
+Pressure-fed rocket Monte Carlo.
 
 Physical layout
 ---------------
@@ -17,22 +17,20 @@ Physical layout
                                            acceleration
 
 The bottle and tank exchange gas, the tank feeds the engine, and the vehicle
-acceleration changes tank outlet head. Each worker builds one Transient solver
-and restores its own Network between flights; restore() keeps the network
-structure, so the solver's evaluation order is reused by every later flight
-in that process. This is a lumped, vertical-flight model with ideal gases,
-a simplified injector/nozzle, and no ground-contact or attitude dynamics.
-Each flight is saved to its own group in one HDF5 file. Workers solve in parallel
-and share a lock only while writing results.
+acceleration changes tank outlet head. This is a lumped, vertical-flight model
+with ideal gases, a simplified injector/nozzle, and no ground-contact or
+attitude dynamics.
+
+MonteCarlo draws the uncertain inputs, flies each case in one of several
+processes, and keeps the few results that the study looks at in one HDF5 file.
+The first flight has nothing changed. Run the script again and only the first
+flight is flown, to see that the file is of this model. Ask for more samples,
+and it goes on where it stopped.
 """
 
 import math
-from concurrent.futures import ProcessPoolExecutor
-from multiprocessing import Lock
 
-import matplotlib.pyplot as plt
-import numpy as np
-
+import fullflow.plotting as fplt
 from fullflow import *
 
 
@@ -40,7 +38,7 @@ from fullflow import *
 # Run options
 # -----------------------------------------------------------------------------
 
-samples = 96
+samples = 100
 workers = 4
 seed = 42
 dt = 0.15
@@ -283,173 +281,65 @@ Engine.vehicle = Rocket
 
 
 # -----------------------------------------------------------------------------
-# Outputs
+# One flight
 # -----------------------------------------------------------------------------
 
-Flight.track("Altitude [m]", Rocket.altitude)
-Flight.track("Velocity [m/s]", Rocket.velocity)
-Flight.track("Dynamic Pressure [Pa]", Rocket.dynamic_pressure)
-Flight.track("Chamber Pressure [Pa]", Engine.chamber_pressure)
-Flight.track("Tank Pressure [Pa]", Tank.pressure)
-Flight.track("Propellant Mass [kg]", Tank.propellant_mass)
-Flight.track("Thrust [N]", Engine.thrust)
+# Pressures that the vehicle is filled to. fly() works out the gas that this takes.
+tank_pressure = State(3.0e6)
+bottle_pressure = State(11.0e6)
 
-
-# -----------------------------------------------------------------------------
-# Reusable solver
-# -----------------------------------------------------------------------------
-
-initial = Flight.snapshot()
 solver = Transient(Flight)
-output_lock = None
+
+store = {
+    "Apogee [m]": (Rocket.altitude, "max"),
+    "Time to Apogee [s]": (Rocket.altitude, "time_max"),
+    "Maximum Dynamic Pressure [Pa]": (Rocket.dynamic_pressure, "max"),
+    "Peak Chamber Pressure [Pa]": (Engine.chamber_pressure, "max"),
+    "Remaining Propellant [kg]": Tank.propellant_mass,
+    "Altitude [m]": (Rocket.altitude, "trace"),
+}
 
 
-def initialize_worker(lock):
-    global output_lock
-    output_lock = lock
-
-
-def run_case(case):
-    Flight.restore(initial)
-
-    Tank.propellant_mass.value = case["propellant_mass"]
+def fly():
     ullage_volume = tank_volume - Tank.propellant_mass.value / propellant_density
-    Tank.ullage_mass.value = (
-        case["tank_pressure"] * ullage_volume / (helium_R * helium_temperature)
-    )
-    Bottle.gas_mass.value = (
-        case["bottle_pressure"] * bottle_volume / (helium_R * helium_temperature)
-    )
-    Bottle.regulator_pressure.value = case["tank_pressure"]
-    Engine.injector_cda.value = case["injector_cda"]
-    Engine.throat_area.value = case["throat_area"]
-    Engine.cstar.value = case["cstar"]
-    Rocket.dry_mass.value = case["dry_mass"]
-    Rocket.drag_cda.value = case["drag_cda"]
-    Rocket.wind.value = case["wind"]
-
-    try:
-        result = solver.solve(
-            dt=dt,
-            t_final=t_final,
-            history="summary",
-            group=f"run_{case['case']:03d}",
-        )
-        with output_lock:
-            solver.save(filename)
-        tracked = result["tracked"]
-        return {
-            "case": case["case"],
-            "apogee": tracked["Altitude [m]"]["max"],
-            "time_to_apogee": tracked["Altitude [m]"]["time_max"],
-            "max_q": tracked["Dynamic Pressure [Pa]"]["max"],
-            "max_pc": tracked["Chamber Pressure [Pa]"]["max"],
-            "remaining_propellant": tracked["Propellant Mass [kg]"]["final"],
-            "success": result["solver"]["success"],
-        }
-    except Exception as exc:
-        return {"case": case["case"], "success": False, "error": str(exc)}
+    Tank.ullage_mass.value = tank_pressure.value * ullage_volume / (helium_R * helium_temperature)
+    Bottle.gas_mass.value = bottle_pressure.value * bottle_volume / (helium_R * helium_temperature)
+    Bottle.regulator_pressure.value = tank_pressure.value
+    return solver.solve(dt=dt, t_final=t_final, history="minimal", store=store)
 
 
 # -----------------------------------------------------------------------------
-# Parallel simulations
+# Study
 # -----------------------------------------------------------------------------
 
+# Each line is a State, how the draw is used, and what it is drawn from.
+inputs = {
+    "Tank Pressure [Pa]": (tank_pressure, "factor", "lognormal", 0.0, 0.08),
+    "Bottle Pressure [Pa]": (bottle_pressure, "factor", "lognormal", 0.0, 0.08),
+    "Propellant Mass [kg]": (Tank.propellant_mass, "absolute", "normal", 12.0, 0.4),
+    "Injector CdA [m2]": (Engine.injector_cda, "factor", "lognormal", 0.0, 0.07),
+    "Throat Area [m2]": (Engine.throat_area, "factor", "lognormal", 0.0, 0.025),
+    "Characteristic Velocity [m/s]": (Engine.cstar, "factor", "lognormal", 0.0, 0.04),
+    "Dry Mass [kg]": (Rocket.dry_mass, "offset", "normal", 0.0, 0.8),
+    "Drag CdA [m2]": (Rocket.drag_cda, "factor", "lognormal", 0.0, 0.16),
+    "Wind [m/s]": (Rocket.wind, "absolute", "normal", 0.0, 3.0),
+}
+
+# Each worker runs this file again, so what should happen once goes under this line.
 if __name__ == "__main__":
-    rng = np.random.default_rng(seed)
-    cases = []
+    study = MonteCarlo(Flight, inputs, run=fly, samples=samples, seed=seed, workers=workers, filename=filename)
+    print(study)
 
-    for i in range(samples):
-        cases.append(
-            {
-                "case": i + 1,
-                "tank_pressure": 3.0e6 * rng.lognormal(0.0, 0.08),
-                "bottle_pressure": 11.0e6 * rng.lognormal(0.0, 0.08),
-                "propellant_mass": rng.normal(12.0, 0.4),
-                "injector_cda": 1.0e-5 * rng.lognormal(0.0, 0.07),
-                "throat_area": 4.5e-4 * rng.lognormal(0.0, 0.025),
-                "cstar": 1600.0 * rng.lognormal(0.0, 0.04),
-                "dry_mass": rng.normal(32.0, 0.8),
-                "drag_cda": 0.035 * rng.lognormal(0.0, 0.16),
-                "wind": rng.normal(0.0, 3.0),
-            }
-        )
+    # The first flight has nothing changed, so it is not one of the sample. A flight that failed is not a number.
+    apogee = study.outputs["Apogee [m]"][1:]
+    max_q = study.outputs["Maximum Dynamic Pressure [Pa]"][1:]
+    passed = (apogee >= min_apogee) & (max_q <= max_dynamic_pressure)
+    print(f"\nMeets both limits: {100 * passed.mean():.1f} % of the flights")
 
-    lock = Lock()
-    with ProcessPoolExecutor(max_workers=workers, initializer=initialize_worker, initargs=(lock,)) as pool:
-        results = list(pool.map(run_case, cases, chunksize=1))
-
-    # -------------------------------------------------------------------------
-    # Results and statistics
-    # -------------------------------------------------------------------------
-
-    valid = [r for r in results if r["success"]]
-    failed = [r for r in results if not r["success"]]
-    if failed:
-        print(f"Failed simulations: {len(failed)}")
-        for row in failed[:5]:
-            print(f"  Case {row['case']}: {row.get('error', 'solver unsuccessful')}")
-    if not valid:
-        raise RuntimeError("No simulations completed successfully")
-
-    apogees = np.array([r["apogee"] for r in valid])
-    pressures = np.array([r["max_pc"] for r in valid])
-    max_q = np.array([r["max_q"] for r in valid])
-    percentiles = np.percentile(apogees, [5, 50, 95])
-    requirement = (apogees >= min_apogee) & (max_q <= max_dynamic_pressure)
-
-    print(f"\nCompleted: {len(valid)}/{samples}")
-    print(f"Apogee, mean:    {apogees.mean():9.1f} m")
-    print(f"Apogee, P05:     {percentiles[0]:9.1f} m")
-    print(f"Apogee, median:  {percentiles[1]:9.1f} m")
-    print(f"Apogee, P95:     {percentiles[2]:9.1f} m")
-    print(f"Maximum q, P95:  {np.percentile(max_q, 95):9.0f} Pa")
-    print(f"Peak Pc, P95:    {np.percentile(pressures, 95) / 1e5:9.2f} bar")
-    passed = requirement.mean()
-    z = 1.96
-    n = len(valid)
-    center = (passed + z * z / (2 * n)) / (1 + z * z / n)
-    margin = (
-        z * math.sqrt(passed * (1 - passed) / n + z * z / (4 * n * n))
-        / (1 + z * z / n)
-    )
-    print(f"Meets both limits: {passed * 100:7.1f}% of completed flights")
-    print(f"Pass-rate 95% CI: {100 * (center - margin):5.1f}% to {100 * (center + margin):5.1f}%")
-
-    unfinished = sum(r["time_to_apogee"] >= t_final - dt for r in valid)
-    if unfinished:
-        print(f"Warning: {unfinished} flights may not have reached apogee; increase t_final")
-
-    print("\nCorrelation with apogee:")
-    successful_cases = [cases[r["case"] - 1] for r in valid]
-    for key in (
-        "tank_pressure",
-        "bottle_pressure",
-        "propellant_mass",
-        "injector_cda",
-        "throat_area",
-        "cstar",
-        "dry_mass",
-        "drag_cda",
-        "wind",
-    ):
-        values = np.array([case[key] for case in successful_cases])
-        correlation = np.corrcoef(values, apogees)[0, 1]
-        print(f"  {key:19s} {correlation:+.3f}")
-
-    # -------------------------------------------------------------------------
-    # Plot
-    # -------------------------------------------------------------------------
-
-    fig, axes = plt.subplots(1, 2, figsize=(10, 4))
-    axes[0].hist(apogees, bins=16, edgecolor="black")
-    axes[0].axvline(min_apogee, linestyle="--", label="Apogee requirement")
-    axes[0].set(xlabel="Apogee [m]", ylabel="Flights", title="Apogee distribution")
-    axes[0].legend()
-    axes[1].scatter(apogees, max_q, s=15, alpha=0.7)
-    axes[1].axhline(max_dynamic_pressure, linestyle="--", label="Maximum q limit")
-    axes[1].set(xlabel="Apogee [m]", ylabel="Maximum q [Pa]", title="Flight performance")
-    axes[1].legend()
-
-    fig.tight_layout()
-    plt.show()
+    study.histogram("Apogee [m]")
+    study.influence("Apogee [m]")
+    study.bands("Altitude [m]")
+    fig, ax = study.scatter("Apogee [m]", "Maximum Dynamic Pressure [Pa]")
+    ax.axvline(min_apogee, linestyle="--")
+    ax.axhline(max_dynamic_pressure, linestyle="--")
+    fplt.show()

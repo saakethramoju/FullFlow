@@ -9,6 +9,7 @@ from typing import Any, Callable, Generic, TypeVar, TYPE_CHECKING
 
 import numpy as np
 
+from fullflow.Solvers import clock as _clock
 from fullflow.System import Component, State
 from fullflow.System.State import StateValueOperations as _StateValueOperations, label_state_refs
 
@@ -19,6 +20,65 @@ if TYPE_CHECKING:
 T = TypeVar("T")
 
 _UPDATE_ACCEPTS_SOLVE_CACHE: dict[type, bool] = {}
+# Whether a kind of result is a Mapping, whose ``update`` changes entries and computes nothing.
+_MAPPINGS: dict[type, bool] = {}
+
+
+def _mapping(obj: Any) -> bool:
+    kind = type(obj)
+    found = _MAPPINGS.get(kind)
+    if found is None:
+        found = isinstance(obj, Mapping)
+        if len(_MAPPINGS) < 4096:
+            _MAPPINGS[kind] = found
+    return found
+
+
+def _updated(obj: Any, update: Callable[..., Any], kwargs: dict[str, Any], lookup: Any) -> Any:
+    """``obj`` brought to the inputs ``kwargs`` by its own ``update``, and ``solve`` where it has one."""
+    clock = _clock.ACTIVE
+    if clock is None:
+        return _bring(obj, update, kwargs)
+    began = _clock.now()
+    try:
+        return _bring(obj, update, kwargs)
+    finally:
+        clock.add(clock.lookup(lookup)[1], _clock.now() - began)
+
+
+def _bring(obj: Any, update: Callable[..., Any], kwargs: dict[str, Any]) -> Any:
+    update_type = type(obj)
+    accepts_solve = _UPDATE_ACCEPTS_SOLVE_CACHE.get(update_type)
+    if accepts_solve is None:
+        try:
+            accepts_solve = "solve" in inspect.signature(update).parameters
+        except (TypeError, ValueError):
+            accepts_solve = False
+        _UPDATE_ACCEPTS_SOLVE_CACHE[update_type] = accepts_solve
+
+    if accepts_solve and "solve" not in kwargs:
+        kwargs = dict(kwargs, solve=False)
+
+    _release_pins(obj)
+    # ``**`` hands the function a dictionary of its own: ``kwargs`` stays as it is.
+    update_result = update(**kwargs)
+
+    if update_result is not None:
+        obj = update_result
+
+    solve = getattr(obj, "solve", None)
+
+    if callable(solve):
+        try:
+            solve_result = solve()
+
+            if solve_result is not None:
+                obj = solve_result
+
+        except TypeError:
+            pass
+
+    return obj
 
 _MISSING = object()
 _UNAVAILABLE = object()
@@ -111,26 +171,39 @@ def _structure(lookup: Any, value: Any, positional: bool, exact: bool) -> Any:
 
 # Lookup classes whose input resolution and cache keys are Lookup's own.
 _PLAIN_INPUT_TYPES: dict[type, bool] = {}
-_INPUT_METHODS = ("_resolve_args_kwargs", "get_input", "_value", "_input_key", "_structure_key",
+_INPUT_METHODS = ("_resolve_args_kwargs", "_get_input", "_value", "_input_key", "_structure_key",
                   "_fingerprint_value", "_structure_fingerprint", "_is_identity_like")
+
+
+_COPIES: list = []
+
+
+def _copies():
+    """``fullflow.Solvers.state_copy``, which cannot be imported before this module."""
+    if not _COPIES:
+        from fullflow.Solvers import state_copy
+
+        _COPIES.append(state_copy)
+    return _COPIES[0]
 
 
 def _release_pins(obj: Any) -> None:
     """Let snapshots that reference ``obj`` copy it before it changes in place."""
-    from fullflow.Solvers.state_copy import release_pins
-
-    release_pins(obj)
+    copies = _COPIES[0] if _COPIES else _copies()
+    if copies._PINS:
+        copies.release_pins(obj)
 
 
 def _release_owned(lookup: Any, args: list[Any], kwargs: dict[str, Any]) -> None:
     """Let snapshots of ``lookup``'s outputs, and of the objects it receives, copy them
     before its callable runs."""
-    from fullflow.Solvers.state_copy import release_owned, release_pins
-
-    release_owned(lookup)
-    for value in (*args, *kwargs.values()):
-        if type(value) not in _ATOMS:
-            release_pins(value)
+    copies = _COPIES[0] if _COPIES else _copies()
+    if copies._OWNED:
+        copies.release_owned(lookup)
+    if copies._PINS:
+        for value in (*args, *kwargs.values()):
+            if type(value) not in _ATOMS:
+                copies.release_pins(value)
 
 
 def _resolve_lookup_value(x: Any) -> Any:
@@ -185,7 +258,7 @@ class LookupAttribute(_StateValueOperations):
 
     @property
     def is_input(self) -> bool:
-        return self.lookup.input_is_active(self.name)
+        return self.lookup._input_is_active(self.name)
 
     @property
     def is_output(self) -> bool:
@@ -194,36 +267,36 @@ class LookupAttribute(_StateValueOperations):
     @property
     def value(self) -> Any:
         if self.is_input:
-            return self.lookup.get_input(self.name)
+            return self.lookup._get_input(self.name)
 
-        return self.lookup.get_output(self.name)
+        return self.lookup._get_output(self.name)
 
     @value.setter
     def value(self, new_value: Any) -> None:
         # Callable inputs remain assignable through their lookup attributes.
         if self.is_input or self.name in self.lookup.kwargs:
-            self.lookup.set_input(self.name, new_value)
+            self.lookup._set_input(self.name, new_value)
             return
 
         # Priority attributes can become solver inputs after the first evaluation.
         for group in self.lookup.priority:
-            if group and self.name == group[0] and self.lookup.accepts_input(self.name):
-                self.lookup.set_input(self.name, new_value)
+            if group and self.name == group[0] and self.lookup._accepts_input(self.name):
+                self.lookup._set_input(self.name, new_value)
                 return
 
         # Other assignments seed outputs without adding callable inputs.
-        self.lookup.set_output_guess(self.name, new_value)
+        self.lookup._set_output_guess(self.name, new_value)
 
     @property
-    def numeric_value(self) -> float:
+    def _numeric_value(self) -> float:
         return float(self.value)
 
     @property
     def is_assigned(self) -> bool:
         if self.is_input:
-            return self.lookup.input_is_assigned(self.name)
+            return self.lookup._input_is_assigned(self.name)
 
-        return self.lookup.output_is_assigned(self.name)
+        return self.lookup._output_is_assigned(self.name)
 
     @property
     def is_numeric(self) -> bool:
@@ -236,7 +309,7 @@ class LookupAttribute(_StateValueOperations):
     @property
     def is_derived(self) -> bool:
         """Return True when this attribute is not directly assignable."""
-        if self.lookup.input_is_active(self.name):
+        if self.lookup._input_is_active(self.name):
             current = self.lookup.kwargs.get(self.name, _MISSING)
 
             if isinstance(current, State):
@@ -256,7 +329,7 @@ class LookupAttribute(_StateValueOperations):
             return False
 
         for group in self.lookup.priority:
-            if group and self.name == group[0] and self.lookup.accepts_input(self.name):
+            if group and self.name == group[0] and self.lookup._accepts_input(self.name):
                 return False
 
         return True
@@ -267,7 +340,7 @@ class LookupAttribute(_StateValueOperations):
             current = self.lookup.kwargs[self.name]
 
             if isinstance(current, State):
-                current.add_label(f"{self.lookup.name}:{self.name}")
+                current._add_label(f"{self.lookup.name}:{self.name}")
                 return current
 
         state = self.lookup._output_states.get(self.name)
@@ -315,7 +388,7 @@ class LookupAttribute(_StateValueOperations):
         return bool(state is not None and state.keep_feasible)
 
     def as_state(self) -> State:
-        return self.lookup.attribute_state(self.name)
+        return self.lookup._attribute_state(self.name)
 
     @property
     def derivative(self) -> State:
@@ -451,6 +524,29 @@ class LookupAttribute(_StateValueOperations):
         return np.asarray(self.value, dtype=dtype)
 
 
+# Methods of a Lookup in 5.0.1 that only the solver uses now. A Lookup reads any other name as an
+# output, so a script of 5.0.1 that calls one is told so where the output is not there.
+_HIDDEN_METHODS = frozenset((
+    "TRANSIENT_ONLY", "accepts_input", "active_in_solver", "attribute_state", "build_count", "cache_hits",  # the old name
+    "cache_info", "clear_cache", "defer_count", "evaluation_count", "export_attributes", "get_input",  # the old name
+    "get_output", "has_input", "initialize_attribute", "initialize_component", "input", "input_fallback_state",  # the old name
+    "input_is_active", "input_is_assigned", "input_state", "mark_dirty", "output_is_assigned", "output_state",  # the old name
+    "reuse_count", "set_arg", "set_input", "set_output_guess",  # the old name
+))
+
+
+def _not_available(lookup, name):
+    """What a Lookup says of an output it cannot give."""
+    if name in _HIDDEN_METHODS:
+        return (f"{lookup!r}.{name} is no output of its result, and Lookup.{name} is for FullFlow itself since "
+                "6.0.0. Give an input as lookup.<input> = value, and read a result as lookup.<output>.value "
+                "or lookup.output.value.")
+    return (f"{lookup!r}.{name} is not available yet. "
+            "Evaluate the lookup first, place it earlier in the network, "
+            "return a mapping/object with that output name, "
+            "or use outputs=(...) for tuple/list returns.")
+
+
 class Lookup(Component, Generic[T]):
     """Wrap a Python callable, class, property package, or external model as a FullFlow component.
 
@@ -487,6 +583,7 @@ class Lookup(Component, Generic[T]):
         "_input_fallback_states",
         "_last_input_key",
         "_last_structure_key",
+        "_updated_for",
         "_last_priority",
         "_inactive_priority_inputs",
         "_evaluation_count",
@@ -535,9 +632,9 @@ class Lookup(Component, Generic[T]):
         object.__setattr__(self, "kwargs", dict(kwargs))
         object.__setattr__(self, "priority", self._normalize_priority(priority))
 
-        output_state = output if output is not None else State()
-        output_state.add_label(f"{name}:output")
-        object.__setattr__(self, "output", output_state)
+        _output_state = output if output is not None else State()
+        _output_state._add_label(f"{name}:output")
+        object.__setattr__(self, "output", _output_state)
 
         for index, arg in enumerate(self.args):
             label_state_refs(arg, f"{self.name}:args[{index}]")
@@ -562,6 +659,8 @@ class Lookup(Component, Generic[T]):
 
         object.__setattr__(self, "_last_input_key", None)
         object.__setattr__(self, "_last_structure_key", None)
+        # Keyword inputs ``_update_again`` left the result at, until an evaluation takes them up.
+        object.__setattr__(self, "_updated_for", None)
         object.__setattr__(self, "_last_priority", {})
         object.__setattr__(self, "_inactive_priority_inputs", set())
         object.__setattr__(self, "_evaluation_count", 0)
@@ -581,7 +680,7 @@ class Lookup(Component, Generic[T]):
         for key, value in output_guesses.items():
             key = str(key)
             state = value if isinstance(value, State) else State(value)
-            state.add_label(f"{self.name}:{key}")
+            state._add_label(f"{self.name}:{key}")
             output_states[key] = state
 
         object.__setattr__(self, "_output_states", output_states)
@@ -596,7 +695,7 @@ class Lookup(Component, Generic[T]):
         for key, value in input_guesses.items():
             key = str(key)
             state = value if isinstance(value, State) else State(value)
-            state.add_label(f"{self.name}:{key}")
+            state._add_label(f"{self.name}:{key}")
             input_fallback_states[key] = state
 
         object.__setattr__(self, "_input_fallback_states", input_fallback_states)
@@ -605,7 +704,7 @@ class Lookup(Component, Generic[T]):
 
         # Do not call Component.setup().
         # Lookup must preserve raw args/kwargs dependency objects.
-        self.initialize_component(name, network)
+        self._initialize_component(name, network)
 
     @property
     def value(self) -> T:
@@ -669,9 +768,9 @@ class Lookup(Component, Generic[T]):
     def _priority_candidate_value(self, name: str) -> Any:
         """Resolve one candidate from a priority group."""
         if name in self.kwargs:
-            return self.get_input(name)
+            return self._get_input(name)
 
-        if not self.accepts_input(name):
+        if not self._accepts_input(name):
             raise AttributeError(
                 f"{self.name!r} has no available priority input or output named {name!r}."
             )
@@ -683,7 +782,7 @@ class Lookup(Component, Generic[T]):
 
         if self.output.is_assigned:
             try:
-                return self._extract_output_value(self.output.value, name)
+                return self._read_output(self.output.value, name)
             except Exception:
                 pass
 
@@ -707,11 +806,11 @@ class Lookup(Component, Generic[T]):
 
             preferred = group[0]
 
-            if not self.accepts_input(preferred):
+            if not self._accepts_input(preferred):
                 continue
 
             try:
-                value = self._extract_output_value(obj, preferred)
+                value = self._read_output(obj, preferred)
             except Exception:
                 continue
 
@@ -724,7 +823,7 @@ class Lookup(Component, Generic[T]):
 
             if current is _MISSING:
                 state = State(value)
-                state.add_label(f"{self.name}:{preferred}")
+                state._add_label(f"{self.name}:{preferred}")
                 self.kwargs[preferred] = state
                 continue
 
@@ -738,7 +837,7 @@ class Lookup(Component, Generic[T]):
 
         if not self.priority:
             kwargs = {
-                key: self.get_input(key)
+                key: self._get_input(key)
                 for key in self.kwargs
             }
             object.__setattr__(self, "_last_priority", {})
@@ -771,7 +870,7 @@ class Lookup(Component, Generic[T]):
                 selected_report[f"group_{group_index}"] = chosen_name
 
         kwargs = {
-            key: self.get_input(key)
+            key: self._get_input(key)
             for key in self.kwargs
             if key not in priority_names
         }
@@ -810,30 +909,30 @@ class Lookup(Component, Generic[T]):
         object.__setattr__(self, "_accepted_keywords", accepted_keywords)
         object.__setattr__(self, "_accepts_var_keyword", accepts_var_keyword)
 
-    def accepts_input(self, name: str) -> bool:
+    def _accepts_input(self, name: str) -> bool:
         if name in self.kwargs:
             return True
 
         return self._accepts_var_keyword or name in self._accepted_keywords
 
-    def has_input(self, name: str) -> bool:
+    def _has_input(self, name: str) -> bool:
         return name in self.kwargs
 
-    def input_is_active(self, name: str) -> bool:
+    def _input_is_active(self, name: str) -> bool:
         """Return True when a raw keyword input is currently active."""
         return name in self.kwargs and name not in self._inactive_priority_inputs
 
-    def input_is_assigned(self, name: str) -> bool:
+    def _input_is_assigned(self, name: str) -> bool:
         if name not in self.kwargs:
             return False
 
         try:
-            self.get_input(name)
+            self._get_input(name)
             return True
         except Exception:
             return False
 
-    def get_input(self, name: str) -> Any:
+    def _get_input(self, name: str) -> Any:
         if name not in self.kwargs:
             raise AttributeError(
                 f"{self.name!r} has no callable input named {name!r}."
@@ -862,8 +961,8 @@ class Lookup(Component, Generic[T]):
 
         return value
 
-    def set_input(self, name: str, value: Any) -> None:
-        if not self.accepts_input(name):
+    def _set_input(self, name: str, value: Any) -> None:
+        if not self._accepts_input(name):
             raise AttributeError(
                 f"{self.name!r} cannot accept {name!r} as an input for "
                 f"{getattr(self.callable, '__name__', repr(self.callable))}."
@@ -876,7 +975,7 @@ class Lookup(Component, Generic[T]):
 
         if current is not _MISSING:
             try:
-                old_value = self.get_input(name)
+                old_value = self._get_input(name)
                 old_value_available = True
             except Exception:
                 pass
@@ -891,7 +990,7 @@ class Lookup(Component, Generic[T]):
 
             if fallback is None:
                 fallback = State(old_value)
-                fallback.add_label(f"{self.name}:{name}")
+                fallback._add_label(f"{self.name}:{name}")
                 self._input_fallback_states[name] = fallback
             else:
                 try:
@@ -944,7 +1043,7 @@ class Lookup(Component, Generic[T]):
 
     def update(self, **kwargs: Any) -> "Lookup[T]":
         for name, value in kwargs.items():
-            self.set_input(name, value)
+            self._set_input(name, value)
 
         return self
 
@@ -955,50 +1054,44 @@ class Lookup(Component, Generic[T]):
             self._attribute_cache[name] = attribute
         return attribute
 
-    def attribute_state(self, name: str) -> State:
+    def _attribute_state(self, name: str) -> State:
         """Return a ``State`` view of a lookup input or output."""
         for group in self.priority:
             if name not in group:
                 continue
 
-            if name == group[0] and self.accepts_input(name):
-                return self.input_state(name)
+            if name == group[0] and self._accepts_input(name):
+                return self._input_state(name)
 
             state = self._output_states.get(name)
 
             if state is not None:
-                state.add_label(f"{self.name}:{name}")
+                state._add_label(f"{self.name}:{name}")
                 return state
 
             state = State._derived(lambda: self._attribute_for(name).value)
-            state.add_label(f"{self.name}:{name}")
+            state._add_label(f"{self.name}:{name}")
             return state
 
-        if self.input_is_active(name):
-            return self.input_state(name)
+        if self._input_is_active(name):
+            return self._input_state(name)
 
         state = self._output_states.get(name)
 
         if state is not None:
-            state.add_label(f"{self.name}:{name}")
+            state._add_label(f"{self.name}:{name}")
             return state
 
-        state = State._derived(lambda: self.get_output(name))
-        state.add_label(f"{self.name}:{name}")
+        state = State._derived(lambda: self._get_output(name))
+        state._add_label(f"{self.name}:{name}")
         return state
 
-    def input(self, name: str) -> LookupAttribute:
-        if not self.has_input(name) and not self.accepts_input(name):
-            raise AttributeError(f"{self.name!r} has no input named {name!r}.")
-
-        return self._attribute_for(name)
-
-    def input_state(self, name: str, default: Any = None) -> State:
-        if self.has_input(name):
+    def _input_state(self, name: str, default: Any = None) -> State:
+        if self._has_input(name):
             current = self.kwargs[name]
 
             if isinstance(current, State):
-                current.add_label(f"{self.name}:{name}")
+                current._add_label(f"{self.name}:{name}")
                 return current
 
             # Keep state-like inputs linked instead of taking a numeric snapshot.
@@ -1012,41 +1105,31 @@ class Lookup(Component, Generic[T]):
                 return state
 
             try:
-                state = State(self.get_input(name))
+                state = State(self._get_input(name))
             except Exception:
                 state = State() if default is None else State(default)
 
-            state.add_label(f"{self.name}:{name}")
+            state._add_label(f"{self.name}:{name}")
             self.kwargs[name] = state
             self.dirty = True
             return state
 
-        if not self.accepts_input(name):
+        if not self._accepts_input(name):
             raise AttributeError(f"{self.name!r} cannot accept {name!r} as an input.")
 
         if default is None:
             try:
-                default = self.get_output(name)
+                default = self._get_output(name)
             except Exception:
                 pass
 
         state = State() if default is None else State(default)
-        state.add_label(f"{self.name}:{name}")
+        state._add_label(f"{self.name}:{name}")
         self.kwargs[name] = state
         self.dirty = True
         return state
 
-    def input_fallback_state(self, name: str, default: Any = _MISSING) -> State:
-        if name not in self._input_fallback_states:
-            if default is _MISSING:
-                self._input_fallback_states[name] = State()
-            else:
-                self._input_fallback_states[name] = State(default)
-
-        self._input_fallback_states[name].add_label(f"{self.name}:{name}")
-        return self._input_fallback_states[name]
-
-    def output_state(self, name: str, default: Any = _MISSING) -> State:
+    def _output_state(self, name: str, default: Any = _MISSING) -> State:
         # Internal fallback for ordered tuple and list outputs.
         if name not in self._output_states:
             if default is _MISSING:
@@ -1054,16 +1137,16 @@ class Lookup(Component, Generic[T]):
             else:
                 self._output_states[name] = State(default)
 
-        self._output_states[name].add_label(f"{self.name}:{name}")
+        self._output_states[name]._add_label(f"{self.name}:{name}")
         return self._output_states[name]
 
-    def set_output_guess(self, name: str, value: Any) -> None:
+    def _set_output_guess(self, name: str, value: Any) -> None:
         if isinstance(value, State):
-            value.add_label(f"{self.name}:{name}")
+            value._add_label(f"{self.name}:{name}")
             self._output_states[name] = value
             return
 
-        self.output_state(name).value = value
+        self._output_state(name).value = value
 
     def _sequence_output_names(self) -> tuple[str, ...]:
         """Return the declared output order used for tuple/list results."""
@@ -1078,6 +1161,17 @@ class Lookup(Component, Generic[T]):
                 names.append(name)
 
         return tuple(names)
+
+    def _read_output(self, obj: Any, name: str) -> Any:
+        """``_extract_output_value``, timed as the package's own where a clock runs: it may work the output out."""
+        clock = _clock.ACTIVE
+        if clock is None:
+            return self._extract_output_value(obj, name)
+        began = _clock.now()
+        try:
+            return self._extract_output_value(obj, name)
+        finally:
+            clock.add(clock.lookup(self)[1], _clock.now() - began)
 
     def _extract_output_value(self, obj: Any, name: str) -> Any:
         """Read one named output from any common callable return type."""
@@ -1116,10 +1210,10 @@ class Lookup(Component, Generic[T]):
 
         raise AttributeError(name)
 
-    def output_is_assigned(self, name: str) -> bool:
+    def _output_is_assigned(self, name: str) -> bool:
         try:
             obj = self.output.value
-            self._extract_output_value(obj, name)
+            self._read_output(obj, name)
             return True
         except Exception:
             pass
@@ -1127,12 +1221,12 @@ class Lookup(Component, Generic[T]):
         state = self._output_states.get(name)
         return bool(state is not None and state.is_assigned)
 
-    def get_output(self, name: str) -> Any:
+    def _get_output(self, name: str) -> Any:
         if not self._is_evaluating:
             self.evaluate_states()
         try:
             obj = self.output.value
-            value = self._extract_output_value(obj, name)
+            value = self._read_output(obj, name)
         except Exception as exc:
             state = self._output_states.get(name)
 
@@ -1143,22 +1237,12 @@ class Lookup(Component, Generic[T]):
                 try:
                     self.evaluate_states()
                     obj = self.output.value
-                    value = self._extract_output_value(obj, name)
+                    value = self._read_output(obj, name)
                 except Exception as eval_exc:
                     self._last_error = eval_exc
-                    raise ValueError(
-                        f"{self.name!r}.{name} is not available yet. "
-                        "Evaluate the lookup first, place it earlier in the network, "
-                        "return a mapping/object with that output name, "
-                        "or use outputs=(...) for tuple/list returns."
-                    ) from eval_exc
+                    raise ValueError(_not_available(self.name, name)) from eval_exc
             else:
-                raise ValueError(
-                    f"{self.name!r}.{name} is not available yet. "
-                    "Evaluate the lookup first, place it earlier in the network, "
-                    "return a mapping/object with that output name, "
-                    "or use outputs=(...) for tuple/list returns."
-                ) from exc
+                raise ValueError(_not_available(self.name, name)) from exc
 
         if name in self._output_states:
             try:
@@ -1169,25 +1253,10 @@ class Lookup(Component, Generic[T]):
         return value
 
     def state(self, name: str, default: Any = _MISSING) -> State:
-        if default is not _MISSING and not self.accepts_input(name):
-            self.output_state(name, default)
+        if default is not _MISSING and not self._accepts_input(name):
+            self._output_state(name, default)
 
-        return self.attribute_state(name)
-
-    def set_arg(self, index: int, value: Any) -> None:
-        old_key = self._safe_resolved_key(self.args)
-
-        args = list(self.args)
-        args[index] = value
-        self.args = tuple(args)
-
-        new_key = self._safe_resolved_key(self.args)
-
-        if old_key != new_key:
-            self.dirty = True
-
-        if self.dirty and self.evaluate_on_set:
-            self.evaluate_states()
+        return self._attribute_state(name)
 
     def _input_key(self, args: list[Any], kwargs: dict[str, Any]) -> Any:
         if _inert_input(self.args) and _inert_input(self.kwargs):
@@ -1209,7 +1278,7 @@ class Lookup(Component, Generic[T]):
             if isinstance(value, LookupAttribute):
                 value = value.lookup
             if isinstance(value, Lookup):
-                dependencies.append((id(value), value.evaluation_count))
+                dependencies.append((id(value), value._evaluation_count))
             elif isinstance(value, State) and value._expr is None:
                 visit(value._value)
             elif isinstance(value, dict):
@@ -1392,38 +1461,64 @@ class Lookup(Component, Generic[T]):
 
         return ("object", type(value).__name__, id(value))
 
-    def clear_cache(self) -> None:
-        """Clear cached evaluation results so future calls rebuild from current inputs."""
+    def _update_again(self, kwargs: dict[str, Any]) -> bool:
+        """Update the result in place for new keyword inputs; False when it cannot be.
+
+        For a caller that knows two things already: these inputs are not the
+        last ones, and the positional inputs are what the result was built for.
+        Keys and the memo are not worked out; they are marked as out of date,
+        so the next ordinary evaluation updates the result once more.
+        """
+        if not self.reuse_existing or self._last_structure_key is None or self._output_states \
+                or self.priority or self._input_fallback_states:
+            return False
+        output = self.output
+        if not output.is_assigned:
+            return False
+        obj = output.value
+        update = getattr(obj, "update", None)
+        if update is None or not callable(update) or _mapping(obj):
+            # A result with nothing to update comes from the function each time.
+            return False
+        _release_owned(self, (), kwargs)
+        try:
+            result = _updated(obj, update, kwargs, self)
+        except Exception:
+            # The ordinary route decides what an update that fails means.
+            return False
+        if result is not obj:
+            output.value = result
+        own = self.__dict__
+        own["_last_input_key"] = None
+        if own["_memo"]:
+            own["_memo"].clear()
+        own["dirty"] = True
+        # What the result now holds, for an ordinary evaluation of the same inputs.
+        own["_updated_for"] = kwargs
+        own["_reuse_count"] += 1
+        own["_evaluation_count"] += 1
+        own["_last_error"] = None
+        return True
+
+    def _result_put_back(self) -> None:
+        """A restore gave the result back as earlier inputs left it: the inputs are compared again.
+
+        What is kept for each input stays valid, so the next evaluation finds it there.
+        """
+        object.__setattr__(self, "_last_input_key", None)
+        object.__setattr__(self, "_updated_for", None)
+
+    def _result_moved(self) -> None:
+        """The result holds what other inputs gave it: update it at the next evaluation.
+
+        The structure it was built for is kept, so it is updated, not built again.
+        """
         self._last_input_key = None
-        self._last_structure_key = None
         self._memo.clear()
         self.dirty = True
+        object.__setattr__(self, "_updated_for", None)
 
-    def mark_dirty(self) -> None:
-        """Mark cached data as stale after an external mutation."""
-        self.clear_cache()
-
-    @property
-    def evaluation_count(self) -> int:
-        return self._evaluation_count
-
-    @property
-    def build_count(self) -> int:
-        return self._build_count
-
-    @property
-    def reuse_count(self) -> int:
-        return self._reuse_count
-
-    @property
-    def cache_hits(self) -> int:
-        return self._cache_hits
-
-    @property
-    def defer_count(self) -> int:
-        return self._defer_count
-
-    def cache_info(self) -> dict[str, Any]:
+    def _cache_info(self) -> dict[str, Any]:
         """Return diagnostic information about lookup or runtime-cache activity."""
         return {
             "name": self.name,
@@ -1470,7 +1565,16 @@ class Lookup(Component, Generic[T]):
             self.evaluate_states()
 
     def evaluate_states(self) -> None:
+        clock = _clock.ACTIVE
+        if clock is None or self._is_evaluating:
+            return self._evaluate_states()
+        clock.enter(clock.lookup(self)[0])
+        try:
+            return self._evaluate_states()
+        finally:
+            clock.leave()
 
+    def _evaluate_states(self) -> None:
         if self._is_evaluating:
             return
 
@@ -1493,73 +1597,90 @@ class Lookup(Component, Generic[T]):
 
                 raise
 
-            if plain:
-                component_input, input_key, structure_key = self._plain_keys(args, kwargs)
-            else:
-                component_input = not (_atomic(args) and _atomic(kwargs)) and (
-                    next(Component._component_references((args, kwargs)), None) is not None)
-                input_key = self._input_key(args, kwargs)
-                structure_key = self._structure_key(args, kwargs)
-
-            if (
-                self.cache
-                and not component_input
-                and not self.dirty
-                and self.output.is_assigned
-                and input_key == self._last_input_key
-                and structure_key == self._last_structure_key
-            ):
-                self._cache_hits += 1
-                self._refresh_output_states()
-                self._seed_priority_inputs_from_output()
-                return
-
-            if self.cache and not component_input:
-                memoized_result = self._get_memoized(structure_key, input_key)
-                if memoized_result is not _MISSING:
-                    self.output.value = memoized_result
-                    self._last_input_key = input_key
-                    self._last_structure_key = structure_key
-                    self._cache_hits += 1
-                    self._last_error = None
-                    self._refresh_output_states()
-                    self._seed_priority_inputs_from_output()
-                    self.dirty = False
-                    return
-
-            _release_owned(self, args, kwargs)
-            can_reuse = (
-                self.reuse_existing
-                and self.output.is_assigned
-                and structure_key == self._last_structure_key
-            )
-
-            if can_reuse:
-                try:
-                    result = self._update_existing_output(args, kwargs)
-                    self._reuse_count += 1
-                except NotImplementedError:
-                    result = self._call_new(args, kwargs)
-                    self._build_count += 1
-                except Exception:
-                    result = self._call_new(args, kwargs)
-                    self._build_count += 1
-            else:
-                result = self._call_new(args, kwargs)
-                self._build_count += 1
-
-            self.output.value = result
-            if not component_input:
-                self._remember_result(structure_key, input_key, result)
-            self._last_input_key = input_key
-            self._last_structure_key = structure_key
-            self._evaluation_count += 1
-            self._last_error = None
-            self._refresh_output_states()
-            self._seed_priority_inputs_from_output()
-            self.dirty = False
+            self._evaluate_resolved(plain, args, kwargs)
         finally:
             object.__setattr__(self, "_is_evaluating", False)
+
+    def _evaluate_resolved(self, plain: bool, args: list[Any], kwargs: dict[str, Any]) -> None:
+        """Set the output for inputs that are already resolved."""
+        if plain:
+            component_input, input_key, structure_key = self._plain_keys(args, kwargs)
+        else:
+            component_input = not (_atomic(args) and _atomic(kwargs)) and (
+                next(Component._component_references((args, kwargs)), None) is not None)
+            input_key = self._input_key(args, kwargs)
+            structure_key = self._structure_key(args, kwargs)
+
+        updated_for = self._updated_for
+        if updated_for is not None:
+            object.__setattr__(self, "_updated_for", None)
+            if (plain and not component_input and updated_for == kwargs
+                    and structure_key == self._last_structure_key and self.output.is_assigned):
+                # ``_update_again`` left the result at these very inputs: only the keys are missing.
+                self._last_input_key = input_key
+                self._last_error = None
+                self._refresh_output_states()
+                self._seed_priority_inputs_from_output()
+                self.dirty = False
+                return
+
+        if (
+            self.cache
+            and not component_input
+            and not self.dirty
+            and self.output.is_assigned
+            and input_key == self._last_input_key
+            and structure_key == self._last_structure_key
+        ):
+            self._cache_hits += 1
+            self._refresh_output_states()
+            self._seed_priority_inputs_from_output()
+            return
+
+        if self.cache and not component_input:
+            memoized_result = self._get_memoized(structure_key, input_key)
+            if memoized_result is not _MISSING:
+                self.output.value = memoized_result
+                self._last_input_key = input_key
+                self._last_structure_key = structure_key
+                self._cache_hits += 1
+                self._last_error = None
+                self._refresh_output_states()
+                self._seed_priority_inputs_from_output()
+                self.dirty = False
+                return
+
+        _release_owned(self, args, kwargs)
+        can_reuse = (
+            self.reuse_existing
+            and self.output.is_assigned
+            and structure_key == self._last_structure_key
+        )
+
+        if can_reuse:
+            try:
+                result = self._update_existing_output(args, kwargs)
+                self._reuse_count += 1
+            except NotImplementedError:
+                result = self._call_new(args, kwargs)
+                self._build_count += 1
+            except Exception:
+                result = self._call_new(args, kwargs)
+                self._build_count += 1
+        else:
+            result = self._call_new(args, kwargs)
+            self._build_count += 1
+
+        self.output.value = result
+        if not component_input:
+            self._remember_result(structure_key, input_key, result)
+        self._last_input_key = input_key
+        self._last_structure_key = structure_key
+        self._evaluation_count += 1
+        self._last_error = None
+        self._refresh_output_states()
+        self._seed_priority_inputs_from_output()
+        self.dirty = False
 
     def _plain_inputs(self) -> bool:
         """True when inputs resolve without priority groups or input fallbacks."""
@@ -1604,6 +1725,52 @@ class Lookup(Component, Generic[T]):
         if self._inactive_priority_inputs:
             object.__setattr__(self, "_inactive_priority_inputs", set())
         return args, kwargs
+
+    def _settled_inputs(self) -> tuple[tuple[str, ...], tuple[str, ...]] | None:
+        """The names of the keyword inputs that :meth:`_resolve_args_kwargs` passes on, where they stay the same.
+
+        Of each priority group the first input with a value is chosen. Once
+        that is one the Lookup was given, or was seeded with, it stays that.
+        The second tuple names those whose fallback is given their number at
+        each evaluation, as :meth:`_get_input` does. None while an input is still
+        read from the Lookup's own result, or has only its fallback.
+        """
+        if any(getattr(type(self), name) is not getattr(Lookup, name) for name in _INPUT_METHODS):
+            return None
+        grouped, chosen = set(), []
+        for group in self.priority:
+            grouped.update(group)
+            for name in group:
+                try:
+                    self._priority_candidate_value(name)
+                except Exception:   # noqa: BLE001 - this one has no value: the next of the group is asked
+                    if name in self.kwargs:
+                        # Python chooses it as soon as somebody gives it one.
+                        return None
+                    continue
+                given = self.kwargs.get(name)
+                if type(given) is not State or not given.is_assigned:
+                    return None
+                chosen.append(name)
+                break
+        if {name for name in grouped if name in self.kwargs and name not in chosen} \
+                != set(self._inactive_priority_inputs):
+            return None
+        names = tuple(name for name in self.kwargs if name not in grouped) + tuple(dict.fromkeys(chosen))
+        followed = []
+        for name in names:
+            fallback = self._input_fallback_states.get(name)
+            if fallback is None or type(self.kwargs[name]) in _ATOMS:
+                continue
+            try:
+                value = self._value(self.kwargs[name])
+            except Exception:   # noqa: BLE001 - Python takes the fallback
+                return None
+            if isinstance(value, (int, float, np.number)):
+                if type(value) is not float or type(fallback._value) is not float:
+                    return None
+                followed.append(name)
+        return names, tuple(followed)
 
     def _plain_keys(self, args: list[Any], kwargs: dict[str, Any]) -> tuple[bool, Any, Any]:
         """Return the component-input flag, :meth:`_input_key` and :meth:`_structure_key`."""
@@ -1688,6 +1855,16 @@ class Lookup(Component, Generic[T]):
         return component_input, input_key, structure_key
 
     def _call_new(self, args: list[Any], kwargs: dict[str, Any]) -> Any:
+        clock = _clock.ACTIVE
+        if clock is None:
+            return self._called(args, kwargs)
+        began = _clock.now()
+        try:
+            return self._called(args, kwargs)
+        finally:
+            clock.add(clock.lookup(self)[1], _clock.now() - began)
+
+    def _called(self, args: list[Any], kwargs: dict[str, Any]) -> Any:
         if self.wrap_errors:
             try:
                 return self.callable(*args, **kwargs)
@@ -1704,7 +1881,7 @@ class Lookup(Component, Generic[T]):
         obj = self.output.value
 
         # Mapping.update modifies entries; it does not recompute a physical model.
-        if isinstance(obj, Mapping):
+        if _mapping(obj):
             raise NotImplementedError
 
         update = getattr(obj, "update", None)
@@ -1712,39 +1889,7 @@ class Lookup(Component, Generic[T]):
         if update is None or not callable(update):
             raise NotImplementedError
 
-        update_kwargs = dict(kwargs)
-
-        update_type = type(obj)
-        accepts_solve = _UPDATE_ACCEPTS_SOLVE_CACHE.get(update_type)
-        if accepts_solve is None:
-            try:
-                accepts_solve = "solve" in inspect.signature(update).parameters
-            except (TypeError, ValueError):
-                accepts_solve = False
-            _UPDATE_ACCEPTS_SOLVE_CACHE[update_type] = accepts_solve
-
-        if accepts_solve and "solve" not in update_kwargs:
-            update_kwargs["solve"] = False
-
-        _release_pins(obj)
-        update_result = update(**update_kwargs)
-
-        if update_result is not None:
-            obj = update_result
-
-        solve = getattr(obj, "solve", None)
-
-        if callable(solve):
-            try:
-                solve_result = solve()
-
-                if solve_result is not None:
-                    obj = solve_result
-
-            except TypeError:
-                pass
-
-        return obj
+        return _updated(obj, update, kwargs, self)
 
     def _refresh_output_states(self) -> None:
         if not self._output_states:
@@ -1757,7 +1902,7 @@ class Lookup(Component, Generic[T]):
 
         for name, state in self._output_states.items():
             try:
-                state.value = self._extract_output_value(obj, name)
+                state.value = self._read_output(obj, name)
             except Exception:
                 pass
 
@@ -1780,8 +1925,8 @@ class Lookup(Component, Generic[T]):
             object.__setattr__(self, name, value)
             return
 
-        if name in self.kwargs or self.accepts_input(name):
-            self.set_input(name, value)
+        if name in self.kwargs or self._accepts_input(name):
+            self._set_input(name, value)
             return
 
         if self.strict_inputs:
@@ -1791,7 +1936,7 @@ class Lookup(Component, Generic[T]):
                 "that output name."
             )
 
-        self.set_output_guess(name, value)
+        self._set_output_guess(name, value)
 
     def __dir__(self) -> list[str]:
         names = set(super().__dir__())
@@ -1838,6 +1983,24 @@ class Lookup(Component, Generic[T]):
             print()
             print(doc)
 
+    def _printed_attributes(self) -> dict[str, Any]:
+        """What it calls, what it calls it with, and what comes out."""
+        printed: dict[str, Any] = {"function": self.callable}
+        for index, value in enumerate(self.args):
+            printed[f"input {index + 1}"] = value
+        printed.update(self.kwargs)
+        names = tuple(self._declared_output_names) or tuple(self._output_states)
+        for name in names:
+            printed.setdefault(name, LookupAttribute(self, name))
+        if not names:
+            printed.setdefault("output", State._derived(self._whole_output))
+        return printed
+
+    def _whole_output(self) -> Any:
+        if not self._is_evaluating:
+            self.evaluate_states()
+        return self.output.value
+
     @property
     def ignored_export_attributes(self) -> set[str]:
         return super().ignored_export_attributes | {
@@ -1866,6 +2029,8 @@ class Lookup(Component, Generic[T]):
             "_input_fallback_states",
             "_last_input_key",
             "_last_structure_key",
+            "_updated_for",
+        "_updated_for",
             "_last_priority",
             "_inactive_priority_inputs",
             "_evaluation_count",

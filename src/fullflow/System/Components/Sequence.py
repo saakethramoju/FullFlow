@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from copy import deepcopy
 import inspect
+import itertools
 import math
 from typing import TYPE_CHECKING, Callable, Any
 
@@ -12,6 +13,7 @@ from fullflow.System.Components._trace import TraceType as _TraceType
 from fullflow.Exceptions import SolverSetupError
 from fullflow.System import Component, State
 from fullflow.System.State import is_assignable_state_like, is_state_like, label_state_refs
+from fullflow.System.StateArray import StateArray
 
 if TYPE_CHECKING:
     from fullflow.System import Network
@@ -104,6 +106,33 @@ class SequenceAbort:
     message: str | None = None
     is_triggered: bool = False
     has_aborted: bool = False
+    condition_state: Any = None
+
+
+# Jumps of one instant are set in the order they were given.
+_given = itertools.count()
+
+
+def _samples_between(dt, period):
+    """After how many samples a controller that is switched off is asked again whether it still is.
+
+    About once in each ``dt``, and at the end of a step where that comes soon, so that being asked makes no more steps.
+    """
+    least = max(1, int(dt / period + 1e-9))
+    for count in range(least, 10 * least + 1):
+        steps = count * period / dt if dt > 0.0 else 1.0
+        if steps > 0.5 and abs(steps - int(steps + 0.5)) <= 1e-9 * steps:
+            return count
+    return least
+
+
+@dataclass(frozen=True, slots=True)
+class SequenceJump:
+    """A State that a ``Sequence`` gives a new value each time its target becomes 1."""
+
+    state: State
+    value: Any
+    order: int = field(default_factory=lambda: next(_given), compare=False)
 
 
 class Sequence(Component):
@@ -113,7 +142,11 @@ class Sequence(Component):
     can follow time, conditions on any state, or your own control law. It acts during
     transient solves and steady time sweeps; a plain steady solve ignores it."""
 
-    TRANSIENT_ONLY = True
+    _TRANSIENT_ONLY = True
+    # A run with ``adaptive`` holds the command of a controller through each step it takes, and gives
+    # it back at its end: what an operating point keeps leaves that out, so that it is saved and
+    # linearized after the run as at any other time.
+    _checkpoint_static = frozenset({"_step_held"})
 
     def __init__(
         self,
@@ -128,6 +161,7 @@ class Sequence(Component):
         sample_rate: float | None = None,
         memory: Any = None,
         continuous: bool = False,
+        active: State | None = None,
     ):
         self._continuous_feedback = bool(continuous)
         if continuous and (event or sample_rate is not None or function is None):
@@ -153,6 +187,9 @@ class Sequence(Component):
             if memory is not None:
                 raise ValueError(f"{name}: memory requires sample_rate.")
             self._sample_period = None
+        if active is not None and not self._sample_enabled:
+            raise ValueError(f"{name}: active requires sample_rate.")
+        self._rests = 1
         self._sample_memory = deepcopy(memory)
         self._sample_origin = None
         self._sample_index = 1
@@ -163,11 +200,18 @@ class Sequence(Component):
         self._function_sequence = function is not None
         self._has_primary_sequence = self._table_sequence or self._function_sequence
         self._input_list = self._normalize_inputs(inputs)
+        # What says whether the controller is on is measured with the inputs of its function, as the last of them.
+        self._has_active = active is not None
+        if self._has_active:
+            self._input_list += self._normalize_inputs([active])
         self._target_was_provided = target is not None
         self._active_in_transient = False
         self._command_left_boundary = None
         self._command_entries: list[SequenceCommand] = []
         self._abort_entries: list[SequenceAbort] = []
+        self._jumps: list[SequenceJump] = []
+        self._jump_armed = False
+        self._shape = None
 
         self.setup()
         # Scheduling and memory are internal, not solver State inputs.
@@ -175,6 +219,8 @@ class Sequence(Component):
         del self.sample_rate
         del self.memory
         del self.continuous
+        if not self._has_active:
+            del self.active
 
         self.evaluate_in_pre_evaluation = True
 
@@ -194,6 +240,8 @@ class Sequence(Component):
 
         if not is_state_like(self.target):
             raise TypeError(f"{self.name}: target must be a State-like object.")
+        # A StateArray is set whole: every command is as many numbers as it holds, at the same instant.
+        self._shape = tuple(self.target.shape) if getattr(self.target, "_fullflow_state_array", False) else None
 
         if self._table_sequence:
             if times is None or values is None:
@@ -205,8 +253,12 @@ class Sequence(Component):
             if time_map.ndim != 1:
                 raise ValueError(f"{self.name}: times must be one-dimensional.")
 
-            if value_map.ndim != 1:
+            if self._shape is None and value_map.ndim != 1:
                 raise ValueError(f"{self.name}: values must be one-dimensional.")
+
+            if self._shape is not None and value_map.shape[1:] != self._shape:
+                raise ValueError(f"{self.name}: values must have a row of shape {self._shape} for each time, "
+                                 f"as the target holds, and not shape {value_map.shape[1:]}.")
 
             if len(time_map) != len(value_map):
                 raise ValueError(f"{self.name}: times and values must have the same length.")
@@ -241,22 +293,17 @@ class Sequence(Component):
                     self._sample_pass_memory = memory is not None
                 if not self.target.is_assigned:
                     raise ValueError(f"{self.name}: sampled target State must have an initial command value.")
-                self._sample_command = float(self.target.value)
-                if not math.isfinite(self._sample_command):
+                self._sample_command = self._command(self.target.value)
+                if not np.all(np.isfinite(self._sample_command)):
                     raise ValueError(f"{self.name}: sampled target State must have a finite initial command.")
 
         if not self._target_was_provided:
-            self.target.value = float(self._sequenced_value())
+            self.target.value = self._command(self._sequenced_value())
 
     @property
-    def command_entries(self) -> tuple[SequenceCommand, ...]:
+    def _command_list(self) -> tuple[SequenceCommand, ...]:
         """Registered command-trace entries."""
         return tuple(self._command_entries)
-
-    @property
-    def abort_entries(self) -> tuple[SequenceAbort, ...]:
-        """Registered clean transient abort rules."""
-        return tuple(self._abort_entries)
 
     @staticmethod
     def _trace_role(trace: Trace) -> str:
@@ -266,7 +313,7 @@ class Sequence(Component):
     def _validate_trace_object(sequence_name: str, trace: Any) -> None:
         if not isinstance(trace, _TraceType):
             raise SolverSetupError(
-                f"Sequence {sequence_name!r} command trace must be a fullplot.Trace object. "
+                f"Sequence {sequence_name!r} command trace must be a Trace made with fullflow.plotting. "
                 f"Got {type(trace).__name__}."
             )
 
@@ -327,7 +374,7 @@ class Sequence(Component):
         transform: Callable[[Any], Any] | None = None,
         missing: str = "hold",
     ) -> SequenceCommand:
-        """Replay a FullPlot command Trace into an assignable State-like target."""
+        """Replay a command Trace into an assignable State-like target."""
         if target is None:
             raise SolverSetupError(f"Sequence {self.name!r} command target is required.")
         if trace is None:
@@ -369,7 +416,7 @@ class Sequence(Component):
             is_active=is_active,
         )
         self._command_entries.append(entry)
-        self.network.mark_structure_changed()
+        self.network._mark_structure_changed()
         return entry
 
     def abort(
@@ -379,7 +426,12 @@ class Sequence(Component):
         delay: float = 0.0,
         message: str | None = None,
     ) -> SequenceAbort:
-        """Stop the transient cleanly when a Sequence condition is satisfied."""
+        """Stop the transient cleanly when a Sequence condition is satisfied.
+
+        The condition may be a State: the run stops when it is 1, at the end of the step
+        where it became 1, or at the located instant where a Sequence with ``event=True``
+        made it 1.
+        """
         try:
             delay = float(delay)
         except Exception as error:
@@ -387,6 +439,14 @@ class Sequence(Component):
 
         if not math.isfinite(delay) or delay < 0.0:
             raise SolverSetupError(f"Sequence {self.name!r} abort delay must be finite and non-negative.")
+
+        if is_state_like(condition):
+            if type(condition) is not State or condition._array_shape is not None:
+                raise SolverSetupError(f"Sequence {self.name!r} abort condition must be a State that holds one number.")
+            entry = SequenceAbort(condition=condition, condition_state=condition, delay=delay, message=message)
+            self._abort_entries.append(entry)
+            self.network._mark_structure_changed()
+            return entry
 
         condition_sensor, condition_name, condition_terms, activation_time, is_active = self._normalize_command_condition(condition)
 
@@ -411,8 +471,50 @@ class Sequence(Component):
             is_triggered=is_triggered,
         )
         self._abort_entries.append(entry)
-        self.network.mark_structure_changed()
+        self.network._mark_structure_changed()
         return entry
+
+    def jump(self, state: State, value: Any) -> None:
+        """Give ``state`` a new value each time the target of this Sequence goes from 0 to 1.
+
+        ``value`` is a number, a State or an expression, worked out from the values just
+        before that instant, as are all jumps of the same instant. With ``event=True``
+        the jump is at the located instant, otherwise at the end of the step::
+
+            BOUNCE.jump(SPEED, -0.8 * SPEED)
+        """
+        if not self._has_primary_sequence:
+            raise SolverSetupError(f"Sequence {self.name!r} has no target, and a jump follows its target.")
+        if self._shape is not None:
+            raise SolverSetupError(f"Sequence {self.name!r} sets a StateArray, and a jump follows a target "
+                                   "that goes from 0 to 1: give the jump to a Sequence of one number.")
+        if type(state) is not State or state._array_shape is not None:
+            raise SolverSetupError(
+                f"Sequence {self.name!r} can make only a State that holds one number jump, "
+                f"and not {self._target_label(state)}.")
+        if not is_state_like(value):
+            try:
+                value = float(value)
+            except (TypeError, ValueError):
+                raise SolverSetupError(
+                    f"Sequence {self.name!r}: a jump takes a number, a State or an expression, "
+                    f"and not {type(value).__name__}.") from None
+            if not math.isfinite(value):
+                raise SolverSetupError(f"Sequence {self.name!r}: a jump to {value} is not a finite number.")
+        self._jumps.append(SequenceJump(state, value))
+        self.network._mark_structure_changed()
+
+    def _jumps_due(self) -> bool:
+        """Whether the jumps are due at an accepted point: the target is 1 and was 0 since the last ones."""
+        if not self._jumps:
+            return False
+        target = self.target.value
+        if target == 0:
+            self._jump_armed = True
+        elif target == 1 and self._jump_armed:
+            self._jump_armed = False
+            return True
+        return False
 
     def set_transient_context(self, *, dt: float) -> None:
         """Receive timestep-level information from the transient solver."""
@@ -422,15 +524,15 @@ class Sequence(Component):
     def pre_evaluation(self):
         """Run pre-residual bookkeeping before component evaluation."""
         if self._active_in_transient and self._read(self.evaluate_in_pre_evaluation):
-            self.apply_commands()
+            self._apply_due_commands()
 
     def evaluate_states(self):
         if not self._active_in_transient:
             return
 
-        self.apply_commands()
+        self._apply_due_commands()
 
-    def apply_commands(self, time_value: float | None = None) -> None:
+    def _apply_due_commands(self, time_value: float | None = None) -> None:
         """Apply this Sequence's commands at the current transient time."""
         if not self._active_in_transient:
             return
@@ -439,12 +541,14 @@ class Sequence(Component):
             time_value = self._network_time()
         time_value = float(time_value)
 
-        if self._has_primary_sequence:
+        if self._has_primary_sequence and self._shape is not None:
+            self._apply_array(time_value)
+        elif self._has_primary_sequence:
             if self._sample_enabled:
                 self.target.value = self._sample_command
             elif self._event_enabled:
                 if self._event_command is None:
-                    self._event_command = float(self._sequenced_value(time_value=time_value))
+                    self._event_command = self._held_command(time_value)
                 self.target.value = self._event_command
             elif self._step_held:
                 self.target.value = self._previous_input_value(self.target)
@@ -454,37 +558,95 @@ class Sequence(Component):
         for entry in self._command_entries:
             self._apply_command(entry, time_value)
 
-    def initialize_sampling(self, time_value: float) -> None:
+    def _initialize_sampling(self, time_value: float, dt: float = 0.0) -> None:
         """Start the clock at the accepted initial point; hold the initial target."""
         if not self._sample_enabled:
             return
+        # A controller that is switched off is asked at every so many samples, about once in each ``dt``.
+        before, self._rests = self._rests, _samples_between(dt, self._sample_period)
+        origin, index = self._sample_origin, self._sample_index
+        off = None
+        if self._has_active and origin is not None and time_value >= origin:
+            elapsed = (time_value - origin) / self._sample_period
+            passed = math.floor(elapsed + 1e-12 * max(1.0, elapsed))
+            if index > passed + 1 and index == (passed // before + 1) * before:
+                # It was off as the last solve ended, with its next sample some way ahead.
+                off = (passed // self._rests + 1) * self._rests
         self._sample_origin = float(time_value)
         self._sample_index = 1
-        self._sample_command = float(self.target.value)
+        self._sample_command = float(self.target.value) if self._shape is None else self._command(self.target.value)
+        loaded = self.__dict__.get("_loaded_sample")
+        if loaded is not None and loaded[0] == time_value:
+            # A saved point can lie between two samples.
+            self._sample_origin = loaded[1]
+            elapsed = (time_value - loaded[1]) / self._sample_period
+            self._sample_index = math.floor(elapsed + 1e-12 * max(1.0, abs(elapsed))) + 1
+        elif origin is not None:
+            # A solve that goes on from where the last one ended keeps its clock.
+            last = origin + (index - 1) * self._sample_period
+            if off is not None or last <= time_value < last + self._sample_period:
+                self._sample_origin, self._sample_index = origin, off or index
 
-    def next_sample_time(self) -> float | None:
+    @property
+    def _law_inputs(self):
+        """The inputs that the function is given."""
+        return self._input_list[:-1] if self._has_active else self._input_list
+
+    def _index_after(self, measured) -> int:
+        """The index of the sample after the one that measured ``measured``; see ``_rests``."""
+        every = self._rests if self._has_active and measured[-1] == 0 else 1
+        return (self._sample_index // every + 1) * every
+
+    def _next_sample_time(self) -> float | None:
         """Compute the next exact clock time without accumulating time drift."""
         if self._sample_origin is None:
             return None
         return self._sample_origin + self._sample_index * self._sample_period
 
-    def sample_due(self, time_value: float) -> bool:
-        next_time = self.next_sample_time()
-        if next_time is None:
+    def _sample_due(self, time_value: float) -> bool:
+        origin = self._sample_origin
+        if origin is None:
             return False
-        tolerance = 1e-12 * max(1.0, abs(next_time), abs(time_value))
-        return abs(time_value - next_time) <= tolerance
+        # ``_next_sample_time``, worked out here: this is asked at every step.
+        next_time = origin + self._sample_index * self._sample_period
+        return abs(time_value - next_time) <= 1e-12 * max(1.0, abs(next_time), abs(time_value))
 
-    def prepare_sample(self, time_value: float):
+    def _prepare_sample(self, time_value: float):
         """Evaluate once from an accepted plant state, without committing memory."""
-        if not self.sample_due(time_value):
+        if not self._sample_due(time_value):
             return None
         measured = [self._read(item) for item in self._input_list]
+        return *self._sample_with(time_value, measured), self._index_after(measured)
+
+    def _sample_from_inputs(self, time_value: float, measured):
+        """``_sample_with`` for the numbers of the inputs, with each number of an array on its own."""
+        return self._sample_with(time_value, self._grouped(measured))
+
+    def _sample_with(self, time_value: float, measured):
+        """The command and memory a sample gives for the measured inputs, without committing them.
+
+        What the function raises is raised at once: the sample is at its time, whatever step reaches it.
+        """
+        try:
+            return self._sampled(time_value, measured)
+        except Exception as error:
+            from fullflow.Solvers.origin import at_once
+
+            at_once(error, f"by the function of the Sequence {self.name!r} at its sample at t = {time_value:.9g}")
+            raise
+
+    def _sampled(self, time_value: float, measured):
         kwargs = {}
         if self._sample_pass_dt:
             kwargs['dt'] = self._sample_period
         if self._sample_pass_memory:
             kwargs['memory'] = deepcopy(self._sample_memory)
+        if self._sample_origin is not None:
+            # The time of the sample itself, which is due. Steps add up to it within rounding,
+            # and a law that asks whether its time has come would be one sample late with the sum.
+            time_value = self._sample_origin + self._sample_index * self._sample_period
+        if self._has_active:
+            measured = measured[:-1]
         result = self._read(self.function)(float(time_value), *measured, **kwargs)
         if self._sample_pass_memory:
             if not isinstance(result, tuple) or len(result) != 2:
@@ -494,63 +656,132 @@ class Sequence(Component):
             command, new_memory = result
         else:
             command, new_memory = result, None
+        if self._shape is not None:
+            return self._array_request(command), deepcopy(new_memory)
         command = float(command)
         if not math.isfinite(command):
             raise SolverSetupError(f"{self.name}: sampled function returned a nonfinite command.")
         return command, deepcopy(new_memory)
 
-    def accept_sample(self, value, memory) -> None:
+    def _accept_sample(self, value, memory, index) -> None:
         """Commit exactly one accepted sample, with no extra nonlinear solve."""
         self._sample_command = value
         self.target.value = value
         self._sample_memory = memory
-        self._sample_index += 1
+        self._sample_index = index
 
-    def initialize_event(self) -> None:
+    def _initialize_event(self) -> None:
         """Latch an initial discrete command from the current accepted State."""
         if not self._event_enabled:
             return
         self._event_command = None
-        self._event_command = self.event_request(float(self._network_time()))
+        self._event_command = self._event_request(float(self._network_time()))
         self.target.value = self._event_command
 
-    def _event_probe_inputs(self):
-        """Return current guard inputs without changing the latched command."""
+    def _event_inputs(self):
+        """The current guard inputs, without changing the latched command."""
         return tuple(
             self._event_command if item is self.target and self._event_command is not None
             else self._read(item)
             for item in self._input_list
         )
 
+    def _event_probe_inputs(self):
+        """Return current guard inputs, with each number of an array on its own: see ``_grouped``."""
+        return tuple(self._numbers(self._event_inputs()))
+
+    def _measured(self):
+        """The numbers that a sample measures, with each number of an array on its own."""
+        return np.array(self._numbers(self._read(item) for item in self._input_list), dtype=float)
+
+    @staticmethod
+    def _numbers(values):
+        found = []
+        for value in values:
+            if type(value) is np.ndarray and value.ndim:
+                found.extend(value.ravel().tolist())
+            else:
+                found.append(value)
+        return found
+
+    def _input_shapes(self):
+        """The shape of each input that holds an array, and None for any other."""
+        return [item.shape if type(item) is StateArray else
+                (item._array_shape or None) if type(item) is State else None for item in self._input_list]
+
+    def _input_count(self) -> int:
+        """How many numbers the inputs hold."""
+        return sum(1 if shape is None else math.prod(shape) for shape in self._input_shapes())
+
+    def _grouped(self, values):
+        """The inputs as the function takes them, from ``values`` with each number of an array on its own."""
+        shapes = self._input_shapes()
+        if not any(shapes):
+            return values
+        found, at = [], 0
+        for item, shape in zip(self._input_list, shapes):
+            if shape is None:
+                found.append(values[at])
+                at += 1
+                continue
+            size = math.prod(shape)
+            array = np.array(values[at:at + size]).reshape(shape)
+            # Python gives a function the array that a State holds: a copy of it may only be read.
+            array.flags.writeable = type(item) is StateArray
+            found.append(array)
+            at += size
+        return found
+
     def _event_request_from_inputs(self, time_value, values):
-        """Probe a discrete function using supplied values, without changing States."""
+        """Probe a discrete function using the numbers ``_event_probe_inputs`` gives, without changing States."""
+        return self._event_request_with(time_value, self._grouped(values))
+
+    def _event_request_with(self, time_value, values):
+        """What a discrete function asks for with ``values``, its inputs as it takes them."""
+        if self._shape is not None:
+            return self._array_request(self._read(self.function)(float(time_value), *values))
         value = float(self._read(self.function)(float(time_value), *values))
         if not math.isfinite(value):
             raise SolverSetupError(f"{self.name}: event function returned a nonfinite command.")
         return value
 
-    def event_request(self, time_value: float) -> float:
+    def _array_request(self, value):
+        command = self._command(value)
+        if not np.all(np.isfinite(command)):
+            raise SolverSetupError(f"{self.name}: its function returned a nonfinite command.")
+        return command
+
+    def _event_request(self, time_value: float) -> float:
         """Evaluate a pure discrete function at a converged candidate solution."""
         if not self._event_enabled:
             raise ValueError("Only event-enabled functions have event requests.")
-        return self._event_request_from_inputs(time_value, self._event_probe_inputs())
+        return self._event_request_with(time_value, self._event_inputs())
 
-    def accept_event(self, command: float) -> None:
+    def _accept_event(self, command: float) -> None:
         """Commit the discrete mode exactly once at a located event boundary."""
         if not self._event_enabled:
             raise ValueError("Only event-enabled functions can accept an event.")
+        if self._shape is not None:
+            self._event_command = self.target.value = self._command(command)
+            return
         self._event_command = float(command)
         self.target.value = self._event_command
+        if self._event_command == 0:
+            # A target that was 0 for an instant has jumps due when it becomes 1 again.
+            self._jump_armed = True
 
-    def commit_commands(self) -> None:
+    def _commit_commands(self) -> None:
         """Commit valid command samples after an accepted timestep."""
-        if self._step_held:
+        if self._step_held and self._shape is not None:
+            self.target.value = self._command(self._sequenced_value())
+            self._store_target_previous()
+        elif self._step_held:
             self.target.value = float(self._sequenced_value())
-            self.target.store_previous()
+            self.target._store_previous()
         for entry in self._command_entries:
             entry.commit()
 
-    def clear_command_pending(self) -> None:
+    def _clear_command_pending(self) -> None:
         """Clear unaccepted command samples."""
         for entry in self._command_entries:
             entry.clear_pending()
@@ -569,7 +800,7 @@ class Sequence(Component):
         return tuple(start for entry in self._command_entries
                      if (start := self._command_start(entry)) is not None)
 
-    def command_breakpoints(self) -> tuple[float, ...]:
+    def _command_breakpoints(self) -> tuple[float, ...]:
         """Return finite command Trace time points for timestep snapping."""
         breakpoints: set[float] = set()
 
@@ -597,7 +828,7 @@ class Sequence(Component):
 
         return tuple(sorted(breakpoints))
 
-    def command_trace_records(self) -> list[dict[str, Any]]:
+    def _command_trace_records(self) -> list[dict[str, Any]]:
         """Return command Trace definitions for HDF5 export."""
         rows: list[dict[str, Any]] = []
 
@@ -653,7 +884,7 @@ class Sequence(Component):
             return max(entry.satisfied_condition_times.values(), default=self._network_time())
         return None
 
-    def activate_condition_commands(self, events: list[Any]) -> None:
+    def _activate_condition_commands(self, events: list[Any]) -> None:
         """Activate commands whose Sensor conditions occurred on accepted steps."""
         if not events:
             return
@@ -673,7 +904,7 @@ class Sequence(Component):
             entry.has_last_value = False
             entry.last_value = None
 
-    def activate_condition_aborts(self, events: list[Any]) -> None:
+    def _activate_condition_aborts(self, events: list[Any]) -> None:
         """Arm clean abort rules whose Sensor conditions occurred on accepted steps."""
         if not events:
             return
@@ -691,11 +922,27 @@ class Sequence(Component):
             entry.abort_time = trigger_time + float(entry.delay)
             entry.is_triggered = True
 
-    def next_abort_time(self, current_time: float | None = None) -> float | None:
+    def _arm_state_aborts(self, time_value: float) -> None:
+        """Arm the abort rules whose State is 1 at ``time_value``, an accepted point."""
+        for entry in self._abort_entries:
+            state = entry.condition_state
+            if state is None or entry.is_triggered or entry.has_aborted:
+                continue
+            try:
+                reached = state.value == 1
+            except Exception:
+                continue
+            if reached is True or (type(reached) is np.bool_ and bool(reached)):
+                entry.trigger_time = time_value
+                entry.abort_time = time_value + float(entry.delay)
+                entry.is_triggered = True
+
+    def _next_abort_time(self, current_time: float | None = None) -> float | None:
         """Return the next clean abort time requested by this Sequence."""
         if current_time is None:
             current_time = self._network_time()
         current_time = float(current_time)
+        self._arm_state_aborts(current_time)
         tolerance = 1.0e-12 * max(1.0, abs(current_time))
 
         candidates: list[float] = []
@@ -710,11 +957,12 @@ class Sequence(Component):
             return None
         return min(candidates)
 
-    def check_abort(self, time_value: float | None = None) -> dict[str, Any] | None:
+    def _check_abort(self, time_value: float | None = None) -> dict[str, Any] | None:
         """Return an abort record if any clean abort rule is due."""
         if time_value is None:
             time_value = self._network_time()
         time_value = float(time_value)
+        self._arm_state_aborts(time_value)
         tolerance = 1.0e-12 * max(1.0, abs(time_value))
 
         due_entries = []
@@ -742,7 +990,7 @@ class Sequence(Component):
             "message": entry.message or f"Sequence {self.name!r} requested abort.",
         }
 
-    def reset_command_history(self) -> None:
+    def _reset_command_history(self) -> None:
         """Reset one-run command activation memory without changing configured commands."""
         for entry in self._command_entries:
             entry.clear_pending()
@@ -762,11 +1010,15 @@ class Sequence(Component):
             else:
                 entry.is_active = False
 
-    def reset_abort_history(self) -> None:
+    def _reset_abort_history(self) -> None:
         """Reset one-run abort state without changing configured abort rules."""
         for entry in self._abort_entries:
             entry.has_aborted = False
-            if entry.condition_terms:
+            if entry.condition_state is not None:
+                entry.is_triggered = False
+                entry.trigger_time = None
+                entry.abort_time = None
+            elif entry.condition_terms:
                 entry.is_triggered = False
                 entry.trigger_time = None
                 entry.abort_time = None
@@ -778,6 +1030,12 @@ class Sequence(Component):
                 entry.abort_time = start_time + float(entry.delay)
                 entry.is_triggered = True
 
+    def _go_on_aborts(self) -> None:
+        """Keep the aborts of the last run for one that goes on from it: an armed one stays armed."""
+        for entry in self._abort_entries:
+            # It ended the last run where this one starts.
+            entry.has_aborted = False
+
     @staticmethod
     def _abort_condition_label(entry: SequenceAbort) -> str:
         return Sequence._condition_label_at(entry, entry.trigger_time)
@@ -787,7 +1045,7 @@ class Sequence(Component):
         if not isinstance(condition, (tuple, list)) or len(condition) != 2:
             return False
         sensor, _ = condition
-        return callable(getattr(type(sensor), "has_condition", None))
+        return callable(getattr(type(sensor), "_has_condition", None))
 
     def _make_condition_term(self, item: Any) -> SequenceCondition:
         if not self._is_single_sensor_condition(item):
@@ -798,8 +1056,8 @@ class Sequence(Component):
 
         sensor, condition_name = item
         condition_name = str(condition_name)
-        has_condition = getattr(type(sensor), "has_condition", None)
-        if not has_condition(sensor, condition_name):
+        _has_condition = getattr(type(sensor), "_has_condition", None)
+        if not _has_condition(sensor, condition_name):
             raise SolverSetupError(
                 f"Sequence {self.name!r} command condition {condition_name!r} was not found on "
                 f"Sensor {getattr(sensor, 'name', '<unnamed>')!r}."
@@ -894,6 +1152,10 @@ class Sequence(Component):
 
     @staticmethod
     def _condition_label_at(entry: SequenceCommand | SequenceAbort, time_value: float | None) -> str:
+        state = getattr(entry, "condition_state", None)
+        if state is not None:
+            labels = getattr(state, "_labels", None)
+            return f"state:{labels[0]}" if labels else "state"
         if entry.condition_terms:
             if len(entry.condition_terms) == 1:
                 return entry.condition_terms[0].label
@@ -1005,7 +1267,54 @@ class Sequence(Component):
                 input_values = [self._previous_input_value(item) for item in self._input_list]
             return self._read(self.function)(t, *input_values)
 
+        if self._shape is not None:
+            flat = np.reshape(self.values.value, (len(self.times.value), -1))
+            return np.array([np.interp(t, self.times.value, column) for column in flat.T]).reshape(self._shape)
         return np.interp(t, self.times.value, self.values.value)
+
+    def _apply_array(self, time_value):
+        """``_apply_due_commands`` for a target that is a StateArray."""
+        if self._sample_enabled:
+            self.target.value = self._sample_command
+        elif self._event_enabled:
+            if self._event_command is None:
+                self._event_command = self._held_command(time_value)
+            self.target.value = self._event_command
+        elif self._step_held:
+            self.target.value = self._command(self._previous_input_value(self.target))
+        else:
+            self.target.value = self._command(self._sequenced_value(time_value=time_value))
+
+    def _held_command(self, time_value):
+        """The command of a Sequence with ``event=True`` before the run takes its first one.
+
+        The target holds what it was given: the run takes the first command from the start,
+        once what the function reads there has been worked out, and not from values that no
+        component has worked out yet. A target that was given nothing takes what the function asks.
+        """
+        if self.target.is_assigned:
+            return self._command(self.target.value)
+        return self._command(self._sequenced_value(time_value=time_value))
+
+    def _command(self, value):
+        """``value`` as the target holds it: one number, or an array of the shape of a StateArray."""
+        shape = self._shape
+        if shape is None:
+            return float(value)
+        command = np.array(value, dtype=float)
+        if command.shape != shape:
+            raise SolverSetupError(f"{self.name}: a command for its target is {math.prod(shape)} numbers "
+                                   f"of shape {shape}, and not shape {command.shape}.")
+        command.flags.writeable = False
+        return command
+
+    def _store_target_previous(self):
+        target = self.target
+        if getattr(target, "_fullflow_state_array", False):
+            for state in target._flat_members:
+                state._store_previous()
+        else:
+            target._store_previous()
 
     @staticmethod
     def _normalize_input(value):
@@ -1076,13 +1385,13 @@ class Sequence(Component):
 
     @staticmethod
     def _target_label(target: Any) -> str:
-        labels = getattr(target, "labels", None)
+        labels = getattr(target, "_all_labels", None)
         if labels:
             try:
                 return str(tuple(labels)[0])
             except Exception:
                 pass
-        label = getattr(target, "label", None)
+        label = getattr(target, "_label", None)
         if label is not None:
             return str(label)
         return str(target)

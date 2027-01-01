@@ -1,6 +1,6 @@
 [project]
 name = "fullflow"
-version = "5.0.1"
+version = "6.0.0"
 description = "Python-native fluid, thermal, propulsion, control, and transient network simulation."
 readme = "README.md"
 license = "GPL-3.0-only"
@@ -8,7 +8,7 @@ license-files = ["LICENSE"]
 authors = [
     { name = "Saaketh Ramoju", email = "skramoju@gmail.com" }
 ]
-requires-python = ">=3.11"
+requires-python = ">=3.11,<3.15"
 
 keywords = [
     "fluid-dynamics",
@@ -51,7 +51,13 @@ dependencies = [
     "scipy>=1.11",
     "rich>=13.7",
     "h5py>=3.10",
-    "fullplot>=2.0.0",
+    "matplotlib>=3.8",
+    # Wheels include LLVM. Intel Mac wheels end at 0.45 and Python 3.13.
+    "llvmlite>=0.46; implementation_name == 'cpython' and sys_platform == 'linux' and platform_machine in 'x86_64,aarch64'",
+    "llvmlite>=0.46; implementation_name == 'cpython' and sys_platform == 'win32' and platform_machine == 'AMD64'",
+    "llvmlite>=0.46; implementation_name == 'cpython' and sys_platform == 'win32' and platform_machine == 'ARM64' and python_version >= '3.12'",
+    "llvmlite>=0.46; implementation_name == 'cpython' and sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "llvmlite>=0.44,<0.46; implementation_name == 'cpython' and sys_platform == 'darwin' and platform_machine == 'x86_64' and python_version < '3.14'",
 ]
 
 [project.optional-dependencies]
@@ -60,7 +66,6 @@ thermo = [
 ]
 examples = [
     "thermoprop>=2.0.0",
-    "matplotlib>=3.8",
 ]
 
 [project.urls]
@@ -71,7 +76,7 @@ Changelog = "https://github.com/saakethramoju/FullFlow/blob/main/CHANGELOG.md"
 PyPI = "https://pypi.org/project/fullflow/"
 
 [project.scripts]
-fullflow = "fullflow:main"
+fullflow = "fullflow:_main"
 
 [build-system]
 requires = ["uv_build>=0.11.18,<0.12.0"]

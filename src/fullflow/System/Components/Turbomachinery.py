@@ -42,7 +42,12 @@ class GasTurbine(Component):
     """Quasi-steady gas turbine that converts pressure drop and torque into power.
 
     Use it with supplied map-derived flow parameter and torque values; it does not
-    independently predict turbine geometry or off-design performance."""
+    independently predict turbine geometry or off-design performance.
+
+    ``flow_parameter`` is ``mass_flow * sqrt(gas_constant * upstream_total_temperature) /
+    upstream_total_pressure``, an area. ``torque`` is what the gas gives the shaft, and the
+    efficiency compares its work with an isentropic expansion from the upstream total
+    state to ``discharge_pressure``."""
 
     def __init__(self,
                  name: str,
@@ -52,7 +57,7 @@ class GasTurbine(Component):
                  flow_parameter: State,
                  upstream_total_pressure: State,
                  upstream_total_temperature: State,
-                 downstream_pressure: State,
+                 discharge_pressure: State,
                  gas_constant: float,
                  specific_heat_ratio: float,
                  upstream_total_enthalpy: State | None = None,
@@ -71,19 +76,21 @@ class GasTurbine(Component):
         FP = self.flow_parameter.value
         Po = self.upstream_total_pressure.value
         To = self.upstream_total_temperature.value
-        Pout = self.downstream_pressure.value
+        Pout = self.discharge_pressure.value
         R = self.gas_constant.value
         g = self.specific_heat_ratio.value
 
         omega = (math.pi / 30.0) * N
 
-        mdot = FP * Po / math.sqrt(R * To)
+        # A trial point with no temperature upstream: nothing flows, as through a nozzle there.
+        mdot = FP * Po / math.sqrt(R * To) if R * To > 0.0 else 0.0
         shaft_power = T * omega
 
         self.mass_flow.value = mdot
         self.shaft_power.value = shaft_power
 
-        actual_total_enthalpy_change = shaft_power / mdot
+        # With no flow the gas that is there keeps its enthalpy.
+        actual_total_enthalpy_change = shaft_power / mdot if mdot != 0.0 else 0.0
 
         if self.upstream_total_enthalpy.is_assigned:
             ho_in = self.upstream_total_enthalpy.value
@@ -92,11 +99,16 @@ class GasTurbine(Component):
 
         if self.ideal_total_enthalpy_change.is_assigned:
             ideal_total_enthalpy_change = self.ideal_total_enthalpy_change.value
-            self.efficiency.value = actual_total_enthalpy_change / ideal_total_enthalpy_change
         else:
             cp = g * R / (g - 1.0)
-            ideal_total_enthalpy_change = cp * To * (1.0 - (Pout / Po) ** ((g - 1.0) / g))
+            # A trial point below no pressure expands as far as into a vacuum; with none upstream, nothing expands.
+            ratio = max(Pout, 0.0) / Po if Po > 0.0 else 1.0
+            ideal_total_enthalpy_change = cp * To * (1.0 - ratio ** ((g - 1.0) / g))
+        # With no flow, or no pressure to expand from, there is nothing to compare the work with.
+        if mdot != 0.0 and ideal_total_enthalpy_change != 0.0:
             self.efficiency.value = actual_total_enthalpy_change / ideal_total_enthalpy_change
+        else:
+            self.efficiency.value = 0.0
 
 
 class ConstantDensityPump(Component):
@@ -130,7 +142,8 @@ class ConstantDensityPump(Component):
         rho = self.density.value
         po_in = self.upstream_pressure.value
 
-        Q = mdot / rho
+        # A trial point with no density moves no volume.
+        Q = mdot / rho if rho > 0.0 else 0.0
 
         self.po_out = po_in + rho * g * H
         self.discharge_pressure_error = self.po_out - self.discharge_pressure.value
@@ -154,9 +167,10 @@ class ConstantDensityPump(Component):
             self.efficiency.value = eta
             self.shaft_power.value = shaft_power
 
-            if self.upstream_total_enthalpy.is_assigned and abs(mdot) > 1e-12:
+            if self.upstream_total_enthalpy.is_assigned:
                 ho_in = self.upstream_total_enthalpy.value
-                dho = shaft_power / mdot
+                # At rest the fluid leaves as it came in.
+                dho = shaft_power / mdot if abs(mdot) > 1e-12 else 0.0
                 ho_out = ho_in + dho
                 self.discharge_total_enthalpy.value = ho_out
 
@@ -173,7 +187,9 @@ class PolytropicPump(Component):
     """Pump or compressor model that accounts for density change through the machine.
 
     Use it for cryogenic liquids, dense fluids, or compression ratios where the
-    constant-density head relation is inadequate."""
+    constant-density head relation is inadequate. Where the discharge pressure or
+    density is a millionth of the upstream one or less, the head follows a straight
+    line, and the component says so when a solve ends there."""
 
     def __init__(self,
                  name: str,
@@ -193,6 +209,14 @@ class PolytropicPump(Component):
                  shaft_power: State | None = None):
         self.setup()
 
+    @staticmethod
+    def log_ratio(top, bottom):
+        """log(top / bottom), which goes on in a straight line below a millionth, where a solver may try a point."""
+        change = (top - bottom) / bottom if bottom > 0.0 else 0.0
+        if change > -0.999999:
+            return math.log1p(change)
+        return math.log(1.0e-6) + (change + 0.999999) / 1.0e-6
+
     def evaluate_states(self):
         H = self.head_rise.value
         mdot = self.mass_flow.value
@@ -206,14 +230,20 @@ class PolytropicPump(Component):
         # ROCETS polytropic headrise uses specific work units.
         H_specific = g * H
 
-        log_pressure_ratio = math.log1p((p_out - p_in) / p_in)
-        log_density_ratio = math.log1p((rho2 - rho1) / rho1)
+        log_pressure_ratio = self.log_ratio(p_out, p_in)
+        log_density_ratio = self.log_ratio(rho2, rho1)
+        if not (p_out > 1.0e-6 * p_in and rho2 > 1.0e-6 * rho1) or not (p_in > 0.0 and rho1 > 0.0):
+            self.warning = "A pressure or density ratio across the pump is a millionth or less: the head follows a straight line there."
 
-        exponent = log_pressure_ratio - log_density_ratio
+        # Far past a millionth, where the straight lines run on, the exponent is held so that it stays a number.
+        exponent = min(log_pressure_ratio - log_density_ratio, 100.0)
         density_factor = math.expm1(exponent) / exponent if exponent != 0.0 else 1.0
-        required_work = p_in / rho1 * log_pressure_ratio * density_factor
-
-        self.discharge_pressure_error = rho1 * (H_specific - required_work)
+        if rho1 > 0.0:
+            required_work = p_in / rho1 * log_pressure_ratio * density_factor
+            self.discharge_pressure_error = rho1 * (H_specific - required_work)
+        else:
+            # The same, multiplied out, as no density upstream allows.
+            self.discharge_pressure_error = rho1 * H_specific - p_in * log_pressure_ratio * density_factor
         self.predicted_discharge_pressure = p_out + self.discharge_pressure_error
 
         if self.torque.is_assigned:
@@ -233,9 +263,11 @@ class PolytropicPump(Component):
             self.efficiency.value = eta
             self.shaft_power.value = shaft_power
 
-            if self.upstream_total_enthalpy.is_assigned and abs(eta) > 1e-12:
+            if self.upstream_total_enthalpy.is_assigned:
                 ho_in = self.upstream_total_enthalpy.value
-                dho = H_specific / eta
+                # The power of the shaft goes into the fluid, with or without head. At rest
+                # the fluid leaves as it came in.
+                dho = shaft_power / mdot if abs(mdot) > 1e-12 else 0.0
                 ho_out = ho_in + dho
                 self.discharge_total_enthalpy.value = ho_out
 

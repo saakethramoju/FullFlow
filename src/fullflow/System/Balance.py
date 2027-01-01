@@ -40,7 +40,7 @@ class Balance:
         else:
             raise TypeError("function must be a State or a callable returning a State or float.")
 
-        network.add_balance(self)
+        network._add_balance(self)
 
     @property
     def balances(self) -> list[tuple[State, State | float]]:

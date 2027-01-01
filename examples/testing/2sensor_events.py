@@ -1,7 +1,7 @@
 """
 Example 2: Sensor condition events.
 
-This example shows how Sensors use FullPlot condition traces during a transient.
+This example shows how Sensors use condition traces during a transient.
 
 A Sensor can own four kinds of condition traces:
 
@@ -28,7 +28,7 @@ from pathlib import Path
 import numpy as np
 
 from fullflow import *
-import fullplot as fplt
+import fullflow.plotting as fplt
 
 
 # -----------------------------------------------------------------------------
@@ -70,7 +70,7 @@ PressureDriver.command(chamber_pressure, pc_profile)
 # ---------------------------------------------------------------------------
 
 # All of these traces use the same time base. They could also come from an
-# HDF5 file or from any other FullPlot workflow.
+# HDF5 file or from anywhere else.
 line_time = np.array([0.0, 5.2])
 
 greenline = fplt.Trace(
@@ -138,8 +138,8 @@ pc_result = result.trace(
     role="data",
 )
 
-# The original FullPlot condition traces can be plotted directly with the result
-# trace. Their roles determine how FullPlot styles them.
+# The original condition traces can be plotted directly with the result
+# trace. Their roles determine how they are drawn.
 result.plot(
     y=[pc_result, greenline, blueline, yellowline, redline],
     xlabel="Time [s]",

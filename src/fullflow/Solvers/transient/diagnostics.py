@@ -8,9 +8,11 @@ from typing import Any
 import numpy as np
 from rich import box
 from rich.console import Console
+from rich.segment import Segment, Segments
 from rich.table import Table
 from rich.text import Text
 
+from fullflow.Solvers import clock as _clock
 from fullflow.Solvers.steady_state.diagnostics import SteadyStatePrinter
 
 
@@ -66,6 +68,13 @@ def _count(n: int, one: str, many: str) -> str:
     return f"{n} {one if n == 1 else many}"
 
 
+def _shown(value):
+    """A number as the summary prints it; an array of numbers by its size and its largest one."""
+    if np.ndim(value):
+        values = np.asarray(value, dtype=float)
+        return f"{values.size} numbers, largest {np.max(np.abs(values)):.6e}" if values.size else "no numbers"
+    return f"{float(value):.6e}"
+
 class TransientPrinter:
     """Build and print transient solver diagnostics."""
 
@@ -109,6 +118,7 @@ class TransientPrinter:
         self.console.print(table)
         self.console.print()
 
+    @_clock.timed(_clock.PRINTING)
     def print_step(self, diagnostics) -> None:
         """Print one compact accepted-step progress line."""
         parts = [
@@ -131,6 +141,70 @@ class TransientPrinter:
         # Highlighting only adds styles, which a console without colors never writes.
         plain = console.color_system is None and not console.record and not console.is_jupyter
         console.print("  ".join(parts), highlight=False if plain else None)
+
+    def print_python_notes(self) -> None:
+        """Name what the solve ran in Python instead of in compiled code, and why.
+
+        With ``statistics=True`` this is the table of where the time of the solve went.
+        """
+        from fullflow.Engine.runtime import python_notes
+
+        clock, self.times = getattr(self, "times", None), None
+        if clock is not None:
+            # For a look afterwards: ``Transient.printer.last_times``.
+            self.last_times = clock
+        try:
+            notes = python_notes(self._cache_getter())
+        except Exception:
+            if clock is None:
+                return
+            notes = []
+        if clock is not None:
+            from fullflow.Engine.runtime import held_in_python
+
+            if not notes and held_in_python():
+                notes = [("The whole model", "compile=False runs every evaluation in Python")]
+            self.console.print(times_table(clock, notes))
+            return
+        if not notes:
+            return
+        table = Table(title="Evaluated in Python", box=box.SIMPLE, show_header=True, header_style="bold")
+        table.add_column("What", style="bold")
+        table.add_column("Why")
+        for what, why in notes:
+            table.add_row(_plain(what), _plain(why))
+        self.console.print(table)
+
+    @_clock.timed(_clock.PRINTING)
+    def print_steps(self, times, dts, errors, seconds, evaluations, builds) -> None:
+        """Print the progress lines of a run of accepted steps, as ``print_step`` prints each."""
+        if not len(times):
+            return
+        console = self.console
+        plain = console.color_system is None and not console.record and not console.is_jupyter
+
+        def lines(name=str, number=str):
+            return ["  ".join((
+                f"{name('t')}={number(f'{t:.9g}')}", f"{name('dt')}={number(f'{dt:.9g}')}",
+                f"{name('error')}={number(f'{error:.1e}')}", f"{number(f'{wall:.3f}')} s",
+                f"{number(calls)} eval{'' if calls == 1 else 's'}", f"{number(built)} Jacobian{'' if built == 1 else 's'}"))
+                for t, dt, error, wall, calls, built in zip(times, dts, errors, seconds, evaluations, builds)]
+
+        text = lines()
+        if (plain or console.record or console.is_jupyter or console.legacy_windows
+                or max(map(len, text)) > console.width or not np.isfinite(errors).all()):
+            console.print("\n".join(text), highlight=False if plain else None)
+            return
+        # Rich finds what to color in each line, which takes longer than the steps do: its colors are written here.
+        name, number = self._colored("repr.attrib_name"), self._colored("repr.number")
+        console.print(Segments([Segment("\n".join(lines(name, number)) + "\n")]), crop=False)
+
+    def _colored(self, style: str) -> Callable[[Any], str]:
+        """What puts a text in a color of the console's theme."""
+        with self.console.capture() as shown:
+            self.console.print(Text("#", style=style), end="")
+        before, after = shown.get().split("#")
+        return lambda text: f"{before}{text}{after}"
 
     def print_summary(
         self,
@@ -202,7 +276,20 @@ class TransientPrinter:
             table.add_row(_plain("Last nonlinear message"), _plain(last_message))
         requested_dt_text = f"{float(requested_dt):.9g}"
 
-        table.add_row(_plain("Time stepping"), _plain("Backward Euler, fixed nominal step"))
+        by_stages = work_statistics.get("adaptive_stage_steps") if work_statistics else None
+        if by_stages is None:
+            table.add_row(_plain("Time stepping"), _plain("Backward Euler, fixed nominal step"))
+        else:
+            by_substeps = work_statistics.get("adaptive_substep_steps", 0)
+            ways = []
+            if by_stages:
+                ways.append(f"{by_stages} by three stages of order 5")
+            if by_substeps or not by_stages:
+                ways.append(f"{by_substeps} by backward Euler substeps whose answers are combined")
+            table.add_row(_plain("Time stepping"), _plain("Steps of a chosen accuracy: " + ", ".join(ways)))
+            reason = work_statistics.get("adaptive_substeps_reason")
+            if reason:
+                table.add_row(_plain("Substeps because"), _plain(reason))
         table.add_row(
             _plain("Nonlinear solver"),
             _plain("Newton with Broyden updates"),
@@ -261,6 +348,7 @@ class TransientPrinter:
 
         self.console.print()
         self.console.print(table)
+        self.print_python_notes()
 
         variables = Table(
             title="Final Transient Variables",
@@ -285,9 +373,9 @@ class TransientPrinter:
                 _plain(f"x[{i}]"),
                 _plain(item.variable_label),
                 _plain(item.state_label),
-                _plain(f"{float(item.variable.value):.6e}"),
-                _plain(f"{float(item.state.value):.6e}"),
-                _plain(previous if isinstance(previous, str) else f"{float(previous):.6e}"),
+                _plain(_shown(item.variable.value)),
+                _plain(_shown(item.state.value)),
+                _plain(previous if isinstance(previous, str) else _shown(previous)),
             )
 
         if len(cache.transient_items):
@@ -347,10 +435,6 @@ class TransientPrinter:
 
         for event in events:
             self._print_sensor_event_banner(event)
-
-    def print_redline_abort(self, event: Any, filename: str | None = None) -> None:
-        """Print a redline Sensor event."""
-        self._print_sensor_event_banner(event, abort=False, filename=filename)
 
     def print_sequence_abort(self, record: dict[str, Any]) -> None:
         """Print a clean Sequence abort banner."""
@@ -412,3 +496,29 @@ class TransientPrinter:
     def print_network_solution(self) -> None:
         """Print the final network state using the steady-state table format."""
         self._steady_printer.print_network_solution()
+
+
+def times_table(clock, notes):
+    """The table "Where the Time Went" of a solve that ``clock`` timed."""
+    from fullflow.Solvers.clock import table as lines
+
+    table = Table(title="Where the Time Went", box=box.SIMPLE, show_header=True, header_style="bold")
+    table.add_column("Part", style="bold")
+    table.add_column("Time", justify="right")
+    table.add_column("Share", justify="right")
+    table.add_column("Calls", justify="right")
+    table.add_column("Why it ran in Python")
+    for what, seconds, share, calls, why in lines(clock, notes):
+        table.add_row(
+            _plain(what),
+            _plain("–" if seconds is None else _seconds(seconds)),
+            _plain("" if share is None else f"{100.0 * share:.0f}%"),
+            _plain("" if calls is None else f"{calls:,}"),
+            _plain(why),
+        )
+    return table
+
+
+def _seconds(seconds):
+    return f"{seconds:.3f} s" if seconds >= 1.0 else f"{1000.0 * seconds:.1f} ms"
+

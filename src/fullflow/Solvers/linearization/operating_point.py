@@ -7,7 +7,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.optimize import least_squares
+
+from fullflow.Engine.scipy_parts import optimize
 
 from fullflow.Solvers.equations import (
     component_dynamics,
@@ -87,7 +88,7 @@ class OperatingPointEvaluator:
         self.transient = hasattr(solver, "step_solver")
         self._check_source()
         self.cache = solver._cache()
-        self.version = self.network.version
+        self.version = self.network._version
         self.components = tuple(self.cache.active_component_list if not self.transient else self.cache.component_list)
         self.dynamic = tuple(
             eq for component in self.components for eq in component_dynamics(component)
@@ -161,9 +162,9 @@ class OperatingPointEvaluator:
             moved = set(self.variables) | set(self.states) | set(inputs)
             if self.transient:
                 moved.add(self.network.time)
-                for sequence in self.network.sequence_components():
+                for sequence in self.network._sequence_components():
                     moved.add(sequence.target)
-                    moved.update(entry.target for entry in sequence.command_entries)
+                    moved.update(entry.target for entry in sequence._command_list)
             changed = True
             while changed:
                 changed = False
@@ -234,7 +235,7 @@ class OperatingPointEvaluator:
 
     def _check_configuration(self):
         """Validate the solver configuration for linearization."""
-        if self.network.version != self.version:
+        if self.network._version != self.version:
             raise OperatingPointError("Network structure changed. Solve again before analysis.")
         if tuple(self.cache.iteration_variables) != self.variables:
             raise OperatingPointError("Solver equation ordering changed. Solve again before analysis.")
@@ -366,7 +367,7 @@ class OperatingPointEvaluator:
             if len(w0):
                 if np.any(w0 < bounds[0]) or np.any(w0 > bounds[1]):
                     raise OperatingPointError("Current solve variables violate their bounds.")
-                sol = least_squares(
+                sol = optimize.least_squares(
                     lambda w: self._residual(w, target),
                     w0, bounds=bounds, method="trf", jac="3-point",
                     ftol=1e-12, xtol=1e-12, gtol=1e-12,

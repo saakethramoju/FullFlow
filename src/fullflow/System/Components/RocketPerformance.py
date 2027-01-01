@@ -29,7 +29,8 @@ class SpecificImpulse(Component):
         self.setup()
 
     def evaluate_states(self):
-        self.specific_impulse.value = self.thrust.value / (self.mass_flow.value * self.gravitational_acceleration.value)
+        weight_flow = self.mass_flow.value * self.gravitational_acceleration.value
+        self.specific_impulse.value = self.thrust.value / weight_flow if weight_flow != 0.0 else 0.0
 
 
 class IdealCharacteristicVelocity(Component):
@@ -52,6 +53,7 @@ class IdealCharacteristicVelocity(Component):
 
     def evaluate_states(self):
         g = self.specific_heat_ratio.value
-        numerator = math.sqrt(g * self.gas_constant.value* self.total_temperature.value)
+        speed_squared = g * self.gas_constant.value* self.total_temperature.value
+        numerator = math.sqrt(speed_squared) if speed_squared > 0.0 else 0.0
         denominator = g * (2.0 / (g + 1.0)) ** ((g + 1.0) / (2.0 * (g - 1.0)))
         self.characteristic_velocity.value = numerator / denominator

@@ -7,6 +7,7 @@ from typing import Any
 
 import numpy as np
 
+from fullflow.System import constraints
 from fullflow.System.Component import Component
 from fullflow.System.StateArray import StateArray
 from fullflow.System.State import State, is_assignable_state_like, is_state_like
@@ -82,7 +83,7 @@ def evaluate_components_for_equation_discovery(
     active_components = [
         component
         for component in components
-        if component.active_in_solver(solve_mode)
+        if component._active_in_solver(solve_mode)
     ]
     pending = list(active_components)
     last_deferred_errors: dict[int, tuple[Any, BaseException]] = {}
@@ -134,6 +135,10 @@ def evaluate_components_for_equation_discovery(
             "  - Give the missing input State an initial value",
             "  - Connect it to a component that computes it",
             "  - Make it a dynamics or balances solve variable with an initial guess",
+            "  - Where flows meet (a junction), add the equation that holds there, as a Balance or a component "
+            "that solves for the State, and give the State a guess: a number alone makes it a fixed input",
+            "  - Where the components listed read each other's outputs (a loop), give one State of the loop "
+            "a start value",
         ])
         raise FullFlowConfigurationError("\n".join(lines)) from None
 
@@ -218,6 +223,9 @@ def validate_group_ownership(owners):
                         grouped.add(identity)
     if any(counts[identity] > 1 for identity in grouped):
         raise FullFlowConfigurationError("Duplicate or overlapping grouped equation ownership for a scalar State.")
+    for owner in owners:
+        if isinstance(owner, Component) and isinstance(getattr(type(owner), "constraints", None), property):
+            constraints.check(owner, owners)
 
 
 def _require_scalar_state(state: Any) -> None:
@@ -231,7 +239,7 @@ def _require_scalar_state(state: Any) -> None:
             return
         if isinstance(value, np.ndarray) and value.ndim > 0:
             raise FullFlowConfigurationError(
-                f"{state.label}: array-valued State cannot be a solver unknown or integrated state; "
+                f"{state._label}: array-valued State cannot be a solver unknown or integrated state; "
                 "use StateArray of scalar States."
             )
 
@@ -241,6 +249,7 @@ def _is_assignable_variable(variable: Any) -> bool:
     if type(variable) is State:
         if variable._array_shape is not None and len(variable._array_shape):
             _require_scalar_state(variable)
+        variable._let_go()
         return not variable.is_derived
     _require_scalar_state(variable)
     return is_assignable_state_like(variable)
@@ -268,6 +277,13 @@ def _dynamic_entries(owner: Any) -> list[tuple]:
 
         if isinstance(variable, StateArray):
             entries.extend(_group_entries(owner, "dynamics", index, variable, state, derivative))
+            continue
+        if type(variable) is State and variable._array_shape and variable._expr is None:
+            # A State that holds an array is integrated whole: each of its numbers is an unknown.
+            if state is not variable:
+                raise FullFlowConfigurationError(
+                    f"{owner.name}: dynamics[{index}]: a State that holds an array is integrated as (state, rate).")
+            entries.append((variable, state, derivative))
             continue
         if not _is_assignable_variable(variable):
             raise FullFlowConfigurationError(f"{owner.name}: dynamics[{index}] variable must be an assignable State.")

@@ -112,7 +112,7 @@ from scipy.constants import *
 
 from fullflow import *
 from thermoprop import *
-import fullplot as fplt
+import fullflow.plotting as fplt
 
 
 # -----------------------------------------------------------------------------
@@ -226,7 +226,7 @@ if generate_combustion_map:
     map_ox = Propellant("lox", temperature=ox_temperature)
 
     def rp1_lox_products(chamber_pressure, mixture_ratio):
-        # This function is called by fullplot.generate_map at every map grid
+        # This function is called by generate_map at every map grid
         # point. It returns equilibrium product properties for the specified
         # chamber pressure and mixture ratio.
         reactants = Reactants(
@@ -979,7 +979,7 @@ Chamber = Volume(
 # Tracks
 # -----------------------------------------------------------------------------
 # Tracks are stored in the HDF5 result file and plotted below. The names include
-# units so they can be used directly as plot labels or inspected in FullPlot.
+# units so they can be used directly as plot labels or inspected in fullflow.plotting.
 
 Priming.track("Fuel Main Valve CdA Command [m2]", FuelMainValveCdaCommand)
 Priming.track("Ox Main Valve CdA Command [m2]", OxMainValveCdaCommand)

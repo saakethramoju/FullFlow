@@ -2,18 +2,25 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 from numbers import Real
 from pathlib import Path
 from typing import Any
 from functools import lru_cache
 import datetime as _datetime
+import errno
+import hashlib
 import json
 import math
+import os
 import re
+import tempfile
+import threading
+import time
 
 import h5py
-from h5py import h5a, h5s, h5t
+from h5py import h5a, h5d, h5p, h5s, h5t
 import numpy as np
 
 
@@ -21,8 +28,18 @@ HDF5_EXTENSIONS = {".h5", ".hdf5"}
 _STRING_DTYPE = h5py.string_dtype(encoding="utf-8")
 _TEXT_FILE_TYPE = h5t.py_create(_STRING_DTYPE, logical=True)
 _TEXT_MEMORY_TYPE = h5t.py_create(_STRING_DTYPE)
+# What ``create_dataset`` gives a dataset with no options: no times kept, the attributes in
+# the order of their names.
+_CREATION = h5p.create(h5p.DATASET_CREATE)
+_CREATION.set_obj_track_times(False)
+_CREATION.set_attr_creation_order(0)
+_NUMBER_FILE_TYPES = {}
+# One dataspace of a single value, which HDF5 copies into each attribute or dataset made with it.
+_SCALAR = h5s.create_simple(())
 _FORMAT = "fullflow-simple-hdf5"
 _SCHEMA_VERSION = 8
+# What a solver says in words about how a solve went; the rest are numbers.
+_SOLVER_TEXT = frozenset({"stop_reason", "message"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,15 +103,59 @@ def _safe_name(text: str) -> str:
     return text or "unnamed"
 
 
+# Each group of a time history holds the clock as ``time``: an attribute of that name is written beside it.
+_ATTRIBUTE_TIME = "time_(attribute)"
+
+
+def history_name(attribute: Any) -> str:
+    """The name ``attribute`` of a component is written under in a time history."""
+    return _ATTRIBUTE_TIME if safe_group_name(attribute) == "time" else attribute
+
+
 def _set_text_attribute(obj: Any, key: str, text: str) -> None:
     """``obj.attrs[key] = text`` for an ASCII key and a ``str`` value."""
     name = key.encode("ascii")
     if h5a.exists(obj.id, name):
         h5a.delete(obj.id, name)
     data = np.asarray(text, order="C", dtype=_STRING_DTYPE).view(dtype=_STRING_DTYPE)
-    attribute = h5a.create(obj.id, name, _TEXT_FILE_TYPE, h5s.create_simple(()))
+    attribute = h5a.create(obj.id, name, _TEXT_FILE_TYPE, _SCALAR)
     try:
         attribute.write(data, mtype=_TEXT_MEMORY_TYPE)
+    except BaseException:
+        attribute.close()
+        h5a.delete(obj.id, name)
+        raise
+    attribute.close()
+
+
+_NUMBER_TYPES = {}
+
+
+def _set_new_attribute(obj: Any, key: str, value: Any) -> None:
+    """``obj.attrs[key] = value`` for an attribute ``obj`` does not have yet: text, a number or a truth value."""
+    kind = type(value)
+    if kind is str and key.isascii():
+        data = np.asarray(value, order="C", dtype=_STRING_DTYPE).view(dtype=_STRING_DTYPE)
+        _new_attribute(obj, key, _TEXT_FILE_TYPE, data, _TEXT_MEMORY_TYPE)
+        return
+    dtype = np.dtype(bool if kind in (bool, np.bool_) else np.int64 if kind in (int, np.int64) else float) \
+        if kind in (bool, np.bool_, int, np.int64, float, np.float64) and key.isascii() else None
+    if dtype is None or kind is int and not -2 ** 63 <= value < 2 ** 63:
+        # h5py chooses the type of a whole number too large for 64 bits with a sign.
+        obj.attrs[key] = value
+        return
+    found = _NUMBER_TYPES.get(dtype)
+    if found is None:
+        found = _NUMBER_TYPES[dtype] = h5t.py_create(dtype, logical=True)
+    _new_attribute(obj, key, found, np.asarray(value, dtype=dtype), None)
+
+
+def _new_attribute(obj, key, kind, data, memory) -> None:
+    """A new attribute of one value; none is left where its value cannot be written, as with ``attrs[key]``."""
+    name = key.encode("ascii")
+    attribute = h5a.create(obj.id, name, kind, _SCALAR)
+    try:
+        attribute.write(data, mtype=memory)
     except BaseException:
         attribute.close()
         h5a.delete(obj.id, name)
@@ -109,6 +170,111 @@ def object_path(name: Any) -> str:
 
 def _now() -> str:
     return _datetime.datetime.now(_datetime.UTC).isoformat()
+
+
+# One writer at a time for each file: the threads of this process, and other processes.
+_turns: dict[str, list] = {}
+_turns_guard = threading.Lock()
+_BUSY = (errno.EACCES, errno.EAGAIN, getattr(errno, "EDEADLOCK", errno.EDEADLK), errno.EDEADLK)
+
+
+def _take_turn(key: str):
+    """Hold the lock that goes with the file ``key``; None where no lock can be had."""
+    folder = Path(tempfile.gettempdir()) / "fullflow_locks"
+    try:
+        folder.mkdir(exist_ok=True)
+        handle = os.open(folder / (hashlib.sha256(key.encode()).hexdigest()[:32] + ".lock"),
+                         os.O_RDWR | os.O_CREAT, 0o666)
+    except OSError:
+        return None
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            wait = 0.001
+            while True:
+                try:
+                    os.lseek(handle, 0, os.SEEK_SET)
+                    msvcrt.locking(handle, msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError as error:
+                    if error.errno not in _BUSY:
+                        raise
+                    time.sleep(wait)
+                    wait = min(2.0 * wait, 0.05)
+        else:
+            import fcntl
+
+            fcntl.flock(handle, fcntl.LOCK_EX)
+    except Exception:
+        # A file system without locks: the file is written as it always was.
+        os.close(handle)
+        return None
+    return handle
+
+
+def _give_turn(handle) -> None:
+    if handle is None:
+        return
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            os.lseek(handle, 0, os.SEEK_SET)
+            msvcrt.locking(handle, msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle, fcntl.LOCK_UN)
+    except Exception:
+        pass
+    finally:
+        os.close(handle)
+
+
+def opened(path: str | Path, mode: str, wait: float = 10.0) -> h5py.File:
+    """The file at ``path``, once no other program has it open in a way that locks it.
+
+    A program that reads a file keeps others from writing it, and the other way round. ``wait``
+    is how many seconds to try for.
+    """
+    until, pause = time.monotonic() + wait, 0.001
+    while True:
+        try:
+            return h5py.File(path, mode)
+        except OSError as error:
+            if "unable to lock file" not in str(error):
+                raise
+            if time.monotonic() >= until:
+                raise type(error)(error.errno, f"Another program has '{path}' open. Close it there and try "
+                                               f"again. ({error})") from error
+        time.sleep(pause)
+        pause = min(2.0 * pause, 0.005)
+
+
+@contextmanager
+def writing(path: str | Path, wait: float = 10.0):
+    """The file at ``path`` open for adding to it, once nobody else is writing or reading it.
+
+    Solves in several processes may save to one file: each waits here for its turn.
+    """
+    key = os.path.normcase(str(Path(path).resolve()))
+    with _turns_guard:
+        turn = _turns.get(key)
+        if turn is None:
+            turn = _turns[key] = [threading.RLock(), 0, None]
+    with turn[0]:
+        if turn[1] == 0:
+            turn[2] = _take_turn(key)
+        turn[1] += 1
+        try:
+            with opened(path, "a", wait) as h5:
+                yield h5
+        finally:
+            turn[1] -= 1
+            if turn[1] == 0:
+                handle, turn[2] = turn[2], None
+                _give_turn(handle)
 
 
 def _initialize_file(h5: h5py.File) -> None:
@@ -277,10 +443,17 @@ def _write_dataset(parent: h5py.Group, name: str, value: Any, attrs: dict[str, A
     if not isinstance(value, np.ndarray):
         value = _plain(value)
     attrs = {} if attrs is None else dict(attrs)
+    # The ways ``create_dataset`` takes in Python, that the file does not show, are left out where they
+    # do nothing: a name that is no path, and attributes kept in the order of their names.
+    plain = "/" not in name and not h5py.get_config().track_order
 
     if isinstance(value, (str, dict, list)) and not isinstance(value, (list, tuple)):
+        if plain:
+            return _new_text(parent, name, _as_text(value), attrs)
         dataset = parent.create_dataset(name, data=_as_text(value), dtype=_STRING_DTYPE)
     elif value is None:
+        if plain:
+            return _new_text(parent, name, "", attrs)
         dataset = parent.create_dataset(name, data="", dtype=_STRING_DTYPE)
     else:
         try:
@@ -290,6 +463,13 @@ def _write_dataset(parent: h5py.Group, name: str, value: Any, attrs: dict[str, A
         if array.dtype.kind in {"U", "S", "O"}:
             data = np.array([_as_text(item) for item in array.ravel()], dtype=object).reshape(array.shape)
             dataset = parent.create_dataset(name, data=data, dtype=_STRING_DTYPE)
+        elif array.dtype.kind in "fiub" and array.dtype.metadata is None and plain:
+            array = np.asarray(array, order="C")
+            kind = _NUMBER_FILE_TYPES.get(array.dtype)
+            if kind is None:
+                kind = _NUMBER_FILE_TYPES[array.dtype] = h5t.py_create(array.dtype, logical=1)
+            space = _SCALAR if array.ndim == 0 else h5s.create_simple(array.shape)
+            return _new_dataset(parent, name, kind, space, array, None, attrs)
         else:
             dataset = parent.create_dataset(name, data=array)
 
@@ -302,20 +482,61 @@ def _write_dataset(parent: h5py.Group, name: str, value: Any, attrs: dict[str, A
     return dataset
 
 
-def _write_table(parent: h5py.Group, name: str, rows: list[dict[str, Any]]) -> h5py.Group:
+def _new_text(parent: h5py.Group, name: str, text: str, attrs: dict[str, Any]) -> h5py.Dataset:
+    """``parent.create_dataset(name, data=text, dtype=_STRING_DTYPE)`` with ``attrs``, the same in the file."""
+    data = np.asarray(text, order="C", dtype=_STRING_DTYPE).view(dtype=_STRING_DTYPE)
+    return _new_dataset(parent, name, _TEXT_FILE_TYPE, _SCALAR, data, _TEXT_MEMORY_TYPE, attrs)
+
+
+def _new_dataset(parent, name, kind, space, data, memory, attrs) -> h5py.Dataset:
+    """A dataset as ``create_dataset`` makes it with no options, and its new attributes as ``attrs[key] = item``."""
+    made = h5d.create(parent.id, name.encode("utf-8"), kind, space, dcpl=_CREATION)
+    made.write(h5s.ALL, h5s.ALL, data, mtype=memory)
+    dataset = h5py.Dataset(made)
+    for key, item in attrs.items():
+        if type(key) is str and type(item) in (str, float, int, bool):
+            _set_new_attribute(dataset, key, item)
+        else:
+            dataset.attrs[key] = _as_text(item) if isinstance(item, (dict, list, tuple)) else item
+    return dataset
+
+
+class Columns(dict):
+    """A table as its columns: the values of every row under the name of each column.
+
+    A column is a list, an array of floats where every row holds one, or an array
+    of the text of every row. A table of many rows is written from these without
+    a dictionary for each row.
+    """
+
+    def __init__(self, columns=(), rows: int = 0):
+        super().__init__(columns)
+        self.rows = rows
+
+
+def _write_table(parent: h5py.Group, name: str, rows: list[dict[str, Any]] | Columns) -> h5py.Group:
     group = _replace_group(parent, name)
     group.attrs["kind"] = "table"
-    group.attrs["row_count"] = len(rows)
+    by_column = type(rows) is Columns
+    count = rows.rows if by_column else len(rows)
+    group.attrs["row_count"] = count
 
-    if not rows:
+    if not count:
         group.attrs["columns"] = []
         return group
 
-    columns = _columns(rows)
+    columns = list(rows) if by_column else _columns(rows)
     group.attrs["columns"] = columns
 
     for column in columns:
-        values = [row.get(column) for row in rows]
+        values = rows[column] if by_column else [row.get(column) for row in rows]
+        if type(values) is np.ndarray:
+            # A float in every row, or the text of every row.
+            if values.dtype == object:
+                group.create_dataset(safe_group_name(column), data=values, dtype=_STRING_DTYPE)
+            else:
+                group.create_dataset(safe_group_name(column), data=values)
+            continue
 
         kinds = set(map(type, values))
         if kinds <= _NUMERIC_TYPES or _is_numeric_column(values):
@@ -326,11 +547,9 @@ def _write_table(parent: h5py.Group, name: str, rows: list[dict[str, Any]]) -> h
                     [value if type(value) is float else _as_float(value) for value in values], dtype=float)
             group.create_dataset(safe_group_name(column), data=data)
         else:
-            if kinds <= _STR_TYPE:
-                data = np.empty(len(values), dtype=object)
-                data[:] = values
-            else:
-                data = np.array([_as_text(value) for value in values], dtype=object)
+            # An array that says it holds text: h5py does not look at every item to find that out.
+            data = np.empty(len(values), dtype=_STRING_DTYPE)
+            data[:] = values if kinds <= _STR_TYPE else [_as_text(value) for value in values]
             group.create_dataset(safe_group_name(column), data=data, dtype=_STRING_DTYPE)
 
     return group
@@ -456,9 +675,40 @@ def _ordered_times(rows: list[dict[str, Any]]) -> np.ndarray:
     return np.asarray(times, dtype=float)
 
 
-def _float_history(items, time_values, time_index):
+def _time_places(time_values):
+    """The places in ``time_values`` of each time: more than one where values jumped at an instant."""
+    places: dict[float, list[int]] = {}
+    for index, value in enumerate(time_values):
+        places.setdefault(float(value), []).append(index)
+    return places
+
+
+def _placed(items, places):
+    """(place, row) of the rows ``items`` of one record.
+
+    Several rows of one time go to its places in their order. Where a record has fewer of them than
+    the time has places, it begins at the later ones.
+    """
+    several: dict[float, list] = {}
+    for row in items:
+        value = float(row["time"])
+        found = places.get(value)
+        if found is None:
+            continue
+        if len(found) == 1:
+            yield found[0], row
+        else:
+            several.setdefault(value, []).append(row)
+    for value, rows in several.items():
+        found = places[value]
+        first = max(len(found) - len(rows), 0)
+        for count, row in enumerate(rows):
+            yield found[min(first + count, len(found) - 1)], row
+
+
+def _float_history(items, time_values):
     """Values of one float sample per output time, in order; None otherwise."""
-    if not items or len(items) != len(time_values) or len(time_index) != len(time_values):
+    if not items or len(items) != len(time_values):
         return None
     values = []
     for row, time_value in zip(items, time_values):
@@ -469,13 +719,12 @@ def _float_history(items, time_values, time_index):
     return np.array(values, dtype=float)
 
 
-def _history_data(items, time_values, time_index=None):
+def _history_data(items, time_values, places=None):
     """Stack fixed-shape numeric samples; retain JSON for irregular values."""
-    if time_index is None:
-        time_index = {float(value): i for i, value in enumerate(time_values)}
-    data = _float_history(items, time_values, time_index)
+    data = _float_history(items, time_values)
     if data is not None:
         return data
+    places = _time_places(time_values) if places is None else places
     present = [row.get("value") for row in items if row.get("value") is not None]
     arrays = []
     for value in present:
@@ -491,29 +740,24 @@ def _history_data(items, time_values, time_index=None):
         numeric = all(array.shape == arrays[0].shape for array in arrays)
     if numeric:
         dtype = np.result_type(*(array.dtype for array in arrays))
-        missing = len({float(row["time"]) for row in items if row.get("value") is not None}) < len(time_values)
+        given = {index: row["value"] for index, row in _placed(items, places) if row.get("value") is not None}
+        missing = len(given) < len(time_values)
         if missing:
             dtype = np.result_type(dtype, float)
         data = np.empty((len(time_values),) + arrays[0].shape, dtype=dtype)
         data.fill(np.nan if dtype.kind in "fc" else 0)
-        for row in items:
-            index = time_index.get(float(row["time"]))
-            if index is not None and row.get("value") is not None:
-                data[index] = row["value"]
+        for index, value in given.items():
+            data[index] = value
         return data
     # Retain scalar numeric-string compatibility.
     if present and all(_numeric_value(value) is not None for value in present):
         data = np.full(len(time_values), np.nan)
-        for row in items:
-            index = time_index.get(float(row["time"]))
-            if index is not None:
-                data[index] = _as_float(row.get("value"))
+        for index, row in _placed(items, places):
+            data[index] = _as_float(row.get("value"))
         return data
     data = np.full(len(time_values), "", dtype=object)
-    for row in items:
-        index = time_index.get(float(row["time"]))
-        if index is not None:
-            data[index] = _as_text(row.get("value"))
+    for index, row in _placed(items, places):
+        data[index] = _as_text(row.get("value"))
     return data
 
 
@@ -525,36 +769,8 @@ def _history_dimensions(dataset, parent):
         dataset.attrs["encoding"] = "text_or_json"
 
 
-def _write_solution_table(parent, rows):
-    """Reference native array datasets rather than serializing their buffers twice."""
-    table_rows = []
-    time_index = {float(t): i for i, t in enumerate(parent["time"][()])} if "time" in parent else {}
-    datasets = {}
-    for row in rows:
-        value = row.get("value")
-        if isinstance(value, (np.ndarray, list, tuple)):
-            row = dict(row)
-            section = "tracks" if row.get("component_type") == "TrackedState" else "components"
-            parts = [section]
-            if section == "components":
-                parts.append(safe_group_name(row.get("component_name", "<unknown>")))
-            parts.append(safe_group_name(row.get("attribute", "value")))
-            path = "/".join(parts)
-            name = datasets.get(path, False)
-            if name is False:
-                name = (parent[path].name if path in parent and parent[path].dtype.kind in "biufc"
-                        else None)
-                datasets[path] = name
-            if name is not None:
-                reference = {"dataset": name}
-                if "time" in row and time_index:
-                    reference["index"] = time_index.get(float(row["time"]))
-                row["value"] = reference
-        table_rows.append(row)
-    return _write_table(parent, "table", table_rows)
-
-
-def _write_component_history(parent: h5py.Group, rows: list[dict[str, Any]], time_values: np.ndarray) -> h5py.Group:
+def _write_component_history(parent: h5py.Group, rows: list[dict[str, Any]], time_values: np.ndarray,
+                             left_out=frozenset()) -> h5py.Group:
     components_group = _replace_group(parent, "components")
     components_group.attrs["kind"] = "component_histories"
 
@@ -568,7 +784,7 @@ def _write_component_history(parent: h5py.Group, rows: list[dict[str, Any]], tim
         )
         grouped.setdefault(key, []).append(row)
 
-    time_index = {float(value): i for i, value in enumerate(time_values)}
+    places = _time_places(time_values)
     written = set()
     for (component_name, component_type, attribute), items in grouped.items():
 
@@ -577,12 +793,15 @@ def _write_component_history(parent: h5py.Group, rows: list[dict[str, Any]], tim
         _set_text_attribute(component_group, "name", component_name)
         _set_text_attribute(component_group, "type", component_type)
 
-        data = _history_data(items, time_values, time_index)
+        if (component_name, attribute) in left_out:
+            _left_out(component_group, attribute)
+            continue
+        data = _history_data(items, time_values, places)
 
-        dataset_name = (group_name, safe_group_name(attribute))
+        dataset_name = (group_name, safe_group_name(history_name(attribute)))
         dataset = _write_dataset(
             component_group,
-            attribute,
+            history_name(attribute),
             data,
             attrs={
                 "attribute": attribute,
@@ -598,9 +817,357 @@ def _write_component_history(parent: h5py.Group, rows: list[dict[str, Any]], tim
     return components_group
 
 
-def _write_tracks(parent: h5py.Group, rows: list[dict[str, Any]], time_values: np.ndarray) -> h5py.Group:
+# The most numbers that one State of a component holds for its history to be kept at every
+# output time without being asked for: a vector, a quaternion or a matrix of 4 by 4. A larger
+# array is kept at the end of the run, and at every output time only where it is tracked.
+LARGEST_KEPT = 16
+
+
+def left_out(network, integrated=frozenset()) -> frozenset:
+    """(component, attribute) of each State that holds more than ``LARGEST_KEPT`` numbers.
+
+    A ``StateArray`` is kept whole, as every State of it is, and so is a State whose id is
+    in ``integrated``: a run goes on from it.
+    """
+    from fullflow.System.State import State
+
+    return frozenset(
+        (component.name, name) for component in network.component_list
+        for name, value in component.__dict__.items()
+        if type(value) is State and value._array_shape is not None and math.prod(value._array_shape) > LARGEST_KEPT
+        and id(value) not in integrated)
+
+
+def _left_out(group, attribute):
+    """Say in ``group`` that the history of ``attribute`` is kept only at the end, in ``final``."""
+    names = [name for name in str(group.attrs.get("kept_at_the_end", "")).split(", ") if name]
+    if attribute not in names:
+        _set_text_attribute(group, "kept_at_the_end", ", ".join(names + [attribute]))
+
+
+_ROW = ("component_name", "component_type", "attribute", "value", "time")
+_APART = ("TrackedState", "Sensor")
+_NAMED = frozenset((str, bool, int, type(None)))
+
+
+class History:
+    """A full history a column at a time: what each record of a point holds at every output time.
+
+    Steps that compiled code took are kept as columns, and the file holds a
+    history as columns again. Written from these, nothing is taken apart into a
+    row for each value and put together again.
+    """
+
+    def __init__(self, keys, times, columns):
+        self.keys = keys            # (component name, component type, attribute) of each record of a point
+        self.times = times          # the output times
+        self.columns = columns      # for each record: an array of floats, or the list of what its rows would hold
+
+    def numbers(self, j):
+        """What the rows of record ``j`` hold as ``numeric_value``: an array of floats, or a list with None in it."""
+        column = self.columns[j]
+        if type(column) is np.ndarray:
+            return column
+        found = {}
+        numbers = []
+        for value in column:
+            kind = type(value)
+            if kind is float:
+                numbers.append(value)
+            elif kind in _NAMED:
+                # A word or a flag is the same number wherever it stands.
+                number = found.get((kind, value), _NAMED)
+                if number is _NAMED:
+                    number = found[(kind, value)] = _numeric_value(value)
+                numbers.append(number)
+            else:
+                numbers.append(_numeric_value(value))
+        return numbers
+
+    def data(self, j, places):
+        """What ``_history_data`` makes of the rows of record ``j``."""
+        column = self.columns[j]
+        if type(column) is np.ndarray:
+            return column
+        kinds = set(map(type, column))
+        if kinds == {bool}:
+            return np.array(column, dtype=bool)
+        if kinds == {str} and any(_numeric_value(value) is None for value in set(column)):
+            # Words, and not numbers that are written as text.
+            data = np.empty(len(column), dtype=object)
+            data[:] = column
+            return data
+        rows = [{"value": value, "time": time_value} for value, time_value in zip(column, self.times.tolist())]
+        return _history_data(rows, self.times, places)
+
+
+def _row_value(value):
+    """A value as ``solution_records`` leaves it in a row."""
+    if type(value) in _PLAIN_SCALARS or isinstance(value, np.ndarray):
+        return value
+    return _plain(value)
+
+
+def _key(row):
+    return row["component_name"], row["component_type"], row["attribute"]
+
+
+def history_columns(records, time_values) -> History | None:
+    """The full history ``records`` as a ``History``; None where it is written from its rows, as it always was.
+
+    That is where the points do not all hold the same records in the same
+    order, where they are not one for each output time, or where two records
+    are written to one place of the file.
+    """
+    segments = getattr(records, "segments", None)
+    if segments is None or time_values is None:
+        return None
+    parts = [part for part in segments() if not isinstance(part, list) or part]
+    if not parts:
+        return None
+    first = parts[0]
+    if isinstance(first, list):
+        # The records of the first point: the rows of its time.
+        if type(first[0]) is not dict or tuple(first[0]) != _ROW:
+            return None
+        keys = []
+        for row in first:
+            if type(row) is not dict or tuple(row) != _ROW or row["time"] != first[0]["time"]:
+                break
+            keys.append(_key(row))
+    else:
+        if getattr(first, "rows", None) is None or not hasattr(first, "column"):
+            return None
+        keys = [_key(row) for row in first.rows]
+    if not keys or any(type(name) is not str for key in keys for name in key):
+        return None
+    # What a track, a Sensor reading and a component's value are each written under.
+    places = [(attribute,) if kind == "TrackedState" else (name, attribute) if kind == "Sensor"
+              else (safe_group_name(name), safe_group_name(history_name(attribute))) for name, kind, attribute in keys]
+    if len(set(zip((key[1] if key[1] in _APART else "" for key in keys), places))) != len(keys):
+        return None
+    owners = {key[:2] for key in keys if key[1] not in _APART}
+    if len({safe_group_name(name) for name, _ in owners}) != len(owners):
+        # Two components under one name in the file.
+        return None
+    count = len(keys)
+    times = []
+    pieces = [[] for _ in keys]
+    for part in parts:
+        if isinstance(part, list):
+            if len(part) % count:
+                return None
+            stamps = []
+            values = [[] for _ in keys]
+            for start in range(0, len(part), count):
+                point = part[start:start + count]
+                stamp = point[0]["time"] if type(point[0]) is dict and tuple(point[0]) == _ROW else None
+                if type(stamp) is not float:
+                    return None
+                for row, key, column in zip(point, keys, values):
+                    if type(row) is not dict or tuple(row) != _ROW or row["time"] != stamp or _key(row) != key:
+                        return None
+                    column.append(row["value"])
+                stamps.append(stamp)
+            times.append(np.array(stamps, dtype=float))
+            for column, kept in zip(values, pieces):
+                kept.append(np.array(column, dtype=float) if _FLOAT_TYPE.issuperset(map(type, column)) else column)
+            continue
+        rows = getattr(part, "rows", None)
+        if rows is None or not hasattr(part, "column") or len(rows) != count or any(
+                _key(row) != key for row, key in zip(rows, keys)):
+            return None
+        for j, kept in enumerate(pieces):
+            column = part.column(j)
+            if type(column) is np.ndarray and (column.ndim != 1 or column.dtype != float):
+                # An array of every step: the rows hold one of its rows each.
+                column = list(column)
+            kept.append(column)
+        times.append(np.asarray(part.times, dtype=float))
+    whole = np.concatenate(times)
+    time_values = np.asarray(time_values, dtype=float)
+    if whole.shape != time_values.shape or not np.array_equal(whole, time_values):
+        return None
+    columns = []
+    for kept in pieces:
+        if all(type(piece) is np.ndarray for piece in kept):
+            columns.append(np.concatenate(kept))
+            continue
+        values = []
+        for piece in kept:
+            if type(piece) is np.ndarray:
+                values.extend(piece.tolist())
+            else:
+                values.extend(_row_value(value) for value in piece)
+        columns.append(values)
+    return History(keys, whole, columns)
+
+
+def _write_history_components(parent: h5py.Group, history: History, left_out=frozenset()) -> h5py.Group:
+    """``_write_component_history`` from columns."""
+    components_group = _replace_group(parent, "components")
+    components_group.attrs["kind"] = "component_histories"
+    places = _time_places(history.times)
+    known = {}
+    for j, (component_name, component_type, attribute) in enumerate(history.keys):
+        if component_type in _APART:
+            continue
+        group_name = safe_group_name(component_name)
+        component_group = known.get(group_name)
+        if component_group is None:
+            component_group = known[group_name] = components_group.require_group(group_name)
+            _set_text_attribute(component_group, "name", component_name)
+            _set_text_attribute(component_group, "type", component_type)
+        if (component_name, attribute) in left_out:
+            _left_out(component_group, attribute)
+            continue
+        dataset = _write_dataset(
+            component_group, history_name(attribute), history.data(j, places),
+            attrs={"attribute": attribute, "component_name": component_name, "component_type": component_type},
+            absent=True,
+        )
+        _history_dimensions(dataset, parent)
+    return components_group
+
+
+def _write_history_tracks(parent: h5py.Group, history: History) -> h5py.Group:
+    """``_write_tracks`` from columns."""
     tracks_group = _replace_group(parent, "tracks")
     tracks_group.attrs["kind"] = "tracked_histories"
+    places = _time_places(history.times)
+    for j, (_, component_type, track_name) in enumerate(history.keys):
+        if component_type == "TrackedState":
+            dataset = _write_dataset(tracks_group, track_name, history.data(j, places), attrs={"name": track_name})
+            _history_dimensions(dataset, parent)
+    return tracks_group
+
+
+def _write_history_sensors(parent: h5py.Group, history: History) -> h5py.Group:
+    """``_write_sensors`` from columns."""
+    sensors_group = _replace_group(parent, "sensors")
+    sensors_group.attrs["kind"] = "sensor_histories"
+    for j, (sensor_name, component_type, attribute) in enumerate(history.keys):
+        if component_type != "Sensor":
+            continue
+        numbers = history.numbers(j)
+        if type(numbers) is np.ndarray:
+            numeric = bool(np.isfinite(numbers).any())
+            data = numbers
+        else:
+            data = np.array([_as_float(value) for value in numbers], dtype=float)
+            numeric = bool(np.isfinite(data).any())
+        if not numeric:
+            column = history.columns[j]
+            data = np.full(len(history.times), "", dtype=object)
+            data[:] = [_as_text(value) for value in (column.tolist() if type(column) is np.ndarray else column)]
+        sensor_group = sensors_group.require_group(safe_group_name(sensor_name))
+        sensor_group.attrs["name"] = sensor_name
+        _write_dataset(sensor_group, attribute, data, attrs={"name": sensor_name, "attribute": attribute})
+    return sensors_group
+
+
+def _stacked(values):
+    """The array ``_history_data`` makes of the samples ``values``, one for each time; None where it makes no such array.
+
+    One float at every time gives an array of floats. Numbers or arrays of
+    numbers that all have one shape are stacked, in the kind that holds them all.
+    Complex numbers are left to the rows, which write them as they always did.
+    """
+    if type(values) is np.ndarray:
+        return values if values.dtype.kind in "biuf" else None
+    if not values:
+        return None
+    if _FLOAT_TYPE.issuperset(map(type, values)):
+        return np.array(values, dtype=float)
+    arrays = []
+    for value in values:
+        if value is None:
+            return None
+        try:
+            array = np.asarray(value)
+        except (TypeError, ValueError):
+            return None
+        if array.dtype.kind not in "biuf" or (arrays and array.shape != arrays[0].shape):
+            return None
+        arrays.append(array)
+    data = np.empty((len(arrays),) + arrays[0].shape, dtype=np.result_type(*(array.dtype for array in arrays)))
+    for index, array in enumerate(arrays):
+        data[index] = array
+    return data
+
+
+def track_columns(records, time_values) -> dict[str, np.ndarray] | None:
+    """Each tracked history of ``records`` as the array the file holds of it, where every one of them is one.
+
+    Steps that compiled code took are kept a column at a time, and a column is what
+    the file holds of a track: nothing has to be taken apart into rows and put
+    together again. None where a track is anything but numbers of one shape at
+    every output time, in the order of the times; the rows are then written as
+    they always were.
+    """
+    segments = getattr(records, "segments", None)
+    if segments is None or not getattr(records, "blocks", None):
+        return None
+    times, parts = [], {}
+    for part in segments():
+        if isinstance(part, list):
+            if not part:
+                continue
+            # Rows of single steps between the runs: the rows of each time, track after track.
+            values: dict[str, list] = {}
+            stamps: dict[str, list] = {}
+            for row in part:
+                if not isinstance(row, dict) or row.get("component_type") != "TrackedState":
+                    return None
+                name = str(row.get("attribute", "track"))
+                values.setdefault(name, []).append(row.get("value"))
+                stamps.setdefault(name, []).append(float(row["time"]))
+            own = None
+            for name, column in values.items():
+                if own is None:
+                    own = stamps[name]
+                elif stamps[name] != own:
+                    return None
+                parts.setdefault(name, []).append(column)
+            times.append(np.array(own, dtype=float))
+            continue
+        rows, columns = getattr(part, "rows", None), getattr(part, "columns", None)
+        if rows is None or not isinstance(columns, (list, tuple)) or len(columns) != len(rows):
+            return None
+        for row, column in zip(rows, columns):
+            if row.get("component_type") != "TrackedState":
+                return None
+            parts.setdefault(str(row.get("attribute", "track")), []).append(column)
+        times.append(np.asarray(part.times, dtype=float))
+    if not times:
+        return None
+    whole = np.concatenate(times)
+    if whole.shape != np.shape(time_values) or not np.array_equal(whole, np.asarray(time_values, dtype=float)):
+        return None
+    found = {}
+    for name, columns in parts.items():
+        if len(columns) != len(times):
+            # Not at every time, or two tracks of one name.
+            return None
+        stacked = [_stacked(column) for column in columns]
+        if any(data is None or len(data) != len(stamp) for data, stamp in zip(stacked, times)):
+            return None
+        if any(data.shape[1:] != stacked[0].shape[1:] for data in stacked):
+            return None
+        found[name] = np.concatenate(stacked).astype(np.result_type(*(data.dtype for data in stacked)), copy=False)
+    return found
+
+
+def _write_tracks(parent: h5py.Group, rows: list[dict[str, Any]], time_values: np.ndarray,
+                  columns: dict[str, np.ndarray] | None = None) -> h5py.Group:
+    tracks_group = _replace_group(parent, "tracks")
+    tracks_group.attrs["kind"] = "tracked_histories"
+
+    if columns is not None:
+        for track_name, data in columns.items():
+            dataset = _write_dataset(tracks_group, track_name, data, attrs={"name": track_name})
+            _history_dimensions(dataset, parent)
+        return tracks_group
 
     grouped: dict[str, list[dict[str, Any]]] = {}
 
@@ -608,10 +1175,10 @@ def _write_tracks(parent: h5py.Group, rows: list[dict[str, Any]], time_values: n
         track_name = str(row.get("attribute", "track"))
         grouped.setdefault(track_name, []).append(row)
 
-    time_index = {float(value): i for i, value in enumerate(time_values)}
+    places = _time_places(time_values)
     for track_name, items in grouped.items():
 
-        data = _history_data(items, time_values, time_index)
+        data = _history_data(items, time_values, places)
 
         dataset = _write_dataset(tracks_group, track_name, data, attrs={"name": track_name})
         _history_dimensions(dataset, parent)
@@ -683,7 +1250,7 @@ def _write_sensors(parent: h5py.Group, rows: list[dict[str, Any]], time_values: 
     sensors_group = _replace_group(parent, "sensors")
     sensors_group.attrs["kind"] = "sensor_histories"
 
-    time_index = {float(value): i for i, value in enumerate(time_values)}
+    places = _time_places(time_values)
     grouped: dict[tuple[str, str], list[dict[str, Any]]] = {}
 
     for row in _sensor_rows(rows):
@@ -700,16 +1267,12 @@ def _write_sensors(parent: h5py.Group, rows: list[dict[str, Any]], time_values: 
 
         if numeric:
             data = np.full(len(time_values), np.nan, dtype=float)
-            for row in items:
-                i = time_index.get(float(row["time"]))
-                if i is not None:
-                    data[i] = _as_float(row.get("numeric_value"))
+            for i, row in _placed(items, places):
+                data[i] = _as_float(row.get("numeric_value"))
         else:
             data = np.full(len(time_values), "", dtype=object)
-            for row in items:
-                i = time_index.get(float(row["time"]))
-                if i is not None:
-                    data[i] = _as_text(row.get("value"))
+            for i, row in _placed(items, places):
+                data[i] = _as_text(row.get("value"))
 
         _write_dataset(
             sensor_group,
@@ -722,7 +1285,7 @@ def _write_sensors(parent: h5py.Group, rows: list[dict[str, Any]], time_values: 
 
 
 def _write_sensor_conditions(parent: h5py.Group, rows: list[dict[str, Any]]) -> None:
-    """Write FullPlot condition traces attached to Sensors."""
+    """Write condition traces attached to Sensors."""
     if not rows:
         return
 
@@ -765,7 +1328,7 @@ def _write_sensor_events(parent: h5py.Group, rows: list[dict[str, Any]]) -> h5py
 
 
 def _write_sequence_commands(parent: h5py.Group, rows: list[dict[str, Any]]) -> h5py.Group | None:
-    """Write FullPlot command traces attached to Sequences."""
+    """Write command traces attached to Sequences."""
     if not rows:
         return None
 
@@ -885,7 +1448,7 @@ def write_solution(
 
     rows = solution_records(records)
 
-    with h5py.File(path, "a") as h5:
+    with writing(path) as h5:
         _initialize_file(h5)
         network_group = _require_object_group(h5, network_name, "network")
 
@@ -903,8 +1466,6 @@ def write_solution(
         _write_component_values(section_group, rows)
         _write_static_tracks(section_group, rows)
         _write_static_sensors(section_group, rows)
-        _write_solution_table(section_group, rows)
-
 
     return path
 
@@ -914,8 +1475,8 @@ def write_transient_solution(
     *,
     network_name: str,
     history_records: list[dict[str, Any]],
-    track_records: list[dict[str, Any]],
-    step_rows: list[dict[str, Any]],
+    track_records: list[dict[str, Any]] | None,
+    step_rows: list[dict[str, Any]] | Columns,
     final_records: list[dict[str, Any]],
     output_times: list[float] | None = None,
     sensor_event_rows: list[dict[str, Any]] | None = None,
@@ -923,11 +1484,31 @@ def write_transient_solution(
     sequence_command_trace_rows: list[dict[str, Any]] | None = None,
     group_path: str = "transient",
     metadata: dict[str, Any] | None = None,
+    left_out=frozenset(),
 ) -> Path:
-    """Write one time-history run for a network."""
+    """Write one time-history run for a network.
+
+    ``left_out`` names the (component, attribute) whose history is kept only at the end; see ``left_out()``.
+    """
+    return _write_transient(filename, network_name, history_records, track_records, step_rows, final_records,
+                            output_times, sensor_event_rows, sensor_condition_trace_rows,
+                            sequence_command_trace_rows, group_path, metadata, left_out)
+
+
+def _write_transient(filename, network_name, history_records, track_records, step_rows, final_records,
+                     output_times, sensor_event_rows, sensor_condition_trace_rows, sequence_command_trace_rows,
+                     group_path, metadata, left_out, run_memory=None):
+    """``write_transient_solution``; ``run_memory`` is what the Sensors and Sequences had done, see ``run_memory``."""
     path = hdf5_path(filename)
-    history_rows = solution_records(history_records)
-    track_rows = solution_records(track_records)
+    # A full history whose points all hold the same records is written from its columns.
+    history = history_columns(history_records, output_times) if track_records is None else None
+    history_rows = solution_records(history_records) if history is None else []
+    if track_records is None:
+        # The tracks of a full history are among its records.
+        track_records = [row for row in history_rows if row.get("component_type") == "TrackedState"]
+    # Tracks that are one float at every output time are written from their columns.
+    columns = track_columns(track_records, output_times) if output_times is not None else None
+    track_rows = solution_records(track_records) if columns is None else []
     final_rows = solution_records(final_records)
     if output_times is None:
         time_values = _ordered_times(history_rows + track_rows)
@@ -942,7 +1523,7 @@ def write_transient_solution(
         group_path = f"transient/{group_path}"
     solve_section = sections[-1] if sections else "transient"
 
-    with h5py.File(path, "a") as h5:
+    with writing(path) as h5:
         _initialize_file(h5)
         network_group = _require_object_group(h5, network_name, "network")
         if group_path in network_group:
@@ -950,6 +1531,8 @@ def write_transient_solution(
         run_group = network_group.create_group(group_path)
         run_group.attrs["kind"] = solve_section
         run_group.attrs["updated_utc"] = _now()
+        if run_memory is not None:
+            _set_text_attribute(run_group, "run_memory", run_memory)
 
         metadata = {} if metadata is None else dict(metadata)
         metadata.setdefault("solve_type", solve_section)
@@ -957,13 +1540,17 @@ def write_transient_solution(
         _write_metadata(run_group, metadata)
 
         _write_dataset(run_group, "time", time_values, attrs={"name": "time"})
-        _write_component_history(run_group, history_rows, time_values)
-        _write_tracks(run_group, track_rows, time_values)
-        _write_sensors(run_group, history_rows, time_values)
+        if history is None:
+            _write_component_history(run_group, history_rows, time_values, left_out)
+            _write_tracks(run_group, track_rows, time_values, columns)
+            _write_sensors(run_group, history_rows, time_values)
+        else:
+            _write_history_components(run_group, history, left_out)
+            _write_history_tracks(run_group, history)
+            _write_history_sensors(run_group, history)
         _write_sensor_conditions(run_group, sensor_condition_trace_rows or [])
         _write_sequence_commands(run_group, sequence_command_trace_rows or [])
         _link_time_to_time_history_groups(run_group)
-        _write_solution_table(run_group, history_rows)
         _write_table(run_group, "diagnostics", step_rows)
         _write_sensor_events(run_group, sensor_event_rows or [])
 
@@ -979,8 +1566,6 @@ def write_transient_solution(
         _write_component_values(final_group, final_rows)
         _write_static_tracks(final_group, final_rows)
         _write_static_sensors(final_group, final_rows)
-        _write_solution_table(final_group, final_rows)
-
 
     return path
 
@@ -999,7 +1584,7 @@ def write_tables(
         path = hdf5_path(target)
         group_path = group_path.strip("/")
 
-    with h5py.File(path, "a") as h5:
+    with writing(path) as h5:
         _initialize_file(h5)
         parent = h5.require_group(group_path)
         parent.attrs["updated_utc"] = _now()
@@ -1010,47 +1595,61 @@ def write_tables(
     return path
 
 
-def write_summary_solution(
+def write_minimal_solution(
     filename: str | Path,
     *,
     network_name: str,
-    result: dict[str, Any],
-    final_records: list[dict[str, Any]],
+    entries: list[tuple[tuple[str, ...], str, str, Any]],
+    times: Any = None,
+    solver: dict[str, Any] | None = None,
     group_path: str = "transient",
     metadata: dict[str, Any] | None = None,
+    run_memory: str | None = None,
 ) -> Path:
-    """Store a compact result with no fabricated time-history datasets."""
+    """Store only the values a solve was asked to keep, each in the group it was given.
+
+    ``entries`` holds ``(group names, name, word, value)`` for each of them, and
+    ``times`` the solve's saved times when a whole trace is among them. How the
+    solve went is kept as attributes of the run's group: a file of many runs
+    stays small and is quick to look through.
+    """
     path = hdf5_path(filename)
-    group_path = _solution_group_path(group_path, "transient")
-    with h5py.File(path, "a") as h5:
+    section = "steady_state" if str(group_path).strip("/").rsplit("/", 1)[-1] == "steady_state" else "transient"
+    group_path = _solution_group_path(group_path, section)
+    with writing(path) as h5:
         _initialize_file(h5)
         network_group = _require_object_group(h5, network_name, "network")
         if group_path in network_group:
             del network_group[group_path]
         run = network_group.create_group(group_path)
-        run.attrs["kind"] = "summary"
-        run.attrs["history"] = "summary"
-        fields = dict(metadata or {})
-        fields.update(history="summary", solve_type="transient", run_path=group_path)
-        _write_metadata(run, fields)
-        summary_rows = [
-            {"name": name, **values}
-            for name, values in result.get("tracked", {}).items()
-        ]
-        for row in summary_rows:
-            for key, value in tuple(row.items()):
-                if isinstance(value, np.ndarray) and value.ndim and value.dtype.kind in "biufc":
-                    group = run.require_group("tracked_summary").require_group(safe_group_name(row["name"]))
-                    dataset = _write_dataset(group, key, value)
-                    row[key] = {"dataset": dataset.name}
-        _write_table(run, "summary", summary_rows)
-        _write_table(run, "diagnostics", [result.get("solver", {})])
-        _write_sensor_events(run, result.get("events", {}).get("sensor", []))
-        _write_table(run, "sequence_events", result.get("events", {}).get("sequence", []))
-        final = run.create_group("final")
-        final.attrs["kind"] = "final"
-        _write_component_values(final, final_records)
-        _write_static_tracks(final, final_records)
-        _write_static_sensors(final, final_records)
-        _write_solution_table(final, final_records)
+        _set_new_attribute(run, "kind", section)
+        _set_new_attribute(run, "history", "minimal")
+        _set_new_attribute(run, "solve_type", str((metadata or {}).get("solve_type", section)))
+        _set_new_attribute(run, "updated_utc", _now())
+        if run_memory is not None:
+            _set_text_attribute(run, "run_memory", run_memory)
+        for key, value in (solver or {}).items():
+            if value is None:
+                value = "" if key in _SOLVER_TEXT else math.nan
+            if type(value) in (bool, int, float, str) or isinstance(value, (np.bool_, np.integer, np.floating)):
+                _set_new_attribute(run, str(key), value)
+        time_dataset = None
+        if times is not None:
+            time_dataset = _write_dataset(run, "time", np.asarray(times, dtype=float), attrs={"name": "time"})
+        for groups, name, word, value in entries:
+            parent = run
+            for part in groups:
+                safe = safe_group_name(part)
+                if safe in parent:
+                    parent = parent[safe]
+                else:
+                    parent = parent.create_group(safe)
+                    _set_new_attribute(parent, "kind", "stored")
+                    _set_new_attribute(parent, "name", str(part))
+            dataset = _write_dataset(parent, name, value, attrs={"name": name, "statistic": word})
+            if word == "trace" and time_dataset is not None:
+                dataset.attrs["time_axis"] = 0
+                dataset.attrs["time_dataset"] = time_dataset.name
+                if dataset.dtype.kind in "OSU":
+                    dataset.attrs["encoding"] = "text_or_json"
     return path

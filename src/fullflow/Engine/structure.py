@@ -106,7 +106,42 @@ def jacobian_structure(cache, program, row_count: int):
     """Boolean pattern (rows x unknowns) from traced component and row dependencies."""
     unknowns = program.unknowns
     index = {id(state): i for i, state in enumerate(unknowns)}
-    reads, writes = program.trace.reads, program.trace.writes
+    # Which unknowns each State that the components write follows from: the same for every
+    # pattern of one schedule, whose trace does not change. The rows are traced each time.
+    kept = program.__dict__.get("_unknowns_written")
+    if kept is not None and kept[0] is program.trace:
+        state_deps = kept[1]
+    else:
+        state_deps = _unknowns_written(program, index)
+        program._unknowns_written = (program.trace, state_deps)
+
+    def deps_of(states):
+        result = set()
+        for state in states:
+            key = id(state)
+            position = index.get(key)
+            if position is not None:
+                result.add(position)
+            else:
+                inner = state_deps.get(key)
+                if inner:
+                    result |= inner
+        return result
+
+    with instrumented():
+        row_reads = _row_reads(cache) if hasattr(cache, "transient_items") else _steady_row_reads(cache)
+    if len(row_reads) != row_count:
+        return None
+    pattern = np.zeros((row_count, len(unknowns)), dtype=bool)
+    for row, states in enumerate(row_reads):
+        for column in deps_of(states):
+            pattern[row, column] = True
+    return pattern
+
+
+def _unknowns_written(program, index):
+    """id(State) -> the positions of the unknowns that a State that components write follows from."""
+    reads, writes, held = program.trace.reads, program.trace.writes, program.trace.held
     state_deps: dict[int, frozenset] = {}
 
     def deps_of(states):
@@ -132,21 +167,14 @@ def jacobian_structure(cache, program, row_count: int):
                 combined |= deps_of(reads.get(id(component), ()))
             frozen = frozenset(combined)
             for component in members:
-                for state in writes.get(id(component), ()):
+                # A row may read what a component holds and writes into, as it reads an output.
+                for state in (*writes.get(id(component), ()), *held.get(id(component), ())):
                     if id(state) not in index:
                         state_deps[id(state)] = frozen | state_deps.get(id(state), frozenset())
             if len(combined) == before:
                 break
 
-    with instrumented():
-        row_reads = _row_reads(cache) if hasattr(cache, "transient_items") else _steady_row_reads(cache)
-    if len(row_reads) != row_count:
-        return None
-    pattern = np.zeros((row_count, len(unknowns)), dtype=bool)
-    for row, states in enumerate(row_reads):
-        for column in deps_of(states):
-            pattern[row, column] = True
-    return pattern
+    return state_deps
 
 
 def color_columns(pattern: np.ndarray) -> list[np.ndarray]:

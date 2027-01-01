@@ -10,10 +10,12 @@ the order integration rows, component balances, user Balances.
 from __future__ import annotations
 
 import math
+import weakref
 
 import numpy as np
 
 from fullflow.Exceptions import FullFlowConfigurationError, UnassignedStateError
+from fullflow.Solvers import clock as _clock
 from fullflow.System.State import State, resolve_numeric
 from fullflow.System.StateArray import StateArray
 from fullflow.Solvers.equations import _balance_entries, _is_unassigned_state_error
@@ -149,20 +151,39 @@ def trace_components(components, passes: int = 2, restore=None, unknowns=None) -
                             failed or unknown_ids is None
                             or _writes_unknowns(trace.writes.get(id(component), ()), unknown_ids)):
                         restore()
+    trace.written_into()
     return trace
+
+
+# Programs that were made: where a clock runs, each component they call is timed.
+_PROGRAMS: "weakref.WeakSet[EvaluationProgram]" = weakref.WeakSet()
+
+
+def timing(clock) -> None:
+    """Time the components of every program with ``clock``, or with none."""
+    for program in list(_PROGRAMS):
+        program.timing(clock)
 
 
 class EvaluationProgram:
     """Generated single pass over a fixed component schedule."""
 
-    def __init__(self, components, unknowns, *, max_passes=5, tolerance=1e-10, restore=None, prior=None):
+    def __init__(self, components, unknowns, *, max_passes=50, tolerance=1e-10, restore=None, prior=None,
+                 trace=None):
+        """``prior`` is added to what one evaluation of the components shows them to read and write.
+
+        With ``trace`` nothing is evaluated: the components are ordered by it as it is.
+        """
         self.components = tuple(components)
         self.unknowns = tuple(unknowns)
         self.max_passes = max_passes
         self.tolerance = tolerance
         self.restore = restore
         unknown_ids = {id(state) for state in self.unknowns}
-        self.trace = trace_components(self.components, restore=restore, unknowns=self.unknowns)
+        if trace is not None:
+            self.trace = trace
+        else:
+            self.trace = trace_components(self.components, restore=restore, unknowns=self.unknowns)
         if prior is not None:
             self.trace.merge(prior)
         self.blocks, self.successors = build_schedule(
@@ -234,6 +255,18 @@ class EvaluationProgram:
         exec(compile(self.source, "<fullflow-evaluation>", "exec"), namespace)
         self.evaluate = namespace["evaluate"]
         self.current = namespace["current"]
+        # What each name of the program calls, where nothing is timed.
+        self._plain_calls = {f"c{number}": namespace[f"c{number}"] for number, block in enumerate(self.blocks)
+                             if not block.cyclic}
+        _PROGRAMS.add(self)
+        if _clock.ACTIVE is not None:
+            self.timing(_clock.ACTIVE)
+
+    def timing(self, clock) -> None:
+        """Call each component through ``clock``, or as it is where ``clock`` is None."""
+        namespace = self._namespace
+        for name, plain in self._plain_calls.items():
+            namespace[name] = plain if clock is None else _clock.timed_call(clock, plain)
 
     def _source(self, name, blocks, assigned=None) -> str:
         lines = [f"def {name}(xs):", "    _evaluations[0] += 1"]
@@ -324,7 +357,7 @@ class EvaluationProgram:
 class TransientProgram:
     """Single-pass transient residual for one ``TransientRuntimeCache`` structure."""
 
-    def __init__(self, cache, *, max_passes=5, tolerance=1e-10):
+    def __init__(self, cache, *, max_passes=50, tolerance=1e-10):
         self.cache = cache
         self.version = cache.version
         self.unknowns = tuple(cache.iteration_variables)

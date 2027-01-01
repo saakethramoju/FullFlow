@@ -4,19 +4,34 @@ FullFlow depends on or integrates with the following third-party projects and
 libraries.  Users are responsible for complying with all licenses that apply to
 their use, modification, or redistribution of FullFlow and its dependencies.
 
-## FullPlot
+## Matplotlib
 
-FullPlot is used for trace objects, command traces, sensor traces, map-generation
-workflows, and HDF5 plotting/inspection workflows.
+Matplotlib draws the figures of `fullflow.plotting`.
 
 Project:
-<https://github.com/saakethramoju/FullPlot>
+<https://github.com/matplotlib/matplotlib>
 
 Package:
-<https://pypi.org/project/fullplot/>
+<https://pypi.org/project/matplotlib/>
 
 License:
-See the FullPlot project license.
+See the Matplotlib project license.
+
+## llvmlite and LLVM
+
+llvmlite is used to turn a model's equations into machine code while a solve
+runs.  It carries the LLVM compiler libraries in its wheels.  Where llvmlite is
+not installed, FullFlow evaluates the same equations in Python.
+
+Project:
+<https://github.com/numba/llvmlite>
+
+Package:
+<https://pypi.org/project/llvmlite/>
+
+License:
+llvmlite is distributed under the BSD 2-Clause License.  LLVM is distributed
+under the Apache License 2.0 with LLVM Exceptions.
 
 ## ThermoProp
 
@@ -84,6 +99,6 @@ file for details.
 ## Disclaimer
 
 FullFlow is an independent project and is not affiliated with, endorsed by, or
-sponsored by FullPlot, ThermoProp, NumPy, SciPy, h5py, Rich, CoolProp, PYroMat,
+sponsored by Matplotlib, ThermoProp, NumPy, SciPy, h5py, Rich, CoolProp, PYroMat,
 RocketProps, or any other third-party dependency.  All trademarks, copyrights,
 and licenses remain the property of their respective owners.

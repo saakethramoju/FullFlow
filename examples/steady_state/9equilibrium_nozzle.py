@@ -102,7 +102,7 @@ import numpy as np
 from scipy.constants import *
 
 from fullflow import *
-from fullplot import Axis, generate_map
+from fullflow.plotting import Axis, generate_map
 from thermoprop import *
 
 

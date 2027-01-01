@@ -79,7 +79,7 @@ from scipy.constants import *
 
 from fullflow import *
 from thermoprop import *
-import fullplot as fplt
+import fullflow.plotting as fplt
 
 
 # -----------------------------------------------------------------------------
@@ -561,7 +561,7 @@ transient.solve(
 )
 
 # -----------------------------------------------------------------------------
-# Plot with FullPlot
+# Plot
 # -----------------------------------------------------------------------------
 
 result = fplt.open(filename).at(

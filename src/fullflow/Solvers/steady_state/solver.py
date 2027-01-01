@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -12,10 +13,16 @@ from .evaluation import StateEvaluator
 from .operations import NonlinearSolve, StaticDiagnostics, StaticEvaluation, SolveDiagnostics
 from .runtime import RuntimeCache
 from .settings import LeastSquaresSettings, StateEvaluationSettings
+from fullflow.Solvers import clock as _clock
+from fullflow.Engine import runtime
+from fullflow.Solvers import said
+from fullflow.Solvers.balance_filtering import normalize_ignore_balances
 from fullflow.Solvers.results import SolutionRecords, steady_result
-from fullflow.Exports.HDF5 import run_group_path
+from fullflow.Solvers.stored import stored_values
+from fullflow.Exports.HDF5 import run_group_path, write_minimal_solution
 from .statistics import SolverStatistics, statistics_path
 from fullflow.Exceptions import SensorDataStop, SolverSetupError
+from fullflow.Engine.steady import rows_for
 
 if TYPE_CHECKING:
     from fullflow.System import Network
@@ -24,8 +31,14 @@ if TYPE_CHECKING:
 # Nonlinear solver settings chosen by FullFlow for steady solves and time sweeps.
 _SOLVER_SETTINGS = {
     "solver_method": "trf", "jacobian_method": "3-point", "ftol": 1e-8, "xtol": 1e-8, "gtol": 1e-8,
-    "state_max_passes": 5, "state_tolerance": 1e-10, "max_step_retries": 8, "minimum_dt": None,
+    "state_max_passes": 50, "state_tolerance": 1e-10, "max_step_retries": 8, "minimum_dt": None,
 }
+
+
+# How many caches in a row could not take over what the one before had found, after which
+# the question is asked only at every so many-th cache.
+_MISSES = 6
+_NOW_AND_THEN = 16
 
 
 class SteadyState:
@@ -64,7 +77,7 @@ class SteadyState:
             network,
             self._refresh_runtime_cache,
             self.evaluator,
-            self.residual,
+            self._residual,
             self.static_runner,
         )
 
@@ -82,6 +95,7 @@ class SteadyState:
 
         from fullflow.Solvers.linearization.checkpoints import OperatingCheckpoint
         from fullflow.Solvers.linearization.results import save_linearizations
+        from fullflow.Solvers.linearization.solver import LinearizationError
 
         requested = tuple(float(value) for value in times)
         if not requested or len(set(requested)) != len(requested):
@@ -104,12 +118,22 @@ class SteadyState:
                 checkpoint.restore()
                 self._runtime_cache = None
                 self._linearization_source = OperatingCheckpoint(self.network, self._cache())
-                results[time_value] = linearize(
-                    self,
-                    inputs=inputs,
-                    outputs=outputs,
-                    verbose=verbose,
-                )
+                try:
+                    results[time_value] = linearize(
+                        self,
+                        inputs=inputs,
+                        outputs=outputs,
+                        verbose=verbose,
+                    )
+                except LinearizationError as error:
+                    kept = sorted(self._solution_records.operating_points)
+                    if len(kept) < 2 or matches[0] != kept[0]:
+                        raise
+                    raise LinearizationError(
+                        f"{error} At t={time_value:g} a sweep in time holds the values the network started "
+                        f"from: it solves only the points after it, from t={kept[1]:g} to t={kept[-1]:g}. "
+                        "Linearize at one of those, or call solve() of the SteadyState without dt and "
+                        "t_final before the sweep, so that the sweep starts from a solved point.") from None
         finally:
             current.restore()
             self._runtime_cache = None
@@ -120,19 +144,46 @@ class SteadyState:
         return results
 
     def run(self, *args: Any, **kwargs: Any):
-        """Alias for :meth:`solve` so ``SteadyState(network).run()`` works."""
-        return self.solve(*args, **kwargs)
+        raise AttributeError("SteadyState.run() is SteadyState.solve() now.")
 
     def __call__(self, *args: Any, **kwargs: Any):
-        """Alias for :meth:`solve` so ``SteadyState(network)()`` works."""
-        return self.solve(*args, **kwargs)
+        raise TypeError("SteadyState(network)() is SteadyState(network).solve() now.")
 
     def _refresh_runtime_cache(self) -> RuntimeCache:
-        """Force a fresh runtime view of the current network."""
-        self._runtime_cache = RuntimeCache(
-            self.network,
-            ignore_balances=self._ignore_balances,
-        )
+        """A fresh runtime view of the current network.
+
+        Where the network was solved before and nothing it reaches has been
+        given another object since, the view takes over what the last one
+        found by looking through the network; see ``RuntimeCache.again``.
+        """
+        from fullflow.Engine.steady import rows_for
+
+        kept = rows_for(self.network)
+        before = kept.cache
+        cache = None
+        fits = before is not None and before.network is self.network \
+            and before.ignore_balances == self._ignore_balances
+        # A network that holds other objects at every solve, as one whose components bind a
+        # formula anew after each restore, is asked only now and then: asking costs a walk.
+        kept.asked += 1
+        ask = fits and (kept.missed < _MISSES or kept.asked % _NOW_AND_THEN == 0)
+        evaluated = None
+        if ask:
+            before.__dict__.pop("evaluated", None)
+            cache = before.again()
+            kept.missed = 0 if cache is not None else kept.missed + 1
+            # What the network held before ``again`` evaluated its components, where it did.
+            evaluated = before.__dict__.pop("evaluated", None)
+        if cache is None:
+            cache = RuntimeCache(
+                self.network,
+                ignore_balances=self._ignore_balances,
+                evaluated=evaluated,
+            )
+            if ask:
+                cache.found_again(before)
+        kept.cache = cache
+        self._runtime_cache = cache
         return self._runtime_cache
 
     def _cache(self) -> RuntimeCache:
@@ -141,20 +192,42 @@ class SteadyState:
             return self._refresh_runtime_cache()
         return self._runtime_cache.ensure_current()
 
-    def residual(self, x: np.ndarray) -> np.ndarray:
+    def _residual(self, x: np.ndarray) -> np.ndarray:
         """Residual function passed to SciPy ``least_squares``."""
         cache = self._cache()
+        settings = self._active_state_settings
+        residual = rows_for(self.network).rows(cache, x, settings.max_passes, settings.tolerance)
+        if residual is None:
+            return self._residual_in_python(x)
+        self._last_debug_x = np.array(x, dtype=float)
+        self._last_debug_residual = residual
+        self._last_debug_error = None
+        self._last_valid_x = np.array(x, dtype=float)
+        self._last_valid_residual = np.array(residual, dtype=float)
+        if self.statistics.enabled:
+            # What is recorded of the network is read from its States: they get this point's values.
+            rows_for(self.network).to_python()
+        self.statistics.record(x, residual, cache, phase="solver")
+        return residual
+
+    def _residual_in_python(self, x: np.ndarray) -> np.ndarray:
+        """The residual with every component evaluated in Python, which leaves the network at ``x``."""
+        cache = self._cache()
+        rows = rows_for(self.network)
+        rows.to_python()
         self._last_debug_x = np.array(x, dtype=float)
         self._last_debug_residual = None
         self._last_debug_error = None
+        began = time.perf_counter()
         cache.assign_iteration_values(x)
 
         try:
-            self.evaluate_network_states(
+            self._evaluate_network_states(
                 max_passes=self._active_state_settings.max_passes,
                 tolerance=self._active_state_settings.tolerance,
             )
             residual = cache.collect_residuals()
+            rows.python(time.perf_counter() - began)
             self._last_debug_residual = residual
             self._last_valid_x = np.array(x, dtype=float)
             self._last_valid_residual = np.array(residual, dtype=float)
@@ -162,6 +235,7 @@ class SteadyState:
             return residual
 
         except Exception as error:
+            rows.touched()
             if isinstance(error, SensorDataStop):
                 raise
 
@@ -180,7 +254,7 @@ class SteadyState:
 
             raise SolverSetupError(
                 "Solver encountered an error while evaluating the network "
-                "inside evaluate_network_states().\n\n"
+                "inside _evaluate_network_states().\n\n"
                 f"Original error:\n{type(error).__name__}: {error}"
             ) from error
 
@@ -237,7 +311,7 @@ class SteadyState:
 
         return residual
 
-    def evaluate_network_states(self, max_passes: int = 20, tolerance: float = 1e-10) -> None:
+    def _evaluate_network_states(self, max_passes: int = 20, tolerance: float = 1e-10) -> None:
         """Settle component-derived states without changing iteration variables."""
         self.evaluator.run(max_passes=max_passes, tolerance=tolerance)
 
@@ -247,24 +321,68 @@ class SteadyState:
         state_settings: StateEvaluationSettings | None = None,
         group_path: str = "steady_state",
         metadata: dict[str, Any] | None = None,
+        kept=None,
     ):
-        """Run one static evaluation."""
+        """Run one static evaluation; ``kept`` is what a minimal history keeps of it."""
         from fullflow.Solvers import rates
+        from fullflow.System.Components.Maps import follow_groups
 
+        follow_groups(self.network)
         rates.steady(self.network)
+        began = time.perf_counter()
         try:
             solution, diagnostics = self.static_runner.run_once(
-                filename=filename,
+                filename=filename if kept is None else None,
                 state_settings=state_settings,
                 group_path=group_path,
                 metadata=metadata,
+                keep_records=kept is None,
             )
+        except Exception as error:
+            self._keep_failed(kept, error, began, filename, group_path, metadata)
+            raise
         finally:
             rates.finish(self.network)
         self._last_success_kind = "static"
         self._last_static_elapsed_time = diagnostics.elapsed_time
         self._last_solve_diagnostics = None
-        return steady_result(solution, network=self.network, diagnostics=diagnostics, metadata=metadata)
+        result = steady_result(solution, network=self.network, diagnostics=diagnostics, metadata=metadata)
+        said.at_end(self.network, stacklevel=5)
+        return result if kept is None else self._minimal(kept, result, filename, group_path, metadata)
+
+    def _minimal(self, kept, result, filename, group_path, metadata):
+        """``result`` with only the values ``kept`` names, saved when a file is given."""
+        for name in ("tracked", "components", "balances"):
+            result.pop(name, None)
+        kept.add(float(self.network.time.value))
+        result.update(kept.result())
+        result["history"] = "minimal"
+        if filename is not None:
+            write_minimal_solution(
+                filename, network_name=self.network.name, entries=kept.entries(),
+                solver=result["solver"], group_path=group_path, metadata=metadata,
+            )
+        return result
+
+    def _keep_failed(self, kept, error, began, filename, group_path, metadata):
+        """A minimal history keeps, and saves, the values the network holds after ``error``."""
+        if kept is None:
+            return
+        try:
+            result = {
+                "time": float(self.network.time.value),
+                "events": {"sensor": self.network._sensor_event_records(), "sequence": []},
+                "solver": {
+                    "success": False,
+                    "final_time": float(self.network.time.value),
+                    "elapsed_s": time.perf_counter() - began,
+                    "message": f"{type(error).__name__}: {error}",
+                },
+            }
+            self._minimal(kept, result, filename, group_path, metadata)
+        except Exception:
+            # The error of the solve is the one to raise.
+            pass
 
     def _solve_once(
         self,
@@ -275,23 +393,31 @@ class SteadyState:
         statistics_filename: str | None = None,
         group_path: str = "steady_state",
         metadata: dict[str, Any] | None = None,
+        kept=None,
     ):
-        """Run one nonlinear solve."""
+        """Run one nonlinear solve; ``kept`` is what a minimal history keeps of it."""
         from fullflow.Solvers import rates
+        from fullflow.System.Components.Maps import follow_groups
 
+        follow_groups(self.network)
         rates.steady(self.network)
-        self._active_state_settings = state_settings or StateEvaluationSettings(max_passes=5)
+        self._active_state_settings = state_settings or StateEvaluationSettings(max_passes=50)
         self.statistics.enabled = statistics
+        began = time.perf_counter()
         try:
             solution, diagnostics = self.nonlinear_runner.run_once(
-                filename=filename,
+                filename=filename if kept is None else None,
                 least_squares_settings=least_squares_settings,
                 state_settings=self._active_state_settings,
                 statistics=self.statistics,
                 statistics_filename=statistics_filename,
                 group_path=group_path,
                 metadata=metadata,
+                keep_records=kept is None,
             )
+        except Exception as error:
+            self._keep_failed(kept, error, began, filename, group_path, metadata)
+            raise
         finally:
             rates.finish(self.network)
 
@@ -306,7 +432,9 @@ class SteadyState:
 
         self._solution_records = SolutionRecords(solution)
         self._linearization_source = self._solution_records.capture(self.network, self._cache())
-        return steady_result(solution, network=self.network, diagnostics=diagnostics, metadata=metadata)
+        result = steady_result(solution, network=self.network, diagnostics=diagnostics, metadata=metadata)
+        said.at_end(self.network, stacklevel=5)
+        return result if kept is None else self._minimal(kept, result, filename, group_path, metadata)
 
     def _solve_forced_steady_time_sweep_once(
         self,
@@ -322,8 +450,8 @@ class SteadyState:
         ftol: float = 1e-8,
         xtol: float = 1e-8,
         gtol: float | None = None,
-        rtol: float = 1e-2,
-        state_max_passes: int = 5,
+        rtol: float = 1e-8,
+        state_max_passes: int = 50,
         state_tolerance: float = 1e-10,
         max_step_retries: int = 8,
         minimum_dt: float | None = None,
@@ -331,6 +459,7 @@ class SteadyState:
         exceptions=None,
         group_path: str = "transient",
         metadata: dict[str, Any] | None = None,
+        store: dict | None = None,
     ):
         """Run a quasi-steady time sweep using the transient runtime machinery."""
         from fullflow.Solvers.transient.solver import Transient
@@ -362,6 +491,7 @@ class SteadyState:
             force_steady_exceptions=exceptions,
             group_path=group_path,
             metadata=metadata,
+            store=store,
         )
 
         self._last_success_kind = "forced_steady_time_sweep"
@@ -380,8 +510,17 @@ class SteadyState:
         verbose: bool = False,
         statistics: bool = False,
         group: str | None = None,
+        history: str = "full",
+        store: dict | None = None,
     ):
-        """Evaluate the network without nonlinear solving."""
+        """Evaluate the network without nonlinear solving.
+
+        With ``history="minimal"``, only the values named in ``store`` are kept,
+        each in the group it is given there.
+        """
+        kept = stored_values(self.network, history, store, timed=False)
+        if history == "tracked":
+            raise ValueError('history="tracked" is only applicable to transient or time-sweep solves.')
         self._linearization_source = None
         self._ignore_balances = None
         self._runtime_cache = None
@@ -391,6 +530,7 @@ class SteadyState:
             group_path=run_group_path("steady_state", group=group),
             state_settings=state_settings,
             metadata={"solve_type": "steady_state"},
+            kept=kept,
         )
         self._print_last_success(verbose)
         return result
@@ -401,27 +541,57 @@ class SteadyState:
         history: str = "full",
         verbose: bool = False,
         statistics: bool = False,
-        static: bool = False,
         dt: float | None = None,
         t_final: float | None = None,
         exceptions=None,
-        rtol: float = 1e-2,
+        rtol: float | None = None,
         ignore_balances=None,
         group: str | None = None,
+        store: dict | None = None,
+        compile: bool = True,
     ):
-        """Solve the network steady state."""
+        """Solve the network steady state.
+
+        With ``history="minimal"``, only the values named in ``store`` are kept,
+        each in the group it is given there.
+
+        ``rtol`` is the largest scaled residual of an answer: 1e-2 unless it is given, and 1e-8 for
+        a solve with ``dt`` and ``t_final``.
+
+        With ``compile=False``, every evaluation runs in Python, so that a
+        breakpoint or a ``print`` in a component is reached each time. The
+        default leaves it to FullFlow to decide when compiled code pays.
+        """
+        # Where the time goes, measured only where it is asked for.
+        clock = _clock.start() if statistics else None
+        try:
+            with runtime.in_python(not compile):
+                return self._solve(filename, history, verbose, statistics, dt, t_final, exceptions, rtol,
+                                   ignore_balances, group, store)
+        except Exception:
+            _clock.failed(clock, self.printer)
+            raise
+        finally:
+            if clock is not None:
+                clock.stop()
+
+    def _solve(self, filename, history, verbose, statistics, dt, t_final, exceptions, rtol,
+               ignore_balances, group, store):
         solver = _SOLVER_SETTINGS
         self._linearization_source = None
         self._solution_records = SolutionRecords()
         self._linearization_tolerance = None
+        # Read once: names given by something that can be gone through only once are asked for
+        # at every look through the network.
+        ignore_balances = normalize_ignore_balances(ignore_balances)
         self._ignore_balances = ignore_balances
         self._runtime_cache = None
 
         if dt is not None or t_final is not None:
             if dt is None or t_final is None:
                 raise ValueError("dt and t_final must be provided together for a SteadyState time sweep.")
-            if static:
-                raise ValueError("static=True cannot be combined with dt/t_final in SteadyState.solve().")
+            # Its points are held by their scaled residuals alone, without the second test of one
+            # steady solve, and those can be small far from the answer.
             result = self._solve_forced_steady_time_sweep_once(
                 dt=float(dt),
                 t_final=float(t_final),
@@ -430,34 +600,29 @@ class SteadyState:
                 history=history,
                 verbose=verbose,
                 statistics=statistics,
-                rtol=rtol,
+                rtol=1e-8 if rtol is None else rtol,
                 **solver,
                 ignore_balances=ignore_balances,
                 exceptions=exceptions,
                 metadata={"solve_type": "transient", "run_mode": "forced_steady_time_sweep"},
+                store=store,
             )
             self._print_last_success(verbose)
             return result
 
-        if history != "full":
-            raise ValueError("history is only applicable to transient or time-sweep solves.")
+        # One solve has one value for each name: a minimal history keeps the named ones.
+        kept = stored_values(self.network, history, store, timed=False)
+        if history == "tracked":
+            raise ValueError('history="tracked" is only applicable to transient or time-sweep solves.')
         if exceptions is not None:
             raise ValueError("exceptions can only be used when dt and t_final are provided.")
-        if static:
-            return self.static_evaluate(
-                filename=filename,
-                group=group,
-                verbose=verbose,
-                statistics=statistics,
-            )
-
         least_squares_settings = LeastSquaresSettings(
             solver_method=solver["solver_method"],
             jacobian_method=solver["jacobian_method"],
             ftol=solver["ftol"],
             xtol=solver["xtol"],
             gtol=solver["gtol"],
-            rtol=rtol,
+            rtol=1e-2 if rtol is None else rtol,
         )
         state_settings = StateEvaluationSettings(
             max_passes=solver["state_max_passes"],
@@ -474,12 +639,20 @@ class SteadyState:
                 if statistics and filename is not None else None
             ),
             metadata={"solve_type": "steady_state"},
+            kept=kept,
         )
         self._print_last_success(verbose)
         return result
 
     def _print_last_success(self, verbose: bool) -> None:
         """Print final summaries requested by the caller after a success."""
+        clock = _clock.ACTIVE if self.statistics.enabled else None
+        if clock is not None:
+            # Printing is not part of the solve.
+            clock.stop()
+            self.printer.times = clock
+            if not verbose or self._last_success_kind != "solve":
+                self.printer.print_python_notes()
         if not verbose:
             return
 

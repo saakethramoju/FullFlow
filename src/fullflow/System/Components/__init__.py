@@ -5,9 +5,9 @@ from .Maps import *
 from .FrictionFactors import *
 from .HeatTransfer import *
 from .ConvectionCoefficients import *
+from .RocketPerformance import *
 from .Nodes import *
 from .Lookup import *
 from .Composition import *
 from .Sequence import *
 from .Sensor import *
-from .Actuators import *

@@ -76,8 +76,8 @@ def _format_dict(value: dict[Any, Any], *, depth: int = 0, max_items: int = 6) -
     return "{" + ", ".join(pieces) + "}"
 
 
-def _is_stream_tuple(value: Any) -> bool:
-    """Return True for a Composition-style ``(mass_flow, composition)`` tuple."""
+def _is_pair(value: Any) -> bool:
+    """Return True for a pair whose second item is a dictionary or None."""
     return (
         isinstance(value, tuple)
         and len(value) == 2
@@ -85,22 +85,13 @@ def _is_stream_tuple(value: Any) -> bool:
     )
 
 
-def _format_streams(value: list[Any] | tuple[Any, ...], *, depth: int = 0) -> str:
-    """Format lists of ``(mass_flow, composition)`` stream tuples."""
+def _format_pairs(value: list[Any] | tuple[Any, ...], *, depth: int = 0) -> str:
+    """Format a list of such pairs one to a line, every one of them."""
     lines = []
 
-    for index, stream in enumerate(value):
-        mass_flow, composition = stream
-
-        if composition is None:
-            composition_text = "None"
-        else:
-            composition_text = _format_dict(composition, depth=depth + 1)
-
-        lines.append(
-            f"[{index}] mdot={_format_value(mass_flow, depth=depth + 1)}, "
-            f"x={composition_text}"
-        )
+    for index, (first, second) in enumerate(value):
+        second_text = "None" if second is None else _format_dict(second, depth=depth + 1)
+        lines.append(f"[{index}] ({_format_value(first, depth=depth + 1)}, {second_text})")
 
     return "\n".join(lines)
 
@@ -115,8 +106,8 @@ def _format_sequence(
     if not value:
         return "[]" if isinstance(value, list) else "()"
 
-    if all(_is_stream_tuple(item) for item in value):
-        return _format_streams(value, depth=depth)
+    if all(_is_pair(item) for item in value):
+        return _format_pairs(value, depth=depth)
 
     items = list(value)
     pieces = [
@@ -222,6 +213,37 @@ class SteadyStatePrinter:
         self.console.print(table)
         self.console.print()
 
+    def print_python_notes(self) -> None:
+        """Name what compiled code left to Python, and why."""
+        from fullflow.Engine.steady import rows_for
+
+        clock, self.times = getattr(self, "times", None), None
+        if clock is not None:
+            # For a look afterwards: ``SteadyState.printer.last_times``.
+            self.last_times = clock
+        try:
+            notes = rows_for(self.network).notes()
+        except Exception:
+            if clock is None:
+                return
+            notes = []
+        if clock is not None:
+            from fullflow.Engine.runtime import held_in_python
+            from fullflow.Solvers.transient.diagnostics import times_table
+
+            if not notes and held_in_python():
+                notes = [("The whole model", "compile=False runs every evaluation in Python")]
+            self.console.print(times_table(clock, notes))
+            return
+        if not notes:
+            return
+        table = Table(title="Evaluated in Python", box=box.SIMPLE, show_header=True, header_style="bold")
+        table.add_column("What", style="bold")
+        table.add_column("Why")
+        for what, why in notes:
+            table.add_row(_plain(what), _plain(why))
+        self.console.print(table)
+
     def print_solve(
         self,
         sol: Any,
@@ -284,7 +306,7 @@ class SteadyStatePrinter:
         variables.add_column("Variable Adjustment", justify="right", style="#3B629E")
         variables.add_column("Normalized Variable Adjustment", justify="right", style="#3B629E")
 
-        variable_labels = [cache.find_variable_labels(var) for var in cache.iteration_variables]
+        variable_labels = cache.labels_of(cache.iteration_variables)
         for i, value in enumerate(sol.x):
             label = "\n".join(variable_labels[i]) if i < len(variable_labels) else "<unlabeled>"
             variables.add_row(
@@ -316,6 +338,7 @@ class SteadyStatePrinter:
 
         self.console.print()
         self.console.print(summary)
+        self.print_python_notes()
         self.console.print(variables)
         self.console.print(residuals)
         self.console.print()

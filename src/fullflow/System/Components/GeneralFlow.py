@@ -6,10 +6,10 @@ import math
 import numpy as np
 from typing import TYPE_CHECKING
 
-from fullflow.System import Component
+from fullflow.System import Component, State
 
 if TYPE_CHECKING:
-    from fullflow.System import Network, State
+    from fullflow.System import Network
 
 
 class FlowTube(Component):
@@ -17,7 +17,15 @@ class FlowTube(Component):
     """Finite-length flow branch with friction, gravity, and fluid inertia.
 
     Use it when transient flow acceleration or distributed pipe effects matter more
-    than a simple quasi-steady restriction model."""
+    than a simple quasi-steady restriction model. Friction is worked out with the
+    density on the side the flow comes from: ``downstream_density`` where the flow
+    goes back and that density is given. ``downstream_static_enthalpy`` is for a tube
+    in which the flow can go back: ``total_enthalpy`` is then that of the downstream
+    side while it does. Without it, the stream has the upstream enthalpy either way.
+
+    Friction and gravity need ``upstream_density``: without it the tube has only its
+    pressures and the inertia of what flows, whatever ``friction_factor`` and
+    ``height_change`` say. Gravity takes the upstream density either way."""
 
     def __init__(
         self,
@@ -40,6 +48,7 @@ class FlowTube(Component):
         total_enthalpy: State | None = None,
         normal_shock: State | bool | None = False,
         shock_mach_number: State | None = 0.0,
+        downstream_static_enthalpy: State | None = None,
     ):
         self.setup()
 
@@ -73,12 +82,20 @@ class FlowTube(Component):
                 dh = self.height_change.value
                 gravity = rho1 * g * dh * A
 
+            # The side the flow comes from, which is the downstream one where it goes back.
+            rho_from = rho1
+            if mdot < 0.0 and self.downstream_density.is_assigned:
+                rho_from = self.downstream_density.value
+
             if self.friction_factor.is_assigned:
                 f = self.friction_factor.value
-                Kf = f * L / (2.0 * rho1 * D * A**2)
+                Kf = f * L / (2.0 * rho_from * D * A**2)
                 friction = Kf * mdot * abs(mdot) * A
 
-            if self.upstream_static_enthalpy.is_assigned:
+            if mdot < 0.0 and self.downstream_static_enthalpy.is_assigned:
+                h2 = self.downstream_static_enthalpy.value
+                self.total_enthalpy.value = h2 + 0.5 * (mdot / (rho_from * A))**2
+            elif self.upstream_static_enthalpy.is_assigned:
                 h1 = self.upstream_static_enthalpy.value
                 self.total_enthalpy.value = h1 + 0.5 * u1**2
 
@@ -157,7 +174,8 @@ class AdiabaticFlow(Component):
     """Adiabatic connection that conserves total enthalpy between flow stations.
 
     Use it to connect states across a no-heat-transfer passage when detailed wall
-    friction or geometric pressure-loss modeling is handled elsewhere."""
+    friction or geometric pressure-loss modeling is handled elsewhere. The flow goes
+    from upstream to downstream only: where the enthalpies would drive it back, it is 0."""
 
     def __init__(
         self,
@@ -274,7 +292,9 @@ class DarcyWeisbach(Component):
         else:
             dh = 0.0
 
-        Kf = f * L / (2.0 * rho * D * A**2)
+        # A solver may try a point with no density: no friction is counted there.
+        friction_scale = 2.0 * rho * D * A**2
+        Kf = f * L / friction_scale if friction_scale != 0.0 else 0.0
 
         pressure_drop = p1 - p2
 
@@ -305,7 +325,17 @@ class DischargeCoefficient(Component):
     """Quasi-steady incompressible restriction represented by effective area CdA.
 
     Use it for short valves, fittings, and calibrated orifices where detailed pipe
-    length and wall-friction effects are unnecessary."""
+    length and wall-friction effects are unnecessary.
+
+    With a ``length``, the liquid has to speed up and slow down too, so the flow
+    follows the pressure drop with a delay. The liquid that does so is in the line,
+    whose area is ``line_area``; left out, it is the area of the opening. The valve
+    may close during a run, by its coefficient or by its area, and then has no flow::
+
+        DischargeCoefficient("Valve", network, upstream_pressure=p1, downstream_pressure=p2,
+                             density=rho, discharge_coefficient=cd, cross_sectional_area=1e-4,
+                             length=2.0, line_area=5e-4, mass_flow=flow)
+    """
 
     def __init__(
         self,
@@ -318,9 +348,26 @@ class DischargeCoefficient(Component):
         cross_sectional_area: float,
         length: float | None = None,
         mass_flow: State | None = None,
+        line_area: float | None = None,
     ):
         self.setup()
 
+        if self.length.is_assigned:
+            for size in (self.length, self.line_area):
+                if size.is_assigned and not size.value > 0.0:
+                    raise ValueError(f"{self.name}: length and line_area must be positive.")
+
+            # The solve finds this beside the flow: the flow over the effective area and the
+            # square root of the inertance. It stays finite while the valve closes, where the
+            # flow goes to zero. It starts where the flow is steady.
+            self.scaled_flow = State(1.0)
+            given = (self.upstream_pressure, self.downstream_pressure, self.density,
+                     self.cross_sectional_area, self.line_area)
+            if all(state.is_assigned for state in given[:4]):
+                area = self.line_area.value if self.line_area.is_assigned else self.cross_sectional_area.value
+                push = (self.upstream_pressure.value - self.downstream_pressure.value) * area / self.length.value
+                if push != 0.0:
+                    self.scaled_flow.value = math.copysign(math.sqrt(2.0 * abs(self.density.value * push)), push)
 
     def evaluate_states(self) -> None:
 
@@ -334,12 +381,19 @@ class DischargeCoefficient(Component):
 
         if self.length.is_assigned:
             L = self.length.value
-            mdot = self.mass_flow.value
 
-            R = 1.0 / (2.0 * (Cd * A)**2)
-            Z = L / A
+            # The flow obeys (L / A_line) * dmdot/dt = dP - mdot|mdot| / (2 rho (Cd A)^2). With
+            # mdot = Cd A sqrt(L / A_line) * v, nothing is divided by the opening.
+            if self.line_area.is_assigned:
+                A_line = self.line_area.value
+                scale = Cd * A * math.sqrt(L / A_line)
+            else:
+                A_line = A
+                scale = Cd * math.sqrt(max(A, 0.0) * L)
 
-            self.mass_flow_dot = (dP - (R / rho) * mdot * abs(mdot)) / Z
+            v = self.scaled_flow.value
+            self.mass_flow_dot = dP * A_line / L - v * abs(v) / (2.0 * rho)
+            self.flow_error = scale * v - self.mass_flow.value
 
         else:
             sign = np.sign(dP)
@@ -358,12 +412,34 @@ class DischargeCoefficient(Component):
             return [(self.mass_flow, self.mass_flow_dot)]
         return []
 
+    @property
+    def balances(self):
+        """Return algebraic equations contributed by this component."""
+        if self.length.is_assigned:
+            return [(self.scaled_flow, self.flow_error)]
+        return []
+
+    @property
+    def ignored_export_attributes(self):
+        # Left out, line_area is not saved either: a file is as it was before there was one.
+        hidden = {"scaled_flow", "flow_error"} | (set() if self.line_area.is_assigned else {"line_area"})
+        return super().ignored_export_attributes | hidden
+
 
 class CavitatingVenturi(Component):
     """Liquid restriction that limits flow when throat pressure reaches vapor pressure.
 
     Use it for cavitating venturis and liquid flow-control devices designed to become
-    insensitive to downstream pressure after cavitation begins."""
+    insensitive to downstream pressure after cavitation begins.
+
+    ``cavitating_discharge_coefficient`` is for the pressure drop from upstream to the
+    throat, and ``noncavitating_discharge_coefficient`` is for the whole pressure drop,
+    from upstream to downstream. Left out, the second is
+    ``cavitating_discharge_coefficient / sqrt(1 - pressure_recovery_factor)``, with
+    which the flow is the same on both sides of the pressure where cavitation starts.
+    With a coefficient of your own that does not fit the other so, the flow jumps there.
+    Flow that goes back does not cavitate, and has the noncavitating coefficient over
+    the whole pressure drop."""
 
     def __init__(
         self,
@@ -376,9 +452,9 @@ class CavitatingVenturi(Component):
         vapor_pressure: State,
         pressure_recovery_factor: float = 0.85,
         cavitating_discharge_coefficient: float = 0.94,
-        noncavitating_discharge_coefficient: float = 0.6,
+        noncavitating_discharge_coefficient: float | None = None,
         mass_flow: State | None = None,
-        is_cavitating: bool = False,
+        cavitating: bool = False,
     ):
         self.setup()
 
@@ -390,7 +466,13 @@ class CavitatingVenturi(Component):
         Pvap = self.vapor_pressure.value
         R = self.pressure_recovery_factor.value
         Cd_cav = self.cavitating_discharge_coefficient.value
-        Cd_noncav = self.noncavitating_discharge_coefficient.value
+        if self.noncavitating_discharge_coefficient.is_assigned:
+            Cd_noncav = self.noncavitating_discharge_coefficient.value
+        elif R < 1.0:
+            # The pressure drop to the throat is (P1 - P2) / (1 - R) until it cavitates.
+            Cd_noncav = Cd_cav / math.sqrt(1.0 - R)
+        else:
+            Cd_noncav = Cd_cav
 
         dP = P1 - P2
         sign = np.sign(dP)
@@ -398,10 +480,10 @@ class CavitatingVenturi(Component):
         P2_critical = Pvap + R * (P1 - Pvap)
         self.critical_downstream_pressure = P2_critical
 
-        is_cavitating = dP > 0.0 and P2 <= P2_critical
-        self.is_cavitating.value = is_cavitating
+        cavitating = dP > 0.0 and P2 <= P2_critical
+        self.cavitating.value = cavitating
 
-        if is_cavitating:
+        if cavitating:
             self.throat_pressure = Pvap
 
             dP_cav = P1 - Pvap
@@ -422,6 +504,122 @@ class CavitatingVenturi(Component):
     @property
     def ignored_export_attributes(self):
         return super().ignored_export_attributes | {"critical_downstream_pressure"}
+
+
+class FlashingOrifice(Component):
+    """Orifice or injector for a liquid that can boil on its way through, such as liquid
+    oxygen or nitrous oxide near their vapor pressure.
+
+    The flow is the model of Dyer, Doran, Dunn et al. (AIAA 2007-5702): a mean of the flow
+    of a liquid that has no time to boil and that of a mixture in equilibrium, weighed by
+    ``kappa = sqrt((p1 - p2) / (p_vapor - p2))``, the time that bubbles take to grow over
+    the time that the liquid takes to pass::
+
+        mdot = Cd A (kappa / (1 + kappa) sqrt(2 rho (p1 - p2)) + 1 / (1 + kappa) G_mixture)
+
+    ``G_mixture`` is the homogeneous equilibrium flow in the omega form of Leung (AIChE
+    Journal 32, 1986, and the omega method of 1995), from the liquid and its vapor at the
+    upstream temperature. It is choked below the pressure at which it is largest, which
+    ``critical_pressure`` gives; the liquid's part goes on growing as the downstream
+    pressure falls. For oxygen and water at their boiling points, and nitrous oxide at
+    250 K, the choked ``G_mixture`` of a saturated liquid is within 1 % of homogeneous
+    equilibrium worked out with full property tables. It is less close toward the critical
+    point: 5 % lower for nitrous oxide at 280 K.
+
+    In published tests with carbon dioxide and nitrous oxide through a hole of 1.5 mm that is
+    12 times as long as wide (Waxman et al., NASA), it gives 1 to 15 % more than was measured,
+    where a ``DischargeCoefficient`` gives up to 36 % more. The liquid has to arrive as a
+    liquid: with vapor in it already, the flow is smaller.
+
+    Where the downstream pressure is at or above the vapor pressure the liquid stays liquid,
+    and the flow is that of a ``DischargeCoefficient``. Flow that goes back is taken as
+    liquid of the same density. Dyer's weighting holds for short orifices, as in injectors;
+    in a long passage the liquid has time to boil, and the flow is nearer ``G_mixture``.
+    The properties come from outside, as States: ``density``, ``specific_heat`` and
+    ``temperature`` of the liquid upstream, and ``vapor_pressure``, ``vapor_density`` and
+    ``latent_heat`` at that temperature."""
+
+    def __init__(
+        self,
+        name: str,
+        network: Network,
+        upstream_pressure: State,
+        downstream_pressure: State,
+        density: State,
+        specific_heat: State,
+        temperature: State,
+        vapor_pressure: State,
+        vapor_density: State,
+        latent_heat: State,
+        discharge_coefficient: float,
+        cross_sectional_area: float,
+        mass_flow: State | None = None,
+        critical_pressure: State | None = None,
+    ):
+        self.setup()
+
+    @staticmethod
+    def mixture_volume(p, saturation, omega):
+        """Volume of the mixture over that of the liquid, at pressure ``p``."""
+        return 1.0 if p >= saturation else omega * (saturation / p - 1.0) + 1.0
+
+    @staticmethod
+    def mixture_work(p, p1, saturation, omega):
+        """The integral of the volume over the pressure from ``p`` to ``p1``, over that of the liquid."""
+        if p >= saturation:
+            return p1 - p
+        return p1 - saturation + omega * saturation * math.log(saturation / p) + (1.0 - omega) * (saturation - p)
+
+    def evaluate_states(self):
+        P1 = self.upstream_pressure.value
+        P2 = self.downstream_pressure.value
+        rho = self.density.value
+        Cd = self.discharge_coefficient.value
+        A = self.cross_sectional_area.value
+        Pv = self.vapor_pressure.value
+
+        dP = P1 - P2
+
+        if P2 >= Pv or dP <= 0.0 or not (rho > 0.0 and Pv > 0.0):
+            # The liquid stays liquid, as in a DischargeCoefficient, also where it flows back.
+            sign = np.sign(dP)
+            value = max(0.0, 2.0 * rho * abs(dP))
+            self.mass_flow.value = sign * Cd * A * math.sqrt(value)
+            self.critical_pressure.value = min(Pv, P1)
+            return
+
+        # A liquid above its vapor pressure upstream is saturated there.
+        saturation = min(Pv, P1)
+        rho_v = self.vapor_density.value
+        h_lg = self.latent_heat.value
+        omega = 0.0
+        if rho_v > 0.0 and h_lg != 0.0:
+            omega = (rho * self.specific_heat.value * self.temperature.value * saturation
+                     * ((1.0 / rho_v - 1.0 / rho) / h_lg) ** 2)
+
+        # The mixture's flow is largest where the volume squared is twice the work times omega
+        # saturation / p^2; below that pressure it is choked.
+        critical = saturation
+        if (self.mixture_volume(saturation, saturation, omega) ** 2
+                > 2.0 * self.mixture_work(saturation, P1, saturation, omega) * omega / saturation):
+            low, high = 1.0e-9 * saturation, saturation
+            for _ in range(60):
+                middle = 0.5 * (low + high)
+                if (self.mixture_volume(middle, saturation, omega) ** 2
+                        > 2.0 * self.mixture_work(middle, P1, saturation, omega) * omega * saturation / middle**2):
+                    high = middle
+                else:
+                    low = middle
+            critical = 0.5 * (low + high)
+        throat = max(P2, critical)
+        mixture = (math.sqrt(max(2.0 * rho * self.mixture_work(throat, P1, saturation, omega), 0.0))
+                   / self.mixture_volume(throat, saturation, omega))
+
+        # 1 / (1 + kappa), without dividing by p_vapor - p2.
+        slow = math.sqrt(Pv - P2) / (math.sqrt(Pv - P2) + math.sqrt(dP))
+        liquid = math.sqrt(2.0 * rho * dP)
+        self.mass_flow.value = Cd * A * ((1.0 - slow) * liquid + slow * mixture)
+        self.critical_pressure.value = critical
 
 
 class SeriesCdA(Component):
@@ -483,7 +681,10 @@ class RectanglePoiseuille(Component):
     """Poiseuille-number helper for laminar rectangular ducts.
 
     Use it to supply the laminar friction constant of a rectangular channel to a
-    friction or flow model. It applies to fully developed laminar flow only."""
+    friction or flow model. It applies to fully developed laminar flow only. The number
+    is ``f Re`` in Fanning's form, 24 between two plates and 14.2 in a square duct, 16 in
+    a round pipe: the laminar Darcy factor is ``4 * poiseuille_number / Re``. It is a fit,
+    within 0.7 % of the exact laminar solution."""
 
     def __init__(
         self,
@@ -515,7 +716,10 @@ class EllipsePoiseuille(Component):
     """Poiseuille-number helper for laminar elliptical ducts.
 
     Use it to supply the laminar friction constant of an elliptical channel to a
-    friction or flow model. It applies to fully developed laminar flow only."""
+    friction or flow model. It applies to fully developed laminar flow only. The number
+    is ``f Re`` in Fanning's form, 16 for a circle: the laminar Darcy factor is
+    ``4 * poiseuille_number / Re``. It is a fit, within 0.5 % of the exact laminar
+    solution."""
 
     def __init__(
         self,
@@ -547,7 +751,12 @@ class CircularAnnulusPoiseuille(Component):
     """Poiseuille-number helper for laminar circular annuli.
 
     Use it to supply the laminar friction constant of a concentric annular gap to a
-    friction or flow model. It applies to fully developed laminar flow only."""
+    friction or flow model. It applies to fully developed laminar flow only. The number
+    is ``f Re`` in Fanning's form, 24 for a narrow gap, with the hydraulic diameter
+    ``outer_diameter - inner_diameter``: the laminar Darcy factor is
+    ``4 * poiseuille_number / Re``. It is a fit, within 0.7 % of the exact laminar solution
+    where the core is at least a hundredth of the outer diameter. It is lower for a thinner
+    core: 5 % at a thousandth and 11 % at a ten-thousandth."""
 
     def __init__(
         self,
@@ -562,6 +771,10 @@ class CircularAnnulusPoiseuille(Component):
 
         if outer_diameter <= 0.0:
             raise ValueError(f"Annulus outer_diameter must be positive. Got length={outer_diameter}.")
+
+        if inner_diameter >= outer_diameter:
+            raise ValueError(
+                f"Annulus inner_diameter must be less than outer_diameter. Got {inner_diameter} and {outer_diameter}.")
 
         self.setup()
         a = outer_diameter
@@ -597,19 +810,13 @@ class HydraulicDiameter(Component):
         hydraulic_diameter: State | None = None,
     ):
         self.setup()
+        for size, label in ((self.cross_sectional_area, "cross_sectional_area"), (self.wetted_perimeter, "wetted_perimeter")):
+            if size.is_assigned and not size.value > 0.0:
+                raise ValueError(f"{self.name}: {label} must be greater than zero. Got {size.value}.")
 
     def evaluate_states(self):
         A = self.cross_sectional_area.value
         P = self.wetted_perimeter.value
 
-        if A <= 0.0:
-            raise ValueError(
-                f"{self.name}: cross_sectional_area must be greater than zero. Got {A}."
-            )
-
-        if P <= 0.0:
-            raise ValueError(
-                f"{self.name}: wetted_perimeter must be greater than zero. Got {P}."
-            )
-
-        self.hydraulic_diameter.value = 4.0 * A / P
+        # A passage that a trial point closes has no diameter.
+        self.hydraulic_diameter.value = 4.0 * A / P if A > 0.0 and P > 0.0 else 0.0

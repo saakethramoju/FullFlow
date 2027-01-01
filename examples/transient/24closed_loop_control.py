@@ -18,7 +18,7 @@ The temperature and heater power are solved together by the implicit transient
 solver.
 """
 
-import fullplot as fplt
+import fullflow.plotting as fplt
 from fullflow import *
 
 

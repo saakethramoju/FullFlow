@@ -71,7 +71,8 @@ and the pump map will provide the real load.
 Notes
 -----
 
-The numerical values are Raptor-oxygen-powerpack-inspired demonstration values.
+The numerical values are demonstration values in the spirit of the oxygen-rich
+powerpack of a full-flow staged-combustion engine.
 They are not calibrated SpaceX hardware data. The map shapes are synthetic and
 are intended to be smooth, finite, and startup-safe.
 """
@@ -82,7 +83,7 @@ import numpy as np
 from scipy.constants import *
 
 from fullflow import *
-from fullplot import Axis, generate_map
+from fullflow.plotting import Axis, generate_map
 from thermoprop import *
 
 
@@ -568,7 +569,7 @@ OxygenRichTurbine = GasTurbine(
     flow_parameter=TurbineMap.flow_parameter,
     upstream_total_pressure=PreburnerPressure,
     upstream_total_temperature=PreburnerMap.preburner_temperature,
-    downstream_pressure=TurbineDownstreamPressure,
+    discharge_pressure=TurbineDownstreamPressure,
     gas_constant=PreburnerMap.gas_constant,
     specific_heat_ratio=PreburnerMap.gamma,
     upstream_total_enthalpy=PreburnerMap.enthalpy,

@@ -8,10 +8,13 @@ _SCALAR_OPERATIONS = (operator.add, operator.sub, operator.mul, operator.truediv
 
 
 class ValueReference:
-    __slots__ = ('source',)
+    """The value of ``source``. A ``loose`` one gives way to a value that its State is given."""
 
-    def __init__(self, source):
+    __slots__ = ('source', 'loose')
+
+    def __init__(self, source, loose=False):
         self.source = source
+        self.loose = loose
 
     def __deepcopy__(self, memo):
         return self

@@ -1,16 +1,16 @@
 """
 Example 1: importing test data and anchoring a simulation to it.
 
-This example shows the basic FullPlot + FullFlow test-data workflow:
+This example shows the basic test-data workflow:
 
     1. Generate or open a normal HDF5 test-data file.
-    2. Build FullPlot Trace objects from the test-data channels.
+    2. Build Trace objects from the test-data channels.
     3. Give measured data traces role="data".
     4. Attach those data traces to FullFlow Sensor components.
     5. Let the transient solver adjust selected model States so the simulation
        follows the measured data at each solver time.
     6. Save the anchored simulation to HDF5.
-    7. Plot the imported test data and the simulation result with FullPlot.
+    7. Plot the imported test data and the simulation result.
 
 The physical model is intentionally small. It is only a single liquid fuel line
 represented by a discharge-coefficient relation:
@@ -48,7 +48,7 @@ import numpy as np
 from scipy.constants import *
 
 from fullflow import *
-import fullplot as fplt
+import fullflow.plotting as fplt
 
 
 # -----------------------------------------------------------------------------
@@ -93,7 +93,7 @@ def generate_test_data(filename):
     """Create a simple HDF5 file that behaves like converted hotfire data."""
     rng = np.random.default_rng(12)
 
-    # Use a pre-start region so the example can demonstrate FullPlot's
+    # Use a pre-start region so the example can demonstrate
     # time-zero shifting. The run starts at t = 1 s in raw test time.
     dt = 0.005
     time = np.arange(-1.0, 8.0 + dt, dt)
@@ -141,12 +141,12 @@ if GENERATE_TEST_DATA or not TEST_DATA_FILE.exists():
 
 
 # ---------------------------------------------------------------------------
-# Import the test data with FullPlot
+# Import the test data
 # ---------------------------------------------------------------------------
 
-# FullPlot opens the HDF5 file and gives the user lightweight Trace objects.
+# fplt.open opens the HDF5 file and gives the user lightweight Trace objects.
 # The HDF5 file does not need to be a FullFlow file. It only needs ordinary
-# datasets that FullPlot can read.
+# datasets that it can read.
 data = fplt.open(str(TEST_DATA_FILE))
 
 # Use the test-data time channel as the x-axis for each trace. The raw test file
@@ -192,7 +192,7 @@ data.plot(
     xlabel="Time [s]",
     ylabel="Pressure [psia]",
     y2label="Fuel mass flow [kg/s]",
-    title="Imported FullPlot Test Data",
+    title="Imported Test Data",
 )
 
 

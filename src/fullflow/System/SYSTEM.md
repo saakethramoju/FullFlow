@@ -1,332 +1,336 @@
-# FullFlow System folder overview
+# States, Networks and Balances
 
-The `System` folder contains the core objects that make FullFlow models possible. The classes in this folder are deliberately small. They do not know the details of any one rocket engine, pipe network, thermal circuit, or property package. Instead, they provide the shared language used by all components and solvers.
-
-A FullFlow model is usually built from these ideas:
+A FullFlow model is a `Network`. It holds components, and the components share
+`State` objects: one component writes a pressure, another reads it. A solver
+then changes some of the States until every equation holds.
 
 ```text
 Network
-  ├── Components
-  │     ├── inputs are States
-  │     ├── outputs are States
-  │     ├── optional dynamics
-  │     └── optional balances
-  ├── Balance objects
-  └── tracked States
+  ├── Components     read and write States, and may add equations
+  ├── Balances       one extra equation each
+  └── tracks         the values you want to keep and plot
 ```
 
-The user usually imports everything from the package:
-
-```python
-from fullflow import *
-```
-
-That import exposes the important classes from `System`, the solver entry points from `Solvers`, and the HDF5/map helpers from `Exports`.
+This guide covers States, Networks and Balances. Components have guides of
+their own: [CUSTOM_COMPONENTS.md](CUSTOM_COMPONENTS.md) shows how to write one,
+and [Components/COMPONENTS.md](Components/COMPONENTS.md) lists the ones that
+come with FullFlow.
 
 ## State
 
-`State` is the basic value holder used throughout FullFlow. Most component inputs and outputs are `State` objects. FullFlow uses `State` instead of plain floats because a `State` can stay connected to a solver, a component, or another expression.
-
-A `State` can be an independent value:
-
-```python
-pressure = State(101325.0)
-```
-
-A `State` can also be derived from other States:
-
-```python
-density = pressure / (gas_constant * temperature)
-```
-
-The derived state does not copy the current value. It stores the relationship. If the solver changes `pressure`, the value of `density` updates when it is read.
-
-A placeholder State can be connected later with `<<=`:
-
-```python
-pressure_ratio = State()
-pressure_ratio <<= chamber_pressure / injector_pressure
-```
-
-This is useful when the object must exist before the equation that defines it is available.
-
-States also store solver information such as bounds:
-
-```python
-pressure = State(300000.0, bounds=(0.0, None), keep_feasible=True)
-```
-
-Bounds are collected by the solvers and respected throughout the nonlinear solve.
-
-Every numeric State, `StateArray` and derived expression has a live, read-only `.derivative`, which can be chained and used anywhere a State can, including inside governing equations:
-
-```python
-acceleration = velocity.derivative
-head_rate = (density * g * height).derivative
-```
-
-In a transient run it is the change over the current time step divided by the step size, worked out together with the rest of the step; in a steady-state solve it is 0 (and `network.time.derivative` is 1). See [TRANSIENT_SOLVER.md](../Solvers/TRANSIENT_SOLVER.md#time-derivatives) and [STEADY_STATE_SOLVER.md](../Solvers/STEADY_STATE_SOLVER.md#time-derivatives).
-
-## Numerical arrays and `StateArray`
-
-A `State` can contain one scalar or one fixed-shape numerical array. This is
-useful for **calculated fields** such as a tank's mass per cell, aerodynamic
-forces per station, or temperature-dependent stiffness:
+A `State` holds one number, or one NumPy array of a fixed shape. Read and
+change it with `.value`:
 
 ```python
 import numpy as np
-from fullflow import State
+from fullflow import *
 
-mass_distribution = State(np.zeros(100))
-forces = State(np.zeros((100, 3)))
-net_force = forces.sum(axis=0)
+pressure = State(2.0e6)
+print(pressure.value)        # 2000000.0
+pressure.value = 2.5e6
+
+level = State()              # a State with no value yet
+try:
+    level.value
+except UnassignedStateError:
+    print("level has no value yet")
 ```
 
-Each example above is one State; neither array becomes 100 or 300 nonlinear
-unknowns just because it has many elements. A Component updates an output by
-assigning `self.mass_distribution.value = new_masses` in `evaluate_states()`.
-The shape must remain fixed. `.sum()`, `.mean()`, `.at(index)`, and normal
-arithmetic create live derived States. Ordinary `State[index]` retrieves the
-current numerical element, not a State reference.
+A State with no value is how a component output starts. Reading it before a
+component has filled it raises `UnassignedStateError`, so a wire that is
+missing in a model is found, and not read as zero.
 
-`StateArray` is different: it holds a *fixed-shape collection of references* to
-individual scalar States. It does not own an independent numerical buffer:
+Components take plain numbers too. Each one becomes a `State` of its own when
+the component is made.
+
+### Live Expressions
+
+Arithmetic with States gives a new State that follows its inputs. It is not a
+copy of today's number:
 
 ```python
-from fullflow import StateArray
+density = State(1000.0)
+area = State(0.0039)
+mass_flow = State(4.0)
 
-cells = StateArray.full(5, 293.15)
-cells.at(2).value = 300.0
-assert cells.value[2] == 300.0
+velocity = mass_flow / (density * area)
+print(velocity.value)        # 1.0256410256410258
 
-shared = StateArray([pressure_a, pressure_b])
-assert shared[0] is pressure_a
+mass_flow.value = 5.0
+print(velocity.value)        # 1.2820512820512822
 ```
 
-After accepted transient steps, `StateArray.previous` and
-`StateArray.second_previous` return same-shaped numerical history arrays,
-mirroring the history properties of individual States.
+`+`, `-`, `*`, `/`, `**`, `abs()` and a minus sign all work this way. So do the
+methods `sqrt`, `exp`, `log`, `log10`, `sin`, `cos`, `tan`, their inverses and
+hyperbolic forms, `degrees`, `radians`, `floor`, `ceil`, `hypot`, `clip`, and
+`State.maximum` and `State.minimum`:
 
-A single index returns the original member State, and slicing returns a group
-referencing the selected members. A group can be passed directly between
-Components through `self.setup()`, preserving those references. Assigning
-`cells.value` validates shape, bounds, member mutability, and repeated
-references before making changes.
+```python
+temperature = State(300.0)
+speed_of_sound = (1.4 * 287.0 * temperature).sqrt()
+command = State(1.3).clip(0.0, 1.0)
+hotter = State.maximum(temperature, 350.0)
 
-`State` and `StateArray` support live matrix multiplication (`@`), transpose
-(`.T`), dot products (`.dot()`), cross products (`.cross()`), and norms
-(`.norm()`). Results are derived States, not new solver unknowns. A group can
-also derive all its existing scalar members in one statement:
+print(round(speed_of_sound.value, 2), command.value, hotter.value)   # 347.19 1.0 350.0
+```
+
+Write `mass_flow / density` to keep the link. `mass_flow.value / density.value`
+is a plain number, worked out once.
+
+The functions above take a State that holds one number. For one that holds an
+array, let a State follow the NumPy function:
+
+```python
+commands = State(np.array([-0.4, 1.3]))
+limited = State(np.zeros(2))
+limited <<= lambda: np.clip(commands.value, 0.0, 1.0)
+print(limited.value)         # [0. 1.]
+```
+
+A State that follows an expression cannot be given a value, and a solver cannot
+change it. Use `<<=` to make an existing State follow an expression. Every
+component that already holds it stays connected:
+
+```python
+oxidizer_flow = State(6.0)
+fuel_flow = State(2.5)
+
+mixture_ratio = State(2.0)
+mixture_ratio <<= oxidizer_flow / fuel_flow
+print(mixture_ratio.value)   # 2.4
+```
+
+### Bounds
+
+A State that a solver changes can have bounds. `None` means no bound on that
+side:
+
+```python
+chamber_pressure = State(2.0e6, bounds=(1.0e5, 20.0e6), keep_feasible=True)
+flow = State(1.0, bounds=(0.0, None))
+flow.set_bounds((0.0, 20.0), keep_feasible=True)
+
+try:
+    chamber_pressure.value = -1.0
+except ValueError:
+    print("a value outside the bounds is refused")
+```
+
+- A State refuses a value outside its bounds, whoever sets it, and so does
+  `set_bounds()` for a State whose value lies outside the new ones.
+- For a State that the solver changes, one that an equation owns in `dynamics`,
+  in `balances` or in a `Balance`, the steps of the solver stay inside the bounds. With `keep_feasible=True`,
+  so do the points that its slower fallback method tries.
+- Bounds do not replace a good first value. Start each such State inside its
+  bounds, and near where you expect the answer.
+
+### Rates of Change
+
+Every State, `StateArray`, expression, `Lookup` output and `Map` output has a
+`.derivative`: its rate of change in time. It is a live State too. You can
+track it, take its own `.derivative`, and use it in any equation.
+
+A `Balance` can hold the rate of its own unknown. Here the flow in a line
+follows the head that drives it, with the time `L / R`:
+
+```python
+network = Network("Line")
+head = State(2.0)
+flow = State(0.0)
+R = 4.0
+L = 0.5
+
+# R * flow + L * d(flow)/dt = head
+Balance("Momentum", network, variable=flow, function=head - R * flow - L * flow.derivative)
+network.track("Flow rate [kg/s^2]", flow.derivative)
+
+Transient(network).solve(dt=0.01, t_final=1.0)
+print(round(flow.value, 4))  # 0.4998: it ends at head / R = 0.5
+```
+
+`network.time.derivative` is always 1. In a steady solve, and in
+`static_evaluate()`, every other rate is 0. How a transient works out a rate, also at the
+start of a run and after an event, is in
+[TRANSIENT_SOLVER.md](../Solvers/TRANSIENT_SOLVER.md#rates), and what a rate is
+in a sweep in time is in
+[STEADY_STATE_SOLVER.md](../Solvers/STEADY_STATE_SOLVER.md#sweeps-in-time). A
+rate that cannot be worked out raises `DerivativeError`: that of a value that is
+not a number, of a model that has not been solved, or after a step ahead that
+fails.
+
+A model that reads no `.derivative` is not slower for it. `linearize()` works
+with rates too: see [LINEARIZATION.md](../Solvers/LINEARIZATION.md). The
+examples `31cruise_control.py`, `32stock_market.py` and `33predator_prey.py` in
+`examples/transient` use rates in their equations.
+
+### Values of the Steps Before
+
+In a transient, `state.previous` is the value at the last step that was
+accepted, and `state.second_previous` the one before it. Before the first step,
+`previous` is the value the run starts from, so a component that reads it needs
+no special case for the start. A State with no value has no `previous` either.
+The solver moves these on only once a step is accepted, so a step that is tried
+and refused leaves them alone.
+
+## Arrays
+
+There are two ways to hold many values.
+
+| | What it holds | Use it for | Unknowns of the solver |
+| --- | --- | --- | --- |
+| `State(np.zeros(40))` | One State whose value is an array | Values that a component works out, such as mass per cell or loads per station, or integrates | Each of its numbers where a component integrates it in `dynamics`; none otherwise |
+| `StateArray` | A group of scalar States, each one its own | Values that each have an equation, such as the temperatures of cells | Each member that an equation owns |
+
+### One State That Holds an Array
+
+```python
+import numpy as np
+from fullflow import *
+
+mass_per_cell = State(np.zeros(40))
+loads = State(np.zeros((40, 3)))
+
+mass_per_cell.value = np.linspace(0.1, 0.5, 40)
+net_load = loads.sum(axis=0)         # a live State of three values
+first_cell = mass_per_cell.at(0)     # a live State of one value
+print(mass_per_cell[0])              # 0.1, a plain number
+```
+
+The shape stays as it was first given. A component gives the State a new array
+in its `evaluate_states()`. `sum(axis=...)`, `mean(axis=...)`, `.at(index)` and
+arithmetic give live States. `state[index]` gives a plain number.
+
+A component can also integrate such a State. It gives it in `dynamics` with a
+rate of the same shape, and each of its numbers is then an unknown of the
+transient, as each member of a `StateArray` is:
+
+```python
+import numpy as np
+from fullflow import *
+
+class Decay(Component):
+    def __init__(self, name: str, network: Network, amounts: State = None):
+        self.setup()
+
+    @property
+    def dynamics(self):
+        return [(self.amounts, -self.rates * self.amounts.value)]
+
+network = Network("Decay")
+cells = Decay("Cells", network, amounts=State(np.ones(1000)))
+cells.rates = np.linspace(0.1, 1.0, 1000)
+Transient(network).solve(dt=0.01, t_final=1.0)
+print(cells.amounts.value[:2])             # about [0.905 0.904]
+```
+
+The rates of all values are worked out at once, so 1,000 values take much
+less time than a `StateArray` of 1,000. The whole model then runs in Python,
+whatever else is in it, and the solver statistics say so. In a model with many
+other parts, a `StateArray` is faster. A steady solve, `linearize()`, `network.check()` and
+a balance take States that hold one number: use a `StateArray` for those.
+
+### `StateArray`
+
+A `StateArray` groups scalar States. It holds the States themselves, not copies
+of their numbers:
+
+```python
+vx, vy, vz = State(1.0), State(2.0), State(3.0)
+velocity = StateArray([vx, vy, vz])
+print(velocity[0] is vx, velocity.value)   # True [1. 2. 3.]
+
+velocity.value = [4.0, 5.0, 6.0]           # sets vx, vy and vz
+print(vz.value)                            # 6.0
+
+cells = StateArray.full(8, 293.15)         # eight new States
+axis = StateArray([0.0, 0.0, 1.0])         # plain numbers become new States
+average = cells.mean()
+cells[2].value = 301.15
+print(average.value)                       # 294.15
+```
+
+`cells[2]` and `cells.at(2)` give the member State itself, and a slice gives a
+`StateArray` of those members. Setting `.value` checks the shape, the bounds
+and repeated members before it changes anything. `.previous` and
+`.second_previous` give arrays of the same shape. `StateArray.from_input(value,
+shape)` makes one from anything that a component input can be given, as in
+[CUSTOM_COMPONENTS.md](CUSTOM_COMPONENTS.md).
+
+### Vector and Matrix Math
+
+`State` and `StateArray` take `@` for a matrix product, `.T`, `.dot()`,
+`.cross()` and `.norm()`. Each gives a live State, and no new unknowns:
 
 ```python
 rotation = State(np.eye(3))
-source = StateArray([State(1.0), State(2.0), State(3.0)])
-output = StateArray.full((3,), 0.0)
-output <<= rotation @ source
+force = StateArray([1.0, 2.0, 3.0])
+arm = StateArray([0.0, 0.5, 0.0])
+
+total = StateArray.full(3, 0.0)
+total <<= rotation @ force + arm.cross(force)
+
+force[0].value = 10.0
+print(total.value)                         # [11.5  2.  -2. ]
 ```
 
-The source must have the same shape as the destination. Derived members cannot
-be assigned directly or used as independent solve variables. For a complete
-example, see [`examples/arrays/3vector_math.py`](../../../examples/arrays/3vector_math.py).
+With `<<=`, each member follows the matching value of the expression, which
+must have the same shape. Such members can only be read. See
+[`examples/arrays/3vector_math.py`](../../../examples/arrays/3vector_math.py).
 
-Groups are especially convenient for fields of *independent unknowns*:
-
-```python
-self.temperature = StateArray.full(5, 293.15)
-self.temperature_rate = State(np.zeros(5))
-
-@property
-def dynamics(self):
-    return [(self.temperature, self.temperature_rate)]
-```
-
-FullFlow expands the declaration into five existing scalar dynamic equations;
-there are five true thermal degrees of freedom, not one and not ten. The same
-pattern applies to grouped `balances`. Rate and residual sources must match
-the group's shape exactly. Declaring the same member as an unknown more than
-once is rejected. Direct nonscalar `State` solver variables are not supported.
-
-Both numerical fields and groups export as the same kind of native HDF5 numeric
-array: `(time, *field_shape)` in full transient history. Positions and units
-are not inferred. See the [README](../../../README.md) for a complete example,
-[EXPORTS.md](../Exports/EXPORTS.md) for storage details, and the two scripts in
-[`examples/arrays`](../../../examples/arrays) for complete Components.
-
-## Balance
-
-`Balance` is the user-facing way to add one custom algebraic equation to a network.
-
-A balance has:
-
-```text
-variable  -> the State the solver may change
-function  -> the residual the solver drives to zero
-```
-
-For example:
-
-```python
-Balance(
-    "Mach Closure",
-    network,
-    variable=exit_pressure,
-    function=throat_mach - 1.0,
-)
-```
-
-This tells the solver to vary `exit_pressure` until `throat_mach - 1.0 = 0`.
-
-A balance can use a `State` expression or a normal Python function. Use a `State` expression when the equation is simple. Use a function when the equation is easier to read with normal Python code.
-
-Balance objects are intentionally separate from components. They are useful when a user needs one extra closure equation without writing a new component class.
-
-## Component
-
-`Component` is the base class for physical and mathematical building blocks. Components are things like pipes, volumes, pumps, turbines, heat-transfer links, maps, lookups, controllers, and custom user models.
-
-Most component constructors look like this:
-
-```python
-class MyComponent(Component):
-    def __init__(self, name, network, input1, input2, output=None):
-        self.setup()
-```
-
-The call to `self.setup()` reads the constructor arguments, stores them on the component, converts simple values to `State` objects where appropriate, and registers the component with the network.
-
-An existing Component can be passed into another Component's constructor. It
-remains a direct reference to the registered object, not a State or a copy. Both
-Components must belong to the same Network. References can also be stored in
-lists and dictionaries. They do not create new equations or duplicate registration.
-
-```python
-class Vehicle(Component):
-    def __init__(self, name, network, fuel_tank, dry_mass, total_mass=None):
-        self.setup()
-
-    def evaluate_states(self):
-        self.total_mass.value = self.dry_mass.value + self.fuel_tank.mass.value
-```
-
-For bidirectional coupling, share States or assign a reference after construction.
-The solver checks Component references before solving; physical dependencies must
-still be expressed through States, dynamics, or balances. Checkpoint restoration
-preserves references to the original registered Components. A `Lookup` receiving
-a Component object directly reevaluates its callable instead of reusing a
-result keyed only by the Component's identity; passing the relevant State
-attributes separately remains more efficient when available.
-
-A component usually computes outputs in `evaluate_states()`:
-
-```python
-def evaluate_states(self):
-    self.output.value = self.input1.value + self.input2.value
-```
-
-Components may expose two kinds of equations to the solvers.
-
-### Component balances
-
-A component balance is an algebraic equation owned by a component:
-
-```python
-@property
-def balances(self):
-    return [(self.pressure, self.pressure_error)]
-```
-
-In steady state and transient solves, component balances are driven to zero. The variable is adjusted by the solver.
-
-### Component dynamics
-
-A component dynamic is a real storage, inertia, or capacitance equation:
-
-```python
-@property
-def dynamics(self):
-    return [(self.temperature, self.temperature_dot)]
-```
-
-In steady state, the solver drives the derivative to zero. In transient, the solver integrates the state through time.
-
-A dynamic can also use a separate solve variable and integrated state:
-
-```python
-@property
-def dynamics(self):
-    return [(self.pressure, self.mass, self.mass_dot)]
-```
-
-This form is useful when the physical storage state is mass or energy, but the solver variable is pressure or temperature.
-
-Component and Balance names must be unique within a Network. Track names must
-also be unique. Names that differ only by spaces, slashes, or underscores can
-map to the same HDF5 name and are rejected to prevent overwriting results.
+How a component gives each member of a `StateArray` an equation is in
+[CUSTOM_COMPONENTS.md](CUSTOM_COMPONENTS.md). How arrays are saved is in
+[EXPORTS.md](../Exports/EXPORTS.md). The examples
+[`1draining_tank.py`](../../../examples/arrays/1draining_tank.py) and
+[`2thermal_cells.py`](../../../examples/arrays/2thermal_cells.py) use both kinds.
 
 ## Network
 
-`Network` is the container for one model. It stores:
-
-```text
-component_list
-balance_list
-tracked_state_list
-time
-```
-
-A network does not solve itself. It only holds the objects. The steady-state and transient solvers build their own runtime view from the network.
-
-Typical use:
+A `Network` holds one model. It does not solve itself: a solver reads it.
 
 ```python
-MyNetwork = Network("Example")
+from fullflow import *
 
-ComponentA(..., MyNetwork, ...)
-ComponentB(..., MyNetwork, ...)
+network = Network("Line")
+head = State(2.0)
+flow = State(0.0)
+Balance("Loss", network, variable=flow, function=head - 4.0 * flow)
+network.track("Flow [kg/s]", flow)
 
-Balance(..., MyNetwork, ...)
-
-MyNetwork.track("Pressure [Pa]", pressure)
+SteadyState(network).solve()
+print(flow.value)                          # 0.5
+print(network.balances, network.time.value)   # ['Loss'] 0.0
 ```
 
-Tracked states are included in verbose output and HDF5 exports. Tracking is usually how a user chooses the values they want to plot later.
+- `network.time` is the State of the time.
+- `network.components` and `network.balances` give their names.
+- `network.track(name, value)` keeps a value under a name of your choice, in
+  results and in files. It is how you choose what to plot.
+- `network.save("file.h5")` writes the present values to a file, and
+  `network.load("file.h5")` fills the States from one: see
+  [EXPORTS.md](../Exports/EXPORTS.md#start-from-a-saved-run).
+- `network.snapshot()` keeps the present values, and `network.restore(snapshot)`
+  puts them back, for a model that is solved many times. See
+  [TRANSIENT_SOLVER.md](../Solvers/TRANSIENT_SOLVER.md).
 
-## Components subfolder
+Names of components, balances and tracks must differ within a network. Names
+that differ only by spaces, slashes or underscores are the same name in a file,
+so they are refused too.
 
-`System/Components` contains the built-in FullFlow components. These are grouped by topic:
+## Balance
 
-```text
-Actuators.py              valve and actuator behavior
-Composition.py            scalar/species conservation across streams
-CompressibleFlow.py       nozzles, orifices, shock/flow utilities
-ConvectionCoefficients.py heat-transfer coefficient correlations
-FrictionFactors.py        friction-factor correlations
-GeneralFlow.py            general branch/flow components
-HeatTransfer.py           conduction, convection, radiation, wall temperature tools
-Lookup.py                 wraps functions/classes/property objects
-Maps.py                   interpolated tabular maps
-Nodes.py                  volumes, tanks, solids, storage nodes
-RocketPerformance.py      thrust / rocket-performance utilities
-Sequence.py               schedules, feedback, and sampled controllers
-Turbomachinery.py         pumps, turbines, rotors
+A `Balance` adds one equation to a network, without a component of its own. It
+names the State that the solver may change, and what must be zero:
+
+```python
+network = Network("Branch")
+area = State(1.0e-4, bounds=(1.0e-8, None))
+mass_flow = 0.6 * area * (2.0 * 1000.0 * 4.0e5) ** 0.5
+
+Balance("Target Flow", network, variable=area, function=mass_flow - 2.0)
+SteadyState(network).solve()
+print(f"{area.value * 1e4:.2f} cm^2")      # 1.18 cm^2
 ```
 
-The pattern is the same across all components: inputs and outputs are States, `evaluate_states()` computes values, and optional `balances` or `dynamics` provide equations to the solvers.
-
-## How the System folder fits with the rest of FullFlow
-
-The `System` folder does not directly own the nonlinear solve or the HDF5 export. It defines the objects. The other packages interpret those objects:
-
-```text
-System
-  Defines Networks, Components, States, and Balances.
-
-Solvers
-  Reads the Network and decides which States are variables and which residuals
-  must be driven to zero.
-
-Exports
-  Saves Network results and generated Maps to HDF5 files.
-```
-
-This separation is important. It keeps user models easy to read while allowing the solver and exporter internals to improve independently.
+The function can be an expression of States, as here, or a Python function
+that takes no arguments and returns a number. The variable must be a State that
+can be given a value, and no other equation may own it already.

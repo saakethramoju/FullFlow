@@ -38,7 +38,7 @@ the jets as ideal choked restrictions; valve-opening dynamics are neglected.
 
 import math
 
-import fullplot as fplt
+import fullflow.plotting as fplt
 from fullflow import *
 
 

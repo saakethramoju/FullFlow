@@ -30,7 +30,7 @@ two cars' speed difference at every step. When the lead car holds a steady
 speed V, the follower settles at speed V with gap standstill_gap + time_gap*V.
 """
 
-import fullplot as fplt
+import fullflow.plotting as fplt
 
 from fullflow import *
 

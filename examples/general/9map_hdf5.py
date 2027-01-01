@@ -2,14 +2,14 @@
 HDF5 Map example.
 
 Large maps should usually be stored in an HDF5 file instead of written by hand
-inside a script. FullFlow's Map.from_hdf5() does not require a FullPlot-specific
+inside a script. FullFlow's Map.from_hdf5() does not require a special
 file. It only needs a simple rectangular-grid HDF5 layout:
 
     /<map_group>/axes/<axis_name>
     /<map_group>/outputs/<output_name>
 
-This example uses FullPlot to generate that generic HDF5 layout, then loads the
-file with Map.from_hdf5(). FullPlot is used here as a convenient map writer,
+This example uses generate_map to make that generic HDF5 layout, then loads the
+file with Map.from_hdf5(). It is used here as a convenient map writer,
 but Map.from_hdf5() only needs the generic HDF5 map layout shown above.
 Compatible files can also be written by h5py or any other HDF5 tool.
 
@@ -20,7 +20,7 @@ The output datasets are renamed for use in the script:
 """
 
 from fullflow import *
-from fullplot import Axis, generate_map
+from fullflow.plotting import Axis, generate_map
 
 
 map_filename = "9map_hdf5.h5"

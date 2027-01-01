@@ -9,8 +9,42 @@ permissions:
   id-token: write
 
 jobs:
+  build:
+    name: Build for ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.container }}
+    strategy:
+      matrix:
+        include:
+          - { platform: win_amd64, runner: windows-latest }
+          - { platform: macosx_11_0_arm64, runner: macos-latest }
+          - { platform: macosx_11_0_x86_64, runner: macos-15-intel }
+          - { platform: manylinux_2_28_x86_64, runner: ubuntu-latest, container: "quay.io/pypa/manylinux_2_28_x86_64" }
+          - { platform: manylinux_2_28_aarch64, runner: ubuntu-24.04-arm, container: "quay.io/pypa/manylinux_2_28_aarch64" }
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+
+      - name: Build package with its compiled part
+        shell: bash
+        run: |
+          uv run --no-dev --python 3.13 python -m fullflow.Engine.ready.build
+          uv build --wheel
+          uvx wheel tags --python-tag py3 --abi-tag none --platform-tag ${{ matrix.platform }} --remove dist/*.whl
+
+      - name: Keep the package
+        uses: actions/upload-artifact@v5
+        with:
+          name: ${{ matrix.platform }}
+          path: dist/*.whl
+
   publish:
-    name: Build and publish to PyPI
+    name: Publish to PyPI
+    needs: build
     runs-on: ubuntu-latest
 
     steps:
@@ -25,8 +59,14 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: Build package
+      - name: Build package for every other system
         run: uv build
+
+      - name: Get the packages built above
+        uses: actions/download-artifact@v6
+        with:
+          path: dist
+          merge-multiple: true
 
       - name: Publish package
         run: uv publish
