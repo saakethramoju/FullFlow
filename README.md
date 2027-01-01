@@ -11,8 +11,7 @@ pipes, pumps, turbines, thrust chambers, heat exchangers, cooling circuits,
 controllers and test stands. You build a model from components that share
 values, and FullFlow solves it at steady state or in time, and linearizes it.
 
-It is not a CFD solver. Each component is a lumped model: a pipe has one flow, a
-volume has one pressure.
+It is not a CFD solver.
 
 ## Installation
 
@@ -96,7 +95,7 @@ Each value is a `State`. The components share them: the pipe and both orifices
 read `node_pressure`. A `Balance` adds one equation, here that what flows into
 the node flows out, and names the State that the solver changes to meet it.
 
-## A Model in Time
+## A Transient Model
 
 An open tank drains through a hole in its bottom. The tank is a component of
 your own: it says how fast its level falls. The pressure at the bottom follows
