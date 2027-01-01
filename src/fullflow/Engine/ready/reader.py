@@ -3410,7 +3410,7 @@ class _Reader:
         if any(self.of_state(item) for item in arguments):
             # Python takes a State as its float here, and as what its value is there.
             if function is float or _MATH.get(function) is not None \
-                    or function in (math.isfinite, math.isnan, math.isinf):
+                    or function in (math.isfinite, math.isnan, math.isinf, math.atan2, math.hypot):
                 arguments = [self.figured(item) if self.of_state(item) else item for item in arguments]
             elif function in (int, bool) or isinstance(function, np.ufunc):
                 arguments = [self.valued(item) for item in arguments]
@@ -3465,6 +3465,12 @@ class _Reader:
                 # What ``math`` raises for one of NumPy's numbers is left to Python.
                 raise Unread(f"math.{name} of one of NumPy's numbers")
             self.stretch.add(ops.MATH, place, self.number(arguments[0]), ops.MATH_NUMBER[name])
+            return _Value(place=place, varies=varies)
+        if function is math.atan2 and len(arguments) == 2 or function is math.hypot and len(arguments) >= 2:
+            operation = ops.ATAN2 if function is math.atan2 else ops.HYPOT
+            self.stretch.add(operation, place, self.number(arguments[0]), self.number(arguments[1]))
+            for item in arguments[2:]:
+                self.stretch.add(operation, place, place, self.number(item))
             return _Value(place=place, varies=varies)
         if function is abs and len(arguments) == 1:
             self.stretch.add(ops.ABS, place, self.number(arguments[0]))

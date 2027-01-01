@@ -185,11 +185,16 @@ The [examples](https://github.com/saakethramoju/FullFlow/tree/main/examples) fol
   exchanger, a splitter and a mixer, a turbopump map, an equilibrium nozzle
 - `transient`: blowdowns, pumps, heat transfer, water hammer, a relief valve, an
   engine startup, a sampled PID throttle, thrust-vector LQR, rates inside
-  equations (cruise control, a stock market, predators and prey), a Monte Carlo
+  equations (cruise control, a stock market, predators and prey), a Monte Carlo,
+  a bouncing ball, a roller coaster on a rigid track, a comet, a pottery kiln, a
+  fit to thermometer readings, what matters in a golf drive, a zombie outbreak
+  that goes on from a saved run, a fire extinguisher, a wind turbine
 - `arrays`: a mass along a tank, thermal cells, vector math
 - `testing`: sensor events, commands, and holding a model to test data
-- `linearization`: steady, transient, and along a sweep
-- `general`: States, balances, compositions, lookups and maps, one at a time
+- `linearization`: steady, transient, along a sweep, and a skyscraper with a tuned
+  mass damper
+- `general`: States, balances, compositions, lookups and maps, one at a time, and
+  how to find a mistake in a model
 
 Examples that import ThermoProp need `fullflow[thermo]` or `fullflow[examples]`.
 The [examples/maps](https://github.com/saakethramoju/FullFlow/tree/main/examples/maps) folder has the map files that they read.

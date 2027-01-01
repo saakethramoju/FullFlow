@@ -1,5 +1,10 @@
 # Changelog
 
+## 6.0.1
+
+- `math.hypot` and `math.atan2` in a component now run as compiled code. A model that called either of them ran in Python as a whole. A car on a track, held by `constraints` and solved with `adaptive=True`, is about 20 times faster. The numbers agree within the tolerance of the solver.
+- Eleven more examples: a bouncing ball (`jump`, `abort`), a roller coaster (`constraints`), a comet (`adaptive`), a pottery kiln (`active`), cooling coffee (`Calibration`), a golf drive (`Sensitivity`), a zombie outbreak (`Network.load`), a fire extinguisher (`FlashingOrifice`, `Map.from_function`), a wind turbine (`Map.from_csv`), a skyscraper with a tuned mass damper (`modes()`, `response()`, `to_scipy()`), and finding mistakes in a model (`check()`, `compile=False`, `self.warning`).
+
 ## 6.0.0
 
 The way a model is written stays the same, and the way it is solved is new: FullFlow reads the Python of the components and runs the whole model as compiled code.

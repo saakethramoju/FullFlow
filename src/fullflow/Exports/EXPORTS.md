@@ -133,7 +133,7 @@ and a start for a transient.
   that loads the end goes on as the one that saved it would: a valve that a
   Sensor closed stays closed. From an earlier time, the next solve starts a new
   run from the loaded values. So it does where the network has other Sensors or
-  Sequences, and a warning says so. A file of an older version loads as before.
+  Sequences, and a warning says so. An older file loads too.
 - The file holds the values of States. What a component keeps in its own
   attributes, a `memory` that is an object of your own, and objects from other
   packages are not in it. A number cannot give back a text State such as `"002"`.

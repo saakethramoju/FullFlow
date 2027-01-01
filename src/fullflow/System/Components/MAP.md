@@ -86,7 +86,7 @@ print(curve.head.value)   # 0.847, as 1 - 0.3 * 0.3 - 0.7 * 0.3**2
 
 `Map.from_hdf5`, `Map.from_csv` and `Map.from_function` take
 `interpolation="smooth"` too. Without it, a Map draws
-straight lines, as before.
+straight lines.
 
 - **It never goes past the points on either side.** A table of densities or
   flows that are all above zero stays above zero between its points, and a part
@@ -98,7 +98,7 @@ straight lines, as before.
 - **With several inputs** it is done along each axis in turn, from the last input
   to the first, and a value stays between the values at the corners of its cell.
   Unlike straight lines, the result can depend on that order. Log spacing
-  works as before.
+  works too.
 - **Past the ends**, with `extrapolate=True`, it goes on in a straight line with
   the slope it has at the end.
 

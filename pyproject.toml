@@ -1,6 +1,6 @@
 [project]
 name = "fullflow"
-version = "6.0.0"
+version = "6.0.1"
 description = "Python-native fluid, thermal, propulsion, control, and transient network simulation."
 readme = "README.md"
 license = "GPL-3.0-only"
@@ -79,7 +79,7 @@ PyPI = "https://pypi.org/project/fullflow/"
 fullflow = "fullflow:_main"
 
 [build-system]
-requires = ["uv_build>=0.11.18,<0.12.0"]
+requires = ["uv_build>=0.14.0,<0.15.0"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
