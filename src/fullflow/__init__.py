@@ -36,9 +36,9 @@ for _name in [_name for _name, _value in globals().items()
     del globals()[_name]
 
 
-# What 5.0.1 had and 6.0.0 has not, and the way that takes its place (see the CHANGELOG).
+# Names that are gone, and what takes their place (see the CHANGELOG).
 _GONE = {
-    "Actuator": "is gone: a model defines the actuator it needs, in a few lines. The CHANGELOG of 6.0.0 has one "
+    "Actuator": "is gone: a model defines the actuator it needs, in a few lines. The CHANGELOG has one "
                 "that gives the same positions",
     "NaturalConvection": "is gone: use VerticalPlateConvection for a plate that stands upright, or "
                          "HorizontalPlateConvection for one that lies flat",

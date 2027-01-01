@@ -197,7 +197,7 @@ The [examples/maps](https://github.com/saakethramoju/FullFlow/tree/main/examples
 
 ## Links
 
-- [Full documentation](https://saakethramoju.github.io/softwares/fullflow/)
+- [Full documentation](https://saakethramoju.github.io/fullflow/)
 - [Source code](https://github.com/saakethramoju/FullFlow)
 - [PyPI](https://pypi.org/project/fullflow/)
 

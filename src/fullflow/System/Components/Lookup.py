@@ -524,8 +524,8 @@ class LookupAttribute(_StateValueOperations):
         return np.asarray(self.value, dtype=dtype)
 
 
-# Methods of a Lookup in 5.0.1 that only the solver uses now. A Lookup reads any other name as an
-# output, so a script of 5.0.1 that calls one is told so where the output is not there.
+# Methods of a Lookup that only the solver uses. A Lookup reads any other name as an
+# output, so a script that calls one is told so where the output is not there.
 _HIDDEN_METHODS = frozenset((
     "TRANSIENT_ONLY", "accepts_input", "active_in_solver", "attribute_state", "build_count", "cache_hits",  # the old name
     "cache_info", "clear_cache", "defer_count", "evaluation_count", "export_attributes", "get_input",  # the old name
@@ -538,8 +538,8 @@ _HIDDEN_METHODS = frozenset((
 def _not_available(lookup, name):
     """What a Lookup says of an output it cannot give."""
     if name in _HIDDEN_METHODS:
-        return (f"{lookup!r}.{name} is no output of its result, and Lookup.{name} is for FullFlow itself since "
-                "6.0.0. Give an input as lookup.<input> = value, and read a result as lookup.<output>.value "
+        return (f"{lookup!r}.{name} is no output of its result, and Lookup.{name} is for FullFlow itself. "
+                "Give an input as lookup.<input> = value, and read a result as lookup.<output>.value "
                 "or lookup.output.value.")
     return (f"{lookup!r}.{name} is not available yet. "
             "Evaluate the lookup first, place it earlier in the network, "

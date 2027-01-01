@@ -46,7 +46,7 @@ class _AnnotationNames:
         return getattr(typing, name, _Unknown)
 
 
-# Inputs that 6.0.0 renamed: a model that gives the old name is told the new one.
+# Inputs with a new name: a model that gives the old name is told the new one.
 _RENAMED_INPUTS = {
     "VerticalPlateConvection": {"gravity": "gravitational_acceleration"},
     "HorizontalPlateConvection": {"gravity": "gravitational_acceleration"},

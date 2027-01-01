@@ -23,7 +23,7 @@ __all__ = [
     "label_state_refs",
 ]
 
-# Names that a State of 5.0.1 had, and that only the solver uses now. Without this, a State
+# Names of a State that only the solver uses. Without this, a State
 # would look them up on its value, and say that a float has no such attribute.
 _HIDDEN = {
     "add_label": "", "clear_previous": "", "code": "", "label": "", "labels": "", "store_previous": "",  # the old name
@@ -621,7 +621,7 @@ class State(StateValueOperations):
         if name.startswith("_"):
             raise AttributeError(name)
         if name in _HIDDEN:
-            raise AttributeError(f"State.{name} is for FullFlow itself since 6.0.0{_HIDDEN[name]}. See \"What only "
+            raise AttributeError(f"State.{name} is for FullFlow itself{_HIDDEN[name]}. See \"What only "
                                  "the solver calls is out of sight\" in the CHANGELOG.")
 
         try:
