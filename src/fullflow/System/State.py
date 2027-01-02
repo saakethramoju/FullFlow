@@ -26,8 +26,8 @@ __all__ = [
 # Names of a State that only the solver uses. Without this, a State
 # would look them up on its value, and say that a float has no such attribute.
 _HIDDEN = {
-    "add_label": "", "clear_previous": "", "code": "", "label": "", "labels": "", "store_previous": "",  # the old name
-    "numeric_value": ": read float(state.value)",  # the old name
+    "add_label": "", "clear_previous": "", "code": "", "label": "", "labels": "", "store_previous": "",
+    "numeric_value": ": read float(state.value)",
 }
 
 

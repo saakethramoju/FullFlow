@@ -4,11 +4,6 @@
 lines of data such as test data, limits and commands. A file can be one that
 FullFlow wrote, or any other that holds plain numbers.
 
-If you used the separate FullPlot package, change `import fullplot as fplt` to
-`import fullflow.plotting as fplt`. Every name and argument is the same, and the
-figures look the same. Only two errors have other names: `FullPlotError` is
-`PlotError`, and `FullPlotMapError` is `FullFlowMapError`.
-
 ## A File to Look At
 
 These lines write a file such as a test stand gives: two pressures, a valve, and

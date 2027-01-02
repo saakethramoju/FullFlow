@@ -527,11 +527,11 @@ class LookupAttribute(_StateValueOperations):
 # Methods of a Lookup that only the solver uses. A Lookup reads any other name as an
 # output, so a script that calls one is told so where the output is not there.
 _HIDDEN_METHODS = frozenset((
-    "TRANSIENT_ONLY", "accepts_input", "active_in_solver", "attribute_state", "build_count", "cache_hits",  # the old name
-    "cache_info", "clear_cache", "defer_count", "evaluation_count", "export_attributes", "get_input",  # the old name
-    "get_output", "has_input", "initialize_attribute", "initialize_component", "input", "input_fallback_state",  # the old name
-    "input_is_active", "input_is_assigned", "input_state", "mark_dirty", "output_is_assigned", "output_state",  # the old name
-    "reuse_count", "set_arg", "set_input", "set_output_guess",  # the old name
+    "TRANSIENT_ONLY", "accepts_input", "active_in_solver", "attribute_state", "build_count", "cache_hits",
+    "cache_info", "clear_cache", "defer_count", "evaluation_count", "export_attributes", "get_input",
+    "get_output", "has_input", "initialize_attribute", "initialize_component", "input", "input_fallback_state",
+    "input_is_active", "input_is_assigned", "input_state", "mark_dirty", "output_is_assigned", "output_state",
+    "reuse_count", "set_arg", "set_input", "set_output_guess",
 ))
 
 

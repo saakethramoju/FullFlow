@@ -202,7 +202,7 @@ def _select_run(root: h5py.Group, solver: str | None, run: str) -> h5py.Group:
     runs = [group for group in _runs(root) if (not solver or _identity(group.name)[1] == solver)]
     if (_is_result(root) or _has_points(root)) and "/points/" not in root.name:
         return runs[0] if runs else _missing_scoped_run(root, solver)
-    # Files of earlier versions have a group for each run, and the ones of today have none.
+    # A file can have a group for each run, or none.
     matching = [group for group in runs if (_identity(group.name)[2] or "base") == run]
     if not matching and run == "base" and len(runs) == 1:
         matching = runs

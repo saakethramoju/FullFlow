@@ -46,13 +46,13 @@ class _AnnotationNames:
         return getattr(typing, name, _Unknown)
 
 
-# Inputs with a new name: a model that gives the old name is told the new one.
+# Names that are mistaken for an input, and the input's name, for the error message.
 _RENAMED_INPUTS = {
     "VerticalPlateConvection": {"gravity": "gravitational_acceleration"},
     "HorizontalPlateConvection": {"gravity": "gravitational_acceleration"},
     "GasTurbine": {"downstream_pressure": "discharge_pressure"},
-    "Bartz": {"chamber_specific_heat_cp": "chamber_specific_heat"},  # the old name
-    "CavitatingVenturi": {"is_cavitating": "cavitating"},  # the old name
+    "Bartz": {"chamber_specific_heat_cp": "chamber_specific_heat"},
+    "CavitatingVenturi": {"is_cavitating": "cavitating"},
 }
 
 
