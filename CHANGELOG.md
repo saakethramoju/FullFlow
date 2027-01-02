@@ -1,5 +1,11 @@
 # Changelog
 
+## 6.0.2
+
+- Fixed wrong numbers in a model where one component looks up a table with an array of positions, such as `table[np.searchsorted(x, values)]`, and another component reads that result directly. The second one could keep the first numbers of the run, with no error. Use this version if a component of yours gives an array that another one reads.
+- A transient solve now warns when the whole model runs in Python instead of as compiled code, which can be many times slower. It says which component is the reason, once, after the solve has taken a second. Before, only `statistics=True` showed this.
+- `MonteCarlo` can change one entry of a `StateArray` at the top of a file, such as `DIRECTION[1]`, where only an expression uses it. It said that `run()` does not reach it.
+
 ## 6.0.1
 
 - `math.hypot` and `math.atan2` in a component now run as compiled code. A model that called either of them ran in Python as a whole. A car on a track, held by `constraints` and solved with `adaptive=True`, is about 20 times faster. The numbers agree within the tolerance of the solver.

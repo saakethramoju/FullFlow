@@ -28,6 +28,8 @@ from fullflow.Solvers.nonlinear import NumericalJacobian, Remembered, least_squa
 
 
 _ENABLE_MODIFIED_NEWTON_BROYDEN = True
+# The seconds that a solve may take in Python before it is said that the whole model runs there.
+_SLOW_AFTER = 1.0
 # The entries of a matrix above which it is not looked at for unknowns that share no row.
 _SEEN_LIMIT = 1 << 24
 
@@ -275,6 +277,7 @@ class TransientStepSolve:
     def _reset_work_statistics(self):
         # Evaluations of the model in Python, by why they were not of compiled code; see ``_in_python``.
         self.python_reasons = {}
+        self._solving_since = time.perf_counter()
         self.work_statistics = dict.fromkeys((
             "implicit_step_calls", "residual_calls", "newton_attempts",
             "newton_jacobian_builds", "newton_rejections", "scipy_solves", "scipy_refinement_solves",
@@ -1100,6 +1103,30 @@ class TransientStepSolve:
                    else "compiled code is checked against Python" if name == "_rows_agree"
                    else f"the general solver, in {name}")
         self.python_reasons[why] = self.python_reasons.get(why, 0) + 1
+        if (entry is None or entry[1] is None) and not self._told_slow \
+                and time.perf_counter() - self._solving_since > _SLOW_AFTER:
+            self._tell_slow(cache)
+
+    # Whether it was said that the whole model runs in Python: once for a solver is enough.
+    _told_slow = False
+
+    def _tell_slow(self, cache):
+        """Warn that the whole model runs in Python, and why, while the solve goes on."""
+        from fullflow.Engine.runtime import python_notes, ready_at_hand
+
+        why = next((reason for what, reason in python_notes(cache) if what == "The whole model"), None)
+        if why is None or not ready_at_hand():
+            # A missing library has a warning of its own.
+            return
+        self._told_slow = True
+        # The line of the script that asked for the solve.
+        frame, level = sys._getframe(1), 2
+        while frame.f_back is not None and frame.f_globals.get("__name__", "").partition(".")[0] == "fullflow":
+            frame, level = frame.f_back, level + 1
+        warnings.warn(
+            f"{self.network.name}: the whole model runs in Python, which can be many times slower than compiled "
+            f"code. The reason: {why}. solve(..., statistics=True) shows where the time goes.",
+            RuntimeWarning, stacklevel=level)
 
     def python_report(self):
         """(evaluations in Python, why most of them were) of the solve, for the statistics."""

@@ -17,6 +17,7 @@ from fullflow.Exceptions import FullFlowError
 from fullflow.Exports.HDF5 import _initialize_file, _now, hdf5_path, safe_group_name, writing
 from fullflow.Solvers.stored import RESERVED
 from fullflow.System.State import State
+from fullflow.System.StateArray import StateArray
 from fullflow.plotting.studies import Study
 
 _USES = ("factor", "offset", "absolute", "choice")
@@ -147,11 +148,18 @@ class _Stand:
             for name, value in list(getattr(module, "__dict__", {}).items()):
                 if value is item.state:
                     return module_name, name
+                if type(value) is StateArray:
+                    for number, state in enumerate(value._flat_members):
+                        if state is item.state:
+                            return module_name, name, number
         raise StudyError(f"{item.name!r} is a State that run() does not reach. It has to be a part of the Network "
                          "or a variable at the top of a file.")
 
     def _state(self, place):
-        return self.start.states[place] if isinstance(place, int) else getattr(sys.modules[place[0]], place[1])
+        if isinstance(place, int):
+            return self.start.states[place]
+        found = getattr(sys.modules[place[0]], place[1])
+        return found if len(place) == 2 else found._flat_members[place[2]]
 
     def reset(self):
         for network, snapshot in self.snapshots:

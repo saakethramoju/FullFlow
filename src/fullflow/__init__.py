@@ -2,7 +2,7 @@
 FullFlow: fluid, thermal, and propulsion network simulation.
 """
 
-__version__ = "6.0.1"
+__version__ = "6.0.2"
 
 from types import ModuleType as _ModuleType
 

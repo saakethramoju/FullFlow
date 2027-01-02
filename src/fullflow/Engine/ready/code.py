@@ -2281,6 +2281,9 @@ class Code:
                         value = None if names is None else names.get(place[1])
                         if type(value) in (int, float):
                             constants.add(_bits(float(value)))
+        for found, _ in self._in_python.values():
+            # An array that Python gives changes as one that the operations give does.
+            self._given_arrays.update(found.gives)
         for block in self.program.blocks:
             if block.cyclic:
                 constants.update(_bits(value) for value in (self.program.tolerance, float(self.program.max_passes)))
