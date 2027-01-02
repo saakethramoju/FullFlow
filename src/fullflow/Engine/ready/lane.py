@@ -638,7 +638,7 @@ class Steps(Switching):
         timed = native.open
         if native.undecided:
             # The library gives back after a few steps, which say how long the others take.
-            told[-1] = min(left, self._few)
+            told[-1] = min(told[-1], self._few)
             self._few *= 2
         if timed:
             native.calls += 1

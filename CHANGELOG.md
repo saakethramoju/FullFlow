@@ -5,6 +5,8 @@
 - Fixed wrong numbers in a model where one component looks up a table with an array of positions, such as `table[np.searchsorted(x, values)]`, and another component reads that result directly. The second one could keep the first numbers of the run, with no error. Use this version if a component of yours gives an array that another one reads.
 - A transient solve now warns when the whole model runs in Python instead of as compiled code, which can be many times slower. It says which component is the reason, once, after the solve has taken a second. Before, only `statistics=True` showed this.
 - `MonteCarlo` can change one entry of a `StateArray` at the top of a file, such as `DIRECTION[1]`, where only an expression uses it. It said that `run()` does not reach it.
+- Fixed `OverflowError: Python int too large to convert to C long` in a transient solve with a full history where a controller switches many times.
+- A transient solve of a larger model keeps its matrix from one run of compiled steps to the next, as it was meant to. It was made again each time. Results agree within the tolerance of the solver.
 
 ## 6.0.1
 

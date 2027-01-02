@@ -727,6 +727,7 @@ class Lane:
         """The loop's matrix in blocks as a model of Python's: dense, or sparse with the same updates."""
         from fullflow.Engine.newton import JacobianModel
         from fullflow.Engine.scipy_parts import sparse
+        from . import stepping
 
         parts, n = self.parts, len(self.compiled.unknowns)
         rows, columns = parts.entry_rows, parts.entry_columns
